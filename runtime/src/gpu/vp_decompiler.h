@@ -14,4 +14,11 @@ struct VertexProgramInfo {
 
 VertexProgramInfo decompile_vertex_program(const uint32_t* ucode, uint32_t start_slot);
 
+/* TARGET WGSL: off by default. When on, the emitted GLSL avoids the two
+ * constructs WGSL has no equivalent for -- the gl_PerVertex block with
+ * gl_PointSize, and combined sampler types -- so glslang output converts.
+ * The native path never sets it, so its GLSL is unchanged. */
+void set_wgsl_target(bool on);
+bool wgsl_target();
+
 }

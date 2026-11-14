@@ -1,4 +1,5 @@
 #include "fp_decompiler.h"
+#include "vp_decompiler.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -258,7 +259,8 @@ private:
             return r;
         }
         switch (op) {
-        case 0x17: r = "texture(" + s + ", " + tex_coord(a, unit) + ")"; break;
+        case 0x17: r = wgsl_target() ? ("texture(" + s + ", " + tex_coord(a, unit) + ")")
+                                : ("texture(" + s + ", " + tex_coord(a, unit) + ")"); break;
         case 0x18: r = "texture(" + s + ", " + tex_coord("(" + a + " / " + a + ".w)", unit) + ")"; break;
         case 0x19: r = "textureGrad(" + s + ", " + tex_coord(a, unit) + ", " + tex_coord(src(sl, 1), unit) + ", " + tex_coord(src(sl, 2), unit) + ")"; break;
         case 0x2F: r = "textureLod(" + s + ", " + tex_coord(a, unit) + ", " + src(sl, 1) + ".x)"; break;
@@ -429,7 +431,16 @@ private:
             if (!(used_tex_ & (1u << u))) continue;
             static const char* types[4] = {"sampler1D", "sampler2D", "samplerCube", "sampler3D"};
             bool shadow = ((key_.shadow >> u) & 1) && dim(u) == 1;
-            s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (shadow ? "sampler2DShadow" : types[dim(u)]) << " tex" << u << ";\n";
+            if (wgsl_target()) {
+                /* WGSL has no combined sampler: two bindings, combined at the
+                 * sample. The texture keeps the sampler binding number, the
+                 * sampler goes 64 above it, which is the layout wgpu_backend
+                 * already builds (B_FP_TEX 48, B_FP_SMP 64). */
+                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (shadow ? "texture2DShadow" : "texture2D") << " tex" << u << ";\n";
+                s << "layout(set = 0, binding = " << (96 + u) << ") uniform " << (shadow ? "samplerShadow" : "sampler") << " smp" << u << ";\n";
+            } else {
+                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (shadow ? "sampler2DShadow" : types[dim(u)]) << " tex" << u << ";\n";
+            }
         }
         uint32_t mrt = key_.mrt_count > 4 ? 4 : key_.mrt_count;
         for (uint32_t m = 0; m < (mrt ? mrt : 1); m++) s << "layout(location = " << m << ") out vec4 out_color" << m << ";\n";

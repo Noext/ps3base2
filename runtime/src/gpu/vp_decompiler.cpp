@@ -1,4 +1,5 @@
 #include "vp_decompiler.h"
+#include <atomic>
 #include "runtime/log.h"
 
 #include <cstdio>
@@ -75,7 +76,9 @@ public:
         src << "layout(location = 1) out vec4 out_col0;\nlayout(location = 2) out vec4 out_col1;\nlayout(location = 3) out vec4 out_fog;\n";
         for (uint32_t i = 0; i < 8; i++) src << "layout(location = " << (4 + i) << ") out vec4 out_tex" << i << ";\n";
         src << "layout(location = 12) out vec4 out_tex8;\nlayout(location = 13) out vec4 out_tex9;\nlayout(location = 14) out vec4 out_bfc0;\nlayout(location = 15) out vec4 out_bfc1;\n";
-        src << "out gl_PerVertex { invariant vec4 gl_Position; float gl_PointSize; };\n";
+        /* WGSL has no point_size builtin, so the block is omitted in that mode. */
+        if (wgsl_target()) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
+        else src << "out gl_PerVertex { invariant vec4 gl_Position; float gl_PointSize; };\n";
         src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? c[i] : vec4(0.0); }\n";
         src << "bvec4 cctest(vec4 v, int cond) {\n"
                "    bvec4 lt = lessThan(v, vec4(0.0)); bvec4 eq = equal(v, vec4(0.0)); bvec4 gt = greaterThan(v, vec4(0.0));\n"
@@ -101,7 +104,8 @@ public:
         }
         src << "    out_tex8 = (omask & 4096u) != 0u ? o[15] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    out_tex9 = (omask & 8192u) != 0u ? o[6] : vec4(0.0, 0.0, 0.0, 1.0);\n";
-        src << "    gl_PointSize = (omask & 32u) != 0u ? o[6].x : uintBitsToFloat(flags.z);\n";
+        if (!wgsl_target())
+            src << "    gl_PointSize = (omask & 32u) != 0u ? o[6].x : uintBitsToFloat(flags.z);\n";
         src << "    vec4 p = o[0];\n";
         src << "    vec2 xy = (vp_scale.xy * p.xy + (vp_offset.xy - surface.xy * 0.5) * p.w) * surface.zw * 2.0;\n";
         src << "    gl_Position = vec4(xy, vp_scale.z * p.z + vp_offset.z * p.w, p.w);\n";
@@ -338,6 +342,11 @@ private:
 
 }
 
+namespace {
+std::atomic<bool> g_wgsl_target{false};
+}
+void set_wgsl_target(bool on) { g_wgsl_target.store(on, std::memory_order_release); }
+bool wgsl_target() { return g_wgsl_target.load(std::memory_order_acquire); }
 VertexProgramInfo decompile_vertex_program(const uint32_t* ucode, uint32_t start_slot) {
     if (!ucode || start_slot >= SLOTS) return {};
     /* The ucode comes from guest memory and is not trusted: a program that is
