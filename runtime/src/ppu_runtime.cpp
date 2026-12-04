@@ -153,6 +153,31 @@ void build_dispatch() {
 #endif
 constexpr bool kNullProbe = PS3BASE_NULL_PROBE != 0;
 
+/* The knobs read on the PER-IMPORT path, resolved once.
+ *
+ * getenv walks the environment block and compares every name, so it is not a
+ * cheap test: measured on the in-game run, 50% of the main PPU thread's stack
+ * samples landed in getenv, reached from call_import. The title makes tens of
+ * millions of imports per second, and every one of them was asking the
+ * environment whether a trace was on.
+ *
+ * A knob is read once, at the first import, and never changes afterwards --
+ * which is what every other PS3BASE_* gate in this file already does with a
+ * function-local static. These are file-scope so the branch is a load of a
+ * constant, not a call.
+ */
+namespace env {
+inline const bool toc_trace = std::getenv("PS3BASE_TOC_TRACE") != nullptr;
+inline const bool spurs_trace = std::getenv("PS3BASE_SPURS_TRACE") != nullptr;
+inline const bool lle_trace = std::getenv("PS3BASE_LLE_TRACE") != nullptr;
+inline const bool exit_trace = std::getenv("PS3BASE_EXIT_TRACE") != nullptr;
+inline const bool badptr_log = std::getenv("PS3BASE_BADPTR_LOG") != nullptr;
+/* Read on the PER-INDIRECT-CALL path, for the same reason. */
+inline const bool vtarget = std::getenv("PS3BASE_VTARGET") != nullptr;
+inline const bool ctr_probe = std::getenv("PS3BASE_CTR_PROBE") != nullptr;
+inline const bool bc_dump = std::getenv("PS3BASE_BC_DUMP") != nullptr;
+}  // namespace env
+
 Func lookup(uint32_t addr) {
     std::call_once(g_dispatch_once, build_dispatch);
     if (addr & 3) return nullptr;
@@ -375,7 +400,7 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
      * indirect call whose ctr does not match the word the guest just loaded
      * from the pointer register means the register file and the dispatch
      * disagree, and the crash report alone cannot show that. */
-    if (std::getenv("PS3BASE_CTR_PROBE")) {
+    if (env::ctr_probe) {
         static std::atomic<int> n{0};
         if (static_cast<uint32_t>(ctx.lr) == 0x3000c9f0u && n.fetch_add(1) < 4)
             LOG_INFO("ctr", "entry lr=0x%08x addr=0x%08x ctr=0x%08x r0=0x%08x r29=0x%08x",
@@ -386,7 +411,7 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
      * byte with lbzx r3, r6, r28 -- r28 is the bytecode cursor. Dumping around
      * it answers whether the interpreter is executing real script bytes or a
      * buffer nobody filled, and that decides which layer is broken. */
-    if (std::getenv("PS3BASE_BC_DUMP")) {
+    if (env::bc_dump) {
         static std::atomic<int> n{0};
         const uint32_t lr32 = static_cast<uint32_t>(ctx.lr);
         const bool at_call = (lr32 == 0x0085c000u);
@@ -442,7 +467,7 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
     }
     /* Log the vtable target and its owners just before dispatch from
      * f_0006ee9c (lr 0x6eec4): the target is what returns the decisive 0. */
-    if (std::getenv("PS3BASE_VTARGET")) {
+    if (env::vtarget) {
         const uint32_t lr0 = static_cast<uint32_t>(ctx.lr);
         if (lr0 == 0x749e8u || lr0 == 0x74a1cu || lr0 == 0x6eec4u)
             LOG_INFO("vchain", "lr=0x%08x -> ctr=0x%08x r3=0x%x r4=0x%x",
@@ -457,7 +482,7 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
                      vm::range_mapped(ea, 1) ? static_cast<unsigned>(vm::ptr(ea)[0]) : 0xff);
         }
     }
-    if (std::getenv("PS3BASE_VTARGET") && static_cast<uint32_t>(ctx.lr) == 0x6eec4u) {
+    if (env::vtarget && static_cast<uint32_t>(ctx.lr) == 0x6eec4u) {
         const uint32_t g = vm::range_mapped(0xc00000u - 4596u, 4) ? vm::read32(0xc00000u - 4596u) : 0;
         const uint32_t o = g && vm::range_mapped(g, 4) ? vm::read32(g) : 0;
         const uint32_t s1 = o && vm::range_mapped(o + 72, 4) ? vm::read32(o + 72) : 0;
@@ -471,7 +496,7 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
      * holds a return value instead of a TOC. Diluting this into the crash dump
      * costs a round trip per hypothesis, so it is measured here, at the
      * transition, while the caller is still on the stack. */
-    if (std::getenv("PS3BASE_TOC_TRACE")) {
+    if (env::toc_trace) {
         static std::atomic<uint64_t> n{0};
         if (n.fetch_add(1) < 4000) {
             for (uint32_t i = 0; i < image::image_count; i++) {
@@ -661,7 +686,7 @@ void call_import(Context& ctx, uint8_t* base, uint32_t index) {
     /* PS3BASE_TOC_TRACE=1: report the first import reached with r2 not matching
      * the caller's image TOC. This is the boundary where the table-of-contents
      * register goes bad, and it is earlier than any fault it causes. */
-    if (std::getenv("PS3BASE_TOC_TRACE")) {
+    if (env::toc_trace) {
         const uint32_t lr = static_cast<uint32_t>(ctx.lr);
         for (uint32_t i = 0; i < image::image_count; i++) {
             const image::ImageEntry& im = image::images[i];
@@ -793,7 +818,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
     }
     /* Arguments must be captured BEFORE the handler runs: afterwards r3 holds
      * the return value, which is how an earlier SPURS probe read 0. */
-    if (imp.name && std::strstr(imp.name, "cellSpursInitialize") && std::getenv("PS3BASE_SPURS_TRACE")) {
+    if (env::spurs_trace && imp.name && std::strstr(imp.name, "cellSpursInitialize")) {
         LOG_INFO("spurs", "Initialize args spurs=0x%08x attr=0x%08x",
                  static_cast<unsigned>(ctx.gpr[3]), static_cast<unsigned>(ctx.gpr[4]));
     }
@@ -825,7 +850,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
             }
         }
     }
-    if (imp.name && std::strstr(imp.name, "ppu_thread_exit") && std::getenv("PS3BASE_EXIT_TRACE")) {
+    if (env::exit_trace && imp.name && std::strstr(imp.name, "ppu_thread_exit")) {
         guest::Thread* t = guest::current();
         const uint32_t desc = static_cast<uint32_t>(ctx.gpr[31]);
         uint32_t opd = 0, code = 0, name_ea = 0;
@@ -855,7 +880,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
     const bool ptr_taking = imp.name &&
         (std::strstr(imp.name, "lwmutex") || std::strstr(imp.name, "lwcond") ||
          std::strstr(imp.name, "event")   || std::strstr(imp.name, "semaphore"));
-    if (ptr_taking && ctx.gpr[3] && ctx.gpr[3] < 0x10000 && std::getenv("PS3BASE_BADPTR_LOG")) {
+    if (env::badptr_log && ptr_taking && ctx.gpr[3] && ctx.gpr[3] < 0x10000) {
         /* Capped: an uncapped log here produced a million lines and starved the
          * run to 224 flips in five minutes, which measures nothing. The guest
          * stack walker is deliberately absent until its frame layout is
@@ -875,7 +900,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
         st64(base, sp + 0x28, ctx.gpr[2]);
         uint32_t code = ld32(base, e.opd);
         ctx.gpr[2] = ld32(base, e.opd + 4);
-        if (std::getenv("PS3BASE_LLE_TRACE") && imp.name && std::strstr(imp.name, "SpursEventFlagSet")) {
+        if (env::lle_trace && imp.name && std::strstr(imp.name, "SpursEventFlagSet")) {
             static std::atomic<int> n{0};
             if (n.fetch_add(1) < 20)
                 LOG_INFO("lle", "EventFlagSet opd=0x%08x -> code=0x%08x known=%d",
@@ -884,7 +909,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
         int wait_seq = -1;
         uint32_t wait_mask_ptr = 0;
         uint64_t wait_mask_in = 0;
-        if (std::getenv("PS3BASE_LLE_TRACE") && imp.name && std::strstr(imp.name, "SpursEventFlagWait")) {
+        if (env::lle_trace && imp.name && std::strstr(imp.name, "SpursEventFlagWait")) {
             static std::atomic<int> n{0};
             wait_seq = n.fetch_add(1) + 1;
             wait_mask_ptr = static_cast<uint32_t>(ctx.gpr[4]);
@@ -908,7 +933,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
                      static_cast<unsigned long long>(ctx.gpr[3]),
                      static_cast<unsigned long long>(wait_mask_ptr ? ld16(base, wait_mask_ptr) : 0));
         }
-    if (imp.name && std::strstr(imp.name, "cellSpurs") && std::getenv("PS3BASE_SPURS_TRACE")) {
+    if (env::spurs_trace && imp.name && std::strstr(imp.name, "cellSpurs")) {
         static std::atomic<int> n{0};
         if (n.fetch_add(1) < 20000)
             LOG_INFO("spurs", "%s::%s -> 0x%llx (lr 0x%08x)", imp.module, imp.name,
@@ -925,7 +950,7 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
          * access far from here. */
         const uint32_t toc_before = static_cast<uint32_t>(ctx.gpr[2]);
         slot.hle(ctx, base);
-        if (std::getenv("PS3BASE_TOC_TRACE") && static_cast<uint32_t>(ctx.gpr[2]) != toc_before) {
+        if (env::toc_trace && static_cast<uint32_t>(ctx.gpr[2]) != toc_before) {
             static std::atomic<int> n{0};
             if (n.fetch_add(1) < 50)
                 LOG_WARN("toc", "HLE %s::%s changed r2 0x%08x -> 0x%08x (lr=0x%08x th=0x%x)",

@@ -274,6 +274,33 @@ void store_locked(uint32_t addr, const void* data, uint32_t size) {
 
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     if (!size) return;
+    /* The single-line, single-group case, which is what almost every guest
+     * store is: measured on the in-game run, 8 to 27 million store_range calls
+     * per second, and 63% of the main PPU thread's stack samples land here.
+     *
+     * The general path below allocates `uint64_t saved[256]` -- 2 KB of stack,
+     * touched on every call -- and walks two Cursor loops to handle a store
+     * that can span 256 lines. For one line it does the same things the block
+     * below does by hand: lock the group, mark the line, copy, unmark, unlock.
+     * Same operations in the same order, so this is not a semantic change: it
+     * is the n == 1 case written out, and it is taken only when the arithmetic
+     * proves n == 1 and one group covers it. */
+    if (size <= 128u - (addr & 127u) && ((addr >> 7) % PER_GROUP) != PER_GROUP - 1) {
+        cw::block_store(addr, size, data, "rsv::store_range");
+        cw::check_store(addr, size, data, "rsv::store_range");
+        cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
+        Entry& e = entry(addr);
+        Group& gr = group_of(e);
+        lock_group(gr);
+        const uint64_t saved = mark_line(e);
+        if (g_logged) log_change(addr & ~127u, addr & 127u, data, size, "store");
+        std::memcpy(vm::ptr(addr), data, size);
+        e.ver.store(saved + 128, std::memory_order_release);
+        unlock_group(gr);
+        if (sleepers()) e.ver.notify_all();
+        return;
+    }
+
     cw::block_store(addr, size, data, "rsv::store_range");
     cw::check_store(addr, size, data, "rsv::store_range");
     cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
