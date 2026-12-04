@@ -284,8 +284,12 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
      * below does by hand: lock the group, mark the line, copy, unmark, unlock.
      * Same operations in the same order, so this is not a semantic change: it
      * is the n == 1 case written out, and it is taken only when the arithmetic
-     * proves n == 1 and one group covers it. */
-    if (size <= 128u - (addr & 127u) && ((addr >> 7) % PER_GROUP) != PER_GROUP - 1) {
+     * proves n == 1. The group does not need a separate test: for n == 1 the
+     * general path's Cursor reads its first entry and never advances, so it
+     * locks exactly group_of(entry(addr)) -- which is what this does. An
+     * earlier version of this guard also excluded the last slot of each group,
+     * which was 1/7 of the stores and bought nothing. */
+    if (size <= 128u - (addr & 127u)) {
         cw::block_store(addr, size, data, "rsv::store_range");
         cw::check_store(addr, size, data, "rsv::store_range");
         cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
