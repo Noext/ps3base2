@@ -711,6 +711,13 @@ bool init() {
     std::vector<const char*> exts;
     Uint32 sdl_n = 0;
     if (const char* const* se = SDL_Vulkan_GetInstanceExtensions(&sdl_n)) exts.assign(se, se + sdl_n);
+    /* The headless presentation target needs its instance extension enabled HERE,
+     * before vkCreateInstance: vkCreateHeadlessSurfaceEXT is not reachable otherwise. */
+    static const bool want_headless = [] {
+        const char* e = std::getenv("GOWA_HEADLESS_SURFACE");
+        return e && e[0] == '1';
+    }();
+    if (want_headless) exts.push_back("VK_EXT_headless_surface");
 #endif
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "ps3base";
@@ -733,6 +740,38 @@ bool init() {
     if (!SDL_Vulkan_CreateSurface(g.window, g.instance, nullptr, &g.surface)) {
         LOG_ERROR("gpu", "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
         return false;
+    }
+    /* THE HEADLESS SURFACE FALLBACK (piste A tour 54): a container has only
+     * /dev/dri/renderD128 and no DRI3, and RADV refuses a DRI3 XCB surface
+     * ("No DRI3 support detected - required for presentation"). The device loop
+     * below then finds only llvmpipe, so the discrete card is never selected --
+     * that is the wall tours 51, 52 and 53 kept hitting, and it is a fact of the
+     * ENVIRONMENT, not of the runtime.
+     *
+     * MEASURED on the RX 6600 in harbor: with an xcb surface RADV answers
+     * present=NO, llvmpipe present=YES; with VK_EXT_headless_surface RADV answers
+     * present=YES and 2 formats. So the same card can render and present into a
+     * headless surface, and the swapchain below works unchanged.
+     *
+     * The SDL window is KEPT: it is where SDL delivers key events, which is how
+     * the pad is driven. Only the Vulkan presentation target changes.
+     *
+     * Off by default; GOWA_HEADLESS_SURFACE=1 asks for it. The reason it is a
+     * switch rather than a fallback is that on a real desktop the DRI3 surface is
+     * the one a human can see, and silently choosing headless there would hide
+     * every frame. */
+    if (want_headless) {
+        auto mk = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(vkGetInstanceProcAddr(g.instance, "vkCreateHeadlessSurfaceEXT"));
+        if (!mk) {
+            LOG_ERROR("gpu", "GOWA_HEADLESS_SURFACE=1 but VK_EXT_headless_surface was not enabled on the instance");
+            return false;
+        }
+        VkHeadlessSurfaceCreateInfoEXT hci{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        if (VkResult hr = mk(g.instance, &hci, nullptr, &g.surface); hr != VK_SUCCESS) {
+            LOG_ERROR("gpu", "vkCreateHeadlessSurfaceEXT failed %d", int(hr));
+            return false;
+        }
+        LOG_INFO("gpu", "presenting into a HEADLESS surface (GOWA_HEADLESS_SURFACE=1): the card is selected by its own present support");
     }
 #endif
     uint32_t n = 0;
