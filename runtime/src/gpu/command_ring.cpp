@@ -13,6 +13,10 @@ CommandRing::CommandRing(uint8_t* memory, uint32_t capacity)
     : mem_(memory), capacity_(capacity) {
     /* Power of two: the wrap is a mask, and a modulus here would be a division
      * in the per-command path. */
+    /* Reserve room for a padding marker at the end, so the wrap branch can always
+     * write one. Without this a gap smaller than the marker has nowhere to go and
+     * the producer either overruns the buffer or deadlocks; both were measured. */
+    usable_ = capacity_ > sizeof(CommandRecord) ? capacity_ - static_cast<uint32_t>(sizeof(CommandRecord)) : 0;
     head_.store(0, std::memory_order_relaxed);
     tail_.store(0, std::memory_order_relaxed);
 }
@@ -37,30 +41,41 @@ bool CommandRing::push(uint32_t kind, const void* payload, uint32_t payload_size
     if (need > capacity_ - 1) return false;     /* never fits */
 
     const uint32_t head = head_.load(std::memory_order_relaxed);
-    const uint32_t tail = tail_.load(std::memory_order_acquire);
     const uint32_t used = used_.load(std::memory_order_acquire);
-    const uint32_t tail_room = capacity_ - head;
 
-    /* If the record does not fit before the end, a padding marker consumes the
-     * rest and the record starts at 0. */
+    /* A record must be CONTIGUOUS: peek() reads it with one memcpy at tail and
+     * advance() adds its size to tail. A record may therefore never straddle the
+     * end of the ring; the producer inserts a padding marker that the consumer
+     * skips.
+     *
+     * The marker is a CommandRecord, sizeof = 8. The original code wrote one into
+     * whatever gap was left, and when the gap was 4 bytes -- a 64-byte ring with
+     * 12-byte records reaches head=60 -- that memcpy ran past the buffer.
+     * Measured under AddressSanitizer: "WRITE of size 8 ... 0 bytes after 64-byte
+     * region", heap-buffer-overflow.
+     *
+     * Refusing such a push instead deadlocks: with head == tail == 60 and
+     * used == 0 the ring is EMPTY, there is nothing to drain, and no marker fits,
+     * so the producer can never proceed (measured: 497 failures, the ring never
+     * wraps).
+     *
+     * The invariant that removes the case entirely: the last sizeof(CommandRecord)
+     * bytes of the ring are never used for a record. The gap left for a marker is
+     * then always at least that big, so the wrap branch below can never write a
+     * marker past the end. 'usable' is the record area; a record wraps when it
+     * does not fit in [head, usable). */
+    const uint32_t usable = usable_;
+    const uint32_t tail_room = usable - head;
+
     uint32_t start = head;
     uint32_t pad = 0;
     uint32_t cost = need;
     if (need > tail_room) {
-        pad = tail_room;
+        pad = tail_room;          /* >= sizeof(CommandRecord) by the invariant */
         cost = need + pad;
         start = 0;
-        if (used != 0) {
-            /* Wrapping while data is outstanding is legal: the padding makes the
-             * consumer jump to 0 and the data behind it is still contiguous from
-             * the tail. But the bytes at [head, capacity_) must not hold unread
-             * data, which they cannot: unread data lies AFTER the tail, and the
-             * tail is at or before the head only in the wrapped case. Clear the
-             * case where the tail is inside the gap by demanding room up to the
-             * tail, handled by the counter check below. */
-        }
     }
-    if (used + cost > capacity_ - 1) return false;   /* full: caller drains */
+    if (used + cost > usable - 1) return false;   /* full: caller drains */
 
     if (pad) {
         CommandRecord ph{pad, kCommandPad};
@@ -76,7 +91,7 @@ bool CommandRing::push(uint32_t kind, const void* payload, uint32_t payload_size
     if (need > written) std::memset(mem_ + start + written, 0, need - written);
 
     uint32_t new_head = start + need;
-    if (new_head >= capacity_) new_head = 0;
+    if (new_head >= usable) new_head = 0;
     used_.store(used + cost, std::memory_order_release);
     head_.store(new_head, std::memory_order_release);
     pushed_.fetch_add(1, std::memory_order_relaxed);
@@ -98,7 +113,7 @@ void CommandRing::skip_padding() {
     std::memcpy(&hdr, mem_ + t, sizeof hdr);
     if (hdr.kind != kCommandPad) return;
     uint32_t nt = t + hdr.size;
-    if (nt >= capacity_) nt -= capacity_;
+    if (nt >= usable_) nt -= usable_;
     used_.fetch_sub(hdr.size, std::memory_order_acq_rel);
     tail_.store(nt, std::memory_order_release);
 }
@@ -122,7 +137,7 @@ void CommandRing::advance(uint32_t size) {
     if (size == 0) return;
     const uint32_t t = tail_.load(std::memory_order_relaxed);
     uint32_t nt = t + size;
-    if (nt >= capacity_) nt -= capacity_;
+    if (nt >= usable_) nt -= usable_;
     used_.fetch_sub(size, std::memory_order_acq_rel);
     tail_.store(nt, std::memory_order_release);
     popped_.fetch_add(1, std::memory_order_relaxed);

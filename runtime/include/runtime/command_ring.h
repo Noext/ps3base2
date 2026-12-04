@@ -74,6 +74,10 @@ public:
 private:
     uint8_t* mem_;
     uint32_t capacity_;
+    /* The record area: capacity_ minus the space reserved for a padding marker,
+     * so a marker always fits in the gap at the end. Records wrap on this, not on
+     * capacity_. See push() for why. */
+    uint32_t usable_ = 0;
     alignas(64) std::atomic<uint32_t> head_;   /* write position, producer only */
     alignas(64) std::atomic<uint32_t> tail_;   /* read position, consumer only */
     /* Readable bytes. Full/empty cannot be decided by comparing head and tail:
