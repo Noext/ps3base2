@@ -573,6 +573,7 @@ target_include_directories(write_paths PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(write_paths PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(write_paths PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME write_paths COMMAND write_paths)
+set_tests_properties(write_paths PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/write_paths.run")
 
 # Two guest threads, one shared counter, one million increments each. A lost
 # update proves the reservation fast path is broken.
