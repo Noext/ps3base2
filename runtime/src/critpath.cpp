@@ -407,7 +407,16 @@ void leave(uint8_t kind, ppu::Context& ctx, Call& c) {
         e.e = c.e | (c.c << 24);
         break;
     case K_WWS_WAIT:
-        if (c.c && vm::range_mapped(c.c + 64 + c.b * 16, 16)) e.f = list_min(c.c + 64 + c.b * 16);
+        /* c.c and c.b come straight from the guest's r5 and r4, so both are
+         * full 32-bit. `c.c + 64 + c.b * 16` wraps in uint32_t: r4 = 0x10000000
+         * gives c.b * 16 = 0, and the guard then inspects c.c + 64 while the
+         * true address is past 4 GiB. Compute in 64 bits so the guard sees the
+         * real address. c.b * 16 fits in 64 bits for every uint32 c.b. */
+        if (c.c) {
+            const uint64_t wws_ea = uint64_t(c.c) + 64ull + uint64_t(c.b) * 16ull;
+            if (wws_ea <= 0xffffffffull && vm::range_mapped(static_cast<uint32_t>(wws_ea), 16))
+                e.f = list_min(static_cast<uint32_t>(wws_ea));
+        }
         drop_watch(c.watch);
         break;
     default:

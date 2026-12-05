@@ -824,8 +824,14 @@ bool probe_entry(spu::Context& c) {
     j.spurs = be32(api + 0x0c);
     if (!vm::range_mapped(j.hdr, 128)) return false;
     j.arr = vm::read32(j.hdr + 0x30 + 4 * j.block);
-    if (!vm::range_mapped(j.arr + 8 * j.index, 8)) return false;
-    uint64_t e = vm::read64(j.arr + 8 * j.index);
+    /* j.index is masked to 16 bits so 8 * index fits, but j.arr is a guest word
+     * and `j.arr + 8 * index` can still wrap past 4 GiB -- leaving range_mapped
+     * looking at a small address that IS mapped while the true address is not.
+     * vm::read64 does no bounds check of its own, so the arithmetic before the
+     * guard is what has to be right. Same class as hooks.cpp. */
+    const uint64_t slot_ea = uint64_t(j.arr) + 8ull * uint64_t(j.index);
+    if (slot_ea > 0xffffffffull || !vm::range_mapped(static_cast<uint32_t>(slot_ea), 8)) return false;
+    uint64_t e = vm::read64(static_cast<uint32_t>(slot_ea));
     Kind kd;
     if (!classify(static_cast<uint32_t>(e), static_cast<uint32_t>(e >> 48), kd) || kd.k != Kind::EDGE) {
         g_st.xv_skip.fetch_add(1);
