@@ -46,7 +46,41 @@ target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURC
 target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
 file(GLOB GOWA_RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/lv2/*.cpp runtime/src/hle/*.cpp runtime/src/media/*.cpp runtime/src/spu/*.cpp runtime/src/spu/edge/*.cpp runtime/src/spu/renjob/*.cpp runtime/src/spu/scream/*.cpp runtime/src/spu/cloth/*.cpp runtime/src/spu/shadows/*.cpp runtime/src/spu/meshprep/*.cpp runtime/src/spu/pm/*.cpp runtime/src/spu/edgejob/*.cpp runtime/src/spu/meshhier/*.cpp runtime/src/spu/anim/*.cpp runtime/src/spu/tasks/*.cpp runtime/src/spu/mpjob/*.cpp runtime/src/jobsys/*.cpp runtime/src/rsx/*.cpp runtime/src/gpu/*.cpp runtime/src/crypto/*.cpp)
-# The funnel must live in ps3base_ppu_ops, not in the runtime object library: the
+
+# The God of War SPU job rewrites. They are registered only by
+# spu::install_gowa_natives(), whose whole body is inside
+# `#ifdef PS3BASE_PROFILE_GOWA` -- and no build defines that macro, so on every
+# configuration in this tree the function is empty and none of these files is
+# ever reached. They still compiled and linked on every build, 5.8k lines of
+# them. OFF measures what they cost; ON is the default because turning code off
+# by default is a decision for whoever ships the other title, not for this
+# build. Files with an external reference (edge_gpu, renjob, pm, the
+# adapters) are always kept: the renderer and the job system call into them.
+option(PS3BASE_GOWA_SPU_NATIVES "Compile the God of War SPU job rewrites" ON)
+if(NOT PS3BASE_GOWA_SPU_NATIVES)
+    list(REMOVE_ITEM GOWA_RUNTIME_SOURCES
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/cloth/cloth_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/scj_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/scream_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/shadows/shadows_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/meshprep/meshprep_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/tasks/tk_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/mpjob/mpj_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/meshhier/mh_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/anim/an_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edgejob/ej_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_cull.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_index_fast.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_native.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_ovl.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_ovl_probe.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_skin.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_softbody.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_vcomp.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_vdecomp.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_xform.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_adapters.cpp")
+endif()
 # small test binaries link memory.cpp and reservation.cpp directly, and
 # pgw::write would otherwise be an undefined reference there. It is removed from
 # the GLOB for the same reason codewatch.cpp is -- defining it twice breaks every
