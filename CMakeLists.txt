@@ -931,3 +931,7 @@ add_executable(spu_conformance tests/spu_conformance/harness.cpp runtime/src/spu
 target_include_directories(spu_conformance PRIVATE runtime/include)
 target_link_libraries(spu_conformance PRIVATE ps3base_ppu_ops)
 target_compile_options(spu_conformance PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+# NOT registered with ctest: the harness takes <dir> <rpcs3 output> and needs
+# conformance vectors generated from RPCS3, which this checkout does not carry.
+# Registering it without them makes ctest red on a test that cannot run, which
+# is the opposite failure from the one this round is fixing.
