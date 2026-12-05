@@ -95,7 +95,17 @@ extern std::atomic<bool> g_note_on;
 /* Arms the 128-byte line containing ea. Up to 524288 lines (4 GB / 128) can be
  * armed; the test is one array read. */
 void note_line(uint32_t ea);
-void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value);
+/* Out of line only because the armed path is long; the CALL is what costs, and
+ * it sits on rsv::store_range, the hottest path in the runtime (8-27 M calls/s).
+ * note_hit's first act was to load g_note_on and return, so an unarmed run paid a
+ * function call plus an atomic load on every guest store. Measured at 9.2% of the
+ * main thread's samples in game. The inline wrapper below keeps that test here,
+ * where the compiler can fold it into the caller, and only calls out when armed. */
+void note_hit_armed(uint32_t addr, uint32_t size, const char* how, uint32_t value);
+inline void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
+    if (!g_note_on.load(std::memory_order_relaxed)) return;
+    note_hit_armed(addr, size, how, value);
+}
 
 /* Byte-precise watch of ONE guest range, armed from PS3BASE_BLOCKWATCH=lo-hi.
  *

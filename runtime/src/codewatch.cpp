@@ -190,8 +190,7 @@ void note_line(uint32_t ea) {
 }
 
 
-void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
-    if (!g_note_on.load(std::memory_order_relaxed)) return;
+void note_hit_armed(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
     const uint32_t a0 = addr & ~127u;
     const uint32_t a1 = (addr + (size ? size : 1) - 1) & ~127u;
     const uint32_t k0 = a0 >> 7, k1 = a1 >> 7;
