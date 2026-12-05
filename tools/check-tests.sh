@@ -55,6 +55,23 @@ if [ -n "$(echo $unregistered | tr -d ' ')" ]; then
     exit 1
 fi
 
+# The other direction: a test REGISTERED with ctest whose binary is absent is
+# reported as "Not Run" rather than as a failure, and a suite that counts it as a
+# row still looks green. ctest needs a WORKING_DIRECTORY that exists and a binary
+# that exists; neither is checked by ctest itself before it runs.
+missing=""
+for t in $(cat "$TMP/ct.$$"); do
+    case "$t" in
+        lift_stamp|crash_stack|ppu_dispatch_table|ppu_seed_forms|ppu_run_extent_table|export_coverage|export_coverage_gate|check_tests)
+            continue ;;   # scripts, not build-dir executables
+    esac
+    [ -x "$BUILD/$t" ] || missing="$missing $t"
+done
+
 rm -f "$TMP/ct.$$" "$TMP/ex.$$"
-echo "check-tests: clean -- every built executable is registered or an excluded non-test"
+if [ -n "$(echo $missing | tr -d " ")" ]; then
+    echo "check-tests: FAIL -- registered with ctest but not built: $missing" >&2
+    exit 1
+fi
+echo "check-tests: clean -- every built executable is registered, and every registered one is built"
 exit 0
