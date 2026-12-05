@@ -719,9 +719,22 @@ void fifo_thread() {
 void vblank_thread() {
     host::set_thread_name("RSX VBlank");
     placement::apply("vblank");
+    /* 59.94 Hz is the console's NTSC field rate, and it is what
+     * cellVideoOutGetState reports (flag 0x0001). GOWA_VBLANK_HZ exists to
+     * TEST the other case: this title is the European build, and several
+     * unverified reports say San Andreas runs at 25 fps in PAL 50 Hz. The
+     * measurement it enables is whether the game's own pacing follows the
+     * field rate. It is a measurement knob, not a behaviour change: unset,
+     * the period is the console's 16683333 ns exactly as before. */
+    static const uint64_t period_ns = [] {
+        const char* e = std::getenv("GOWA_VBLANK_HZ");
+        const double hz = e ? std::atof(e) : 0.0;
+        if (hz >= 20.0 && hz <= 240.0) return static_cast<uint64_t>(1e9 / hz);
+        return static_cast<uint64_t>(16683333);
+    }();
     auto next = std::chrono::steady_clock::now();
     while (g_rsx.running) {
-        next += std::chrono::nanoseconds(static_cast<int64_t>(16683333 / ppu::time_scale()));
+        next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
         uint32_t h = head_addr(1);
         vm::write64(h + 0x30, vm::read64(h + 0x30) + 1);
