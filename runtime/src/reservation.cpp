@@ -230,14 +230,24 @@ bool commit_if(uint32_t line, uint64_t rtime, const uint8_t* expected, const uin
     if (g_logged) log_change(line, offset, data, size, label);
     cw::block_store(line + write_offset, write_size, data + write_offset, label);
     uint8_t* dst = vm::ptr(line + offset);
-    for (uint32_t i = 0; i < size; i += 8) {
+    /* The merge reads 8 bytes at a time, but `size` is not guaranteed to be a
+     * multiple of 8. Every caller in this tree passes 128, so the loop was safe
+     * -- but a caller passing 20 would read [20,28) out of both buffers, which
+     * is a heap-buffer-overflow under AddressSanitizer (reproduced with the
+     * exact loop in isolation). The body stays 8 bytes at a time; the tail is
+     * merged byte by byte so nothing is ever read past `size`. */
+    uint32_t mi = 0;
+    for (; mi + 8 <= size; mi += 8) {
         uint64_t want, was;
-        std::memcpy(&want, data + i, 8);
-        std::memcpy(&was, expected + i, 8);
+        std::memcpy(&want, data + mi, 8);
+        std::memcpy(&was, expected + mi, 8);
         if (want == was) continue;
         for (uint32_t b = 0; b < 8; b++) {
-            if (data[i + b] != expected[i + b]) dst[i + b] = data[i + b];
+            if (data[mi + b] != expected[mi + b]) dst[mi + b] = data[mi + b];
         }
+    }
+    for (; mi < size; mi++) {
+        if (data[mi] != expected[mi]) dst[mi] = data[mi];
     }
     unlock_line(e, v0, true);
     if (sleepers()) e.ver.notify_all();
