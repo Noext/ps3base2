@@ -1,4 +1,5 @@
 #include "event.h"
+#include "spu_segments.h"
 #include "runtime/pgwrite.h"
 #include "../spu/thread.h"
 #include "../spu/natsched.h"
@@ -122,7 +123,12 @@ LV2_SYSCALL(159, _sys_spu_image_get_segments) {
     if (!im) return CELL_ESRCH;
     for (int32_t i = 0; i < n && i < static_cast<int32_t>(im->segments.size()); i++) {
         const Segment& s = im->segments[i];
-        uint32_t e = out + i * 0x18;
+        /* `out + i * 0x18` was uint32_t: with out near the top of the guest
+         * window and i = 1, the sum wraps to a low, mapped address while the
+         * true address is past 4 GiB, and vm::write32 does no bounds check --
+         * it silently corrupts low guest memory instead of faulting. */
+        if (!spu::segment_fits(out, static_cast<uint32_t>(i))) continue;
+        const uint32_t e = spu::segment_address(out, static_cast<uint32_t>(i));
         vm::write32(e, s[0]);
         vm::write32(e + 4, s[1]);
         vm::write32(e + 8, s[2]);
@@ -212,7 +218,8 @@ LV2_SYSCALL(172, sys_spu_thread_initialize) {
         int32_t n = static_cast<int32_t>(vm::read32(img + 12));
         if (n < 1 || n > 32) return CELL_EINVAL;
         for (int32_t i = 0; i < n; i++) {
-            uint32_t e = segs + i * 0x18;
+            if (!spu::segment_fits(segs, static_cast<uint32_t>(i))) continue;
+            const uint32_t e = spu::segment_address(segs, static_cast<uint32_t>(i));
             t->segments.push_back({vm::read32(e), vm::read32(e + 4), vm::read32(e + 8), vm::read32(e + 16)});
         }
     }

@@ -896,6 +896,14 @@ target_compile_options(guest_range PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(guest_range PRIVATE runtime/include)
 add_test(NAME guest_range COMMAND guest_range)
 
+# The SPU segment table: `base + i * 0x18` in uint32_t wrapped to low, mapped
+# guest memory. Latent for this title (it never calls the SPU), not for the other
+# title that shares this runtime.
+add_executable(spu_segments tests/spu_segments.cpp)
+target_compile_options(spu_segments PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(spu_segments PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+add_test(NAME spu_segments COMMAND spu_segments)
+
 # cellVdecGetPicture's destination decision: null, past 4 GiB, and a length that
 # does not fit pgw::write's uint32_t. Calls the real function the handler uses.
 add_executable(vdec_dest tests/vdec_dest.cpp)
