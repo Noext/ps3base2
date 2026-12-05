@@ -852,6 +852,13 @@ target_link_libraries(prx_get_module_id PRIVATE ps3base_ppu_ops)
 target_include_directories(prx_get_module_id PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 add_test(NAME prx_get_module_id COMMAND prx_get_module_id)
 
+# sys_event_queue_tryreceive had three guest-index defects: a negative size
+# returned CELL_OK having received nothing, `arr + n*32` wrapped in uint32_t,
+# and neither `arr` nor `number` was validated.
+add_executable(event_tryreceive tests/event_tryreceive.cpp)
+target_compile_options(event_tryreceive PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME event_tryreceive COMMAND event_tryreceive)
+
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
 # green because the missing check was not in the list. This test runs
