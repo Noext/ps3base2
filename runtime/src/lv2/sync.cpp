@@ -573,9 +573,13 @@ LV2_SYSCALL(85, sys_event_flag_wait) {
     if (flag_watched(u32arg(ctx, 0)))
         flag_trace(ok ? "wait-ok" : "wait-to", u32arg(ctx, 0), bits, mode,
                    static_cast<uint32_t>(ctx.lr), before, f->pattern);
-    if (result) vm::write64(result, f->pattern);
+    /* Same ordering defect as trywait had: the output was written before the
+     * cancel and timeout returns, so a call that reports CELL_ECANCELED or
+     * CELL_ETIMEDOUT still overwrote the caller's slot. Write it only on the
+     * path that actually produces a result. */
     if (f->cancel_gen != gen) return CELL_ECANCELED;
     if (!ok) return CELL_ETIMEDOUT;
+    if (result) vm::write64(result, f->pattern);
     flag_consume(f->pattern, bits, mode);
     return CELL_OK;
 }
@@ -586,8 +590,13 @@ LV2_SYSCALL(86, sys_event_flag_trywait) {
     uint64_t bits = u64arg(ctx, 1);
     uint32_t mode = u32arg(ctx, 2);
     std::lock_guard lk(f->m);
-    if (uint32_t result = u32arg(ctx, 3)) vm::write64(result, f->pattern);
+    /* The output was written BEFORE the match was checked, so a failed trywait
+     * clobbered the caller's slot with the current pattern even though it
+     * returned CELL_EBUSY. The blocking wait (85) writes it only after the
+     * match succeeds; this now matches that order. A caller that inspects the
+     * slot after EBUSY would otherwise read a value the call never produced. */
     if (!flag_match(f->pattern, bits, mode)) return CELL_EBUSY;
+    if (uint32_t result = u32arg(ctx, 3)) vm::write64(result, f->pattern);
     flag_consume(f->pattern, bits, mode);
     return CELL_OK;
 }

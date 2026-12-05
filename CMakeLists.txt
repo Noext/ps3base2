@@ -859,6 +859,12 @@ add_executable(event_tryreceive tests/event_tryreceive.cpp)
 target_compile_options(event_tryreceive PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME event_tryreceive COMMAND event_tryreceive)
 
+# A failed event-flag wait must not write the caller's output: both trywait and
+# the blocking wait wrote it before taking the EBUSY/ECANCELED/ETIMEDOUT path.
+add_executable(event_flag_output tests/event_flag_output.cpp)
+target_compile_options(event_flag_output PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME event_flag_output COMMAND event_flag_output)
+
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
 # green because the missing check was not in the list. This test runs

@@ -167,9 +167,23 @@ LV2_SYSCALL(142, sys_timer_sleep) {
 }
 
 LV2_SYSCALL(865, sys_ss_random_number_generator) {
-    uint32_t buf = u32arg(ctx, 1);
-    uint64_t size = u64arg(ctx, 2);
-    for (uint64_t i = 0; i < size; i++) pgw::write8(buf + (i), static_cast<uint8_t>(static_cast<uint8_t>(std::rand())));
+    const uint32_t buf = u32arg(ctx, 1);
+    const uint64_t size = u64arg(ctx, 2);
+    /* Three defects lived here, all unvalidated guest input:
+     *
+     *   1. `buf + i` was uint32_t arithmetic, so with buf = 0xfffffff0 and two
+     *      dozen bytes requested the writes wrapped to 0x00000010 while the
+     *      true address was 0x100000010 -- and write8 does not bounds-check.
+     *   2. `size` was a u64 with no upper bound: 2^64-1 iterations, each a
+     *      guest write, is unbounded work the guest never asked for in good
+     *      faith.
+     *   3. A null `buf` was accepted.
+     *
+     * The range is now bounded in 64 bits before the first write. */
+    if (!buf) return CELL_EFAULT;
+    if (uint64_t(buf) + size > 0x100000000ull) return CELL_EINVAL;
+    for (uint64_t i = 0; i < size; i++)
+        pgw::write8(static_cast<uint32_t>(uint64_t(buf) + i), static_cast<uint8_t>(std::rand()));
     return CELL_OK;
 }
 
