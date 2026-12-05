@@ -445,16 +445,21 @@ target_compile_options(wgpu_map_obj PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_executable(wgpu_map tests/wgpu_map.cpp $<TARGET_OBJECTS:wgpu_map_obj>)
 add_executable(pipeline_key tests/pipeline_key.cpp)
 target_include_directories(pipeline_key PRIVATE runtime/include)
+add_test(NAME pipeline_key COMMAND pipeline_key)
 add_executable(pipeline_cache tests/pipeline_cache.cpp runtime/src/gpu/pipeline_cache.cpp)
 target_include_directories(pipeline_cache PRIVATE runtime/include)
+add_test(NAME pipeline_cache COMMAND pipeline_cache)
 add_executable(pipeline_cost tests/pipeline_cost.cpp runtime/src/gpu/pipeline_cache.cpp)
 target_include_directories(pipeline_cost PRIVATE runtime/include)
 add_executable(wgsl_map tests/wgsl_map.cpp runtime/src/gpu/wgsl_map.cpp)
 target_include_directories(wgsl_map PRIVATE runtime/include)
+add_test(NAME wgsl_map COMMAND wgsl_map)
 add_executable(command_ring tests/command_ring.cpp runtime/src/gpu/command_ring.cpp)
 target_include_directories(command_ring PRIVATE runtime/include)
+add_test(NAME command_ring COMMAND command_ring)
 add_executable(audio_ring tests/audio_ring.cpp runtime/src/gpu/audio_ring.cpp)
 target_include_directories(audio_ring PRIVATE runtime/include)
+add_test(NAME audio_ring COMMAND audio_ring)
 target_include_directories(wgpu_map PRIVATE runtime/include)
 target_compile_options(wgpu_map PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME wgpu_map COMMAND wgpu_map)
@@ -758,7 +763,11 @@ add_test(NAME avconf COMMAND avconf)
 # return codes and structure offsets are read back out of guest memory. Runs on
 # a machine with no game, no GPU and no network.
 add_executable(sysutil tests/sysutil.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
-target_include_directories(sysutil PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+# "runtime/include" is relative to the build directory, which works for targets
+# built in-tree but not for one configured out of tree: sysutil failed with
+# "runtime/regions.h file not found". Use the absolute path, as every other
+# target here does.
+target_include_directories(sysutil PRIVATE "${CMAKE_SOURCE_DIR}/runtime/include" "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_BINARY_DIR}/include")
 target_compile_options(sysutil PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sysutil COMMAND sysutil)
@@ -818,14 +827,9 @@ target_link_libraries(pngdec_convert PRIVATE ps3base_ppu_ops)
 target_compile_options(pngdec_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME pngdec_convert COMMAND pngdec_convert)
 
-add_executable(cellNetCtl tests/cellNetCtl.cpp)
-# It includes the HLE handler sources directly, so it needs what they need:
-# glslang for the shader paths and the system libs the runtime links.
-# It #includes runtime/src/hle/cellNetCtl.cpp directly, so it needs exactly what
-# the full runtime executable needs -- the same set ps3base uses at line 301.
-target_link_libraries(cellNetCtl PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
-target_compile_options(cellNetCtl PRIVATE ${PS3BASE_ARCH_FLAGS})
-add_test(NAME cellNetCtl COMMAND cellNetCtl)
+# cellNetCtl.cpp is already built by the `netctl` target above, with a much
+# lighter link set. An earlier change here added a second target for the same
+# source; it was redundant and is gone. `netctl` is the registered test.
 add_executable(commit_if_merge tests/commit_if_merge.cpp)
 target_compile_options(commit_if_merge PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME commit_if_merge COMMAND commit_if_merge)
@@ -862,8 +866,17 @@ else()
     message(STATUS "spu_bench skipped: edge_ovl_gen.h not generated (run tools/setup.py edge_ovl with the title ELF)")
 endif()
 
-add_executable(spu_live tests/spu_bench/bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
-target_include_directories(spu_live PRIVATE runtime/include runtime/src/spu)
+# spu_live links the whole runtime object set, which contains the HLE image
+# decoders and therefore calls stb_image. stb_image_impl.cpp is only added to
+# GOWA_RUNTIME_SOURCES when third_party/stb is present, so spu_live failed to
+# link with undefined stbi_load_from_memory. Give it the same implementation
+# the runtime gets, under the same condition.
+set(SPU_LIVE_STB)
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/stb/stb_image.h" AND EXISTS "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+    set(SPU_LIVE_STB "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+endif()
+add_executable(spu_live tests/spu_bench/bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk> ${SPU_LIVE_STB})
+target_include_directories(spu_live PRIVATE runtime/include runtime/src/spu "${CMAKE_SOURCE_DIR}/third_party/stb")
 target_compile_definitions(spu_live PRIVATE SPU_BENCH_LIVE)
 target_link_libraries(spu_live PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
 target_compile_options(spu_live PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_CLANG}-frounding-math ${PS3BASE_EH})
