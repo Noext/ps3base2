@@ -63,14 +63,26 @@ LV2_SYSCALL(497, _sys_prx_load_module_on_memcontainer) {
 }
 
 LV2_SYSCALL(465, _sys_prx_load_module_list) {
-    int32_t count = s32arg(ctx, 0);
-    uint32_t list = u32arg(ctx, 1);
-    uint32_t ids = u32arg(ctx, 4);
+    const int32_t count = s32arg(ctx, 0);
+    const uint32_t list = u32arg(ctx, 1);
+    const uint32_t ids = u32arg(ctx, 4);
+    /* A negative count used to fall straight through the loop and return
+     * CELL_OK having loaded nothing -- the caller is told its modules are in
+     * when they are not, which is the 'never a fake success' rule. And
+     * `list + i * 8` wraps in uint32_t: a large i lands back inside mapped
+     * space while the real address is past 4 GiB, and vm::read64 does not
+     * bounds-check. Both are checked here, in 64 bits, before any access. */
+    if (count < 0) return CELL_EINVAL;
+    if (count == 0) return CELL_OK;
+    const uint64_t list_end = uint64_t(list) + uint64_t(count) * 8ull;
+    const uint64_t ids_end = uint64_t(ids) + uint64_t(count) * 4ull;
+    if (!list || !ids || list_end > 0x100000000ull || ids_end > 0x100000000ull) return CELL_EFAULT;
     for (int32_t i = 0; i < count; i++) {
-        uint32_t p = static_cast<uint32_t>(vm::read64(list + i * 8));
+        const uint32_t at = static_cast<uint32_t>(uint64_t(list) + uint64_t(i) * 8ull);
+        const uint32_t p = static_cast<uint32_t>(vm::read64(at));
         int64_t r = load(reinterpret_cast<const char*>(vm::ptr(p)));
         if (r < 0) return r;
-        vm::write32(ids + i * 4, static_cast<uint32_t>(r));
+        vm::write32(static_cast<uint32_t>(uint64_t(ids) + uint64_t(i) * 4ull), static_cast<uint32_t>(r));
     }
     return CELL_OK;
 }

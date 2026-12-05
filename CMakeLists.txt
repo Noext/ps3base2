@@ -836,6 +836,9 @@ add_test(NAME commit_if_merge COMMAND commit_if_merge)
 add_executable(guest_index_overflow tests/guest_index_overflow.cpp)
 target_compile_options(guest_index_overflow PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME guest_index_overflow COMMAND guest_index_overflow)
+add_executable(prx_load_list tests/prx_load_list.cpp)
+target_compile_options(prx_load_list PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME prx_load_list COMMAND prx_load_list)
 
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
