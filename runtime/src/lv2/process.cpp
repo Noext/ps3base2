@@ -166,6 +166,13 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         }
     }
 #endif
+    /* GOWA_USLEEP_CAP=<us>: an upper bound, for testing whether a guest poll loop
+     * is what paces the title. The floor below cannot answer that: f_000570d4 asks
+     * for 30 us and its own helper ADDS 100 before the syscall, so the request is
+     * always 130 -- above the default floor of 100. Lowering the floor therefore
+     * changed nothing and told us nothing. */
+    static const long cap_us = std::getenv("GOWA_USLEEP_CAP") ? std::atol(std::getenv("GOWA_USLEEP_CAP")) : 0;
+    if (cap_us > 0 && us > uint64_t(cap_us)) us = uint64_t(cap_us);
     if (min_us && us < uint64_t(min_us)) us = uint64_t(min_us);
     guest::open_start_gate(guest::current());
     host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
