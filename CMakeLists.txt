@@ -85,8 +85,9 @@ if(NOT EXISTS "${PS3BASE_SPU_NATIVE_GEN_DIR}/generated.txt")
         "No generated SPU natives in ${PS3BASE_SPU_NATIVE_GEN_DIR}.\n"
         "They come from your own SPU blocks:\n"
         "  python3 tools/setup.py --steps spu --elf <decrypted title.elf>\n"
-        "A title with no SPU natives can still build: create the stamp with an\n"
-        "empty file to say so explicitly.")
+        "A title with no SPU natives can still build: create this stamp as an\n"
+        "empty file to say so explicitly:\n"
+        "  mkdir -p ${PS3BASE_SPU_NATIVE_GEN_DIR} && : > ${PS3BASE_SPU_NATIVE_GEN_DIR}/generated.txt")
 endif()
 file(GLOB GOWA_SPU_GEN_SUBDIRS LIST_DIRECTORIES true RELATIVE "${PS3BASE_SPU_NATIVE_GEN_DIR}" "${PS3BASE_SPU_NATIVE_GEN_DIR}/*")
 set(GOWA_SPU_GEN_SOURCES)
@@ -251,7 +252,11 @@ set_source_files_properties(${PS3BASE_GENERATED_SOURCES} PROPERTIES SKIP_PRECOMP
 
 set(GOWA_SPU_GENERATED_DIR "${CMAKE_SOURCE_DIR}/out/spu" CACHE PATH "Directory with generated SPU sources")
 if(NOT EXISTS "${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp")
-    message(FATAL_ERROR "SPU AOT sources not found in ${GOWA_SPU_GENERATED_DIR}. Run: python tools/setup.py")
+    message(FATAL_ERROR
+        "No SPU AOT sources in ${GOWA_SPU_GENERATED_DIR}: expected ${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp.\n"
+        "A title with no SPU code generates an EMPTY registry rather than none:\n"
+        "  python3 tools/lift.sh (from the port) writes it, or make one by hand:\n"
+        "  mkdir -p ${GOWA_SPU_GENERATED_DIR} && : > ${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp")
 endif()
 file(GLOB GOWA_SPU_SOURCES CONFIGURE_DEPENDS "${GOWA_SPU_GENERATED_DIR}/spu_*.cpp")
 add_library(ps3base_spu STATIC ${GOWA_SPU_SOURCES})
