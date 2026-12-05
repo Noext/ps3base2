@@ -799,6 +799,29 @@ target_include_directories(cellAudio PRIVATE runtime/include "${CMAKE_SOURCE_DIR
 target_compile_options(cellAudio PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(cellAudio PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME cellAudio COMMAND cellAudio)
+# --- Tests that existed as files but were never built -----------------------
+# A test that is not a CMake target is a test that silently rots: ppu_op_fuzz
+# sat unbuilt while its 4,000,296 checks passed, and nothing would have noticed
+# if they had not. These three are wired so `ninja` builds them and ctest runs
+# them.
+add_executable(ppu_op_fuzz tests/ppu_op_fuzz.cpp)
+target_link_libraries(ppu_op_fuzz PRIVATE ps3base_ppu_ops)
+target_compile_options(ppu_op_fuzz PRIVATE ${PS3BASE_ARCH_FLAGS} -std=c++20)
+add_test(NAME ppu_op_fuzz COMMAND ppu_op_fuzz)
+
+add_executable(pngdec_convert tests/pngdec_convert.cpp)
+target_link_libraries(pngdec_convert PRIVATE ps3base_ppu_ops)
+target_compile_options(pngdec_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pngdec_convert COMMAND pngdec_convert)
+
+add_executable(cellNetCtl tests/cellNetCtl.cpp)
+# It includes the HLE handler sources directly, so it needs what they need:
+# glslang for the shader paths and the system libs the runtime links.
+# It #includes runtime/src/hle/cellNetCtl.cpp directly, so it needs exactly what
+# the full runtime executable needs -- the same set ps3base uses at line 301.
+target_link_libraries(cellNetCtl PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+target_compile_options(cellNetCtl PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME cellNetCtl COMMAND cellNetCtl)
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     add_executable(ppu_conformance tests/ppu_conformance/harness.cpp "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
