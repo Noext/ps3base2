@@ -814,8 +814,15 @@ static bool list_guard(ppu::Context& ctx) {
     if (!obj || !vm::range_mapped(obj, 56)) return false;
     const uint32_t count = vm::read32(obj + 36);
     const uint32_t table = vm::read32(obj + 52);
-    if (!table || !vm::range_mapped(table + count * 4, 4)) return false;
-    const uint32_t head = vm::read32(table + count * 4);
+    /* `table + count * 4` must be evaluated in 64 bits. In uint32_t, a guest
+     * count of 0x40000001 makes count * 4 == 4, so the sum lands back inside
+     * the mapped window, range_mapped() says yes, and read32() -- which does no
+     * bounds check of its own -- reads at an unrelated address. Reproduced:
+     * table 0xd0000000 with that count wraps to 0xd0000004 while the true
+     * address is 0x1d0000004, past the 4 GiB window. */
+    const uint64_t slot = uint64_t(table) + uint64_t(count) * 4u;
+    if (!table || slot > 0x100000000ull || !vm::range_mapped(static_cast<uint32_t>(slot), 4)) return false;
+    const uint32_t head = vm::read32(static_cast<uint32_t>(slot));
     const uint32_t node = head ? head - 32 : 0;
     cw::note_line(obj);
     cw::note_line(table);
