@@ -223,6 +223,13 @@ set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/src/spu/texcreator_nati
 # which is a checked-in artefact of tools/lv2/gen_syscall_table.py.
 target_include_directories(ps3base_runtime PRIVATE third_party/renderdoc third_party/volk third_party/Vulkan-Headers/include third_party/glslang third_party/stb "${CMAKE_SOURCE_DIR}/runtime/src/lv2" "${CMAKE_BINARY_DIR}/include")
 target_compile_definitions(ps3base_runtime PRIVATE VK_NO_PROTOTYPES)
+# PS3BASE_USLEEP_CALLER: name the guest sites that call sys_timer_usleep, with
+# their caller lr. The code was in process.cpp but no build defined the macro, so
+# the probe could not be switched on -- the same dead-check shape as the tests.
+option(PS3BASE_USLEEP_CALLER "log which guest site calls sys_timer_usleep" OFF)
+if(PS3BASE_USLEEP_CALLER)
+    target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_USLEEP_CALLER=1)
+endif()
 target_link_libraries(ps3base_runtime PUBLIC ps3base_ppu_ops)
 target_compile_options(ps3base_runtime PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 if(NOT WIN32)

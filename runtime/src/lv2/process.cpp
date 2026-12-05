@@ -141,7 +141,18 @@ LV2_SYSCALL(141, sys_timer_usleep) {
          * loop at 0x2dc20c ruled out -- the caller addresses say where they come
          * from, instead of guessing from the one loop I happened to read. */
         static std::atomic<uint32_t> seen[64]; static std::atomic<int> n{0};
+        /* Two different questions, two registers:
+         *   ctx.cia -- the SYSCALL site. For the common shape this is inside a
+         *             shared helper (f_0001a6f4: yield then usleep), so it is the
+         *             same address for every caller and says nothing about who
+         *             is waiting.
+         *   ctx.lr  -- the helper CALLER, i.e. which guest function asked to
+         *             sleep. This is the register that answers "who is waiting".
+         * Log both: reading only one of them answers half the question and looks
+         * like a result. */
+        const uint32_t site = static_cast<uint32_t>(ctx.cia);
         const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+        (void)site;
         int slot = -1;
         for (int i = 0; i < 64; i++) {
             uint32_t cur = seen[i].load(std::memory_order_relaxed);
@@ -151,7 +162,7 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         static std::atomic<uint64_t> cnt[64];
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
-            if ((c % 50000) == 0) LOG_INFO("usleepcall", "lr=0x%08x count %llu", lr, (unsigned long long)c);
+            if ((c % 50000) == 0) LOG_INFO("usleepcall", "site=0x%08x lr=0x%08x count %llu", site, lr, (unsigned long long)c);
         }
     }
 #endif
