@@ -197,9 +197,7 @@ LV2_SYSCALL(131, sys_event_queue_tryreceive) {
      *   3. Neither `arr` nor `number` was validated at all.
      *
      * Both ends are now computed in 64 bits and bounded before any access. */
-    if (size < 0) return CELL_EINVAL;
-    if (!number) return CELL_EINVAL;
-    if (size > 0 && !guest::range_fits_nonnull(arr, uint64_t(size) * 32ull)) return CELL_EFAULT;
+    if (const int32_t rc = event_tryreceive_check(size, arr, number)) return rc;
     std::lock_guard lk(q->m);
     int32_t n = 0;
     while (n < size && !q->events.empty()) {

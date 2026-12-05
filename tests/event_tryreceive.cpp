@@ -1,6 +1,6 @@
-/* ps3base -- sys_event_queue_tryreceive must not lie and must not wrap.
+/* ps3base -- sys_event_queue_tryreceive must not lie, wrap, or skip a pointer.
  *
- * Three defects were found in the handler and are pinned here:
+ * Three defects lived in the handler's guards:
  *
  *   1. A negative `size` fell through the loop and returned CELL_OK having
  *      received nothing -- a fake success.
@@ -8,9 +8,11 @@
  *      mapped space while the real address was past 4 GiB.
  *   3. Neither `arr` nor `number` was validated.
  *
- * Each shape is encoded OLD and FIXED, plus a legitimate call that must still
- * pass -- a fix that also rejected valid input would be a regression.
- */
+ * This calls the REAL check the handler uses (lv2::event_tryreceive_check in
+ * lv2/event.h). An earlier version restated the arithmetic locally and passed
+ * with the defects reintroduced in event.cpp. */
+#include "lv2/event.h"
+
 #include <cstdint>
 #include <cstdio>
 
@@ -22,39 +24,37 @@ void check(bool ok, const char* what) {
     if (!ok) { std::printf("FAIL %s\n", what); g_failures++; }
 }
 
-/* OLD: the loop condition, with no guard on size. */
-bool old_ok_for_negative(int32_t size) {
-    for (int32_t n = 0; n < size; n++) return false;
-    return true;   /* CELL_OK, nothing received */
-}
-bool fixed_rejects_negative(int32_t size) { return size < 0; }
-
-/* OLD index arithmetic in uint32_t. */
-uint32_t old_index(uint32_t arr, uint32_t n) { return arr + n * 32u; }
-/* FIXED: 64-bit with a 4 GiB bound. */
-bool fixed_in_bounds(uint32_t arr, int32_t size) {
-    if (size <= 0) return true;
-    return uint64_t(arr) + uint64_t(size) * 32ull <= 0x100000000ull;
-}
+constexpr int32_t EINVAL_OK = 0;
 
 }  // namespace
 
 int main() {
-    check(old_ok_for_negative(-1), "old form returns OK for size = -1 (the defect)");
-    check(fixed_rejects_negative(-1), "fixed form rejects size = -1");
-    check(!fixed_rejects_negative(4), "fixed form accepts a real size");
+    /* (1) a negative size must be refused, not silently succeed. */
+    check(lv2::event_tryreceive_check(-1, 0x40000000u, 0x40000000u) != EINVAL_OK,
+          "a negative size is refused (the old code returned CELL_OK)");
 
-    /* The wrap. */
-    {
-        const uint32_t arr = 0xffffffe0u, n = 0x08000000u;
-        const uint32_t old_ea = old_index(arr, n);
-        check(old_ea < 0x100000000u, "old index wraps to a low address (the defect)");
-        check(!fixed_in_bounds(arr, 0x08000000), "fixed form rejects it");
-    }
+    /* (3) a null output count is always an error. */
+    check(lv2::event_tryreceive_check(4, 0x40000000u, 0) != EINVAL_OK, "a null count is refused");
 
-    /* A legitimate call must still pass. */
-    check(fixed_in_bounds(0x40000000u, 8), "a real small array passes");
-    check(fixed_in_bounds(0, 0), "a zero-size call needs no array");
+    /* (2) the wrap: an array near the top with a size that carries past 4 GiB. */
+    check(lv2::event_tryreceive_check(8, 0xffffffe0u, 0x40000000u) != EINVAL_OK,
+          "an array past 4 GiB is refused");
+    /* The exact boundary: one 32-byte event at 0xffffffe0 fills [0xffffffe0,
+     * 0x100000000), which is the last 32 bytes of the window. That is IN range,
+     * so it must be accepted -- my first version of this test expected a refusal
+     * and the real function corrected me. */
+    check(lv2::event_tryreceive_check(1, 0xffffffe0u, 0x40000000u) == EINVAL_OK,
+          "one event that ends exactly at 4 GiB is accepted");
+    check(lv2::event_tryreceive_check(2, 0xffffffe0u, 0x40000000u) != EINVAL_OK,
+          "two events there would cross 4 GiB and are refused");
+
+    /* A null array is only an error when something could be copied. */
+    check(lv2::event_tryreceive_check(4, 0, 0x40000000u) != EINVAL_OK, "a null array with size > 0 is refused");
+    check(lv2::event_tryreceive_check(0, 0, 0x40000000u) == EINVAL_OK, "a zero-size call needs no array");
+
+    /* The legitimate cases must pass. */
+    check(lv2::event_tryreceive_check(8, 0x40000000u, 0x40000000u) == EINVAL_OK, "a real small array passes");
+    check(lv2::event_tryreceive_check(0, 0x40000000u, 0x40000000u) == EINVAL_OK, "a zero-size call passes");
 
     std::printf("event_tryreceive: %d failures\n", g_failures);
     return g_failures ? 1 : 0;

@@ -2,6 +2,7 @@
 
 #include "object.h"
 
+#include <cstdint>
 #include <deque>
 
 namespace lv2 {
@@ -30,6 +31,31 @@ struct EventQueue : Object {
     uint64_t delivered = 0;
     uint64_t received = 0;
 };
+
+/* What sys_event_queue_tryreceive must refuse, pulled out of the handler so a
+ * test can drive the REAL code.
+ *
+ * Three defects lived in these guards:
+ *
+ *   1. A negative `size` fell through the loop and returned CELL_OK having
+ *      received nothing -- a fake success.
+ *   2. `arr + n * 32` was computed in uint32_t, so a large n wrapped back into
+ *      mapped space while the real address was past 4 GiB.
+ *   3. Neither `arr` nor `number` was validated.
+ *
+ * Returns 0 when the call may proceed, or the SCE error to return. `number` is
+ * always written, so it is never optional; `arr` is only needed when at least
+ * one event could be copied. */
+inline int32_t event_tryreceive_check(int32_t size, uint32_t arr, uint32_t number) {
+    if (size < 0) return static_cast<int32_t>(0x80010002);      /* CELL_EINVAL */
+    if (!number) return static_cast<int32_t>(0x80010002);
+    if (size > 0) {
+        if (!arr) return static_cast<int32_t>(0x8001000A);      /* CELL_EFAULT */
+        if (uint64_t(arr) + uint64_t(size) * 32ull > 0x100000000ull)
+            return static_cast<int32_t>(0x8001000A);
+    }
+    return 0;
+}
 
 int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e);
 std::shared_ptr<EventQueue> queue_by_key(uint64_t key);

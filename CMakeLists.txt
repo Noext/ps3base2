@@ -857,6 +857,7 @@ add_test(NAME prx_get_module_id COMMAND prx_get_module_id)
 # and neither `arr` nor `number` was validated.
 add_executable(event_tryreceive tests/event_tryreceive.cpp)
 target_compile_options(event_tryreceive PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(event_tryreceive PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 add_test(NAME event_tryreceive COMMAND event_tryreceive)
 
 # A failed event-flag wait must not write the caller's output: both trywait and
