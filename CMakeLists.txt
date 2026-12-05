@@ -837,6 +837,13 @@ add_executable(guest_index_overflow tests/guest_index_overflow.cpp)
 target_compile_options(guest_index_overflow PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME guest_index_overflow COMMAND guest_index_overflow)
 
+# The dead-test gap hid three times in this tree (tests never compiled, targets
+# never linked, tests built but never registered), and each time the suite looked
+# green because the missing check was not in the list. This test runs
+# tools/check-tests.sh, which fails when a built executable is not registered, so
+# the gap is a red test instead of a prose note. See docs/dev/test-runner-gaps.md.
+add_test(NAME check_tests COMMAND ${CMAKE_SOURCE_DIR}/tools/check-tests.sh ${CMAKE_BINARY_DIR})
+
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     add_executable(ppu_conformance tests/ppu_conformance/harness.cpp "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     target_include_directories(ppu_conformance PRIVATE tests/ppu_conformance)
