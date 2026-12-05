@@ -2,6 +2,7 @@
 #include "runtime/codewatch.h"
 #include "runtime/host.h"
 #include "runtime/memory.h"
+#include "runtime/merge_bytes.h"
 
 #include "runtime/log.h"
 
@@ -236,19 +237,7 @@ bool commit_if(uint32_t line, uint64_t rtime, const uint8_t* expected, const uin
      * is a heap-buffer-overflow under AddressSanitizer (reproduced with the
      * exact loop in isolation). The body stays 8 bytes at a time; the tail is
      * merged byte by byte so nothing is ever read past `size`. */
-    uint32_t mi = 0;
-    for (; mi + 8 <= size; mi += 8) {
-        uint64_t want, was;
-        std::memcpy(&want, data + mi, 8);
-        std::memcpy(&was, expected + mi, 8);
-        if (want == was) continue;
-        for (uint32_t b = 0; b < 8; b++) {
-            if (data[mi + b] != expected[mi + b]) dst[mi + b] = data[mi + b];
-        }
-    }
-    for (; mi < size; mi++) {
-        if (data[mi] != expected[mi]) dst[mi] = data[mi];
-    }
+    rsv::merge_bytes(dst, expected, data, size);
     unlock_line(e, v0, true);
     if (sleepers()) e.ver.notify_all();
     watch_note(line);

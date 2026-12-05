@@ -315,9 +315,15 @@ void enter(uint8_t kind, ppu::Context& ctx, Call& c) {
         c.b = idx;
         uint32_t hdr = vm::range_mapped(obj, 4) ? vm::read32(obj) : 0;
         c.c = hdr;
-        if (hdr && vm::range_mapped(hdr + 64 + idx * 16, 16)) {
-            c.e = list_min(hdr + 64 + idx * 16);
-            c.watch = add_watch(hdr + 64 + idx * 16, 16, 0);
+        /* `hdr + 64 + idx * 16` was uint32_t arithmetic, the same guest-index
+         * class this tree has been bitten by three times: with a large `idx` the
+         * sum wraps back into mapped space while the true address is past 4 GiB,
+         * and list_min reads without checking. Bounded in 64 bits first. */
+        const uint64_t entry = hdr ? uint64_t(hdr) + 64ull + uint64_t(idx) * 16ull : 0;
+        if (entry && entry + 16ull <= 0x100000000ull) {
+            const uint32_t ea = static_cast<uint32_t>(entry);
+            c.e = list_min(ea);
+            c.watch = add_watch(ea, 16, 0);
         }
         break;
     }

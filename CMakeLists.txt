@@ -832,6 +832,14 @@ add_test(NAME pngdec_convert COMMAND pngdec_convert)
 # source; it was redundant and is gone. `netctl` is the registered test.
 add_executable(commit_if_merge tests/commit_if_merge.cpp)
 target_compile_options(commit_if_merge PRIVATE ${PS3BASE_ARCH_FLAGS})
+# The merge drives the REAL loop from runtime/merge_bytes.h. The buffers in the
+# test are exactly `size` bytes with no slack, so an overread must be caught by
+# the sanitizer rather than silently staying inside an allocation. Could not
+# fail without this: the failure mode this test exists for is a read one past
+# the end. 
+target_include_directories(commit_if_merge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include)
+target_compile_options(commit_if_merge PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(commit_if_merge PRIVATE -fsanitize=address,undefined)
 add_test(NAME commit_if_merge COMMAND commit_if_merge)
 add_executable(guest_index_overflow tests/guest_index_overflow.cpp)
 target_compile_options(guest_index_overflow PRIVATE ${PS3BASE_ARCH_FLAGS})
