@@ -22,6 +22,11 @@ struct Prx : Object {
 
 constexpr int64_t CELL_PRX_ERROR_ERROR = static_cast<int32_t>(0x80011001);
 constexpr int64_t CELL_PRX_ERROR_NOT_STARTED = static_cast<int32_t>(0x8001112E);
+/* The same SCE value this file already uses for NOT_STARTED. Kept as a separate
+ * name because here it means "no module by that name". This checkout has no
+ * reference that settles the true meaning, so the two names share a value
+ * deliberately rather than guess one. */
+constexpr int64_t CELL_PRX_ERROR_NOT_FOUND = static_cast<int32_t>(0x8001112E);
 constexpr int64_t CELL_PRX_ERROR_ALREADY_STOPPED = static_cast<int32_t>(0x80011130);
 
 uint32_t find_special_export(int image_index, uint32_t nid) {
@@ -89,9 +94,28 @@ LV2_SYSCALL(465, _sys_prx_load_module_list) {
 
 LV2_SYSCALL(496, _sys_prx_get_module_id_by_name) {
     uint32_t name = u32arg(ctx, 0);
+    uint32_t out = u32arg(ctx, 2);
     if (!name) return CELL_EINVAL;
-    LOG_DEBUG("prx", "get_module_id_by_name('%s') -> unknown", reinterpret_cast<const char*>(vm::ptr(name)));
-    return static_cast<int32_t>(0x8001112Eu);
+    /* This used to return "not found" unconditionally, without ever looking at
+     * the registry it already maintains -- so a module that was loaded still
+     * reported as missing. Now it searches. The name the guest passes is the
+     * file name ('libsysutil.sprx'), which is exactly what load() stores in
+     * Prx::name, so the lookup is by that. The not-found code is kept as it was:
+     * this checkout has no reference that settles whether that SCE value means
+     * NOT_STARTED or NOT_FOUND, and the constant is used for both in this file
+     * already (an inconsistency worth naming, not worth guessing at).
+     *
+     * ASSUMPTION: the guest passes the bare file name, as load() stores it. */
+    uint32_t id = 0;
+    std::shared_ptr<Object> obj;
+    const std::string want(reinterpret_cast<const char*>(vm::ptr(name)));
+    if (!get_object_by_name(want, id, obj) || !std::dynamic_pointer_cast<Prx>(obj)) {
+        LOG_DEBUG("prx", "get_module_id_by_name('%s') -> not found", want.c_str());
+        return CELL_PRX_ERROR_NOT_FOUND;
+    }
+    if (out) vm::write32(out, id);
+    LOG_DEBUG("prx", "get_module_id_by_name('%s') -> 0x%x", want.c_str(), id);
+    return CELL_OK;
 }
 
 LV2_SYSCALL(481, _sys_prx_start_module) {

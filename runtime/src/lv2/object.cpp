@@ -32,6 +32,18 @@ std::shared_ptr<Object> get_object(uint32_t id) {
     return it == g_objects.end() ? nullptr : it->second;
 }
 
+bool get_object_by_name(const std::string& name, uint32_t& id_out, std::shared_ptr<Object>& obj_out) {
+    std::lock_guard lk(g_lock);
+    for (auto& kv : g_objects) {
+        if (kv.second->name == name) {
+            id_out = kv.first;
+            obj_out = kv.second;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool remove_object(uint32_t id) {
     std::lock_guard lk(g_lock);
     return g_objects.erase(id) != 0;

@@ -840,6 +840,18 @@ add_executable(prx_load_list tests/prx_load_list.cpp)
 target_compile_options(prx_load_list PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME prx_load_list COMMAND prx_load_list)
 
+# _sys_prx_get_module_id_by_name used to answer "not found" unconditionally,
+# without consulting the registry it already maintains. This pins the real
+# lookup: a registered name is found and the id is the registry key, an
+# unregistered name is not, and the match is exact, not a prefix. object.h
+# pulls in ppu/ops.h, which lives in the generated out/include, so link the
+# ops library rather than hand-listing its include dir.
+add_executable(prx_get_module_id tests/prx_get_module_id.cpp runtime/src/lv2/object.cpp)
+target_compile_options(prx_get_module_id PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(prx_get_module_id PRIVATE ps3base_ppu_ops)
+target_include_directories(prx_get_module_id PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" runtime/include "${CMAKE_SOURCE_DIR}/out/include")
+add_test(NAME prx_get_module_id COMMAND prx_get_module_id)
+
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
 # green because the missing check was not in the list. This test runs
