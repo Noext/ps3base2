@@ -440,10 +440,17 @@ LV2_SYSCALL(93, sys_semaphore_trywait) {
 LV2_SYSCALL(94, sys_semaphore_post) {
     auto s = get<Semaphore>(u32arg(ctx, 0));
     if (!s) return CELL_ESRCH;
-    int32_t n = s32arg(ctx, 1);
+    const int32_t n = s32arg(ctx, 1);
     if (n < 0) return CELL_EINVAL;
     std::lock_guard lk(s->m);
-    if (s->value + n > s->max) return CELL_EBUSY;
+    /* `value + n` was int32_t arithmetic. sys_semaphore_create only rejects
+     * max <= 0, so max may be INT32_MAX, and a post of 1 at a full semaphore
+     * overflowed to INT32_MIN: the guard `value + n > max` then compared a
+     * negative number, passed, and `value += n` left the semaphore NEGATIVE.
+     * A negative count makes every later wait block forever -- the opposite of
+     * the EBUSY the caller was owed. Computed in 64 bits, which cannot overflow
+     * for these operands. */
+    if (static_cast<int64_t>(s->value) + n > s->max) return CELL_EBUSY;
     s->value += n;
     for (int32_t k = 0; k < n; k++) syncwatch::pop(syncwatch::K_SEMAPHORE, u32arg(ctx, 0));
     s->cv.notify_all();

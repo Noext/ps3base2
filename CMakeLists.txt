@@ -865,6 +865,13 @@ add_executable(event_flag_output tests/event_flag_output.cpp)
 target_compile_options(event_flag_output PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME event_flag_output COMMAND event_flag_output)
 
+# sys_semaphore_post computed `value + n` in int32_t. max may be INT32_MAX, so
+# a post at a full semaphore overflowed negative, slipped past the EBUSY guard,
+# and left the count negative -- every later wait would block forever.
+add_executable(semaphore_post tests/semaphore_post.cpp)
+target_compile_options(semaphore_post PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME semaphore_post COMMAND semaphore_post)
+
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
 # green because the missing check was not in the list. This test runs
