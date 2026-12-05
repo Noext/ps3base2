@@ -1,4 +1,5 @@
 #include "object.h"
+#include "prx.h"
 #include "runtime/guest_range.h"
 #include "runtime/hle.h"
 #include "runtime/image.h"
@@ -78,10 +79,7 @@ LV2_SYSCALL(465, _sys_prx_load_module_list) {
      * `list + i * 8` wraps in uint32_t: a large i lands back inside mapped
      * space while the real address is past 4 GiB, and vm::read64 does not
      * bounds-check. Both are checked here, in 64 bits, before any access. */
-    if (count < 0) return CELL_EINVAL;
-    if (count == 0) return CELL_OK;
-    if (!guest::range_fits_nonnull(list, uint64_t(count) * 8ull) ||
-        !guest::range_fits_nonnull(ids, uint64_t(count) * 4ull)) return CELL_EFAULT;
+    if (const int32_t rc = prx::load_list_check(count, list, ids)) return rc;
     for (int32_t i = 0; i < count; i++) {
         const uint32_t at = static_cast<uint32_t>(uint64_t(list) + uint64_t(i) * 8ull);
         const uint32_t p = static_cast<uint32_t>(vm::read64(at));

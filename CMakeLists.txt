@@ -838,6 +838,7 @@ target_compile_options(guest_index_overflow PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME guest_index_overflow COMMAND guest_index_overflow)
 add_executable(prx_load_list tests/prx_load_list.cpp)
 target_compile_options(prx_load_list PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(prx_load_list PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
 add_test(NAME prx_load_list COMMAND prx_load_list)
 
 # _sys_prx_get_module_id_by_name used to answer "not found" unconditionally,
