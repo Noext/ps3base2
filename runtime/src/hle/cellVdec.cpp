@@ -690,12 +690,26 @@ HLE_FUNC(libvdec, cellVdecGetPicture) {
         }
     }
     d->cv.notify_all();
-    if (buf) {
-        size_t n = Decoder::out_bytes(key, pic.frame);
-        vm::host_write(buf, n);
-        if (pic.conv_key == key) pgw::write(buf, pic.conv.data(), n);
-        else d->convert(pic.frame, key, vm::ptr(buf));
-    }
+    /* Three defects lived in the four lines below.
+     *
+     *   1. `buf == 0` skipped the copy and still returned CELL_OK: the picture
+     *      was dropped and the caller was told it had been delivered. That is
+     *      the fake success this repository forbids. A null destination is an
+     *      argument error.
+     *   2. `buf + n` was never checked. A destination near the top of the guest
+     *      window with a large frame writes past 4 GiB, and neither host_write
+     *      nor pgw::write bounds-checks.
+     *   3. `n` is a size_t but pgw::write takes uint32_t, so a frame larger than
+     *      4 GiB truncated the length and copied the wrong number of bytes.
+     *
+     * The range is now bounded in 64 bits before the first write. */
+    const size_t n = Decoder::out_bytes(key, pic.frame);
+    if (!buf) return ret(ctx, VDEC_ERROR_ARG);
+    if (uint64_t(buf) + n > 0x100000000ull) return ret(ctx, VDEC_ERROR_ARG);
+    if (n > 0xFFFFFFFFull) return ret(ctx, VDEC_ERROR_ARG);
+    vm::host_write(buf, n);
+    if (pic.conv_key == key) pgw::write(buf, pic.conv.data(), static_cast<uint32_t>(n));
+    else d->convert(pic.frame, key, vm::ptr(buf));
     ret(ctx, CELL_OK);
 }
 

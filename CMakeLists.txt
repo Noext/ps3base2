@@ -872,6 +872,13 @@ add_executable(semaphore_post tests/semaphore_post.cpp)
 target_compile_options(semaphore_post PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME semaphore_post COMMAND semaphore_post)
 
+# cellVdecGetPicture: a null destination returned CELL_OK having delivered
+# nothing, the destination range was unchecked, and a size_t length was
+# truncated into pgw::write's uint32_t parameter.
+add_executable(vdec_get_picture tests/vdec_get_picture.cpp)
+target_compile_options(vdec_get_picture PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME vdec_get_picture COMMAND vdec_get_picture)
+
 # The dead-test gap hid three times in this tree (tests never compiled, targets
 # never linked, tests built but never registered), and each time the suite looked
 # green because the missing check was not in the list. This test runs
