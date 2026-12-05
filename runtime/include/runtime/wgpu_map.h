@@ -9,8 +9,9 @@
  * the renderer's shape -- 16-bit packed colour and constant-alpha blending -- are
  * named here so they cannot be discovered late.
  *
- * Reference: WGPUTextureFormat / WGPUBlendFactor in wgpu-native v29
- * (/root/Dev/ps2-web-recomp/third_party/wgpu-native/include/webgpu).
+ * Reference: WGPUTextureFormat / WGPUBlendFactor in wgpu-native v29,
+ * third_party/wgpu-native/include/webgpu/webgpu.h in a checkout that vendors it.
+ * The path is relative on purpose: this tree must not carry a personal directory.
  */
 #include <cstddef>
 #include <cstdint>
