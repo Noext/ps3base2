@@ -76,7 +76,19 @@ LV2_SYSCALL(146, sys_time_set_current_time) {
 }
 
 LV2_SYSCALL(149, sys_time_get_system_time) {
-    return 0;
+    /* This returned a hardcoded 0, which is a fake success: it asserts that the
+     * system time is exactly the epoch, a value the console can never report.
+     * The runtime already has the correct clock -- lv2::system_time_us(), the
+     * same one the start gate's 5000 us budget and cellAudio's timestamps use --
+     * so the syscall now returns that instead of inventing a constant.
+     *
+     * Latent for this title: it never calls the syscall (0 in 85 s), so the
+     * frame rate is unchanged. Fixed because a wrong constant is worse than an
+     * unimplemented one -- a caller that trusts it gets a time that never moves.
+     *
+     * ASSUMPTION: the console returns microseconds here, which is the unit the
+     * start-gate note attributes to get_system_time (refs/rpcs3 timers.hpp:11). */
+    return static_cast<int64_t>(system_time_us());
 }
 
 LV2_SYSCALL(145, sys_time_get_current_time) {
