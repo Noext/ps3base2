@@ -208,7 +208,22 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
         uint32_t v = static_cast<uint32_t>(a4);
         uint32_t buffer = (v & 0x80000000u) ? (v & 0xF) : 0;
         if ((v & 0x80000000u) && buffer > 7) buffer = vm::read32(head_addr(head) + 0x14);
-        if (!gpu::rsx::present(buffer)) gpu::flip(buffer);
+        /* PS3BASE_FLIP_COUNT: how many 0x102 packets present, and how many fall
+         * back to gpu::flip() (which does NOT present). The guest issues flips at
+         * ~60/s by its own timestamps while the window shows 24.9, so the question
+         * is whether the difference is lost here or further down. */
+        static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
+        const bool presented = gpu::rsx::present(buffer);
+        if (!presented) gpu::flip(buffer);
+        if (flip_count) {
+            static std::atomic<uint64_t> ok{0}, no{0};
+            (presented ? ok : no).fetch_add(1, std::memory_order_relaxed);
+            const uint64_t n = ok.load() + no.load();
+            if ((n % 300) == 0)
+                LOG_INFO("flipcount", "packets %llu  presented %llu  fallback %llu",
+                         (unsigned long long)n, (unsigned long long)ok.load(),
+                         (unsigned long long)no.load());
+        }
         if (hooks::fps_unlock_active()) {
             static int64_t next_flip = 0;
             double target = hooks::fps_unlock_target();
