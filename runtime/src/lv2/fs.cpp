@@ -528,6 +528,30 @@ LV2_SYSCALL(814, sys_fs_unlink) {
 }
 
 LV2_SYSCALL(816, sys_fs_access) {
+    /* cellFsAccess(path, mode): does the caller have the requested access to
+     * this path? This used to return CELL_OK unconditionally, which tells a
+     * caller that a file it cannot see exists and is readable -- exactly the
+     * 'never a fake success' case: the failure then surfaces later, when the
+     * open the probe was guarding fails instead.
+     *
+     * The access bits are POSIX R_OK|W_OK|X_OK|F_OK, which on the guest side are
+     * the same values. Only existence is answered for real: this port serves
+     * files read-only from the VFS, so W_OK on an existing path is refused
+     * rather than promised, and F_OK is existence. */
+    std::string guest, host;
+    if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
+    const int32_t mode = s32arg(ctx, 1);
+    std::error_code ec;
+    const bool exists = fsys::exists(host, ec);
+    if (!exists) {
+        LOG_INFO("fs", "access '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
+        return CELL_ENOENT;
+    }
+    /* W_OK (2) cannot be promised on a read-only mount. */
+    if (mode & 2) {
+        LOG_INFO("fs", "access '%s' -> EACCES (write requested, VFS is read-only)", guest.c_str());
+        return CELL_EACCES;
+    }
     return CELL_OK;
 }
 
