@@ -880,6 +880,13 @@ target_compile_options(guest_range PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(guest_range PRIVATE runtime/include)
 add_test(NAME guest_range COMMAND guest_range)
 
+# cellVdecGetPicture's destination decision: null, past 4 GiB, and a length that
+# does not fit pgw::write's uint32_t. Calls the real function the handler uses.
+add_executable(vdec_dest tests/vdec_dest.cpp)
+target_compile_options(vdec_dest PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_dest PRIVATE runtime/include)
+add_test(NAME vdec_dest COMMAND vdec_dest)
+
 # cellVdecGetPicture: a null destination returned CELL_OK having delivered
 # nothing, the destination range was unchecked, and a size_t length was
 # truncated into pgw::write's uint32_t parameter.

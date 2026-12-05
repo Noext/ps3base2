@@ -1,5 +1,6 @@
 #include "common.h"
 #include "runtime/guest_range.h"
+#include "runtime/vdec_dest.h"
 #include "runtime/pgwrite.h"
 #include "runtime/thread.h"
 #include "runtime/video_decoder.h"
@@ -705,7 +706,7 @@ HLE_FUNC(libvdec, cellVdecGetPicture) {
      *
      * The range is now bounded in 64 bits before the first write. */
     const size_t n = Decoder::out_bytes(key, pic.frame);
-    if (!guest::range_fits_nonnull(buf, n) || n > 0xFFFFFFFFull) return ret(ctx, VDEC_ERROR_ARG);
+    if (!vdec::destination_ok(buf, n)) return ret(ctx, VDEC_ERROR_ARG);
     vm::host_write(buf, n);
     if (pic.conv_key == key) pgw::write(buf, pic.conv.data(), static_cast<uint32_t>(n));
     else d->convert(pic.frame, key, vm::ptr(buf));
