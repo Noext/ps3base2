@@ -870,7 +870,15 @@ add_test(NAME event_flag_output COMMAND event_flag_output)
 # and left the count negative -- every later wait would block forever.
 add_executable(semaphore_post tests/semaphore_post.cpp)
 target_compile_options(semaphore_post PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(semaphore_post PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
 add_test(NAME semaphore_post COMMAND semaphore_post)
+
+# The one range check four handlers share. The per-handler tests used to restate
+# this arithmetic locally and passed with the bug reintroduced in the handler.
+add_executable(guest_range tests/guest_range.cpp)
+target_compile_options(guest_range PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(guest_range PRIVATE runtime/include)
+add_test(NAME guest_range COMMAND guest_range)
 
 # cellVdecGetPicture: a null destination returned CELL_OK having delivered
 # nothing, the destination range was unchecked, and a size_t length was

@@ -7,9 +7,13 @@
  * count makes every later wait block forever -- the opposite of the EBUSY the
  * caller was owed.
  *
- * This pins the contract: at a full semaphore a post returns EBUSY and leaves
- * the count alone, whatever max is.
+ * This drives the REAL decision function the handler calls
+ * (lv2::semaphore_post_fits in lv2/sync.h), not a copy of it. An earlier
+ * version of this test restated the arithmetic locally and passed with the bug
+ * reintroduced in sync.cpp -- it documented the fix without protecting it.
  */
+#include "lv2/sync.h"
+
 #include <cstdint>
 #include <cstdio>
 
@@ -21,47 +25,27 @@ void check(bool ok, const char* what) {
     if (!ok) { std::printf("FAIL %s\n", what); g_failures++; }
 }
 
-/* The OLD check, in int32_t. The overflow is the point: this function exists to
- * show what the old code did, so UBSan must not abort the test for reproducing
- * it. The arithmetic is done through volatile so the compiler cannot fold it
- * away, and the sanitizer suppression is scoped to these two lines. */
-__attribute__((no_sanitize("undefined")))
-bool old_would_accept(int32_t value, int32_t n, int32_t max) {
-    return !(value + n > max);   /* returns true = proceeds = the defect */
-}
-
-__attribute__((no_sanitize("undefined")))
-int32_t old_store(int32_t value, int32_t n) { return value + n; }
-
-/* The FIXED check, in int64_t. */
-bool fixed_would_accept(int32_t value, int32_t n, int32_t max) {
-    return !(static_cast<int64_t>(value) + n > max);
-}
-
 }  // namespace
 
 int main() {
-    const int32_t max = 2147483647;   /* legal: max > 0 */
+    const int32_t max = 2147483647;   /* legal: create only rejects max <= 0 */
 
-    /* A full semaphore: a post of 1 must be refused. */
-    {
-        const int32_t value = max, n = 1;
-        check(old_would_accept(value, n, max), "old form ACCEPTS at a full semaphore (the defect)");
-        check(!fixed_would_accept(value, n, max), "fixed form refuses it with EBUSY");
-    }
+    /* THE REGRESSION: a full semaphore must refuse a post of 1. With the old
+     * int32_t arithmetic this returned true (accepted) and the store went
+     * negative. */
+    check(!lv2::semaphore_post_fits(max, 1, max), "a post at a full semaphore is refused");
+    check(!lv2::semaphore_post_fits(max, max, max), "a huge post at a full semaphore is refused");
 
-    /* The old form really did go negative -- show the value it would store. */
-    {
-        const int32_t value = max, n = 1;
-        const int32_t after = old_store(value, n);
-        check(after < 0, "the old store left the count negative");
-    }
+    /* The legitimate cases must still pass. */
+    check(lv2::semaphore_post_fits(0, 1, 10), "a post on a free semaphore passes");
+    check(lv2::semaphore_post_fits(9, 1, 10), "a post that exactly fills it passes");
+    check(!lv2::semaphore_post_fits(10, 1, 10), "a post past max is refused");
+    check(lv2::semaphore_post_fits(0, 0, 10), "a zero post passes");
+    check(lv2::semaphore_post_fits(0, max, max), "a post of exactly max on an empty one passes");
 
-    /* A legitimate post must still be accepted. */
-    check(fixed_would_accept(0, 1, 10), "a real post on a free semaphore passes");
-    check(fixed_would_accept(9, 1, 10), "a post that exactly fills it passes");
-    check(!fixed_would_accept(10, 1, 10), "a post past max is refused");
-    check(fixed_would_accept(0, 0, 10), "a zero post passes");
+    /* The boundary that made the bug invisible: value + n == INT32_MAX + 1. */
+    check(!lv2::semaphore_post_fits(max - 1, 2, max), "a post that would cross INT32_MAX is refused");
+    check(lv2::semaphore_post_fits(max - 1, 1, max), "a post that lands exactly on max passes");
 
     std::printf("semaphore_post: %d failures\n", g_failures);
     return g_failures ? 1 : 0;

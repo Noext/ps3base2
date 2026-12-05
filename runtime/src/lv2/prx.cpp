@@ -1,4 +1,5 @@
 #include "object.h"
+#include "runtime/guest_range.h"
 #include "runtime/hle.h"
 #include "runtime/image.h"
 #include "runtime/loader.h"
@@ -79,9 +80,8 @@ LV2_SYSCALL(465, _sys_prx_load_module_list) {
      * bounds-check. Both are checked here, in 64 bits, before any access. */
     if (count < 0) return CELL_EINVAL;
     if (count == 0) return CELL_OK;
-    const uint64_t list_end = uint64_t(list) + uint64_t(count) * 8ull;
-    const uint64_t ids_end = uint64_t(ids) + uint64_t(count) * 4ull;
-    if (!list || !ids || list_end > 0x100000000ull || ids_end > 0x100000000ull) return CELL_EFAULT;
+    if (!guest::range_fits_nonnull(list, uint64_t(count) * 8ull) ||
+        !guest::range_fits_nonnull(ids, uint64_t(count) * 4ull)) return CELL_EFAULT;
     for (int32_t i = 0; i < count; i++) {
         const uint32_t at = static_cast<uint32_t>(uint64_t(list) + uint64_t(i) * 8ull);
         const uint32_t p = static_cast<uint32_t>(vm::read64(at));

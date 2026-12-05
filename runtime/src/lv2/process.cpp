@@ -1,3 +1,4 @@
+#include "runtime/guest_range.h"
 #include "runtime/hostsleep.h"
 #include "runtime/pgwrite.h"
 #include "object.h"
@@ -180,8 +181,7 @@ LV2_SYSCALL(865, sys_ss_random_number_generator) {
      *   3. A null `buf` was accepted.
      *
      * The range is now bounded in 64 bits before the first write. */
-    if (!buf) return CELL_EFAULT;
-    if (uint64_t(buf) + size > 0x100000000ull) return CELL_EINVAL;
+    if (!guest::range_fits_nonnull(buf, size)) return CELL_EINVAL;
     for (uint64_t i = 0; i < size; i++)
         pgw::write8(static_cast<uint32_t>(uint64_t(buf) + i), static_cast<uint8_t>(std::rand()));
     return CELL_OK;

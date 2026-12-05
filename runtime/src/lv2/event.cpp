@@ -1,4 +1,5 @@
 #include "event.h"
+#include "runtime/guest_range.h"
 
 #include <cstdlib>
 #include <map>
@@ -198,11 +199,7 @@ LV2_SYSCALL(131, sys_event_queue_tryreceive) {
      * Both ends are now computed in 64 bits and bounded before any access. */
     if (size < 0) return CELL_EINVAL;
     if (!number) return CELL_EINVAL;
-    if (size > 0) {
-        if (!arr) return CELL_EFAULT;
-        const uint64_t arr_end = uint64_t(arr) + uint64_t(size) * 32ull;
-        if (arr_end > 0x100000000ull) return CELL_EFAULT;
-    }
+    if (size > 0 && !guest::range_fits_nonnull(arr, uint64_t(size) * 32ull)) return CELL_EFAULT;
     std::lock_guard lk(q->m);
     int32_t n = 0;
     while (n < size && !q->events.empty()) {

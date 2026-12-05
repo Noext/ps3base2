@@ -450,7 +450,7 @@ LV2_SYSCALL(94, sys_semaphore_post) {
      * A negative count makes every later wait block forever -- the opposite of
      * the EBUSY the caller was owed. Computed in 64 bits, which cannot overflow
      * for these operands. */
-    if (static_cast<int64_t>(s->value) + n > s->max) return CELL_EBUSY;
+    if (!semaphore_post_fits(s->value, n, s->max)) return CELL_EBUSY;
     s->value += n;
     for (int32_t k = 0; k < n; k++) syncwatch::pop(syncwatch::K_SEMAPHORE, u32arg(ctx, 0));
     s->cv.notify_all();
