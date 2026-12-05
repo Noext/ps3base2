@@ -863,6 +863,7 @@ add_test(NAME event_tryreceive COMMAND event_tryreceive)
 # the blocking wait wrote it before taking the EBUSY/ECANCELED/ETIMEDOUT path.
 add_executable(event_flag_output tests/event_flag_output.cpp)
 target_compile_options(event_flag_output PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(event_flag_output PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
 add_test(NAME event_flag_output COMMAND event_flag_output)
 
 # sys_semaphore_post computed `value + n` in int32_t. max may be INT32_MAX, so
