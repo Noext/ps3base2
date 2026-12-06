@@ -700,6 +700,13 @@ unsigned int pal60_cible() {
 }
 
 bool pal60_guard(ppu::Context& ctx) {
+    /* L'empreinte ne peut PAS etre verifiee a l'installation : install_patches() tourne
+     * a t=0.0125 s et les images ne se chargent qu'a t=0.0169 s, donc range_mapped
+     * repond non. La verification est faite ici, au premier appel, quand la memoire existe. */
+    static const bool ok = [] {
+        return vm::range_mapped(0x628348, 16) && pal30_hash(0x628348, 4) == PAL60_CADENCER_HASH;
+    }();
+    if (!ok) return false;
     ctx.gpr[3] = pal60_cible();
     return false;
 }
@@ -809,14 +816,12 @@ void install_patches() {
         set_hook_flag(p.addr);
     }
     if (const unsigned int cible = pal60_cible()) {
-        if (vm::range_mapped(0x628348, 16) && pal30_hash(0x628348, 4) == PAL60_CADENCER_HASH) {
+        {
             Hook*& h = g_hooks[PAL60_SITE];
             if (!h) { h = new Hook; h->addr = PAL60_SITE; h->ring = true; }
             h->guard = pal60_guard;
             set_hook_flag(PAL60_SITE);
             LOG_INFO("cadence", "cible d'images forcee a %u, guard sur 0x%08x", cible, PAL60_SITE);
-        } else {
-            LOG_WARN("cadence", "cible forcee refusee : le cadencer a 0x628348 n'est pas celui de cette version");
         }
     }
     /* hook_inline_impl must be non-null for ppu::hook_inline() to dispatch.
