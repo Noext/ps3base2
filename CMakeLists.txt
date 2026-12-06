@@ -475,6 +475,14 @@ add_executable(fs_access tests/fs_access.cpp)
 target_compile_options(fs_access PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(fs_access PRIVATE runtime/include)
 add_test(NAME fs_access COMMAND fs_access)
+# np_basic: the ORDER of sceNpBasicSetPresenceDetails2's checks, separated from the
+# handler because np.cpp pulls in sysutil and cbwatch and cannot be called from a unit
+# test. The defect was an order: the extent was checked after reads had already run past
+# the caller pointer.
+add_executable(np_basic tests/np_basic.cpp)
+target_compile_options(np_basic PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(np_basic PRIVATE runtime/include)
+add_test(NAME np_basic COMMAND np_basic)
 
 add_executable(spurs_ef tests/spurs_ef.cpp)
 target_compile_options(spurs_ef PRIVATE ${PS3BASE_ARCH_FLAGS})

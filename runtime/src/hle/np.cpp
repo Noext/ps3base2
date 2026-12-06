@@ -1,3 +1,4 @@
+#include "runtime/np_basic.h"
 #include "runtime/np_presence.h"
 #include "common.h"
 #include "runtime/pgwrite.h"
@@ -778,15 +779,16 @@ HLE_FUNC(sceNp, sceNpBasicSetPresenceDetails2) {
     np::State& s = np_state();
     if (!g_np.init) return ret(ctx, np::E_BASIC_NOT_INITIALIZED);
     if (!s.basic_handler_registered) return ret(ctx, np::E_BASIC_NOT_REGISTERED);
-    if (!pres || options < 1 || options > 3) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
-    /* The payload word lives at pres + 0x208, so the structure must span 0x20C bytes;
-     * pres was checked for null only. */
-    if (!vm::range_mapped(pres, nppresence::kPresenceBytes)) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
+    /* The order of these checks is the fix, and it lives in runtime/np_basic.h with a test:
+     * pointer and options first, then the extent, then the payload size. Before it, the
+     * payload word at pres + 0x208 was read past a pointer checked only for null. */
+    if (!pres || options < 1 || options > 3) return ret(ctx, npbasic::kInvalidArgument);
+    if (!vm::range_mapped(pres, nppresence::kPresenceBytes)) return ret(ctx, npbasic::kInvalidArgument);
     const uint32_t struct_size = vm::read32(pres + nppresence::kStructSizeOffset);
     const uint32_t size = vm::read32(pres + nppresence::kPayloadSizeOffset);
     LOG_INFO("sceNp", "BasicSetPresenceDetails2 options=0x%x struct_size=0x%x size=%u",
              options, struct_size, size);
-    if (size > np::MAX_PRESENCE_SIZE) return ret(ctx, np::E_BASIC_EXCEEDS_MAX);
+    if (size > npbasic::kMaxPayload) return ret(ctx, npbasic::kExceedsMax);
     ret(ctx, 0);
 }
 /* _sceNpBasicSendMessage, sceNp.cpp:1150-1215: offline it is
