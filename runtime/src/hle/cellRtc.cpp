@@ -1,3 +1,4 @@
+#include "runtime/rtc_datetime.h"
 #include "common.h"
 
 /* cellRtc: real-time clock. The title calls these while setting up a world and
@@ -18,17 +19,22 @@ namespace {
 
 constexpr uint64_t RTC_MAGIC_OFFSET = 62135596800000000ull;  /* 1970-01-01 in ticks */
 
-void fill_now(uint32_t p) {
+bool fill_now(uint32_t p) {
+    /* The guard belongs HERE, not at the two call sites: a guard at every caller is a
+     * convention the next caller breaks. Returns false when the caller structure does
+     * not span what we write. */
+    if (!vm::range_mapped(p, rtcdt::kDateTimeBytes)) return false;
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
     localtime_r(&t, &tm);
-    vm::write16(p + 0, static_cast<uint16_t>(tm.tm_year + 1900));
-    vm::write16(p + 2, static_cast<uint16_t>(tm.tm_mon + 1));
-    vm::write16(p + 4, static_cast<uint16_t>(tm.tm_mday));
-    vm::write16(p + 6, static_cast<uint16_t>(tm.tm_hour));
-    vm::write16(p + 8, static_cast<uint16_t>(tm.tm_min));
-    vm::write16(p + 10, static_cast<uint16_t>(tm.tm_sec));
-    vm::write32(p + 12, 0);
+    vm::write16(p + rtcdt::kYearOffset, static_cast<uint16_t>(tm.tm_year + 1900));
+    vm::write16(p + rtcdt::kYearOffset + 2, static_cast<uint16_t>(tm.tm_mon + 1));
+    vm::write16(p + rtcdt::kYearOffset + 4, static_cast<uint16_t>(tm.tm_mday));
+    vm::write16(p + rtcdt::kYearOffset + 6, static_cast<uint16_t>(tm.tm_hour));
+    vm::write16(p + rtcdt::kYearOffset + 8, static_cast<uint16_t>(tm.tm_min));
+    vm::write16(p + rtcdt::kYearOffset + 10, static_cast<uint16_t>(tm.tm_sec));
+    vm::write32(p + rtcdt::kMicrosecondOffset, 0);
+    return true;
 }
 
 uint64_t now_ticks() {
@@ -39,15 +45,15 @@ uint64_t now_ticks() {
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClockLocalTime) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
-    fill_now(p);
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010508));
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClock) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
-    fill_now(p);
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010508));
     ret(ctx, 0);
 }
 

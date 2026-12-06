@@ -452,6 +452,14 @@ add_test(NAME ppu_dispatch_table
 # after a null check -- a 520-byte overrun. Verified by shrinking the structure.
 # vdec_open_params: the two caller extents cellVdecOpen reads, as decisions. open()
 # checked both for null then read 12 and 8 bytes. Verified by shrinking either.
+# rtc_datetime: CellRtcDateTime extent, and the guard moved INTO the function that
+# writes. Two callers guarded p with a magic 18 while fill_now writes 16; a third
+# caller would have had no guard at all. Verified by shrinking the structure.
+add_executable(rtc_datetime tests/rtc_datetime.cpp)
+target_compile_options(rtc_datetime PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(rtc_datetime PRIVATE runtime/include)
+add_test(NAME rtc_datetime COMMAND rtc_datetime)
+
 add_executable(vdec_open_params tests/vdec_open_params.cpp)
 target_compile_options(vdec_open_params PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(vdec_open_params PRIVATE runtime/include)
