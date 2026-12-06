@@ -12,6 +12,7 @@
  * assets; the memory-stream form returns an explicit error rather than an empty
  * picture.
  */
+#include "runtime/pngdec_src.h"
 #include "common.h"
 #include "runtime/kernel.h"
 #include "runtime/vfs.h"
@@ -115,7 +116,7 @@ bool read_src_bytes(uint32_t src_ea, std::vector<uint8_t>& out) {
     /* CellPngDecSrc spans 28 bytes: select, fileName, fileOffset, fileSize, and the
      * buffer form's streamPtr/streamSize at +20/+24. Only null was checked, so a caller
      * passing a 4-byte pointer had the rest read past it. */
-    if (!vm::range_mapped(src_ea, 28)) {
+    if (!vm::range_mapped(src_ea, pngdec::kSrcBytes)) {
         LOG_WARN("pngdec", "SRC: structure at 0x%08x is not 28 mapped bytes", src_ea);
         return false;
     }

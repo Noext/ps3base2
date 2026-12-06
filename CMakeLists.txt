@@ -441,6 +441,15 @@ add_test(NAME ppu_dispatch_table
 # one-line edit and was measured to be invisible: with the read_src_bytes guard deleted,
 # ctest was still 69/69. A number that can silently regress is a snapshot, not a
 # measurement. Verified by deleting that guard: reads go 46 -> 52 and this fails.
+# pngdec_src: CellPngDecSrc's extent as a decision, not a number spelled at the call
+# site. read_src_bytes read up to +24 with no guard at all; the size written inline
+# afterwards could not be tested. Verified by widening the structure or by pointing a
+# field offset past kSrcBytes: the boundary and containment checks fail.
+add_executable(pngdec_src tests/pngdec_src.cpp)
+target_compile_options(pngdec_src PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(pngdec_src PRIVATE runtime/include)
+add_test(NAME pngdec_src COMMAND pngdec_src)
+
 add_test(NAME check_hle_guard_budget
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_guard_budget.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
