@@ -71,7 +71,17 @@ static bool set_hook_flag(uint32_t addr) {
      * 0x2d0258 and 0x397540 are each inside a function (at +0x2c, +0x618,
      * +0x70, +0x168), so none of them could ever run. Nothing warned, because
      * the flag was set successfully. Refuse the address and say so instead. */
-    if (!lv2::has_code_at(addr)) {
+    /* A site the lifter gave an inline hook is reachable even though it is not a
+     * function entry: the emitter placed a flag test before that instruction.
+     * Accept it. Without this the guard refuses the very sites the inline-hook
+     * feature exists to enable. */
+    bool inline_site = false;
+    if (&image::inline_hook_site_count) {
+        for (uint32_t i = 0; i < image::inline_hook_site_count; i++) {
+            if (image::inline_hook_sites[i] == addr) { inline_site = true; break; }
+        }
+    }
+    if (!inline_site && !lv2::has_code_at(addr)) {
         /* The codegen emits its hook check once per function, at f.entry, and
          * nowhere else (recomp/ppu/codegen.py). A caller that wants a
          * mid-function hook therefore has no mechanism for it: the flag is set

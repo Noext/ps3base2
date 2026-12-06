@@ -686,6 +686,8 @@ def gen_insn(m, w):
 # entry. The emitter can only place a hook where it generates code, so a
 # mid-function site is expressible only through this list; without it the
 # flag was set and no generated code ever read that index.
+inline_emitted = set()
+
 INLINE_HOOK_SITES = (
     0x39ea58,   # skip_repeated_mip_eviction
     0x41c480,   # wait_previous_edge_list_started
@@ -1327,6 +1329,7 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
                 print("%-16s   the hook would never fire; fix the address or drop it"
                       % (spec["name"],))
         _inline.sort()
+        inline_emitted.update(_inline)
         em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo, _inline)
         for imp in img.imports:
             imports.append(dict(imp, image=idx))
@@ -1413,6 +1416,15 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
     for lo, hi, entry, imidx in spans:
         t.append("    {0x%08x, 0x%08x, 0x%08x, %d}," % (lo, hi, entry, imidx))
     t += ["};", f"const uint32_t function_span_count = {len(spans)};", ""]
+    # The addresses that actually got an inline hook emitted. The runtime needs
+    # this list: its guard refuses a hook at a non-entry address because the
+    # generated code used to test the flag only at f.entry. Now that the
+    # emitter can place a test before any instruction, a site in this list IS
+    # reachable, and refusing it would block the very feature that makes it
+    # work.
+    t.append("const uint32_t inline_hook_sites[] = {")
+    t += ["    0x%08xu," % a for a in sorted(inline_emitted)]
+    t += ["};", f"const uint32_t inline_hook_site_count = {len(inline_emitted)};", ""]
     t.append("const FuncEntry functions[] = {")
     t += [f"    {{0x{addr:x}, {name}}}," for addr, name in all_funcs]
     t += ["};", f"const uint32_t function_count = {len(all_funcs)};", ""]

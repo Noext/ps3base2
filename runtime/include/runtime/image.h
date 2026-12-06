@@ -94,6 +94,14 @@ extern const uint32_t landmark_count __attribute__((weak));
  * a strong undefined symbol would break that link rather than degrade. */
 extern const FunctionSpan function_spans[] __attribute__((weak));
 extern const uint32_t function_span_count __attribute__((weak));
+
+/* Guest addresses that got an inline hook emitted before an instruction. The
+ * emitter can now place a flag test before any instruction, so these ARE
+ * reachable, and set_hook_flag() must accept them even though they are not
+ * function entries. Empty (and the pointer null) on a tree lifted before
+ * inline hooks existed. */
+extern const uint32_t inline_hook_sites[] __attribute__((weak));
+extern const uint32_t inline_hook_site_count __attribute__((weak));
 extern const ImportEntry imports[];
 extern const uint32_t import_count;
 extern const ExportEntry exports[];
