@@ -265,6 +265,15 @@ HLE_FUNC(cellPngDec, cellPngDecSetParameter) {
     const uint32_t sub = a32(ctx, 1), in_param = a32(ctx, 2), out_param = a32(ctx, 3);
     ImageHandle* ih = get_image_handle(sub);
     if (!ih || !in_param) { LOG_ERROR("pngdec", "SetParameter: bad sub %u / in 0x%08x", sub, in_param); return ret(ctx, (int32_t)0x80611201); }
+    /* CellPngDecInParam is 32 bytes and CellPngDecOutParam is 36. Every other
+     * pointer in this file is range_mapped before it is read or written; this
+     * one was not, so a null or unmapped pair crashed in the handler rather than
+     * returning the error a title expects. */
+    if (!vm::range_mapped(in_param, 32) || (out_param && !vm::range_mapped(out_param, 36))) {
+        LOG_ERROR("pngdec", "SetParameter: in/out param out of range (in 0x%08x out 0x%08x)",
+                 in_param, out_param);
+        return ret(ctx, (int32_t)0x80611201);
+    }
     uint32_t w[8]; for (int i = 0; i < 8; i++) w[i] = vm::read32(in_param + 4 * i);
     LOG_INFO("pngdec", "SetParameter RAW in=0x%08x: %08x %08x %08x %08x %08x %08x %08x %08x",
              in_param, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
