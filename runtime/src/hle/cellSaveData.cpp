@@ -585,7 +585,7 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     uint32_t listed = 0;
     uint32_t clear_at = 0;
     for (const std::string& name : names) {
-        if (buf && buf_size && clear_at == 0) {
+        if (buf && buf_size && vm::range_mapped(buf, buf_size) && clear_at == 0) {
             /* The firmware clears the caller's buffer only when the first
              * match is found, so an empty account leaves it untouched. */
             pgw::fill(buf, 0, buf_size);
@@ -1058,7 +1058,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
 
     /* The buffer is cleared exactly once, and only when a match was found
      * (cellSaveData.cpp:863-868). */
-    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    if (listing.clear_buffer && buf && buf_size && vm::range_mapped(buf, buf_size))
+        pgw::fill(buf, 0, buf_size);
 
     vm::write32(list_get + 0x0, listing.dir_num);
     vm::write32(list_get + 0x4, listing.dir_list_num);
