@@ -36,6 +36,7 @@
  * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellFiber.{h,cpp} and
  * refs/jdc-ps3recomp/libs/spurs/cellFiber.{h,c} -- not from memory.
  */
+#include "runtime/fiber_stack.h"
 #include "common.h"
 #include "runtime/host.h"
 #include "runtime/log.h"
@@ -195,8 +196,14 @@ void fiber_to_trampoline() { fiber_trampoline(); }
  * frame's back-chain word, and a zero there is the fault at guest 0x10. A fibre
  * has no caller, so the chain points at itself and the read stays in its stack. */
 void prepare_guest_stack(Fiber& f, ppu::Context& c) {
-    const uint32_t top = (f.stack_lo + f.stack_size) & ~0xFull;
-    const uint32_t sp = top - 0x100;
+    /* The arithmetic lives in runtime/fiber_stack.h with a test: the reserved area must
+     * lie inside the title's buffer. The handler already refuses anything under 0x1000,
+     * but that check and this arithmetic were in different places with nothing tying them. */
+    const uint32_t sp = fiberstack::sp_of(f.stack_lo, f.stack_size);
+    if (!fiberstack::sp_fits(f.stack_lo, f.stack_size)) {
+        LOG_WARN("cellFiber", "fibre stack 0x%08x+0x%x cannot hold the reserved area", f.stack_lo, f.stack_size);
+        return;
+    }
     c.gpr[1] = sp;
     vm::write64(sp, sp);   /* back chain: a valid pointer, not 0 */
     c.lr = 0;
