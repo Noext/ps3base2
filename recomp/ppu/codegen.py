@@ -1304,9 +1304,20 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
         # landmarks use. A site is only placeable if it falls inside a lifted
         # function, because the emitter can only insert before an instruction it
         # actually generates.
-        _inline = sorted(a for a in INLINE_HOOK_SITES
-                         if img.text_lo <= a < img.text_hi
-                         and any(slo <= a <= shi for slo, shi, _e in _spans))
+        # A site must be an instruction the emitter will actually generate, not
+        # merely inside a function span. The span test alone is too loose: a site
+        # in a gap between decoded instructions is silently skipped, with no hook
+        # and no warning -- the same silent-nothing shape this feature exists to
+        # remove. Check membership in the function it falls inside.
+        _inline = []
+        for _a in INLINE_HOOK_SITES:
+            if not (img.text_lo <= _a < img.text_hi):
+                continue
+            for _e, _f in funcs.items():
+                if _a in _f.insns:
+                    _inline.append(_a)
+                    break
+        _inline.sort()
         em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo, _inline)
         for imp in img.imports:
             imports.append(dict(imp, image=idx))

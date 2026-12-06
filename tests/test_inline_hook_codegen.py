@@ -27,6 +27,7 @@ class FakeImg:
         self.words = words
         self.text_lo = min(words)
         self.text_hi = max(words) + 4
+        self.stubs = {}
 
     def word(self, addr):
         return self.words[addr]
@@ -98,6 +99,14 @@ def main():
 
     out = emit(entry, insns, [0x99999])
     check("out-of-function site emits nothing", "hook_inline" not in out)
+
+    # A site inside the function span but NOT a decoded instruction is a gap.
+    # The emitter must not silently skip it: either it is emitted or the caller
+    # filters it out. Silent skipping is the shape this whole feature removes.
+    gap_insns = [0x10000, 0x10004, 0x1000C]   # 0x10008 is a gap
+    out = emit(entry, gap_insns, [0x10008])
+    check("a gap site is not silently hooked", "hook_inline" not in out)
+
 
     # The flag is read EVERY time, not cached. A "static const bool armed" would
     # decide at the first execution of this instruction, so a hook armed later
