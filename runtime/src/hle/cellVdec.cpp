@@ -430,6 +430,8 @@ bool codec_ok(uint32_t codec, uint32_t level) { return codec == CODEC_MPEG2 && l
 
 int32_t query_attr(uint32_t codec, uint32_t level, uint32_t attr) {
     if (!attr) return VDEC_ERROR_ARG;
+    /* 16 bytes are written below. */
+    if (!vm::range_mapped(attr, 16)) return VDEC_ERROR_ARG;
     vm::write32(attr, 0);
     if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
     vm::write32(attr, kMemSize);
@@ -458,6 +460,7 @@ int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, ui
     d->thread = guest::spawn_host("_libvdec_native", prio, 0x10000, static_cast<uint32_t>(ctx.gpr[13]), [wd](guest::Thread& t) {
         if (auto dd = wd.lock()) dd->run(t);
     });
+    if (!vm::range_mapped(handle, 4)) return VDEC_ERROR_ARG;
     vm::write32(handle, d->handle);
     LOG_INFO("vdec", "open handle 0x%x codec %u level %u mem 0x%08x+0x%x cb 0x%08x(0x%x)", d->handle, codec, level, d->mem_addr, d->mem_size, d->cb_func, d->cb_arg);
     return CELL_OK;
@@ -649,6 +652,7 @@ HLE_FUNC(libvdec, cellVdecGetPicItem) {
     /* item points kSlotSize into a guest buffer the title handed us at open().
      * mem_addr was never range-checked, so a bad one was a fault here rather
      * than VDEC_ERROR_FATAL. */
+    if (!vm::range_mapped(pp, 4)) return ret(ctx, VDEC_ERROR_ARG);
     if (!vm::range_mapped(d->mem_addr, uint64_t(slots) * kSlotSize))
         return ret(ctx, VDEC_ERROR_FATAL);
     uint32_t item = d->mem_addr + (d->slot++ % slots) * kSlotSize;
