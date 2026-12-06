@@ -46,8 +46,18 @@ def check_file(path):
 
 
 def main():
+    # An optional directory lets a self-test point the detector at a fixture and
+    # prove it still FIRES. Without that the detector can only be read, never
+    # exercised -- and a detector that silently reports 0 looks exactly like
+    # clean code, which is the one failure mode a detector must not have.
+    hle = HLE
+    if len(sys.argv) > 1:
+        hle = Path(sys.argv[1])
+        if not hle.is_dir():
+            print("check-hle-read-guards: %s is not a directory" % hle, file=sys.stderr)
+            return 2
     total = 0
-    for f in sorted(HLE.glob("*.cpp")):
+    for f in sorted(hle.glob("*.cpp")):
         hits = check_file(f)
         if hits:
             print(f.name)

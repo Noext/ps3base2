@@ -429,6 +429,15 @@ add_test(NAME ppu_dispatch_table
 # only at a function entry. Without this the flag was set and no generated code
 # ever read that index, which is how four game patches and all 23 add_guard
 # sites came to be dead. Verified by disarming the emit: 3 of 7 checks fail.
+# check_hle_read_guards_selftest: the read-guard detector must FIRE on an unguarded
+# fixture and stay quiet on a guarded one. Both detectors were untested, and a
+# detector that silently reports 0 looks exactly like clean code -- the one failure
+# mode a detector must not have. Verified by neutralising the detector: 2 of 4 checks
+# fail.
+add_test(NAME check_hle_read_guards_selftest
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_read_guards_selftest.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_test(NAME inline_hook_codegen
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/test_inline_hook_codegen.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
