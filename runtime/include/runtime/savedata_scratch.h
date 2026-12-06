@@ -33,7 +33,11 @@ constexpr uint32_t kFileSetBytes = 0x10;
 constexpr uint32_t kListGet = 0x40;
 constexpr uint32_t kListGetBytes = 0x60;
 constexpr uint32_t kFixedSet = kListGet + kListGetBytes;
-constexpr uint32_t kFixedSetBytes = 0x10;
+/* Two handlers carve this same slot: cellSaveDataAutoSave2 fills 0x10 bytes and calls it
+ * fixed_set, cellSaveDataListDelete fills 0x18 and calls it list_set. The region must be
+ * declared for the LARGER use -- declaring 0x10 would leave the overlap check blind to the
+ * other eight bytes. */
+constexpr uint32_t kFixedSetBytes = 0x18;
 
 struct Region {
     const char* name;
