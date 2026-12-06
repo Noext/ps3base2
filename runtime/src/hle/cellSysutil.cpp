@@ -787,6 +787,10 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     const uint32_t out = a32(ctx, 2);
 
     if (out == 0) return ret(ctx, static_cast<int32_t>(0x8002b222));  /* CELL_EINVAL */
+    /* The whole 0x1C8-byte CellVideoOutDeviceInfo is written here. An earlier version
+     * zeroed 0x1D8 bytes PAST it and destroyed the caller's stack frame (see the layout
+     * note below) -- the guard is what keeps that from coming back. */
+    if (!vm::range_mapped(out, kDeviceInfoSize)) return ret(ctx, static_cast<int32_t>(0x8002b222));
     if (video_out != 0) return ret(ctx, static_cast<int32_t>(0x8002b224));  /* CELL_VIDEO_OUT_ERROR_ILLEGAL_PARAMETER */
     if (index != 0) return ret(ctx, static_cast<int32_t>(0x8002b225));  /* no such device */
 
