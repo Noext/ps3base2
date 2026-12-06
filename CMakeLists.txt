@@ -455,6 +455,15 @@ add_test(NAME ppu_dispatch_table
 # rtc_datetime: CellRtcDateTime extent, and the guard moved INTO the function that
 # writes. Two callers guarded p with a magic 18 while fill_now writes 16; a third
 # caller would have had no guard at all. Verified by shrinking the structure.
+# check_guard_headers_used: an extracted extent must be USED by its handler. The budget
+# catches a removed guard (the count goes up); it cannot catch the size being spelled as
+# a literal instead of the constant. Verified by replacing kSrcBytes with 28: 2 checks
+# fail. Scoped per function, because `p` in cellRtc is a date in one handler and a u64
+# tick in another.
+add_test(NAME check_guard_headers_used
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_executable(rtc_datetime tests/rtc_datetime.cpp)
 target_compile_options(rtc_datetime PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(rtc_datetime PRIVATE runtime/include)

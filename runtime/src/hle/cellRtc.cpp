@@ -19,6 +19,20 @@ namespace {
 
 constexpr uint64_t RTC_MAGIC_OFFSET = 62135596800000000ull;  /* 1970-01-01 in ticks */
 
+/* The guard lives in the function that writes, both here and in fill_now: a composed
+ * writer is still a writer, and the detector cannot see a guard one call frame up. */
+bool write_date(uint32_t p, const std::tm& tm, uint32_t usec) {
+    if (!vm::range_mapped(p, rtcdt::kDateTimeBytes)) return false;
+    vm::write16(p + rtcdt::kYearOffset, static_cast<uint16_t>(tm.tm_year + 1900));
+    vm::write16(p + rtcdt::kYearOffset + 2, static_cast<uint16_t>(tm.tm_mon + 1));
+    vm::write16(p + rtcdt::kYearOffset + 4, static_cast<uint16_t>(tm.tm_mday));
+    vm::write16(p + rtcdt::kYearOffset + 6, static_cast<uint16_t>(tm.tm_hour));
+    vm::write16(p + rtcdt::kYearOffset + 8, static_cast<uint16_t>(tm.tm_min));
+    vm::write16(p + rtcdt::kYearOffset + 10, static_cast<uint16_t>(tm.tm_sec));
+    vm::write32(p + rtcdt::kMicrosecondOffset, usec);
+    return true;
+}
+
 bool fill_now(uint32_t p) {
     /* The guard belongs HERE, not at the two call sites: a guard at every caller is a
      * convention the next caller breaks. Returns false when the caller structure does
@@ -27,13 +41,7 @@ bool fill_now(uint32_t p) {
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
     localtime_r(&t, &tm);
-    vm::write16(p + rtcdt::kYearOffset, static_cast<uint16_t>(tm.tm_year + 1900));
-    vm::write16(p + rtcdt::kYearOffset + 2, static_cast<uint16_t>(tm.tm_mon + 1));
-    vm::write16(p + rtcdt::kYearOffset + 4, static_cast<uint16_t>(tm.tm_mday));
-    vm::write16(p + rtcdt::kYearOffset + 6, static_cast<uint16_t>(tm.tm_hour));
-    vm::write16(p + rtcdt::kYearOffset + 8, static_cast<uint16_t>(tm.tm_min));
-    vm::write16(p + rtcdt::kYearOffset + 10, static_cast<uint16_t>(tm.tm_sec));
-    vm::write32(p + rtcdt::kMicrosecondOffset, 0);
+    return write_date(p, tm, 0);
     return true;
 }
 
@@ -67,19 +75,13 @@ HLE_FUNC(cellRtc, cellRtcGetCurrentTick) {
 HLE_FUNC(cellRtc, cellRtcSetTick) {
     const uint32_t p = a32(ctx, 0);
     const uint32_t src = a32(ctx, 1);
-    if (!p || !src || !vm::range_mapped(p, 18) || !vm::range_mapped(src, 8))
+    if (!p || !src || !vm::range_mapped(p, rtcdt::kDateTimeBytes) || !vm::range_mapped(src, 8))
         return ret(ctx, static_cast<int32_t>(0x80010508));
     const uint64_t ticks = vm::read64(src);
     const std::time_t secs = static_cast<std::time_t>((ticks - RTC_MAGIC_OFFSET) / 1000000ull);
     std::tm tm{};
     localtime_r(&secs, &tm);
-    vm::write16(p + 0, static_cast<uint16_t>(tm.tm_year + 1900));
-    vm::write16(p + 2, static_cast<uint16_t>(tm.tm_mon + 1));
-    vm::write16(p + 4, static_cast<uint16_t>(tm.tm_mday));
-    vm::write16(p + 6, static_cast<uint16_t>(tm.tm_hour));
-    vm::write16(p + 8, static_cast<uint16_t>(tm.tm_min));
-    vm::write16(p + 10, static_cast<uint16_t>(tm.tm_sec));
-    vm::write32(p + 12, static_cast<uint32_t>(ticks % 1000000ull));
+    if (!write_date(p, tm, static_cast<uint32_t>(ticks % 1000000ull))) return ret(ctx, static_cast<int32_t>(0x80010508));
     ret(ctx, 0);
 }
 
