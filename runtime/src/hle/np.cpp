@@ -602,6 +602,7 @@ HLE_FUNC(sceNp, sceNpManagerGetOnlineId) {
     if (st != np::STATUS_LOGGING_IN && st != SCE_NP_MANAGER_STATUS_ONLINE)
         return ret(ctx, np::E_INVALID_STATE);
     /* SceNpOnlineId: char data[16+1]; char dummy[3] (sceNp.h:1266-1272). */
+    if (!vm::range_mapped(p, 20)) return ret(ctx, kInvalidArg);
     pgw::fill(p, 0, 20);
     pgw::write(p, "mcps3base", 9);
     ret(ctx, 0);
@@ -1027,7 +1028,11 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyRegisterContext) {
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
     const uint32_t details = a32(ctx, 2);
     const uint32_t data = a32(ctx, 3);
-    if (details) pgw::fill(details, 0, 1200);
+    /* GameDetails is 1176 bytes, GameData 20. Same range guards as the real
+     * implementation in sceNpTrophy.cpp. */
+    if (details && !vm::range_mapped(details, 1176)) return ret(ctx, -1);
+    if (data && !vm::range_mapped(data, 20)) return ret(ctx, -1);
+    if (details) pgw::fill(details, 0, 1176);
     if (data) pgw::fill(data, 0, 20);
     LOG_INFO("trophy", "GetGameInfo -> 0 trophies (no pack installed)");
     ret(ctx, 0);
@@ -1043,7 +1048,7 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyUnlockTrophy) {
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
-    if (uint32_t p = a32(ctx, 2)) pgw::fill(p, 0, 16);
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 16)) pgw::fill(p, 0, 16);
     if (uint32_t p = a32(ctx, 3) && vm::range_mapped(p, 4)) vm::write32(p, 0);
     ret(ctx, 0);
 }
