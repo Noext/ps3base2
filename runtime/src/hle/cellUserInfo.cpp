@@ -52,13 +52,17 @@ HLE_FUNC(cellUserInfo, cellUserInfoGetList) {
         return ret(ctx, 0);
     }
 
+    /* list_buf is CellUserInfoUserList: kUserMax u32 ids, 64 bytes. Written with only
+     * a null check here, while the constants bug (14) was about the same struct. */
+    if (list_buf && !vm::range_mapped(list_buf, kUserMax * 4)) return ret(ctx, static_cast<int32_t>(0x80024802));
     if (list_buf) {
         /* One user, and the list is an array of u32 ids. */
         vm::write32(list_buf, 1);
         for (uint32_t i = 1; i < kUserMax; i++) vm::write32(list_buf + i * 4, 0);
     }
     vm::write32(list_num, 1);
-    if (current) vm::write32(current, 1);
+    if (current && !vm::range_mapped(current, 4)) return ret(ctx, static_cast<int32_t>(0x80024802));
+    vm::write32(current, 1);
     LOG_INFO("cellUserInfo", "GetList -> 1 user (id 1)");
     ret(ctx, 0);
 }
