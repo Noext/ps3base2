@@ -400,7 +400,14 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
     /* The stream argument is the sub-handle itself (measured: arg1 == 3, the value
      * Open returned), not a pointer to it. Dangling pointers were read as
      * handles, which is what faulted at guest 0x3. */
-    const uint32_t handle = a32(ctx, 1) ? a32(ctx, 1) : vm::read32(a32(ctx, 0));
+    const uint32_t stream_arg = a32(ctx, 1);
+    const uint32_t handle_ea = a32(ctx, 0);
+    /* Le commentaire ci-dessus disait que le repli ne dereference qu'une adresse mappee ;
+     * ce n'etait pas vrai. Le repli lisait a32(ctx, 0) sans aucune garde. */
+    const uint32_t handle = stream_arg ? stream_arg
+                          : (handle_ea && vm::range_mapped(handle_ea, 4)) ? vm::read32(handle_ea)
+                                                                          : 0;
+
     const uint32_t stream = a32(ctx, 1);
     const uint32_t data = a32(ctx, 2);
     const uint32_t ctrl = a32(ctx, 3);
@@ -622,7 +629,15 @@ HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
-    LOG_INFO("cellJpgDec", "ReadHeader: handle %u, rc 0", vm::read32(a32(ctx, 0)));
+    /* Le pendant PNG verifie le handle et l'espace de sortie ; celui-ci lisait le handle
+     * directement. Le titre peut passer n'importe quoi, donc on garde la lecture.
+     * ASSUMPTION: ce handler ne remplit toujours rien et rend 0 ; c'est un stub assume,
+     * pas une implementation. A reprendre le jour ou la structure CellJpgDecInfo sera
+     * relevee du binaire. */
+    const uint32_t jpg_handle_ea = a32(ctx, 0);
+    const uint32_t jpg_handle = (jpg_handle_ea && vm::range_mapped(jpg_handle_ea, 4)) ? vm::read32(jpg_handle_ea) : 0;
+    LOG_INFO("cellJpgDec", "ReadHeader: handle %u, rc 0", jpg_handle);
+
     ret(ctx, 0);
 }
 
