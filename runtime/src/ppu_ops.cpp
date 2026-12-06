@@ -205,7 +205,20 @@ void hook_call(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn) {
 }
 
 bool hook_inline(Context& ctx, uint8_t* base, uint32_t addr) {
-    return hook_inline_impl ? hook_inline_impl(ctx, base, addr) : false;
+    if (!hook_inline_impl) {
+        /* The lifted code tests the flag first, so reaching this points at an armed
+         * site whose dispatch pointer was never installed. Returning false silently is
+         * what kept four game patches dead for whole rounds: the flag was set, the call
+         * was swallowed, and no log named it. Say it once, loudly. */
+        static int n = 0;
+        if (n++ < 3)
+            std::fprintf(stderr,
+                         "[hookinline] armed site 0x%08x called but hook_inline_impl is null "
+                         "-- call swallowed (dispatch pointer never installed)\n",
+                         addr);
+        return false;
+    }
+    return hook_inline_impl(ctx, base, addr);
 }
 
 double fres(double x) {
