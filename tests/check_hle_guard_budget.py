@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Lower these when you fix a case. Never raise them. A raise means a guard was lost.
 MAX_READS = 36
-MAX_WRITES = 59
+MAX_WRITES = 56
 
 
 def count(tool):

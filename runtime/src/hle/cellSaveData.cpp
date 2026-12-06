@@ -184,7 +184,22 @@ int32_t report_cbresult(const Op& op, int32_t cbresult);
 /* Writes SG_SIZE (0x6A8) bytes plus seven fields through the caller's pointer. The guard
  * belongs HERE and not at the call site: this is the function that writes, and a second
  * caller added later would inherit the bug. Same lesson as fill_param (defect 34). */
+/* pgw::fill writes without checking anything. Every caller here fills a structure the
+ * title handed us, so each site needs the extent check; doing it once here keeps the call
+ * sites honest and makes a missed one visible as a plain pgw::fill in review. */
+bool fill_guest(uint32_t ea, uint32_t bytes, const char* what) {
+    if (!vm::range_mapped(ea, bytes)) {
+        LOG_WARN("savedata", "%s 0x%08x is not %u mapped bytes", what, ea, bytes);
+        return false;
+    }
+    pgw::fill(ea, 0, bytes);
+    return true;
+}
+
 bool fill_stat(const Op& op, uint32_t sg, bool exists) {
+    /* Explicit rather than through fill_guest: the seven field stores below write through
+     * this same pointer, and a guard the reader can see at this point is worth more than the
+     * few lines it saves. fill_guest exists for the one-shot fills. */
     if (!vm::range_mapped(sg, SG_SIZE)) {
         LOG_WARN("savedata", "stat buffer 0x%08x is not %u mapped bytes", sg, unsigned(SG_SIZE));
         return false;
@@ -331,9 +346,9 @@ int32_t run_op(Op& op) {
                  op.dir_name.c_str(), op.func_stat, op.func_file);
         return ERR_PARAM;
     }
-    pgw::fill(cb, 0, 0x20);
+    if (!fill_guest(cb, 0x20, "cb")) return ERR_PARAM;
     vm::write32(cb + 0x10, op.userdata);
-    pgw::fill(ss, 0, 0x10);
+    if (!fill_guest(ss, 0x10, "ss")) return ERR_PARAM;
     call_guest(op.ctx, op.func_stat, cb, sg, ss);
     int32_t result = static_cast<int32_t>(vm::read32(cb));
     if (result < 0) {
@@ -358,7 +373,7 @@ int32_t run_op(Op& op) {
     }
     LOG_INFO("savedata", "%s '%s' (%s) stat result %d setParam 0x%x recreate 0x%x indicator 0x%x needKB %d progress %u", op.save ? "save" : "load", op.dir_name.c_str(), exists ? "existing" : "new", result,
              set_param, vm::read32(ss + 0x4), vm::read32(ss + 0x8), static_cast<int32_t>(vm::read32(cb + 0x8)), vm::read32(cb + 0x4));
-    pgw::fill(fg, 0, 0x44);
+    if (!fill_guest(fg, 0x44, "fg")) return ERR_PARAM;
     const bool trace_files = std::getenv("PS3BASE_SAVEDATA_TRACE") != nullptr;
     if (trace_files) {
         LOG_INFO("savedata",
