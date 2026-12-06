@@ -143,6 +143,10 @@ void write_param(const std::string& dir, const std::string& dir_name, uint32_t p
 }
 
 void fill_param(uint32_t param, const vfs::Psf& sfo) {
+    /* CellSaveDataSystemFileParam is 0x610 bytes. Guarded HERE rather than at the
+     * callers: two of them did and a third would have reintroduced the bug. A
+     * guard in the function that writes cannot be forgotten by a new caller. */
+    if (!vm::range_mapped(param, 0x610)) return;
     pgw::fill(param, 0, 0x610);
     put_str(param + P_TITLE, sfo.str("TITLE"), 128);
     put_str(param + P_SUBTITLE, sfo.str("SUB_TITLE"), 128);
