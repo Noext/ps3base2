@@ -608,7 +608,70 @@ bool restore_post_pass_keys(ppu::Context&) {
     return false;
 }
 
+/* --- Cadence 30 images/s : le mode NTSC pour lequel le titre est aussi concu --
+ *
+ * Ce titre se cadence lui-meme. Le cadencer f_00628348 choisit sa cible dans son
+ * cas 9 :
+ *     cible = 30;
+ *     if (ld8(0xA4E89B) != 0) cible = 25;    // drapeau PAL
+ *     st32(0xB89288, cible);
+ * et f_003e0798 met ce drapeau a 1 (st8(0xA50000 - 5989, 1)) dans le chemin du
+ * mode video : en jeu le titre bascule donc de lui-meme a 25 images/s.
+ *
+ * Ce correctif ne reecrit AUCUNE instruction du jeu. Il observe l'empreinte du
+ * code de cette version, puis tient la variable du titre a 0 pour que la cible
+ * reste 30. Mesure (docs/perf/0032-seance.md du port) : sur 157 compteurs de
+ * monde, 95,5 % avancent au meme rythme en temps reel a 30 qu'a 25 images/s, et
+ * les 3,8 % restants sont le compteur d'images lui-meme -- le jeu ne va donc pas
+ * plus vite.
+ *
+ * GOWA_PAL_30=1 active ; absent ou "0" = inactif, comportement inchange.
+ * Un fichier `cadence30.off` dans le repertoire courant rend la main au jeu
+ * sans redemarrer.
+ */
+namespace {
+constexpr uint32_t PAL30_WRITER = 0x3e0798;    // f_003e0798 : met le drapeau a 1
+constexpr uint32_t PAL30_CADENCER = 0x628348;  // f_00628348 : lit le drapeau
+constexpr uint32_t PAL30_FLAG = 0xa4e89b;
+constexpr uint64_t PAL30_WRITER_HASH = 0x7e84d740bf875bc6ull;
+constexpr uint64_t PAL30_CADENCER_HASH = 0x59986011905729edull;
+
+uint64_t pal30_hash(uint32_t ea, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t w = vm::read32(ea + static_cast<uint32_t>(i) * 4);
+        for (int k = 3; k >= 0; k--) h = (h ^ ((w >> (8 * k)) & 0xffu)) * 0x100000001b3ull;
+    }
+    return h;
+}
+}  // namespace
+
+void pal_cadence_30_tick() {
+    static const bool wanted = [] {
+        const char* e = std::getenv("GOWA_PAL_30");
+        return e && *e && std::string(e) != "0";
+    }();
+    if (!wanted) return;
+
+    static int state = 0;  // 0 = pas encore verifie, 1 = verifie, -1 = refuse
+    if (state == 0) {
+        const bool ok = vm::range_mapped(PAL30_WRITER, 32) && vm::range_mapped(PAL30_FLAG, 4) &&
+                        pal30_hash(PAL30_WRITER, 8) == PAL30_WRITER_HASH && pal30_hash(PAL30_CADENCER, 4) == PAL30_CADENCER_HASH;
+        state = ok ? 1 : -1;
+        if (!ok) LOG_WARN("cadence", "cadence 30 refusee : le code a 0x%08x n'est pas celui de cette version", PAL30_WRITER);
+        else LOG_INFO("cadence", "cadence 30 : 0x%08x tenu a 0, cible 30 images/s", PAL30_FLAG);
+    }
+    if (state < 0) return;
+
+    static const std::string off_marker = "cadence30.off";
+    std::error_code ec;
+    if (std::filesystem::exists(off_marker, ec) && !ec) return;
+
+    if (vm::ptr(PAL30_FLAG)[0] != 0) vm::write8(PAL30_FLAG, 0);
+}
+
 void tick_patches() {
+
     static const bool off = [] {
         const char* e = std::getenv("GOWA_GAME_PATCHES");
         return e && std::string(e) == "0";
@@ -643,6 +706,7 @@ void tick_patches() {
         }
         return v;
     }();
+    pal_cadence_30_tick();
     if (off) return;
     const uint32_t spurs = 0x3001ad00;
     if (!vm::range_mapped(spurs, 0x1100)) return;
