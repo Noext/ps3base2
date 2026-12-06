@@ -1,3 +1,4 @@
+#include "runtime/savedata_scratch.h"
 #include "common.h"
 #include "runtime/pgwrite.h"
 #include "savedata_hle.h"
@@ -39,12 +40,14 @@ constexpr uint32_t OP_WRITE = 1;
 constexpr uint32_t OP_DELETE = 2;
 constexpr uint32_t OP_WRITE_NOTRUNC = 3;
 
-constexpr uint32_t CB_RESULT = 0x0;
-constexpr uint32_t STAT_GET = 0x100;
-constexpr uint32_t STAT_SET = 0x800;
-constexpr uint32_t FILE_GET = 0x900;
-constexpr uint32_t FILE_SET = 0xA00;
-constexpr uint32_t SCRATCH_SIZE = 0x1000;
+/* The scratch plan lives in runtime/savedata_scratch.h and has a test: seven regions must
+ * fit in one buffer without overlapping. A local constant here would let the two drift. */
+constexpr uint32_t CB_RESULT = sdscratch::kCbResult;
+constexpr uint32_t STAT_GET = sdscratch::kStatGet;
+constexpr uint32_t STAT_SET = sdscratch::kStatSet;
+constexpr uint32_t FILE_GET = sdscratch::kFileGet;
+constexpr uint32_t FILE_SET = sdscratch::kFileSet;
+constexpr uint32_t SCRATCH_SIZE = sdscratch::kScratchSize;
 
 constexpr uint32_t SG_FREE_KB = 0x0;
 constexpr uint32_t SG_IS_NEW = 0x4;

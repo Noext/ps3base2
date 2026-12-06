@@ -464,6 +464,14 @@ add_test(NAME check_guard_headers_used
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# savedata_scratch: the seven regions carved out of one 0x1000 buffer must not overlap
+# and must all fit. An overlap corrupts one structure with another and the damage would
+# surface in the title, not here. Verified by moving a region onto its neighbour.
+add_executable(savedata_scratch tests/savedata_scratch.cpp)
+target_compile_options(savedata_scratch PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_scratch PRIVATE runtime/include)
+add_test(NAME savedata_scratch COMMAND savedata_scratch)
+
 add_executable(rtc_datetime tests/rtc_datetime.cpp)
 target_compile_options(rtc_datetime PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(rtc_datetime PRIVATE runtime/include)
