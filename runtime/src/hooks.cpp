@@ -670,6 +670,41 @@ void pal_cadence_30_tick() {
     if (vm::ptr(PAL30_FLAG)[0] != 0) vm::write8(PAL30_FLAG, 0);
 }
 
+namespace {
+/* --- Cible d'images forcee, pour mesurer la marge du port ---------------- *
+ *
+ * Le cas 9 du cadencer choisit sa cible (30, ou 25 si le drapeau PAL est pose)
+ * puis calcule la periode DEPUIS SON REGISTRE : ecrire 0xB89288 ne change rien.
+ * Le seul point ou la valeur peut etre substituee est le st32 lui-meme, a
+ * 0x6287d8 (l'appel suivant est a 0x6287dc, une instruction PS3 fait 4 octets).
+ *
+ * Ce guard pose la cible voulue dans gpr[3] juste avant ce store : le jeu
+ * ecrit alors lui-meme la valeur, sans course avec un poke externe.
+ *
+ * Desactive par defaut. GOWA_PAL_60=<n> l'active avec la cible n (20..240) ;
+ * GOWA_PAL_60=1 vaut 60. Refuse si le code du cadencer n'est pas celui de cette
+ * version du disque -- meme empreinte que pal_cadence_30_tick.
+ */
+constexpr uint32_t PAL60_SITE = 0x6287d8;
+constexpr uint64_t PAL60_CADENCER_HASH = 0x59986011905729edull;
+
+unsigned int pal60_cible() {
+    static const unsigned int v = [] {
+        const char* e = std::getenv("GOWA_PAL_60");
+        if (!e || !*e || std::string(e) == "0") return 0u;
+        int n = std::atoi(e);
+        if (n <= 1) return 60u;
+        return (n >= 20 && n <= 240) ? static_cast<unsigned int>(n) : 0u;
+    }();
+    return v;
+}
+
+bool pal60_guard(ppu::Context& ctx) {
+    ctx.gpr[3] = pal60_cible();
+    return false;
+}
+}  // namespace
+
 void tick_patches() {
 
     static const bool off = [] {
@@ -772,6 +807,17 @@ void install_patches() {
         }
         h->guard = p.guard;
         set_hook_flag(p.addr);
+    }
+    if (const unsigned int cible = pal60_cible()) {
+        if (vm::range_mapped(0x628348, 16) && pal30_hash(0x628348, 4) == PAL60_CADENCER_HASH) {
+            Hook*& h = g_hooks[PAL60_SITE];
+            if (!h) { h = new Hook; h->addr = PAL60_SITE; h->ring = true; }
+            h->guard = pal60_guard;
+            set_hook_flag(PAL60_SITE);
+            LOG_INFO("cadence", "cible d'images forcee a %u, guard sur 0x%08x", cible, PAL60_SITE);
+        } else {
+            LOG_WARN("cadence", "cible forcee refusee : le cadencer a 0x628348 n'est pas celui de cette version");
+        }
     }
     /* hook_inline_impl must be non-null for ppu::hook_inline() to dispatch.
      * A patch is armed by set_hook_flag(), and the generated code then tests
