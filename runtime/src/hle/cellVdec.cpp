@@ -1,3 +1,4 @@
+#include "runtime/vdec_slots.h"
 #include "runtime/vdec_open_params.h"
 #include "common.h"
 #include "runtime/guest_range.h"
@@ -32,11 +33,11 @@ enum : uint32_t { MSG_AUDONE = 0, MSG_PICOUT = 1, MSG_SEQDONE = 2, MSG_ERROR = 3
 enum : uint32_t { CODEC_MPEG2 = 0, CODEC_AVC = 1 };
 enum : uint32_t { FMT_ARGB = 0, FMT_RGBA = 1, FMT_UYVY = 2, FMT_YUV420 = 3 };
 
-constexpr uint32_t kItemSize = 0x50;
-constexpr uint32_t kInfoSize = 0x160;
-constexpr uint32_t kSlotSize = 0x200;
-constexpr uint32_t kSlots = 32;
-constexpr uint32_t kMemSize = 0x80000;
+constexpr uint32_t kItemSize = vdecslots::kItemSize;
+constexpr uint32_t kInfoSize = vdecslots::kInfoSize;
+constexpr uint32_t kSlotSize = vdecslots::kSlotSize;
+constexpr uint32_t kSlots = vdecslots::kSlots;
+constexpr uint32_t kMemSize = vdecslots::kMemSize;
 constexpr uint32_t kCmdDepth = 4;
 constexpr size_t kMaxInflight = 16;
 constexpr size_t kOutCap = 8;

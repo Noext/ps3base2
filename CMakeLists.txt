@@ -467,6 +467,11 @@ add_test(NAME check_guard_headers_used
 # savedata_scratch: the seven regions carved out of one 0x1000 buffer must not overlap
 # and must all fit. An overlap corrupts one structure with another and the damage would
 # surface in the title, not here. Verified by moving a region onto its neighbour.
+add_executable(vdec_slots tests/vdec_slots.cpp)
+target_compile_options(vdec_slots PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_slots PRIVATE runtime/include)
+add_test(NAME vdec_slots COMMAND vdec_slots)
+
 add_executable(savedata_scratch tests/savedata_scratch.cpp)
 target_compile_options(savedata_scratch PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(savedata_scratch PRIVATE runtime/include)
