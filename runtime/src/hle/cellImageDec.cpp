@@ -364,7 +364,7 @@ HLE_FUNC(cellPngDec, cellPngDecOpen) {
 
     /* *stream receives the sub-handle, not the main one. Writing the main handle
      * here made every sub-stream resolve to the same state. */
-    if (main_ea) vm::write32(main_ea, sub);
+    if (main_ea && vm::range_mapped(main_ea, 4)) vm::write32(main_ea, sub);
     LOG_INFO("cellPngDec", "Open: handle %u -> sub %u %dx%d, %zu bytes of RGBA, rc 0",
              handle, sub, w, h, ih->rgba.size());
     ret(ctx, 0);
@@ -417,7 +417,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
         /* (2) early exit */
         LOG_INFO("pngdec", "D2 EXIT: ih %s valid %s data 0x%08x",
                  ih ? "ok" : "null", (ih && ih->valid) ? "yes" : "no", data);
-        if (out_info) vm::write32(out_info + 12, 1);   /* ST_RESET */
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);   /* ST_RESET */
         ret(ctx, 0);
         return;
     }
@@ -429,14 +429,14 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
         LOG_ERROR("pngdec", "DecodeData: h%u rgba %zu != %zux%zu*4 = %zu", handle,
                   ih->rgba.size(), static_cast<size_t>(ih->width),
                   static_cast<size_t>(ih->height), expect);
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, static_cast<int32_t>(0x80611203));
         return;
     }
     if (ih->want_space == 4) {
         LOG_ERROR("pngdec", "DecodeData: PALETTE output requested but stb_image yields no palette "
                   "indices; cannot satisfy this without a palette-preserving decoder");
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, (int32_t)0x80611201);
         return;
     }
@@ -455,7 +455,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
                  data, ih->width, ih->height, pitch);
         LOG_WARN("pngdec", "DecodeData: destination 0x%08x too small for %ux%u pitch %u",
                  data, ih->width, ih->height, pitch);
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, 0);
         return;
     }
@@ -493,7 +493,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
                  b0[8],b0[9],b0[10],b0[11],b0[12],b0[13],b0[14],b0[15]);
     }
 
-    if (out_info) {
+    if (out_info && vm::range_mapped(out_info, 16)) {
         vm::write32(out_info + 0, 0);                 /* chunkInformation */
         vm::write32(out_info + 4, 0);                 /* numText */
         vm::write32(out_info + 8, 0);                 /* numUnknownChunk */
@@ -607,7 +607,7 @@ HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
     ih->rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
     stbi_image_free(px);
     ih->valid = true;
-    if (main_ea) vm::write32(main_ea, handle);
+    if (main_ea && vm::range_mapped(main_ea, 4)) vm::write32(main_ea, handle);
     LOG_INFO("cellJpgDec", "Open: handle %u -> %dx%d, %zu bytes of RGBA, rc 0",
              handle, w, h, ih->rgba.size());
     ret(ctx, 0);

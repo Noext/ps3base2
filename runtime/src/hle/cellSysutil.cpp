@@ -126,7 +126,7 @@ HLE_FUNC(cellSysutil, cellSysutilCheckCallback) {
  */
 HLE_FUNC(cellSysutil, cellSysutilGetSystemParamInt) {
     const uint32_t id = a32(ctx, 0), out = a32(ctx, 1);
-    if (!out) return ret(ctx, su::SYSUTIL_ERR_VALUE);       /* :519-522 */
+    if (!out || !vm::range_mapped(out, 4)) return ret(ctx, su::SYSUTIL_ERR_VALUE);   /* :519-522 */
     int32_t value = 0;
     const int32_t rc = su::system_param_int(id, value);
     if (rc < 0) {
