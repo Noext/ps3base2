@@ -175,10 +175,30 @@ LV2_SYSCALL(141, sys_timer_usleep) {
     static const long cap_us = std::getenv("GOWA_USLEEP_CAP") ? std::atol(std::getenv("GOWA_USLEEP_CAP")) : 0;
     /* Floor first, then cap. The other order makes the cap useless: with the
      * default floor of 100, capping 130 to 1 and then raising it back to 100
-     * leaves a 100 us sleep, so a "cap" test measures nothing. That is exactly
-     * what my first attempt did. A cap is meant to be the last word. */
+     * leaves a 100 us sleep, so a "cap" test measures nothing. A cap is meant to
+     * be the last word. */
     if (min_us && us < uint64_t(min_us)) us = uint64_t(min_us);
     if (cap_us > 0 && us > uint64_t(cap_us)) us = uint64_t(cap_us);
+    /* A cap below the floor turns a sleep into a busy wait, and that is not a
+     * neutral change: host::sleep_us() spins rather than yields under 100 us, so
+     * the calling thread burns its quantum instead of releasing it. Measured on
+     * the GTA frame loop, capping 130 us to 1 took the peak draw load from
+     * 9.2-11.0% to 4.0-4.4% across eight runs and cut flips 2.5x -- the game
+     * never reached the world, because the main thread stopped yielding and
+     * starved the RSX and audio threads. Say so instead of silently returning a
+     * busy wait for a knob whose name promises a shorter sleep. */
+    if (cap_us > 0 && min_us > 0 && cap_us < min_us) {
+        static const bool once = [] {
+            LOG_WARN("lv2", "GOWA_USLEEP_CAP=%ld is below the floor of %ld us: sleeps become a BUSY WAIT,",
+                     cap_us, min_us);
+            LOG_WARN("lv2", "the calling thread will spin instead of yielding. This starves other threads;",
+                     "");
+            LOG_WARN("lv2", "measured effect on a frame loop: 2.5x fewer frames, the game may not progress.",
+                     "");
+            return true;
+        }();
+        (void)once;
+    }
     guest::open_start_gate(guest::current());
     host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
     return CELL_OK;
