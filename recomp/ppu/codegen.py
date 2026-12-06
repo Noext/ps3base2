@@ -682,8 +682,19 @@ def gen_insn(m, w):
     return None
 
 
+# Addresses that want a hook BEFORE one instruction rather than at a function
+# entry. The emitter can only place a hook where it generates code, so a
+# mid-function site is expressible only through this list; without it the
+# flag was set and no generated code ever read that index.
+INLINE_HOOK_SITES = (
+    0x39ea58,   # skip_repeated_mip_eviction
+    0x41c480,   # wait_previous_edge_list_started
+    0x2d0258,   # fps_unlock_timestep
+    0x397540,   # restore_post_pass_keys
+)
+
 class Emitter:
-    def __init__(self, img, funcs, entries, import_base=0, image_index=0, text_lo=0):
+    def __init__(self, img, funcs, entries, import_base=0, image_index=0, text_lo=0, inline_hooks=()):
         self.img = img
         self.funcs = funcs
         self.entries = entries
@@ -691,6 +702,12 @@ class Emitter:
         self.image_index = image_index
         self.text_lo = text_lo
         self.unimpl = {}
+        # Addresses that want a hook BEFORE one instruction rather than at a
+        # function entry. The flag test below is the only place a hook can be
+        # placed, so a caller asking for a mid-function site had no mechanism at
+        # all: the flag was set and no generated code ever read that index. The
+        # four game patches and all 23 add_guard sites were in that state.
+        self.inline_hooks = set(inline_hooks)
 
     def fname(self, addr):
         return f"f_{addr:08x}"
@@ -735,6 +752,14 @@ class Emitter:
             m = mnemonic(w)
             if pc in labels:
                 out.append(f"L_{pc:x}:")
+            if pc in self.inline_hooks:
+                # A flag test before this instruction, so a caller can intervene
+                # mid-function. Same index formula as the entry test, so the
+                # runtime needs no second table.
+                out.append("    {")
+                out.append(f"        static const bool armed = ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] != 0;")
+                out.append(f"        if (armed && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
+                out.append("    }")
             body = self.control(pc, w, m, f)
             if body is None:
                 body = gen_insn(m, w)
@@ -1273,7 +1298,14 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
                 ("in %s%s+0x%x" % (symbol + " " if symbol else "",
                                    "f_%08x" % owner, laddr - owner))
                 if owner else "NOT IN ANY LIFTED FUNCTION"))
-        em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo)
+        # Inline hook sites for THIS image, resolved from the same span map the
+        # landmarks use. A site is only placeable if it falls inside a lifted
+        # function, because the emitter can only insert before an instruction it
+        # actually generates.
+        _inline = sorted(a for a in INLINE_HOOK_SITES
+                         if img.text_lo <= a < img.text_hi
+                         and any(slo <= a <= shi for slo, shi, _e in _spans))
+        em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo, _inline)
         for imp in img.imports:
             imports.append(dict(imp, image=idx))
         for exp in img.exports:

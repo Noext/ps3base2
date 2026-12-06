@@ -197,10 +197,15 @@ uint8_t* hook_flag_for(uint32_t addr) {
     return nullptr;
 }
 void (*hook_impl)(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn) = nullptr;
+bool (*hook_inline_impl)(Context& ctx, uint8_t* base, uint32_t addr) = nullptr;
 
 void hook_call(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn) {
     if (hook_impl) hook_impl(ctx, base, addr, fn);
     else fn(ctx, base);
+}
+
+bool hook_inline(Context& ctx, uint8_t* base, uint32_t addr) {
+    return hook_inline_impl ? hook_inline_impl(ctx, base, addr) : false;
 }
 
 double fres(double x) {

@@ -411,6 +411,14 @@ add_test(NAME crash_stack
 add_test(NAME ppu_dispatch_table
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/ppu_dispatch_table.py")
 
+# inline_hook_codegen: the emitter can place a hook before one instruction, not
+# only at a function entry. Without this the flag was set and no generated code
+# ever read that index, which is how four game patches and all 23 add_guard
+# sites came to be dead. Verified by disarming the emit: 3 of 7 checks fail.
+add_test(NAME inline_hook_codegen
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/test_inline_hook_codegen.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # ppu_seed_forms: the two seed forms, and why the named one exists. An absolute
 # seed is only valid for the layout it was recorded in; layout_for.py recomputes
 # every module base from the title's text extent, so an absolute seed silently

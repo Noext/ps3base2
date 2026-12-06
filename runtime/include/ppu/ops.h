@@ -63,6 +63,17 @@ uint8_t* hook_flag_for(uint32_t addr);
 extern void (*hook_impl)(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn);
 void hook_call(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn);
 
+/* Inline hook: a flag test emitted BEFORE a single instruction, not at a
+ * function entry. The codegen can only place a hook at f.entry, so every
+ * caller that wants to intervene mid-function (the four game patches and all
+ * 23 add_guard sites) had no mechanism and silently never ran. This is that
+ * mechanism: the generated code asks once, and the handler runs in place.
+ * Returns true when a handler ran, so the generated code can skip work. */
+bool hook_inline(Context& ctx, uint8_t* base, uint32_t addr);
+/* Set by hooks::init() when any inline site is armed. Null means no inline
+ * hook exists, so the generated test costs one null load. */
+extern bool (*hook_inline_impl)(Context& ctx, uint8_t* base, uint32_t addr);
+
 inline uint8_t ld8(uint8_t* b, uint32_t ea) { return b[ea]; }
 inline uint16_t ld16(uint8_t* b, uint32_t ea) { uint16_t v; std::memcpy(&v, b + ea, 2); return __builtin_bswap16(v); }
 inline uint32_t ld32(uint8_t* b, uint32_t ea) { uint32_t v; std::memcpy(&v, b + ea, 4); return __builtin_bswap32(v); }

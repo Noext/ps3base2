@@ -310,6 +310,20 @@ void impl(ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::BodyFn fn) {
     impl_body(h, ctx, base, addr, fn);
 }
 
+/* Inline hook: the generated code tests the flag before one instruction and calls
+ * here. There is no body function to run -- the instruction itself still runs
+ * afterwards -- so this only gives the guard a chance to observe or adjust the
+ * context. Returns true when a guard ran. */
+bool impl_inline(ppu::Context& ctx, uint8_t* base, uint32_t addr) {
+    auto found = g_hooks.find(addr);
+    if (found == g_hooks.end()) return false;
+    Hook* h = found->second;
+    if (!h) return false;
+    h->calls.fetch_add(1, std::memory_order_relaxed);
+    if (h->guard) h->guard(ctx);
+    return true;
+}
+
 void impl_body(Hook* h, ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::BodyFn fn) {
     h->calls.fetch_add(1, std::memory_order_relaxed);
     if (h->guard && h->guard(ctx)) return;
@@ -702,6 +716,7 @@ void add_guard(uint32_t addr, bool (*guard)(ppu::Context&)) {
      * hook_flags when hook_impl is set, so the guard was registered and never
      * called. Setting it here makes add_guard self-sufficient. */
     if (!ppu::hook_impl) ppu::hook_impl = impl;
+    if (!ppu::hook_inline_impl) ppu::hook_inline_impl = impl_inline;
 }
 
 void install_ppujobs() {
