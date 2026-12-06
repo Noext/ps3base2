@@ -45,15 +45,46 @@ void sleep_us(uint64_t us) {
     SetWaitableTimerEx(t, &due, 0, nullptr, nullptr, nullptr, 0);
     WaitForSingleObject(t, INFINITE);
 #else
-    timespec ts{static_cast<time_t>(us / 1000000), static_cast<long>(us % 1000000) * 1000L};
-    while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
+    /* clock_nanosleep is asked for `us` but returns LATER: the wake-up and this thread
+     * being rescheduled add a millisecond or two. For a 60 Hz frame that is 16.7 ms
+     * requested and ~19.2 ms observed -- 52 fps instead of 60 -- while the profiler shows
+     * main_thread 98% asleep, so it is not doing work.
+     *
+     * Sleeping `us` again on every call accumulates that overshoot. Keeping a per-thread
+     * DEADLINE and sleeping until it absolutely (TIMER_ABSTIME) stops the accumulation
+     * without spinning: an overshoot on one frame is absorbed by the next.
+     *
+     * A spike larger than one period resets the deadline instead of trying to catch up,
+     * which would otherwise turn one stall into a burst of back-to-back frames.
+     */
+    static thread_local int64_t deadline_ns = 0;
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t us_ns = static_cast<int64_t>(us) * 1000;
+    if (deadline_ns == 0 || now_ns - deadline_ns > us_ns + 2000000) deadline_ns = now_ns;
+    deadline_ns += us_ns;
+    if (deadline_ns <= now_ns) return;
+    timespec ts{static_cast<time_t>(deadline_ns / 1000000000),
+                static_cast<long>(deadline_ns % 1000000000)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
     }
 #endif
 }
 
 void sleep_until_ns(int64_t steady_ns) {
-    int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (steady_ns > now) sleep_us(static_cast<uint64_t>((steady_ns - now) / 1000));
+    /* Absolute by construction: going through sleep_us would add this wait to the
+     * per-thread deadline and shift every later frame. */
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (steady_ns <= now) return;
+#ifdef _WIN32
+    sleep_us(static_cast<uint64_t>((steady_ns - now + 999) / 1000));
+#else
+    timespec ts{static_cast<time_t>(steady_ns / 1000000000),
+                static_cast<long>(steady_ns % 1000000000)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
+    }
+#endif
 }
 
 }
