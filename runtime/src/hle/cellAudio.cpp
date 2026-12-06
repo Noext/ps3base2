@@ -522,6 +522,14 @@ HLE_FUNC(cellAudio, cellAudioPortOpen) {
         return ret(ctx, static_cast<int64_t>(rc));
     }
     const uint32_t num = vm::read32(out);
+    /* num comes back through the caller pointer. port_open is supposed to write a valid
+     * index, but indexing a vector with a value that originated in guest memory without a
+     * bound check is how an out-of-range write becomes a crash far from its cause. */
+    constexpr uint32_t kPortCount = sizeof(g_mgr.ports) / sizeof(g_mgr.ports[0]);
+    if (num >= kPortCount) {
+        LOG_ERROR("cellAudio", "PortOpen: port_open wrote index %u, only %u ports exist", num, kPortCount);
+        return ret(ctx, ERR_PARAM);
+    }
     const Port& p = g_mgr.ports[num];
     LOG_INFO("cellAudio", "cellAudioPortOpen: port %u, %u ch, %u blocks, attr 0x%llx, level %.3f -> "
              "portSize 0x%x at 0x%08x, readIndexAddr 0x%08x (status 0x%x)",

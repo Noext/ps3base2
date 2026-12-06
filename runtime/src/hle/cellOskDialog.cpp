@@ -123,6 +123,8 @@ HLE_FUNC(cellSysutil, cellOskDialogLoadAsync) {
     if (!param || !info) return ret(ctx, ERR_PARAM);
 
     /* CellOskDialogInputFieldInfo { message*, init_text*, limit_length } */
+    /* info was checked for null only; the three reads below cover 12 bytes. */
+    if (!vm::range_mapped(info, 12)) return ret(ctx, ERR_PARAM);
     const uint32_t message_ea = vm::read32(info + 0);
     const uint32_t init_ea = vm::read32(info + 4);
     const uint32_t limit = vm::read32(info + 8);
