@@ -595,24 +595,6 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
         LOG_ERROR("sceNpTrophy", "GetGameInfo: data buffer out of range");
         return ret(ctx, ERR_INVALID_ARGUMENT);
     }
-    /* The writers below range-guard; these two early fills did not. */
-    if (details_ea && !vm::range_mapped(details_ea, sizeof(GameDetails))) {
-        LOG_ERROR("sceNpTrophy", "GetGameInfo: details buffer out of range");
-        return ret(ctx, ERR_INVALID_ARGUMENT);
-    }
-    if (data_ea && !vm::range_mapped(data_ea, sizeof(GameData))) {
-        LOG_ERROR("sceNpTrophy", "GetGameInfo: data buffer out of range");
-        return ret(ctx, ERR_INVALID_ARGUMENT);
-    }
-    /* The writers below range-guard; these two early fills did not. */
-    if (details_ea && !vm::range_mapped(details_ea, sizeof(GameDetails))) {
-        LOG_ERROR("sceNpTrophy", "GetGameInfo: details buffer out of range");
-        return ret(ctx, ERR_INVALID_ARGUMENT);
-    }
-    if (data_ea && !vm::range_mapped(data_ea, sizeof(GameData))) {
-        LOG_ERROR("sceNpTrophy", "GetGameInfo: data buffer out of range");
-        return ret(ctx, ERR_INVALID_ARGUMENT);
-    }
     if (details_ea) pgw::fill(details_ea, 0, sizeof(GameDetails));
     if (data_ea) pgw::fill(data_ea, 0, sizeof(GameData));
 
