@@ -778,6 +778,9 @@ HLE_FUNC(sceNp, sceNpBasicSetPresenceDetails2) {
     if (!g_np.init) return ret(ctx, np::E_BASIC_NOT_INITIALIZED);
     if (!s.basic_handler_registered) return ret(ctx, np::E_BASIC_NOT_REGISTERED);
     if (!pres || options < 1 || options > 3) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
+    /* The payload word lives at pres + 0x208, so the structure must span 0x20C bytes;
+     * pres was checked for null only. */
+    if (!vm::range_mapped(pres, 0x20C)) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
     const uint32_t struct_size = vm::read32(pres);
     const uint32_t size = vm::read32(pres + 0x208);
     LOG_INFO("sceNp", "BasicSetPresenceDetails2 options=0x%x struct_size=0x%x size=%u",

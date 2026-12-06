@@ -443,6 +443,9 @@ int32_t query_attr(uint32_t codec, uint32_t level, uint32_t attr) {
 
 int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, uint32_t cb, uint32_t handle) {
     if (!res || !cb || !handle) return VDEC_ERROR_ARG;
+    /* res carries three words (mem_addr, mem_size, priority) and cb two (func, arg);
+     * both were checked for null only. */
+    if (!vm::range_mapped(res, 12) || !vm::range_mapped(cb, 8)) return VDEC_ERROR_ARG;
     if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
     auto d = std::make_shared<Decoder>();
     d->codec = codec;
