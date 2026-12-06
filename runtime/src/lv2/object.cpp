@@ -1,3 +1,4 @@
+#include "runtime/lv2_clock.h"
 #include "ppu/ops.h"
 #include "object.h"
 
@@ -50,8 +51,11 @@ bool remove_object(uint32_t id) {
 }
 
 uint64_t system_time_us() {
+    /* The arithmetic lives in runtime/lv2_clock.h and has a test: the guest clock must be
+     * monotone and must never report the epoch. It sat inline here, untestable, while the
+     * syscall above it returned a constant. */
     static const uint64_t start = ppu::timebase();
-    return (ppu::timebase() - start) / 80 + 1000000;
+    return lv2clock::from_timebase(ppu::timebase(), start);
 }
 
 }
