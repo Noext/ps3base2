@@ -587,8 +587,8 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
     if (!g_scratch) return ERR_ACCESS;
     const uint32_t cb = g_scratch + CB_RESULT;
-    const uint32_t list_get = g_scratch + CB_RESULT + 0x40;
-    const uint32_t fixed_set = list_get + 0x60;
+    const uint32_t list_get = g_scratch + sdscratch::kListGet;
+    const uint32_t fixed_set = g_scratch + sdscratch::kFixedSet;
     pgw::fill(list_get, 0, 0x60);
     pgw::fill(fixed_set, 0, 0x10);
     pgw::fill(cb, 0, 0x20);
@@ -1081,8 +1081,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
              listing.dir_num, raw_prefix.c_str(), dir_list_max, buf_size, listing.dir_list_num);
 
     const uint32_t cb = g_scratch + CB_RESULT;
-    const uint32_t list_get = cb + 0x40;
-    const uint32_t list_set = list_get + 0x60;
+    const uint32_t list_get = g_scratch + sdscratch::kListGet;
+    const uint32_t list_set = g_scratch + sdscratch::kFixedSet;
     pgw::fill(list_get, 0, 0x60);
     pgw::fill(list_set, 0, 0x18);
 
