@@ -19,10 +19,15 @@ namespace hle {
 
 namespace {
 
-constexpr uint32_t kUsernameSize = 128;
-constexpr uint32_t kUserMax = 64;
+/* The console values. Both were doubled-or-worse here: USERNAME_SIZE was 128 against the
+ * real 64, and USER_MAX was 64 against the real 16. That made write_userstat memset 128
+ * bytes into a 64-byte name field, and the list loop write 256 bytes into a 64-byte array --
+ * 64 and 192 bytes past what the caller allocated. Neither is a value this title exercises
+ * (cellUserInfo is cited zero times in the lifted tree), so it stayed latent. */
+constexpr uint32_t kUsernameSize = 64;   /* CELL_USERINFO_USERNAME_SIZE */
+constexpr uint32_t kUserMax = 16;        /* CELL_USERINFO_USER_MAX */
 
-/* CellUserInfoUserStat: u32 id, char name[128]. */
+/* CellUserInfoUserStat: u32 id, char name[64]. */
 void write_userstat(uint32_t ea, uint32_t id, const char* name)
 {
     vm::write32(ea, id);

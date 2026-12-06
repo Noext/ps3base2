@@ -369,6 +369,20 @@ target_include_directories(hook_flags PRIVATE runtime/include)
 target_compile_options(hook_flags PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME hook_flags COMMAND hook_flags)
 
+# celluserinfo_bounds: the two cellUserInfo constants were far larger than the
+# console values, so the handler wrote 64 and 192 bytes past the caller buffer.
+# cellUserInfo is cited zero times in the lifted tree, so it stayed latent.
+add_executable(celluserinfo_bounds tests/celluserinfo_bounds.cpp)
+target_include_directories(celluserinfo_bounds PRIVATE runtime/include runtime/src)
+# Only the three symbols it uses: hle::find, vm::g_base, and the reservation
+# path that vm::write32 goes through. Linking ps3base_runtime would drag in
+# Vulkan and fail to link.
+target_link_libraries(celluserinfo_bounds PRIVATE ps3base_ppu_ops)
+# The handler source is included directly: the registry is 15 lines in
+# ppu_runtime.cpp and linking that TU drags in the dispatch table and the
+# world. cellfiber_contract does the same.
+add_test(NAME celluserinfo_bounds COMMAND celluserinfo_bounds)
+
 # cellfiber_contract: the cellFiber HLE against the REAL library's behaviour,
 # read from the lifted firmware code. Pins three things that were wrong and are
 # each a silent false report rather than an error:
