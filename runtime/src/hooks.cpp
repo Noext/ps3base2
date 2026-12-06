@@ -709,6 +709,14 @@ void install_patches() {
         h->guard = p.guard;
         set_hook_flag(p.addr);
     }
+    /* hook_inline_impl must be non-null for ppu::hook_inline() to dispatch.
+     * A patch is armed by set_hook_flag(), and the generated code then tests
+     * the flag and calls hook_inline -- but if this pointer is null the call
+     * returns false and the guard never runs. Same shape as the trap add_guard()
+     * already guards against for hook_impl: registration succeeds, code never
+     * reached. All four patches were in that state after the inline-hook work
+     * made their flags reachable. */
+    if (!ppu::hook_inline_impl) ppu::hook_inline_impl = impl_inline;
 }
 
 void add_guard(uint32_t addr, bool (*guard)(ppu::Context&)) {
