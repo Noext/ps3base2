@@ -434,6 +434,13 @@ add_test(NAME ppu_dispatch_table
 # detector that silently reports 0 looks exactly like clean code -- the one failure
 # mode a detector must not have. Verified by neutralising the detector: 2 of 4 checks
 # fail.
+# check_hle_write_guards_selftest: the write twin, for the same reason. Both detectors
+# found dozens of defect classes and neither was tested. Verified by neutralising the
+# detector: 2 of 4 checks fail.
+add_test(NAME check_hle_write_guards_selftest
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_write_guards_selftest.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_test(NAME check_hle_read_guards_selftest
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_read_guards_selftest.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

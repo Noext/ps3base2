@@ -57,8 +57,18 @@ def check_file(path):
 
 
 def main():
+    # An optional directory lets the self-test point the detector at a fixture and
+    # prove it still FIRES. A detector that silently reports 0 unguarded writes is
+    # indistinguishable from clean code, and this one is the write twin of the read
+    # detector that had to learn the same lesson.
+    hle = HLE
+    if len(sys.argv) > 1:
+        hle = Path(sys.argv[1])
+        if not hle.is_dir():
+            print("check-hle-guards: %s is not a directory" % hle, file=sys.stderr)
+            return 2
     total = 0
-    for f in sorted(HLE.glob("*.cpp")):
+    for f in sorted(hle.glob("*.cpp")):
         hits = check_file(f)
         if hits:
             print(f.name)

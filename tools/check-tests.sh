@@ -62,7 +62,7 @@ fi
 missing=""
 for t in $(cat "$TMP/ct.$$"); do
     case "$t" in
-        lift_stamp|crash_stack|ppu_dispatch_table|ppu_seed_forms|ppu_run_extent_table|export_coverage|export_coverage_gate|check_tests|inline_hook_codegen|check_hle_read_guards_selftest)
+        lift_stamp|crash_stack|ppu_dispatch_table|ppu_seed_forms|ppu_run_extent_table|export_coverage|export_coverage_gate|check_tests|inline_hook_codegen|check_hle_read_guards_selftest|check_hle_write_guards_selftest)
             continue ;;   # scripts, not build-dir executables
     esac
     [ -x "$BUILD/$t" ] || missing="$missing $t"
