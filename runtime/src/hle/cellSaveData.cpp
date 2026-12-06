@@ -664,6 +664,13 @@ HLE_FUNC(cellSysutil, cellSaveDataListAutoLoad) {
              "funcFixed 0x%08x funcStat 0x%08x funcFile 0x%08x userdata 0x%x",
              version, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file, stack_userdata);
     if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    /* set_buf is read at +0x0, +0x4, +0x20 and +0x24, so it needs 0x28 bytes.
+     * cellSaveDataListDelete guards exactly that; this entry point did not, so a
+     * set_buf near the top of the address space was read across the boundary. */
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28)) {
+        LOG_WARN("savedata", "cellSaveDataListAutoLoad -> PARAM (setList/setBuf not readable)");
+        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    }
     ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, stack_userdata));
 }
 HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
@@ -693,6 +700,11 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
              version, user, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file,
              stack_userdata);
     if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    /* Same 0x28-byte set_buf guard as ListAutoLoad above. */
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28)) {
+        LOG_WARN("savedata", "cellSaveDataUserListAutoLoad -> PARAM (setList/setBuf not readable)");
+        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    }
     ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, stack_userdata));
 }
 
@@ -728,6 +740,12 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoSave) {
              version, user, err_dialog, set_buf, func_stat, func_file, container,
              userdata, dir_name_ea, name.c_str());
     if (name.empty() || !set_buf || !func_stat || !func_file) {
+        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    }
+    /* Same 0x28-byte set_buf guard: run_op reads set_buf at +0x0, +0x4, +0x20
+     * and +0x24 through op.set_buf. */
+    if (!vm::range_mapped(set_buf, 0x28)) {
+        LOG_WARN("savedata", "cellSaveDataUserAutoSave -> PARAM (setBuf not readable)");
         return ret(ctx, static_cast<int32_t>(ERR_PARAM));
     }
     const std::string folded = name;  /* verbatim: RPCS3 path is savedata/<dirName> */
