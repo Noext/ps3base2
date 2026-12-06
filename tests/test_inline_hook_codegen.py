@@ -6,11 +6,14 @@ nowhere else, so a caller asking for a mid-function site had no mechanism: the
 flag was set and no generated code ever read that index. Four game patches and
 all 23 add_guard sites were in that state.
 
-This checks the fix without a full lift: a site listed in inline_hooks gets a
-flag test immediately before its instruction, and a site that is not listed does
-not.
+The last check is the important one: the emitted C++ must COMPILE. Text checks
+alone are not enough -- while cleaning up this file I deleted a closing brace
+that belonged to the entry-hook wrapper and every text check still passed.
 """
+import os
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, "recomp")
 sys.path.insert(0, "recomp/ppu")
@@ -48,6 +51,23 @@ def emit(entry, insns, inline):
     return em.function(f)
 
 
+def compiles(src):
+    """True/False, or None when there is no g++ to ask."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.NamedTemporaryFile("w", suffix=".cpp", delete=False) as fh:
+        fh.write(src)
+        tmp = fh.name
+    try:
+        return subprocess.run(
+            ["g++", "-std=c++20", "-fsyntax-only",
+             "-I", os.path.join(root, "runtime", "include"), "-I", root, tmp],
+            capture_output=True, text=True).returncode == 0
+    except FileNotFoundError:
+        return None
+    finally:
+        os.unlink(tmp)
+
+
 def main():
     checks = 0
     fails = 0
@@ -79,14 +99,21 @@ def main():
     out = emit(entry, insns, [0x99999])
     check("out-of-function site emits nothing", "hook_inline" not in out)
 
-    # 6. The flag is read EVERY time, not cached. A "static const bool armed"
-    # would decide at the first execution of this instruction, so a hook armed
-    # later would never fire. That is the same class of bug as the one this
-    # whole file exists for, one layer down, and I wrote it once already.
+    # The flag is read EVERY time, not cached. A "static const bool armed" would
+    # decide at the first execution of this instruction, so a hook armed later
+    # would never fire -- the same class of bug as the one this file exists for.
     out = emit(entry, insns, [mid])
     check("flag is not cached in a static", "static const bool armed" not in out)
     check("flag test is inline in the if", "hook_flags[0][0x2] && ppu::hook_inline" in out)
 
+    # The emitted C++ must build. A generator whose output does not compile is
+    # worse than one that emits nothing: the failure lands on the next lift.
+    src = chr(35) + "include " + chr(34) + "ppu/ops.h" + chr(34) + chr(10) + out
+    ok = compiles(src)
+    if ok is None:
+        print("SKIP: no g++ to check the emitted code compiles")
+    else:
+        check("emitted code compiles", ok)
 
     if fails:
         print("FAILED %d of %d checks" % (fails, checks))

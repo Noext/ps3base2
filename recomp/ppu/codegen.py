@@ -789,6 +789,7 @@ class Emitter:
         out.append(f"    if (ppu::hook_flags[{self.image_index}][0x{f.entry - self.text_lo >> 2:x}]) [[unlikely]] {{")
         out.append(f"        ppu::hook_call(ctx, base, 0x{f.entry:x}, {name}_body);")
         out.append("        return;")
+        out.append("    }")
         out.append(f"    {name}_body(ctx, base);")
         out.append("}")
         return "\n".join(out)
