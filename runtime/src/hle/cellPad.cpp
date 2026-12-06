@@ -401,6 +401,7 @@ void fill(uint32_t out) {
     if (len < sysio::PAD_LEN_CHANGE_SENSOR_ON) {
         for (uint32_t i = sysio::PAD_LEN_CHANGE_PRESS_ON; i < sysio::PAD_LEN_CHANGE_SENSOR_ON; i++) b[i] = 0;
     }
+    if (!vm::range_mapped(out, 4 + uint64_t(len) * 2)) return;
     vm::write32(out, static_cast<uint32_t>(len));
     for (uint32_t i = 0; i < len; i++) vm::write16(out + 4 + i * 2, b[i]);
 }

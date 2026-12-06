@@ -443,6 +443,7 @@ HLE_FUNC(cellFiber, cellFiberPpuCreateFiber) {
      * would need it split into ints and is one more place to get wrong. */
     makecontext(&f.host_ctx, fiber_to_trampoline, 0);
 
+    if (!vm::range_mapped(fiber_ea, 4)) return ret(ctx, -1);
     vm::write32(fiber_ea, handle);
     LOG_INFO("cellFiber", "HLE CreateFiber #%u entry=0x%08x arg=0x%llx stack=0x%08x+0x%x prio=%u -> CELL_OK",
              handle, entry, static_cast<unsigned long long>(arg), ea_stack, size_stack, priority);

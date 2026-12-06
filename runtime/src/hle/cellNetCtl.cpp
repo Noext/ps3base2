@@ -292,6 +292,7 @@ HLE_FUNC(cellNetCtl, cellNetCtlNetStartDialogUnloadAsync) {
     if (rc == 0) {
         /* CellNetCtlNetStartDialogResult: be_t<u32> size, be_t<s32> result
          * (cellNetCtl.h:276-280). */
+        if (!vm::range_mapped(result, 8)) return ret(ctx, rc);
         vm::write32(result + 4, static_cast<uint32_t>(out.result));
         netctl_send_sysutil(netctl::SYSUTIL_NET_CTL_NETSTART_UNLOADED);
     }
