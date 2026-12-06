@@ -693,6 +693,7 @@ INLINE_HOOK_SITES = (
     0x41c480,   # wait_previous_edge_list_started
     0x2d0258,   # fps_unlock_timestep
     0x397540,   # restore_post_pass_keys
+    0x6287d8,   # pal_cadence_cible: the st32 of the frame target, before 0x6287dc
 )
 
 class Emitter:
