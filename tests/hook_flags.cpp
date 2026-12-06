@@ -58,10 +58,17 @@ uint8_t* hook_flag_for(uint32_t addr) {
 namespace {
 
 int failures = 0;
+int checks = 0;
 
 void check(bool ok, const char* what) {
+    checks++;
     if (!ok) {
-        std::printf("FAIL: %s\n", what);
+        /* "FAIL: " with a `what` argument printed nothing: the format had no
+         * %s, so a failing check reported a blank line and the name of the thing
+         * thing that broke was lost. Same defect as the port tests had. */
+        std::fputs("FAIL: ", stderr);
+        std::fputs(what, stderr);
+        std::fputc(0x0a, stderr);
         failures++;
     }
 }
@@ -99,7 +106,21 @@ int main() {
     check(ppu::hook_flag_for(0x21000000 + 4 * ppu::kImage1 + 0x1000) == nullptr, "well past the module resolves to nothing");
     check(ppu::hook_flag_for(0x18000000) == nullptr, "an address between images resolves to nothing");
 
-    if (failures == 0) std::printf("hook_flags: %u images, high image above 0x20000000, all checks passed\n", image::image_count);
-    else std::printf("hook_flags: %d FAILURES\n", failures);
+    /* 5. A MID-FUNCTION address resolves to a flag, not to nothing. This is the
+     * precondition the set_hook_flag() guard depends on: the flag is valid, but no
+     * generated code tests it there, because the emitter only places a test at a
+     * function entry. Both halves have to hold for the guard to be the right fix.
+     * text_lo + 0x100 is inside the game image and not a function entry. */
+    {
+        uint8_t* mid = ppu::hook_flag_for(image::images[0].text_lo + 0x100);
+        check(mid != nullptr, "a mid-function address still resolves to a flag");
+        if (mid) {
+            *mid = 1;
+            check(*mid == 1, "and the flag is writable there");
+        }
+    }
+
+    if (failures == 0) std::printf("ok: %d checks, %u images, high image above 0x20000000\n", checks, image::image_count);
+    else std::printf("FAILED %d of %d checks\n", failures, checks);
     return failures ? 1 : 0;
 }
