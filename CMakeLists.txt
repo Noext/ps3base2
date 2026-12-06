@@ -437,6 +437,14 @@ add_test(NAME ppu_dispatch_table
 # check_hle_write_guards_selftest: the write twin, for the same reason. Both detectors
 # found dozens of defect classes and neither was tested. Verified by neutralising the
 # detector: 2 of 4 checks fail.
+# check_hle_guard_budget: the unguarded counts may not go UP. Removing a guard is a
+# one-line edit and was measured to be invisible: with the read_src_bytes guard deleted,
+# ctest was still 69/69. A number that can silently regress is a snapshot, not a
+# measurement. Verified by deleting that guard: reads go 46 -> 52 and this fails.
+add_test(NAME check_hle_guard_budget
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_guard_budget.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_test(NAME check_hle_write_guards_selftest
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_write_guards_selftest.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

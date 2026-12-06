@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""The unguarded-count may not go UP.
+
+The two detectors report how many guest reads and writes reach memory without an
+extent guard. Those numbers were reduced from 102/116 to 46/77 over this series, one
+defect class at a time.
+
+Nothing stopped them from going back up. Removing a guard is a one-line edit, and it
+was measured to be invisible: with the read_src_bytes guard deleted, ctest was still
+69/69. A number that can silently regress is not a measurement, it is a snapshot.
+
+So this test pins both counts. It fails when either grows. When you FIX a case, lower
+the corresponding number in the same change -- the test then records the improvement
+instead of merely permitting it.
+"""
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# Lower these when you fix a case. Never raise them. A raise means a guard was lost.
+MAX_READS = 46
+MAX_WRITES = 77
+
+
+def count(tool):
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / tool)], capture_output=True, text=True)
+    m = re.search(r"(\d+) unguarded (read|write)", r.stdout)
+    if not m:
+        print("FAIL: %s printed no count; the report format changed" % tool)
+        return None
+    return int(m.group(1))
+
+
+fails = 0
+reads = count("check-hle-read-guards.py")
+writes = count("check-hle-guards.py")
+
+if reads is None or writes is None:
+    sys.exit(1)
+
+if reads > MAX_READS:
+    print("FAIL: %d unguarded reads, budget is %d -- a guard was lost" % (reads, MAX_READS))
+    fails += 1
+
+if writes > MAX_WRITES:
+    print("FAIL: %d unguarded writes, budget is %d -- a guard was lost" % (writes, MAX_WRITES))
+    fails += 1
+
+if not fails:
+    print("ok: reads %d/%d, writes %d/%d" % (reads, MAX_READS, writes, MAX_WRITES))
+    if reads < MAX_READS or writes < MAX_WRITES:
+        print("note: the counts went DOWN -- lower MAX_READS/MAX_WRITES in this file to record it")
+
+sys.exit(1 if fails else 0)
