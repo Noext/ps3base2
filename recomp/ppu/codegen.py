@@ -1317,6 +1317,15 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
                 if _a in _f.insns:
                     _inline.append(_a)
                     break
+            else:
+                # The site is in this image but not an instruction of any lifted
+                # function. Dropping it silently is the exact failure this feature
+                # exists to remove: the caller believes a hook is armed and nothing
+                # reads the flag. Say it, once per site, at lift time.
+                print("%-16s inline hook 0x%08x is NOT an instruction of any lifted function:"
+                      % (spec["name"], _a))
+                print("%-16s   the hook would never fire; fix the address or drop it"
+                      % (spec["name"],))
         _inline.sort()
         em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo, _inline)
         for imp in img.imports:
