@@ -467,6 +467,11 @@ add_test(NAME check_guard_headers_used
 # savedata_scratch: the seven regions carved out of one 0x1000 buffer must not overlap
 # and must all fit. An overlap corrupts one structure with another and the damage would
 # surface in the title, not here. Verified by moving a region onto its neighbour.
+add_executable(fs_access tests/fs_access.cpp)
+target_compile_options(fs_access PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(fs_access PRIVATE runtime/include)
+add_test(NAME fs_access COMMAND fs_access)
+
 add_executable(lv2_clock tests/lv2_clock.cpp)
 target_compile_options(lv2_clock PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(lv2_clock PRIVATE runtime/include)

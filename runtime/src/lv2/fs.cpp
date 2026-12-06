@@ -1,3 +1,4 @@
+#include "runtime/fs_access.h"
 #include "object.h"
 #include "runtime/pgwrite.h"
 #include "runtime/vfs.h"
@@ -542,17 +543,13 @@ LV2_SYSCALL(816, sys_fs_access) {
     if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
     const int32_t mode = s32arg(ctx, 1);
     std::error_code ec;
+    /* The decision lives in runtime/fs_access.h with a test: a missing file is ENOENT, and a
+     * write bit on an existing path is EACCES because the VFS is read-only. */
     const bool exists = fsys::exists(host, ec);
-    if (!exists) {
-        LOG_INFO("fs", "access '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
-        return CELL_ENOENT;
-    }
-    /* W_OK (2) cannot be promised on a read-only mount. */
-    if (mode & 2) {
+    if (!exists) LOG_INFO("fs", "access '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
+    else if (fsaccess::wants_write(mode))
         LOG_INFO("fs", "access '%s' -> EACCES (write requested, VFS is read-only)", guest.c_str());
-        return CELL_EACCES;
-    }
-    return CELL_OK;
+    return fsaccess::answer(exists, mode);
 }
 
 LV2_SYSCALL(818, sys_fs_lseek) {
