@@ -467,6 +467,11 @@ add_test(NAME check_guard_headers_used
 # savedata_scratch: the seven regions carved out of one 0x1000 buffer must not overlap
 # and must all fit. An overlap corrupts one structure with another and the damage would
 # surface in the title, not here. Verified by moving a region onto its neighbour.
+add_executable(spurs_ef tests/spurs_ef.cpp)
+target_compile_options(spurs_ef PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(spurs_ef PRIVATE runtime/include)
+add_test(NAME spurs_ef COMMAND spurs_ef)
+
 add_executable(fiber_stack tests/fiber_stack.cpp)
 target_compile_options(fiber_stack PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(fiber_stack PRIVATE runtime/include)
