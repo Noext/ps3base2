@@ -445,6 +445,14 @@ add_test(NAME ppu_dispatch_table
 # site. read_src_bytes read up to +24 with no guard at all; the size written inline
 # afterwards could not be tested. Verified by widening the structure or by pointing a
 # field offset past kSrcBytes: the boundary and containment checks fail.
+# osk_dialog_info: CellOskDialogInputFieldInfo extent as a decision. The handler read
+# three words after a null check; the size was implicit, so nothing could be tested.
+# Verified by shrinking the structure: the coverage check fails.
+add_executable(osk_dialog_info tests/osk_dialog_info.cpp)
+target_compile_options(osk_dialog_info PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(osk_dialog_info PRIVATE runtime/include)
+add_test(NAME osk_dialog_info COMMAND osk_dialog_info)
+
 add_executable(pngdec_src tests/pngdec_src.cpp)
 target_compile_options(pngdec_src PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(pngdec_src PRIVATE runtime/include)

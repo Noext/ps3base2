@@ -1,3 +1,4 @@
+#include "runtime/osk_dialog_info.h"
 #include "common.h"
 #include "sysutil_hle.h"
 #include "runtime/sysutil_events.h"
@@ -124,10 +125,10 @@ HLE_FUNC(cellSysutil, cellOskDialogLoadAsync) {
 
     /* CellOskDialogInputFieldInfo { message*, init_text*, limit_length } */
     /* info was checked for null only; the three reads below cover 12 bytes. */
-    if (!vm::range_mapped(info, 12)) return ret(ctx, ERR_PARAM);
-    const uint32_t message_ea = vm::read32(info + 0);
-    const uint32_t init_ea = vm::read32(info + 4);
-    const uint32_t limit = vm::read32(info + 8);
+    if (!vm::range_mapped(info, oskfmt::kInputFieldInfoBytes)) return ret(ctx, ERR_PARAM);
+    const uint32_t message_ea = vm::read32(info + oskfmt::kMessageOffset);
+    const uint32_t init_ea = vm::read32(info + oskfmt::kInitTextOffset);
+    const uint32_t limit = vm::read32(info + oskfmt::kLimitLengthOffset);
     if (limit > MAX_TEXT) return ret(ctx, ERR_PARAM);
 
     Osk& s = state();
