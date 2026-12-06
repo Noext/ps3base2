@@ -86,3 +86,28 @@ warning. Selection now requires membership in the function instruction set. All 
 real patches survive: each is 4-byte aligned within its function run.
 
 Test: 11 checks.
+
+## Verified end to end on real data
+
+The selection now warns when a site is not an instruction of any lifted function.
+
+This is the first time the feature has actually run. `setup.py` invokes codegen with
+`cwd=ROOT`, so lifting through it uses the PARENT checkout's `codegen.py`, which predates
+inline hooks -- two lifts ran and emitted nothing before I noticed. Running the worktree
+codegen directly produces, in `/tmp/lift-direct/gta_028.cpp:4599`:
+
+```c
+if (ppu::hook_flags[0][0xb0016] && ppu::hook_inline(ctx, base, 0x2d0258)) {}
+```
+
+inside `f_002d01e8`, with 0xb0016 = (0x2d0258 - 0x10200) >> 2. All four sites emit; a
+standalone check confirms each lands in its function instruction set:
+
+```
+0x39ea58 in f_39ea2c   0x41c480 in f_41be68
+0x2d0258 in f_2d01e8   0x397540 in f_3973d8
+```
+
+Two mistakes of mine this round, both caught: I grepped `ppu/*.cpp` when codegen writes
+directly into the out dir, and concluded the feature emitted nothing; and I lifted twice
+through `setup.py` before noticing `cwd=ROOT` makes it use the other checkout's lifter.
