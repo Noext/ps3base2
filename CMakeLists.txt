@@ -464,18 +464,17 @@ add_test(NAME check_guard_headers_used
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-# savedata_scratch: the seven regions carved out of one 0x1000 buffer must not overlap
-# and must all fit. An overlap corrupts one structure with another and the damage would
-# surface in the title, not here. Verified by moving a region onto its neighbour.
-add_executable(fs_access tests/fs_access.cpp)
-target_compile_options(fs_access PRIVATE ${PS3BASE_ARCH_FLAGS})
-target_include_directories(fs_access PRIVATE runtime/include)
-add_test(NAME fs_access COMMAND fs_access)
-
 add_executable(lv2_clock tests/lv2_clock.cpp)
 target_compile_options(lv2_clock PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(lv2_clock PRIVATE runtime/include)
 add_test(NAME lv2_clock COMMAND lv2_clock)
+# fs_access: what cellFsAccess answers. It returned CELL_OK unconditionally, telling a
+# caller that a file it cannot see exists and is readable. The decision is a header: a
+# missing path is ENOENT, a write bit is EACCES because the VFS is read-only.
+add_executable(fs_access tests/fs_access.cpp)
+target_compile_options(fs_access PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(fs_access PRIVATE runtime/include)
+add_test(NAME fs_access COMMAND fs_access)
 
 add_executable(spurs_ef tests/spurs_ef.cpp)
 target_compile_options(spurs_ef PRIVATE ${PS3BASE_ARCH_FLAGS})
