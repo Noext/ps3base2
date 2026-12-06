@@ -161,6 +161,7 @@ HLE_FUNC(cellSysutil, cellOskDialogUnloadAsync) {
     if (!result_ea) return ret(ctx, ERR_PARAM);
     Osk& s = state();
     std::lock_guard lk(s.m);
+    if (!vm::range_mapped(result_ea, 8)) return ret(ctx, -1);
     const uint32_t capacity = vm::read32(result_ea + 4);
     const uint32_t buf = vm::read32(result_ea + 8);
     const uint32_t n = to_guest(buf, capacity, s.text);
