@@ -68,3 +68,21 @@ dead -- which is correct for the trees that exist today.
 The 23 `add_guard` sites are NOT in the list: each needs its own decision about whether
 an inline hook at that instruction is what was meant, and several are jobsys internals
 whose correct placement is not obvious from the address alone.
+## Two defects found in the fix itself
+
+**1. The emitted C++ did not compile.** While cleaning up the emit I removed every
+`out.append("    }")` in the block, and one belonged to the ENTRY hook wrapper, not to the
+new code. The wrapper came out missing its closing brace -- on every function of every
+image, at the next lift. All ten text checks passed.
+
+The test now COMPILES the emitted code (`g++ -std=c++20 -fsyntax-only` against the real
+headers). Removing the brace again fails exactly that check. Checking the text of
+generated code is not checking the code.
+
+**2. A site in a gap was silently skipped.** Selection tested only whether an address
+fell inside a function SPAN, but the emitter iterates decoded instructions. A site
+between them was inside the span, not an instruction, and produced no hook and no
+warning. Selection now requires membership in the function instruction set. All four
+real patches survive: each is 4-byte aligned within its function run.
+
+Test: 11 checks.
