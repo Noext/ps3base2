@@ -617,8 +617,14 @@ HLE_FUNC(cellAudio, cellAudioCreateNotifyEventQueue) {
     const int32_t rc = audio::create_notify_event_queue(g_mgr, id_ea, key_ea, 0);
     if (rc) LOG_WARN("cellAudio", "cellAudioCreateNotifyEventQueue(id=0x%08x, key=0x%08x) -> 0x%08x", id_ea, key_ea,
                      static_cast<uint32_t>(rc));
-    else LOG_INFO("cellAudio", "cellAudioCreateNotifyEventQueue: id 0x%08x key 0x%llx", vm::read32(id_ea),
-                  static_cast<unsigned long long>(vm::read64(key_ea)));
+    else {
+        /* The queue was created; reading the caller's pointers for the log line must not be
+         * what faults. Both are dereferenced only when mapped. */
+        const uint32_t id_v = (id_ea && vm::range_mapped(id_ea, 4)) ? vm::read32(id_ea) : 0;
+        const uint64_t key_v = (key_ea && vm::range_mapped(key_ea, 8)) ? vm::read64(key_ea) : 0;
+        LOG_INFO("cellAudio", "cellAudioCreateNotifyEventQueue: id 0x%08x key 0x%llx", id_v,
+                 static_cast<unsigned long long>(key_v));
+    }
     ret(ctx, static_cast<int64_t>(rc));
 }
 

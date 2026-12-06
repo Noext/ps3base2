@@ -112,6 +112,13 @@ void release_image_handle(uint32_t id) {
  * error is informative rather than mysterious. */
 bool read_src_bytes(uint32_t src_ea, std::vector<uint8_t>& out) {
     if (!src_ea) { LOG_WARN("pngdec", "SRC: src_ea 0 -> no source structure"); return false; }
+    /* CellPngDecSrc spans 28 bytes: select, fileName, fileOffset, fileSize, and the
+     * buffer form's streamPtr/streamSize at +20/+24. Only null was checked, so a caller
+     * passing a 4-byte pointer had the rest read past it. */
+    if (!vm::range_mapped(src_ea, 28)) {
+        LOG_WARN("pngdec", "SRC: structure at 0x%08x is not 28 mapped bytes", src_ea);
+        return false;
+    }
     /* CellPngDecSrc: s32 srcSelect, char* fileName, s64 fileOffset, u32
      * fileSize. srcSelect 0 means "from file". */
     const int32_t select = static_cast<int32_t>(vm::read32(src_ea));
