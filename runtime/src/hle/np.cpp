@@ -1,3 +1,4 @@
+#include "runtime/np_presence.h"
 #include "common.h"
 #include "runtime/pgwrite.h"
 #include "commerce2_hle.h"
@@ -780,9 +781,9 @@ HLE_FUNC(sceNp, sceNpBasicSetPresenceDetails2) {
     if (!pres || options < 1 || options > 3) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
     /* The payload word lives at pres + 0x208, so the structure must span 0x20C bytes;
      * pres was checked for null only. */
-    if (!vm::range_mapped(pres, 0x20C)) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
-    const uint32_t struct_size = vm::read32(pres);
-    const uint32_t size = vm::read32(pres + 0x208);
+    if (!vm::range_mapped(pres, nppresence::kPresenceBytes)) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
+    const uint32_t struct_size = vm::read32(pres + nppresence::kStructSizeOffset);
+    const uint32_t size = vm::read32(pres + nppresence::kPayloadSizeOffset);
     LOG_INFO("sceNp", "BasicSetPresenceDetails2 options=0x%x struct_size=0x%x size=%u",
              options, struct_size, size);
     if (size > np::MAX_PRESENCE_SIZE) return ret(ctx, np::E_BASIC_EXCEEDS_MAX);

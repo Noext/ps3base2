@@ -448,6 +448,13 @@ add_test(NAME ppu_dispatch_table
 # osk_dialog_info: CellOskDialogInputFieldInfo extent as a decision. The handler read
 # three words after a null check; the size was implicit, so nothing could be tested.
 # Verified by shrinking the structure: the coverage check fails.
+# np_presence: the presence-details extent as a decision. The handler read pres + 0x208
+# after a null check -- a 520-byte overrun. Verified by shrinking the structure.
+add_executable(np_presence tests/np_presence.cpp)
+target_compile_options(np_presence PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(np_presence PRIVATE runtime/include)
+add_test(NAME np_presence COMMAND np_presence)
+
 add_executable(osk_dialog_info tests/osk_dialog_info.cpp)
 target_compile_options(osk_dialog_info PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(osk_dialog_info PRIVATE runtime/include)
