@@ -11,6 +11,7 @@
 #include "runtime/jobsys.h"
 #include "jobsys/jobs_graph.h"
 #include "runtime/image.h"
+#include "runtime/kernel.h"
 #include "runtime/reservation.h"
 #include "runtime/trace.h"
 #include "jobsys/edge_consumer.h"
@@ -58,6 +59,20 @@ static bool set_hook_flag(uint32_t addr) {
     uint8_t* f = ppu::hook_flag_for(addr);
     if (!f) {
         LOG_WARN("hook", "no image owns 0x%08x: hook flag NOT set (this is a lift/layout bug, not a game bug)", addr);
+        return false;
+    }
+    /* The flag alone is not enough. hook_flag_for() returns a valid byte for
+     * ANY address inside an image text segment, but the lifted code only ever
+     * TESTS the flag at a function entry -- one "if (hook_flags[i][addr >> 2])"
+     * per function, 20082 of them. A hook placed mid-function therefore sets a
+     * byte nobody reads and silently never fires.
+     *
+     * All four game patches were in exactly that state: 0x39ea58, 0x41c480,
+     * 0x2d0258 and 0x397540 are each inside a function (at +0x2c, +0x618,
+     * +0x70, +0x168), so none of them could ever run. Nothing warned, because
+     * the flag was set successfully. Refuse the address and say so instead. */
+    if (!lv2::has_code_at(addr)) {
+        LOG_WARN("hook", "0x%08x is not a function entry: hook flag NOT set, this hook could never fire", addr);
         return false;
     }
     *f = 1;
