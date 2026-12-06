@@ -206,9 +206,9 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
     if (!thread_in_ea || !slot_ea) return false;
     /* CellPngDecThreadInParam spans at least 0x1C bytes (the last documented field is
      * cbCtrlFreeArg at +0x18); only null was checked. */
-    if (!vm::range_mapped(thread_in_ea, 0x1C)) return false;
-    const uint32_t malloc_fn = vm::read32(thread_in_ea + 0x0C);
-    const uint32_t malloc_arg = vm::read32(thread_in_ea + 0x10);
+    if (!vm::range_mapped(thread_in_ea, pngdec::kThreadInParamBytes)) return false;
+    const uint32_t malloc_fn = vm::read32(thread_in_ea + pngdec::kMallocFuncOffset);
+    const uint32_t malloc_arg = vm::read32(thread_in_ea + pngdec::kMallocArgOffset);
     if (malloc_fn) {
         /* Call the title's allocator for a handle-sized block, then write our
          * id into it. The slot receives that pointer, which is what the title

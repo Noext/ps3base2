@@ -30,6 +30,22 @@ constexpr uint32_t kSrcBytes = kStreamSizeOffset + kStreamSizeWidth;
 /* True when the caller's structure spans every field this port reads. */
 inline bool src_fits(uint32_t mapped_bytes) { return mapped_bytes >= kSrcBytes; }
 
+/* CellPngDecThreadInParam. Layout recorded in cellImageDec.cpp:
+ *   +0x0C u32 cbCtrlMallocFunc   (called with arg, size)
+ *   +0x10 u32 cbCtrlMallocArg
+ *   +0x14 u32 cbCtrlFreeFunc
+ *   +0x18 u32 cbCtrlFreeArg      <- last documented field
+ */
+constexpr uint32_t kMallocFuncOffset = 0x0C;
+constexpr uint32_t kMallocArgOffset = 0x10;
+constexpr uint32_t kFreeArgOffset = 0x18;
+constexpr uint32_t kThreadInParamWidth = 4;
+
+/* The structure ends after cbCtrlFreeArg, so its extent is that offset plus a word. */
+constexpr uint32_t kThreadInParamBytes = kFreeArgOffset + kThreadInParamWidth;
+
+inline bool thread_in_fits(uint32_t mapped_bytes) { return mapped_bytes >= kThreadInParamBytes; }
+
 }  // namespace pngdec
 
 #endif

@@ -11,8 +11,10 @@
 namespace {
 
 int g_failures = 0;
+int g_checks = 0;   /* counted, never written by hand: a hand-maintained total drifts */
 
 void check(bool ok, const char* what) {
+    g_checks++;
     if (!ok) { std::printf("FAIL %s\n", what); g_failures++; }
 }
 
@@ -27,6 +29,16 @@ int main() {
     check(pngdec::kStreamPtrOffset + 4 <= pngdec::kSrcBytes, "streamPtr is inside the structure");
     check(pngdec::kStreamSizeOffset + 4 <= pngdec::kSrcBytes, "streamSize is inside the structure");
 
+    /* CellPngDecThreadInParam: the offsets the allocator path reads must be inside it. */
+    check(pngdec::kThreadInParamBytes == pngdec::kFreeArgOffset + pngdec::kThreadInParamWidth,
+          "kThreadInParamBytes covers the last declared field");
+    check(pngdec::kMallocFuncOffset + 4 <= pngdec::kThreadInParamBytes,
+          "cbCtrlMallocFunc is inside the structure");
+    check(pngdec::kMallocArgOffset + 4 <= pngdec::kThreadInParamBytes,
+          "cbCtrlMallocArg is inside the structure");
+    check(!pngdec::thread_in_fits(pngdec::kThreadInParamBytes - 1), "thread-in one byte short is refused");
+    check(pngdec::thread_in_fits(pngdec::kThreadInParamBytes), "thread-in exactly kThreadInParamBytes is accepted");
+
     /* Boundaries: one byte short is not enough, exactly enough is. */
     check(!pngdec::src_fits(0), "a zero-byte mapping is refused");
     check(!pngdec::src_fits(pngdec::kSrcBytes - 1), "one byte short is refused");
@@ -34,9 +46,8 @@ int main() {
     check(pngdec::src_fits(pngdec::kSrcBytes + 4), "a larger mapping is accepted");
 
     if (g_failures) {
-        std::printf("FAILED %d checks\n", g_failures);
         return 1;
     }
-    std::printf("ok: 7 checks\n");
+    std::printf("ok: %d checks\n", g_checks);
     return 0;
 }
