@@ -123,7 +123,7 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2CreateCtx) {
                                           ctx_id_out != 0, &out);
     /* idm's allocation happens before the store, so a successful call writes
      * ctx_id even when the pointer is present (sceNpCommerce2.cpp:175-176). */
-    if (r == 0 && ctx_id_out) vm::write32(ctx_id_out, out);
+    if (r == 0 && ctx_id_out && vm::range_mapped(ctx_id_out, 4)) vm::write32(ctx_id_out, out);
     if (handler) cbwatch::note_register("commerce2", handler, arg);
     COM2_LOG("CreateCtx", "version=%u npId=0x%08x handler=0x%08x arg=0x%08x out=0x%08x -> 0x%08x ctx=%u",
              version, np_id, handler, arg, ctx_id_out, static_cast<uint32_t>(r), out);
