@@ -84,7 +84,7 @@ HLE_FUNC(cellL10n, UTF16stoUTF8s) {
     }
 
     /* The bytes written go back through the dst_len pointer. */
-    if (dst_len_ea) vm::write32(dst_len_ea, produced);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, produced);
     LOG_TRACE("cellL10n", "UTF16stoUTF8s: %u code units -> %u bytes", src_len, produced);
     ret(ctx, 0);
 }
@@ -134,7 +134,7 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
         }
     }
 
-    if (dst_len_ea) vm::write32(dst_len_ea, out_units);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, out_units);
     ret(ctx, 0);
 }
 
@@ -192,7 +192,7 @@ HLE_FUNC(cellL10n, l10n_convert_str) {
         if (dst) std::memcpy(dst + produced, enc, n);
         produced += static_cast<uint32_t>(n);
     }
-    if (dst_len_ea) vm::write32(dst_len_ea, produced);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, produced);
     ret(ctx, 0);
 }
 
