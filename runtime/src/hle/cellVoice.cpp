@@ -104,7 +104,7 @@ HLE_FUNC(cellVoice, cellVoiceCreatePort) {
     const int32_t rc = create_port(g_manager, out, arg);
     if (rc) LOG_WARN("cellVoice", "cellVoiceCreatePort(portId=0x%x, pArg=0x%x) -> 0x%08x",
                      out, arg, static_cast<uint32_t>(rc));
-    else LOG_DEBUG("cellVoice", "cellVoiceCreatePort -> 0x%x", vm::read32(out));
+    else if (vm::range_mapped(out, 4)) LOG_DEBUG("cellVoice", "cellVoiceCreatePort -> 0x%x", vm::read32(out));
     ret_err(ctx, rc);
 }
 

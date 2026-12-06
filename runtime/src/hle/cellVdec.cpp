@@ -683,7 +683,7 @@ HLE_FUNC(libvdec, cellVdecGetPicture) {
     auto d = get(a32(ctx, 0));
     uint32_t fmt = a32(ctx, 1);
     uint32_t buf = a32(ctx, 2);
-    if (!d || !fmt) return ret(ctx, VDEC_ERROR_ARG);
+    if (!d || !fmt || !vm::range_mapped(fmt, 9)) return ret(ctx, VDEC_ERROR_ARG);
     uint32_t type = vm::read32(fmt);
     uint32_t matrix = vm::read32(fmt + 4);
     uint8_t alpha = vm::ptr(fmt + 8)[0];
