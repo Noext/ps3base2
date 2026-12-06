@@ -68,7 +68,7 @@ void reset_perm() { perm() = Permission{}; }
 void write_size(uint32_t ea, int32_t free_kb, int32_t size_kb, int32_t sys_kb) {
     /* CellGameContentSize { be s32 hddFreeSizeKB; be s32 sizeKB; be s32 sysSizeKB; }
      * refs/.../cellGame.h:160-165. */
-    if (!ea) return;
+    if (!ea || !vm::range_mapped(ea, 12)) return;
     vm::write32(ea, static_cast<uint32_t>(free_kb));
     vm::write32(ea + 4, static_cast<uint32_t>(size_kb));
     vm::write32(ea + 8, static_cast<uint32_t>(sys_kb));
@@ -136,6 +136,7 @@ HLE_FUNC(cellGame, cellGameBootCheck) {
         p.guest_dir = "/dev_bdvd/PS3_GAME";
     }
 
+    if (!vm::range_mapped(type_ea, 4) || !vm::range_mapped(attr_ea, 4)) return;
     vm::write32(type_ea, m.type);
     vm::write32(attr_ea, m.attributes);
     write_size(size_ea, HDD_FREE_SIZE_KB, SIZEKB_NOTCALC, 4);
