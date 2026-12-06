@@ -789,8 +789,9 @@ HLE_FUNC(cellSaveData, cellSaveDataGetListItem) {
      * out-pointers were written with only a null check. */
     if ((dir && !vm::range_mapped(dir, 0x38)) ||
         (sys_file_param && !vm::range_mapped(sys_file_param, 0x610)) ||
-        (bind && !vm::range_mapped(bind, 4))) {
-        LOG_WARN("savedata", "GetListItem -> PARAM (dir/sysFileParam/bind not readable)");
+        (bind && !vm::range_mapped(bind, 4)) ||
+        (size_kb && !vm::range_mapped(size_kb, 4))) {
+        LOG_WARN("savedata", "GetListItem -> PARAM (dir/sysFileParam/bind/sizeKB not readable)");
         return ret(ctx, static_cast<int32_t>(ERR_PARAM));
     }
     const std::string path = save_root() + "/" + name;
