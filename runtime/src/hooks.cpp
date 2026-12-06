@@ -72,6 +72,12 @@ static bool set_hook_flag(uint32_t addr) {
      * +0x70, +0x168), so none of them could ever run. Nothing warned, because
      * the flag was set successfully. Refuse the address and say so instead. */
     if (!lv2::has_code_at(addr)) {
+        /* The codegen emits its hook check once per function, at f.entry, and
+         * nowhere else (recomp/ppu/codegen.py). A caller that wants a
+         * mid-function hook therefore has no mechanism for it: the flag is set
+         * successfully, but no generated code ever tests that index. Say so,
+         * because the flag going in silently is what hid this for four patches
+         * and all 23 add_guard sites. */
         LOG_WARN("hook", "0x%08x is not a function entry: hook flag NOT set, this hook could never fire", addr);
         return false;
     }
