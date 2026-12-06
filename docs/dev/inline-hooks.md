@@ -111,3 +111,26 @@ standalone check confirms each lands in its function instruction set:
 Two mistakes of mine this round, both caught: I grepped `ppu/*.cpp` when codegen writes
 directly into the out dir, and concluded the feature emitted nothing; and I lifted twice
 through `setup.py` before noticing `cwd=ROOT` makes it use the other checkout's lifter.
+
+## The chain, and where it stops
+
+Checking the whole path rather than each part found one more gap: install_patches()
+armed the flag and stored the guard but never set ppu::hook_inline_impl, so the
+generated test called hook_inline(), got false, and the guard was never invoked. The
+same trap add_guard() already guards against for hook_impl. Fixed.
+
+After that, each link was measured separately:
+
+| link | measured |
+|---|---|
+| flag armed | set_hook_flag returns 1 for all four patches |
+| test emitted | /tmp/lift-direct/gta_028.cpp:4599 |
+| hook_inline dispatchable | installed in both install_patches and add_guard |
+| the instruction executes | NO -- a probe before each of the four emitted tests |
+  never fired in 60 s, with the run healthy (50 flips, 0 errors) |
+
+So the port side is now correct end to end, and the remaining absence is a property of
+the game: 0x39ea58, 0x41c480, 0x2d0258 and 0x397540 are cold paths here -- mip
+eviction, edge lists and post-pass keys are reached only in situations a 60 s run does
+not enter. Saying a hook does nothing without this measurement would have been
+another unverified claim.
