@@ -162,7 +162,8 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         static std::atomic<uint64_t> cnt[64];
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
-            if ((c % 50000) == 0) LOG_INFO("usleepcall", "site=0x%08x lr=0x%08x count %llu", site, lr, (unsigned long long)c);
+            if ((c % 50000) == 0) LOG_INFO("usleepcall", "site=0x%08x lr=0x%08x us=%llu count %llu", site, lr,
+                                                    (unsigned long long)us, (unsigned long long)c);
         }
     }
 #endif
@@ -172,8 +173,12 @@ LV2_SYSCALL(141, sys_timer_usleep) {
      * always 130 -- above the default floor of 100. Lowering the floor therefore
      * changed nothing and told us nothing. */
     static const long cap_us = std::getenv("GOWA_USLEEP_CAP") ? std::atol(std::getenv("GOWA_USLEEP_CAP")) : 0;
-    if (cap_us > 0 && us > uint64_t(cap_us)) us = uint64_t(cap_us);
+    /* Floor first, then cap. The other order makes the cap useless: with the
+     * default floor of 100, capping 130 to 1 and then raising it back to 100
+     * leaves a 100 us sleep, so a "cap" test measures nothing. That is exactly
+     * what my first attempt did. A cap is meant to be the last word. */
     if (min_us && us < uint64_t(min_us)) us = uint64_t(min_us);
+    if (cap_us > 0 && us > uint64_t(cap_us)) us = uint64_t(cap_us);
     guest::open_start_gate(guest::current());
     host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
     return CELL_OK;
