@@ -53,14 +53,17 @@ HLE_FUNC(cellL10n, UTF16stoUTF8s) {
     const uint32_t src_len_ea = a32(ctx, 1);
     const uint32_t dst_ea = a32(ctx, 2);
     const uint32_t dst_len_ea = a32(ctx, 3);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
     uint8_t* dst = dst_ea ? vm::ptr(dst_ea) : nullptr;
     uint32_t produced = 0;
 
     for (uint32_t i = 0; i < src_len; i++) {
+        if (src && !vm::range_mapped(src + i * 2, 2)) break;
         uint32_t unit = vm::read16(src + i * 2);
         /* A high surrogate takes its low half with it. An unpaired one becomes
          * U+FFFD rather than silently truncating the string. */
@@ -96,8 +99,10 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
     const uint32_t src_len_ea = a32(ctx, 1);
     const uint32_t dst_ea = a32(ctx, 2);
     const uint32_t dst_len_ea = a32(ctx, 3);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
     uint32_t out_units = 0;
@@ -167,13 +172,16 @@ HLE_FUNC(cellL10n, l10n_convert_str) {
     const uint32_t src_len_ea = a32(ctx, 2);
     const uint32_t dst_ea = a32(ctx, 3);
     const uint32_t dst_len_ea = a32(ctx, 4);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
     uint8_t* dst = dst_ea ? vm::ptr(dst_ea) : nullptr;
     uint32_t produced = 0;
     for (uint32_t i = 0; i < src_len; i++) {
+        if (src_ea && !vm::range_mapped(src_ea + i * 2, 2)) break;
         uint32_t unit = vm::read16(src_ea + i * 2);
         if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < src_len) {
             const uint32_t low = vm::read16(src_ea + (i + 1) * 2);

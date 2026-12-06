@@ -532,25 +532,25 @@ static ModuleOverride g_smvd2_override("libsmvd2.sprx", hle_enabled);
 
 HLE_FUNC(libvdec, cellVdecQueryAttr) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, query_attr(vm::read32(type), vm::read32(type + 4), a32(ctx, 1)));
 }
 
 HLE_FUNC(libvdec, cellVdecQueryAttrEx) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, query_attr(vm::read32(type), vm::read32(type + 4), a32(ctx, 1)));
 }
 
 HLE_FUNC(libvdec, cellVdecOpen) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, open(ctx, vm::read32(type), vm::read32(type + 4), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3)));
 }
 
 HLE_FUNC(libvdec, cellVdecOpenEx) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, open(ctx, vm::read32(type), vm::read32(type + 4), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3)));
 }
 
@@ -606,7 +606,7 @@ HLE_FUNC(libvdec, cellVdecDecodeAu) {
     auto d = get(a32(ctx, 0));
     uint32_t mode = a32(ctx, 1);
     uint32_t au = a32(ctx, 2);
-    if (!d || !au || mode > 2) return ret(ctx, VDEC_ERROR_ARG);
+    if (!d || !au || mode > 2 || !vm::range_mapped(au, 32)) return ret(ctx, VDEC_ERROR_ARG);
     Cmd c;
     c.kind = Cmd::Au;
     c.mode = mode;
