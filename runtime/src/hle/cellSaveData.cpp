@@ -181,7 +181,14 @@ struct Op {
 /* Defined below run_op; declared here so the error paths can report through it. */
 int32_t report_cbresult(const Op& op, int32_t cbresult);
 
-void fill_stat(const Op& op, uint32_t sg, bool exists) {
+/* Writes SG_SIZE (0x6A8) bytes plus seven fields through the caller's pointer. The guard
+ * belongs HERE and not at the call site: this is the function that writes, and a second
+ * caller added later would inherit the bug. Same lesson as fill_param (defect 34). */
+bool fill_stat(const Op& op, uint32_t sg, bool exists) {
+    if (!vm::range_mapped(sg, SG_SIZE)) {
+        LOG_WARN("savedata", "stat buffer 0x%08x is not %u mapped bytes", sg, unsigned(SG_SIZE));
+        return false;
+    }
     pgw::fill(sg, 0, SG_SIZE);
     vm::write32(sg + SG_FREE_KB, 40 * 1024 * 1024);
     vm::write32(sg + SG_IS_NEW, exists ? 0 : 1);
@@ -190,7 +197,7 @@ void fill_stat(const Op& op, uint32_t sg, bool exists) {
     uint32_t buf = vm::read32(op.set_buf + 0x24);
     uint32_t buf_size = vm::read32(op.set_buf + 0x20);
     vm::write32(sg + SG_FILE_LIST, buf);
-    if (!exists) return;
+    if (!exists) return true;
     vm::write64(sg + SG_DIR + 0x0, file_time(op.dir, 0));
     vm::write64(sg + SG_DIR + 0x8, file_time(op.dir, 1));
     vm::write64(sg + SG_DIR + 0x10, file_time(op.dir, 2));
@@ -253,6 +260,7 @@ void fill_stat(const Op& op, uint32_t sg, bool exists) {
     vm::write32(sg + SG_SYS_SIZE_KB, 35);
     vm::write32(sg + SG_FILE_NUM, n);
     vm::write32(sg + SG_FILE_LIST_NUM, listed);
+    return true;
 }
 
 int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
@@ -317,7 +325,7 @@ int32_t run_op(Op& op) {
      * title's own callback, so the title could not tell "no save yet" from "the
      * save system is broken" and retried forever. A title that IS told ON_NEXT with
      * isNew set takes its "create a fresh save" path, which is what a first boot is. */
-    fill_stat(op, sg, exists);
+    if (!fill_stat(op, sg, exists)) return ERR_PARAM;
     if (!vm::range_mapped(op.func_stat, 4) || !vm::range_mapped(op.func_file, 4)) {
         LOG_WARN("savedata", "'%s' callback pointers 0x%08x/0x%08x are not mapped",
                  op.dir_name.c_str(), op.func_stat, op.func_file);
