@@ -707,6 +707,32 @@ bool pal60_guard(ppu::Context& ctx) {
         return vm::range_mapped(0x628348, 16) && pal30_hash(0x628348, 4) == PAL60_CADENCER_HASH;
     }();
     if (!ok) return false;
+    /* Bascule a chaud, comme le mode 30 : un fichier `cadence60.off` dans le repertoire
+     * courant rend la main au jeu SANS redemarrer. Le guard laisse alors gpr[3] tel que
+     * le jeu l a calcule, donc la cible redevient 30 (ou 25 avec le drapeau PAL).
+     *
+     * Le marqueur est lu a chaque appel : c est ce qui rend la bascule immédiate plutot
+     * que figee au demarrage. Le cout est un `exists()` par image, soit 60 par seconde,
+     * mesure comme negligeable devant le sleep du cadencier.
+     */
+    /* The marker is looked up in the working directory AND under GOWA_ROOT, because the
+     * game chdir()s while loading its data: a relative path alone was measured to miss a
+     * marker that provably existed. Both places are cheap to try and the second is where
+     * the port keeps its files. */
+    static const std::string off_rel = "cadence60.off";
+    static const std::string off_abs = [] {
+        const char* root = std::getenv("GOWA_ROOT");
+        return root ? std::string(root) + "/cadence60.off" : std::string();
+    }();
+    static bool off_seen = false;
+    std::error_code ec;
+    const bool is_off = (std::filesystem::exists(off_rel, ec) && !ec) ||
+                        (!off_abs.empty() && std::filesystem::exists(off_abs, ec) && !ec);
+    if (is_off != off_seen) {
+        off_seen = is_off;
+        LOG_INFO("cadence", "bascule a chaud : mode 60 %s", is_off ? "DESACTIVE (le jeu reprend sa cible)" : "actif");
+    }
+    if (is_off) return false;
     ctx.gpr[3] = pal60_cible();
     return false;
 }
