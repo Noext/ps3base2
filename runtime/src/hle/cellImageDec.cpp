@@ -252,7 +252,9 @@ HLE_FUNC(cellPngDec, cellPngDecCreate) {
 }
 
 HLE_FUNC(cellPngDec, cellPngDecDestroy) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     release_image_handle(handle);
     LOG_INFO("cellPngDec", "Destroy: handle %u, rc 0", handle);
     ret(ctx, 0);
@@ -308,7 +310,9 @@ HLE_FUNC(cellPngDec, cellPngDecSetParameter) {
 }
 
 HLE_FUNC(cellPngDec, cellPngDecOpen) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     const uint32_t main_ea = a32(ctx, 1);
     const uint32_t src_ea = a32(ctx, 2);
     const uint32_t info_ea = a32(ctx, 3);
@@ -578,14 +582,18 @@ HLE_FUNC(cellJpgDec, cellJpgDecCreate) {
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDestroy) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     release_image_handle(handle);
     LOG_INFO("cellJpgDec", "Destroy: handle %u, rc 0", handle);
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     const uint32_t main_ea = a32(ctx, 1);
     const uint32_t src_ea = a32(ctx, 2);
     ImageHandle* ih = get_image_handle(handle);
@@ -619,7 +627,9 @@ HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDecodeData) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     ImageHandle* ih = get_image_handle(handle);
     LOG_INFO("cellJpgDec", "DecodeData: handle %u, image %dx%d, rc 0",
              handle, ih ? ih->width : 0, ih ? ih->height : 0);
