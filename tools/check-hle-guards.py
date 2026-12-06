@@ -23,7 +23,13 @@ ROOT = Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
 WRITE = re.compile(r"\b(?:vm|pgw)::(?:write32|write64|write16|write8|write|fill)\s*\(\s*(\w+)")
-GUARD = re.compile(r"\b(?:range_mapped|readable)\s*\(\s*(\w+)")
+GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|fits|in_range)\s*\(\s*(\w+)")
+# Several HLE files wrap range_mapped in a one-line helper (cellKb and
+# cellSysutil call it mapped(), audio_hle.h and voice_hle.h call it readable()).
+# Counting only the literal name missed every write those wrappers guard, and
+# that was most of the false positives. A guard by any name is still a guard.
+# It still cannot see a guard in a DIFFERENT function, so it over-reports in
+# the direction that is safe: a human decides.
 FUNC = re.compile(r"^HLE_FUNC\((\w+),\s*(\w+)\)")
 
 
