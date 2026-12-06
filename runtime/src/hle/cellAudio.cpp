@@ -521,6 +521,12 @@ HLE_FUNC(cellAudio, cellAudioPortOpen) {
                  static_cast<uint32_t>(rc));
         return ret(ctx, static_cast<int64_t>(rc));
     }
+    /* port_open writes the index through the caller pointer, but nothing upstream proves
+     * that pointer is mapped: pgw writes do not check. Read it only when it is. */
+    if (!vm::range_mapped(out, 4)) {
+        LOG_ERROR("cellAudio", "PortOpen: output pointer 0x%08x is not mapped", out);
+        return ret(ctx, ERR_PARAM);
+    }
     const uint32_t num = vm::read32(out);
     /* num comes back through the caller pointer. port_open is supposed to write a valid
      * index, but indexing a vector with a value that originated in guest memory without a
