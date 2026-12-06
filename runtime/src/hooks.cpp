@@ -821,6 +821,18 @@ void install_patches() {
             if (!h) { h = new Hook; h->addr = PAL60_SITE; h->ring = true; }
             h->guard = pal60_guard;
             set_hook_flag(PAL60_SITE);
+            {
+                /* The verrou: set_hook_flag writes through hook_flag_for(addr); the lifted
+                 * code reads hook_flags[image][index]. Print BOTH the byte that was set and
+                 * the index the emitter used, so a mismatch names itself. */
+                uint8_t* fb = ppu::hook_flag_for(PAL60_SITE);
+                LOG_INFO("cadence", "flag posé: octet=%u, index emitter attendu 0x186176",
+                         unsigned(fb ? *fb : 255));
+                if (fb) {
+                    const uint32_t idx = static_cast<uint32_t>(fb - ppu::hook_flags[0]);
+                    LOG_INFO("cadence", "index calcule par le runtime = 0x%x (attendu 0x%x)", idx, 0x186176u);
+                }
+            }
             LOG_INFO("cadence", "cible d'images forcee a %u, guard sur 0x%08x", cible, PAL60_SITE);
         }
     }
