@@ -135,6 +135,11 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagGetDirection) {
     const uint32_t flag = a32(ctx, 0);
     const uint32_t out = a32(ctx, 1);
     if (!flag || !out) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    /* flag needs EF_GUEST_SIZE and out needs 4: the same guards Wait and
+     * TryWait apply. These two checked only non-null, so an unmapped flag
+     * was read and an unmapped out written past the boundary. */
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE) || !vm::range_mapped(out, 4))
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
     vm::write32(out, vm::ptr(flag)[EF_DIRECTION]);
     ret(ctx, CELL_OK_);
 }
@@ -143,6 +148,11 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagGetClearMode) {
     const uint32_t flag = a32(ctx, 0);
     const uint32_t out = a32(ctx, 1);
     if (!flag || !out) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    /* flag needs EF_GUEST_SIZE and out needs 4: the same guards Wait and
+     * TryWait apply. These two checked only non-null, so an unmapped flag
+     * was read and an unmapped out written past the boundary. */
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE) || !vm::range_mapped(out, 4))
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
     vm::write32(out, vm::ptr(flag)[EF_CLEAR_MODE]);
     ret(ctx, CELL_OK_);
 }
