@@ -450,6 +450,13 @@ add_test(NAME ppu_dispatch_table
 # Verified by shrinking the structure: the coverage check fails.
 # np_presence: the presence-details extent as a decision. The handler read pres + 0x208
 # after a null check -- a 520-byte overrun. Verified by shrinking the structure.
+# vdec_open_params: the two caller extents cellVdecOpen reads, as decisions. open()
+# checked both for null then read 12 and 8 bytes. Verified by shrinking either.
+add_executable(vdec_open_params tests/vdec_open_params.cpp)
+target_compile_options(vdec_open_params PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_open_params PRIVATE runtime/include)
+add_test(NAME vdec_open_params COMMAND vdec_open_params)
+
 add_executable(np_presence tests/np_presence.cpp)
 target_compile_options(np_presence PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(np_presence PRIVATE runtime/include)

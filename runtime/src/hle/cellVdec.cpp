@@ -1,3 +1,4 @@
+#include "runtime/vdec_open_params.h"
 #include "common.h"
 #include "runtime/guest_range.h"
 #include "runtime/vdec_dest.h"
@@ -445,15 +446,15 @@ int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, ui
     if (!res || !cb || !handle) return VDEC_ERROR_ARG;
     /* res carries three words (mem_addr, mem_size, priority) and cb two (func, arg);
      * both were checked for null only. */
-    if (!vm::range_mapped(res, 12) || !vm::range_mapped(cb, 8)) return VDEC_ERROR_ARG;
+    if (!vm::range_mapped(res, vdecopen::kResBytes) || !vm::range_mapped(cb, vdecopen::kCbBytes)) return VDEC_ERROR_ARG;
     if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
     auto d = std::make_shared<Decoder>();
     d->codec = codec;
-    d->mem_addr = vm::read32(res);
-    d->mem_size = vm::read32(res + 4);
-    d->cb_func = vm::read32(cb);
-    d->cb_arg = vm::read32(cb + 4);
-    int32_t prio = static_cast<int32_t>(vm::read32(res + 8));
+    d->mem_addr = vm::read32(res + vdecopen::kResMemAddrOffset);
+    d->mem_size = vm::read32(res + vdecopen::kResMemSizeOffset);
+    d->cb_func = vm::read32(cb + vdecopen::kCbFuncOffset);
+    d->cb_arg = vm::read32(cb + vdecopen::kCbArgOffset);
+    int32_t prio = static_cast<int32_t>(vm::read32(res + vdecopen::kResPriorityOffset));
     {
         std::lock_guard lk(g_lock);
         d->handle = d->mem_addr && !g_decoders.count(d->mem_addr) ? d->mem_addr : g_next_handle++;
