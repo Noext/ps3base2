@@ -123,7 +123,9 @@ HLE_FUNC(cellGcmSys, cellGcmMapMainMemory) {
     const uint32_t size = a32(ctx, 1);
     const uint32_t offset_ea = a32(ctx, 2);
     if (!size || (ea & 0xFFFFF) || (size & 0xFFFFF)) return ret(ctx, CELL_GCM_ERROR_FAILURE);
-    if (!offset_ea) return ret(ctx, CELL_GCM_ERROR_FAILURE);
+    if (!offset_ea || !vm::range_mapped(offset_ea, 4)) return ret(ctx, CELL_GCM_ERROR_FAILURE);
+    /* offset_ea is written 4 bytes below. cellGcmGetConfiguration range_maps its output
+     * pointer; this one checked only non-null, so an unmapped offset_ea was a fault. */
     /* RPCS3 walks the offset table for the first free run of size>>20 pages and
      * maps there (:1142-1160). The runtime's equivalent is the io table itself,
      * so the search is the same shape: start at io 0, skip a page that is taken. */
