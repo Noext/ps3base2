@@ -21,7 +21,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Lower these when you fix a case. Never raise them. A raise means a guard was lost.
-MAX_READS = 46
+MAX_READS = 36
 MAX_WRITES = 59
 
 
