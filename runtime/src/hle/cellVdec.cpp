@@ -646,6 +646,11 @@ HLE_FUNC(libvdec, cellVdecGetPicItem) {
     pic->item_given = true;
     uint32_t slots = d->mem_size >= kSlotSize ? std::min<uint32_t>(kSlots, d->mem_size / kSlotSize) : 0;
     if (!d->mem_addr || !slots) return ret(ctx, VDEC_ERROR_FATAL);
+    /* item points kSlotSize into a guest buffer the title handed us at open().
+     * mem_addr was never range-checked, so a bad one was a fault here rather
+     * than VDEC_ERROR_FATAL. */
+    if (!vm::range_mapped(d->mem_addr, uint64_t(slots) * kSlotSize))
+        return ret(ctx, VDEC_ERROR_FATAL);
     uint32_t item = d->mem_addr + (d->slot++ % slots) * kSlotSize;
     uint32_t info = item + kItemSize;
     pgw::fill(item, 0, kSlotSize);
