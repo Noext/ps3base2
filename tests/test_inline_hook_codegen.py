@@ -79,6 +79,15 @@ def main():
     out = emit(entry, insns, [0x99999])
     check("out-of-function site emits nothing", "hook_inline" not in out)
 
+    # 6. The flag is read EVERY time, not cached. A "static const bool armed"
+    # would decide at the first execution of this instruction, so a hook armed
+    # later would never fire. That is the same class of bug as the one this
+    # whole file exists for, one layer down, and I wrote it once already.
+    out = emit(entry, insns, [mid])
+    check("flag is not cached in a static", "static const bool armed" not in out)
+    check("flag test is inline in the if", "hook_flags[0][0x2] && ppu::hook_inline" in out)
+
+
     if fails:
         print("FAILED %d of %d checks" % (fails, checks))
         return 1

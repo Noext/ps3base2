@@ -756,10 +756,12 @@ class Emitter:
                 # A flag test before this instruction, so a caller can intervene
                 # mid-function. Same index formula as the entry test, so the
                 # runtime needs no second table.
-                out.append("    {")
-                out.append(f"        static const bool armed = ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] != 0;")
-                out.append(f"        if (armed && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
-                out.append("    }")
+                # Read the flag EVERY time, like the entry test does. A
+                # "static const bool armed = ..." would cache the answer at the
+                # first execution of this instruction, so a hook armed later
+                # would never fire -- the same class of bug as hooking an
+                # address no generated code reads, one layer down.
+                out.append(f"        if (ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
             body = self.control(pc, w, m, f)
             if body is None:
                 body = gen_insn(m, w)
@@ -787,7 +789,6 @@ class Emitter:
         out.append(f"    if (ppu::hook_flags[{self.image_index}][0x{f.entry - self.text_lo >> 2:x}]) [[unlikely]] {{")
         out.append(f"        ppu::hook_call(ctx, base, 0x{f.entry:x}, {name}_body);")
         out.append("        return;")
-        out.append("    }")
         out.append(f"    {name}_body(ctx, base);")
         out.append("}")
         return "\n".join(out)
