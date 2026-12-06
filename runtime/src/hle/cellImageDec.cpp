@@ -640,16 +640,24 @@ HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
-    /* Le pendant PNG verifie le handle et l'espace de sortie ; celui-ci lisait le handle
-     * directement. Le titre peut passer n'importe quoi, donc on garde la lecture.
-     * ASSUMPTION: ce handler ne remplit toujours rien et rend 0 ; c'est un stub assume,
-     * pas une implementation. A reprendre le jour ou la structure CellJpgDecInfo sera
-     * relevee du binaire. */
+    /* Le pendant PNG remplit une CellPngDecInfo de 28 octets ; celui-ci ne remplit rien,
+     * parce que la structure CellJpgDecInfo n a pas ete relevee du binaire.
+     *
+     * Il rendait 0, ce qui est un FAUX SUCCES : l appelant repart avec une structure non
+     * remplie en croyant que l en-tete a ete lu. La regle du depot est explicite : une
+     * fonction non implementee rend une erreur explicite et journalise son nom.
+     *
+     * ASSUMPTION: le code exact de non-support pour ce module n a pas ete releve ; on rend
+     * ERR_ARG (0x80611201), le code d argument invalide du meme module, parce qu un echec
+     * explicite vaut mieux qu un succes mensonger. A corriger le jour ou le bon code sera connu.
+     *
+     * Mesure : ce handler n est JAMAIS appele par ce titre (0 sur quatre runs de 300 s),
+     * donc le changement est latent et sans risque de regression.
+     */
     const uint32_t jpg_handle_ea = a32(ctx, 0);
     const uint32_t jpg_handle = (jpg_handle_ea && vm::range_mapped(jpg_handle_ea, 4)) ? vm::read32(jpg_handle_ea) : 0;
-    LOG_INFO("cellJpgDec", "ReadHeader: handle %u, rc 0", jpg_handle);
-
-    ret(ctx, 0);
+    LOG_WARN("cellJpgDec", "ReadHeader: handle %u -> ERR_ARG (stub, nothing filled)", jpg_handle);
+    ret(ctx, (int32_t)0x80611201);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDecodeData) {
