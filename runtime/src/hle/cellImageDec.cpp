@@ -215,6 +215,10 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
         hle::call_guest(ctx, malloc_fn, 16, malloc_arg);
         const uint64_t result = ctx.gpr[3];
         if (result) {
+            /* result is a guest block the title's allocator handed back; slot_ea is a
+             * caller pointer. Both are written 4 bytes here. */
+            if (!vm::range_mapped(static_cast<uint32_t>(result), 4) ||
+                !vm::range_mapped(slot_ea, 4)) return false;
             vm::write32(static_cast<uint32_t>(result), id);
             vm::write32(slot_ea, static_cast<uint32_t>(result));
             LOG_INFO(who, "handle %u allocated by the caller at 0x%x", id,
@@ -224,6 +228,7 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
     }
     /* No allocator supplied: fall back to a runtime-owned slot. This is what a
      * title that does not care about its own allocator gets. */
+    if (!vm::range_mapped(slot_ea, 4)) return false;
     vm::write32(slot_ea, id);
     LOG_INFO(who, "handle %u (runtime-owned slot 0x%x)", id, slot_ea);
     return true;
@@ -370,6 +375,9 @@ HLE_FUNC(cellPngDec, cellPngDecReadHeader) {
     ImageHandle* ih = get_image_handle(sub);
     const uint32_t info = a32(ctx, 2);
     if (!ih || !info) return ret(ctx, (int32_t)0x80611201);
+    /* CellPngDecInfo is 28 bytes (7 u32, refs cellPngDec.h:146-155). The sibling
+     * SetParameter range-guards its out_param; this one checked only non-null. */
+    if (!vm::range_mapped(info, 28)) return ret(ctx, (int32_t)0x80611201);
     const int32_t src_space = ih->src_color_type == 0 ? 1 : ih->src_color_type == 4 ? 9
                             : ih->src_color_type == 2 ? 2 : ih->src_color_type == 3 ? 4 : 10;
     vm::write32(info + 0, ih->width);  vm::write32(info + 4, ih->height);
