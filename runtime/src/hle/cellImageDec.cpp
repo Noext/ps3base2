@@ -647,9 +647,9 @@ HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
      * remplie en croyant que l en-tete a ete lu. La regle du depot est explicite : une
      * fonction non implementee rend une erreur explicite et journalise son nom.
      *
-     * ASSUMPTION: le code exact de non-support pour ce module n a pas ete releve ; on rend
-     * ERR_ARG (0x80611201), le code d argument invalide du meme module, parce qu un echec
-     * explicite vaut mieux qu un succes mensonger. A corriger le jour ou le bon code sera connu.
+     * Le code d erreur a ete releve depuis : refs/rpcs3/.../cellJpgDec.h:8 donne
+     * CELL_JPGDEC_ERROR_ARG = 0x80611103. La valeur precedente, 0x80611201, n existait dans
+     * aucune constante du module -- elle avait ete inventee pour rendre un echec explicite.
      *
      * Mesure : ce handler n est JAMAIS appele par ce titre (0 sur quatre runs de 300 s),
      * donc le changement est latent et sans risque de regression.
@@ -657,7 +657,7 @@ HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
     const uint32_t jpg_handle_ea = a32(ctx, 0);
     const uint32_t jpg_handle = (jpg_handle_ea && vm::range_mapped(jpg_handle_ea, 4)) ? vm::read32(jpg_handle_ea) : 0;
     LOG_WARN("cellJpgDec", "ReadHeader: handle %u -> ERR_ARG (stub, nothing filled)", jpg_handle);
-    ret(ctx, (int32_t)0x80611201);
+    ret(ctx, (int32_t)0x80611103);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDecodeData) {
