@@ -3,6 +3,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/vfs.h"
 #include "../crypto/edat.h"
+#include "../hle/savedata_sfo.h"
 #include "runtime/trace.h"
 #include "runtime/hostsleep.h"
 
@@ -47,6 +48,10 @@ struct Fd {
     bool is_dir = false;
     std::vector<DirEntry> entries;
     size_t dir_pos = 0;
+    /* A save written by a real console is encrypted and this port cannot decrypt it. The
+     * check runs once per open file, not per read: a save is read in several pieces and
+     * the answer cannot change while the descriptor is open. */
+    bool checked_encryption = false;
 };
 
 std::mutex g_lock;
@@ -262,6 +267,18 @@ LV2_SYSCALL(801, sys_fs_open) {
 
 LV2_SYSCALL(802, sys_fs_read) {
     auto fd = get_fd(u32arg(ctx, 0));
+    /* Refuse a console-encrypted file here rather than hand the title noise it will
+     * dereference: measured as signal 11 on the auto_load thread, 3 ms after the first
+     * read of SYS-DATA. The check in cellSaveData never fired on a real save, which is
+     * why it moved here -- this is the path the title actually takes. */
+    if (fd && !fd->checked_encryption) {
+        fd->checked_encryption = true;
+        if (::hle::savedata::looks_encrypted(fd->host)) {
+            LOG_WARN("fs", "%s is encrypted (a console save); this port cannot decrypt it",
+                     fd->guest.c_str());
+            return CELL_EACCES;
+        }
+    }
     uint32_t buf = u32arg(ctx, 1);
     uint64_t n = u64arg(ctx, 2);
     uint32_t nread = u32arg(ctx, 3);
