@@ -337,6 +337,42 @@ HLE_FUNC(cellGame, cellGameCreateGameData) {
     ret(ctx, RET_OK);
 }
 
+/* cellGameGetParamInt(id, value)
+ * refs/.../cellGame.cpp:1419-1460. Three integer keys only: PARENTAL_LEVEL (102),
+ * RESOLUTION (103), SOUND_FORMAT (104) (refs/.../cellGame.h:97-99). An id outside
+ * that set is INVALID_ID, and a key the SFO does not carry yields 0 -- the reference
+ * reads psf::get_integer(perm.sfo, key, 0) and only warns.
+ *
+ * This title asks for PARENTAL_LEVEL (102) right after boot; the import used to be
+ * unimplemented, and the title read the error code as its own value and walked into
+ * cellGameContentErrorDialog(102, -41937664) -- the "Not enough free space" box that
+ * ended the run. */
+HLE_FUNC(cellGame, cellGameGetParamInt) {
+    const uint32_t id = a32(ctx, 0);
+    const uint32_t value_ea = a32(ctx, 1);
+    if (!value_ea) return ret(ctx, ERR_PARAM);
+
+    Permission& p = perm();
+    if (p.mode == CheckMode::NotSet) {
+        LOG_WARN("cellGame", "cellGameGetParamInt(%u): no Check established content permission", id);
+        return ret(ctx, ERR_FAILURE);
+    }
+    const char* key = nullptr;
+    if (id == 102) key = "PARENTAL_LEVEL";
+    else if (id == 103) key = "RESOLUTION";
+    else if (id == 104) key = "SOUND_FORMAT";
+    if (!key) {
+        LOG_WARN("cellGame", "cellGameGetParamInt: invalid id %u", id);
+        return ret(ctx, ERR_INVALID_ID);
+    }
+    if (!vm::range_mapped(value_ea, 4)) return ret(ctx, ERR_PARAM);
+    const uint32_t value = p.sfo.num(key);
+    if (!value) LOG_INFO("cellGame", "cellGameGetParamInt(%u): key '%s' absent", id, key);
+    vm::write32(value_ea, value);
+    LOG_INFO("cellGame", "cellGameGetParamInt(%u) -> %u", id, value);
+    ret(ctx, RET_OK);
+}
+
 /* cellGameGetParamString(id, buf, bufsize)
  * refs/.../cellGame.cpp:1547-1591. */
 HLE_FUNC(cellGame, cellGameGetParamString) {
