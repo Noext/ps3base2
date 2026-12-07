@@ -134,6 +134,10 @@ void write_psf(const std::string& path, const std::map<std::string, PsfEntry>& e
 }
 
 void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
+    /* Same rule as fill_param below, and the same reason: a guard in the function that reads
+     * cannot be forgotten by a new caller. Six fields are read from CellSaveDataSystemFileParam
+     * (0x610 bytes) before anything writes. */
+    if (!vm::range_mapped(param, 0x610)) return;
     std::map<std::string, PsfEntry> e;
     e["CATEGORY"] = {0x0204, 4, "SD", 0};
     e["TITLE"] = {0x0204, 128, gstr(param + P_TITLE, 128), 0};
