@@ -62,6 +62,10 @@ constexpr uint32_t SG_FILE_LIST_NUM = 0x660;
 constexpr uint32_t SG_FILE_LIST = 0x664;
 constexpr uint32_t SG_SIZE = 0x6A8;
 
+/* Anything below the first mapped address is not a function. The list path guarded its
+ * callbacks and the auto path did not, which is how a corrupted 0x4ad reached call_guest. */
+constexpr uint32_t kLowestCallable = 0x10000u;
+
 constexpr uint32_t P_TITLE = 0x0;
 constexpr uint32_t P_SUBTITLE = 0x80;
 constexpr uint32_t P_DETAIL = 0x100;
@@ -319,7 +323,6 @@ int32_t run_op(Op& op) {
      * is not an OPD at all -- observed as a signal 11 on the auto_load thread when the game
      * loads a real save. Anything below the guest base is not code. */
     /* Guest code lives well above this: the lowest mapped region starts at 0x10000. */
-    constexpr uint32_t kLowestCallable = 0x10000u;
     if (!vm::range_mapped(op.func_stat, 4) || !vm::range_mapped(op.func_file, 4) ||
         op.func_stat < kLowestCallable || op.func_file < kLowestCallable) {
         LOG_WARN("savedata", "'%s' callback pointers 0x%08x/0x%08x are not callable",
@@ -480,7 +483,16 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
      * only). Leave it NONE here. */
     Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), save, 0};
-    if (name.empty() || !op.set_buf || !op.func_stat || !op.func_file) return ERR_PARAM;
+    /* Same bar as the list path (run_op, kLowestCallable): a callback the title supplied below the
+     * lowest mapped address is not a function, and handing it to call_guest faults on the
+     * auto_load thread. Measured: 0x4ad, 1.5 ms after the stat reported success. The list path
+     * had this guard; the auto path did not, and this title only ever uses the auto path. */
+    if (name.empty() || !op.set_buf || !op.func_stat || !op.func_file ||
+        op.func_stat < kLowestCallable || op.func_file < kLowestCallable) {
+        LOG_WARN("savedata", "auto %s -> PARAM (func_stat 0x%x func_file 0x%x)",
+                 save ? "save" : "load", op.func_stat, op.func_file);
+        return ERR_PARAM;
+    }
     return run_op(op);
 }
 
