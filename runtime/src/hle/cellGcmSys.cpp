@@ -173,18 +173,15 @@ HLE_FUNC(cellGcmSys, cellGcmSetVBlankHandler) {
     ret(ctx, 0);
 }
 
-/* Called from the RSX thread once per presented frame: a console invokes the handler the title
+/* Called from sys_rsx_context_attribute, which has a live ppu::Context, once per 0x102 packet:
  * registered. The address is an OPD; call_opd resolves it. Nothing happens until the title has
  * registered one, so the first frames cost a null check. */
-void gcm_call_flip_handler() {
+void gcm_call_flip_handler(ppu::Context& ctx, uint8_t* base) {
     const uint32_t opd = g_flip_handler.load(std::memory_order_acquire);
     if (!opd) return;
     static std::atomic<uint64_t> calls{0};
     const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed);
-    uint8_t* base = vm::g_base;
     if (!base) return;
-    ppu::Context ctx{};
-    ctx.thread_id = 0;
     guest::call_opd(ctx, base, opd);
     if (n < 3) LOG_INFO("gcm", "flip handler 0x%08x called (#%llu)", opd,
                      (unsigned long long)(n + 1));

@@ -43,7 +43,7 @@ void profile_thread(void* native, const char* name);
 namespace rdcapture { void maybe_capture(uint64_t flips); }
 
 namespace hle {
-void gcm_call_flip_handler();
+void gcm_call_flip_handler(ppu::Context& ctx, uint8_t* base);
 }  // namespace hle
 
 namespace lv2 {
@@ -952,9 +952,14 @@ LV2_SYSCALL(673, sys_rsx_context_iounmap) {
 }
 
 LV2_SYSCALL(674, sys_rsx_context_attribute) {
+    /* Tried: call the title's flip handler here when pkg == 0x102. Measured: it never fires,
+     * because the guest publishes flips through the FIFO ring buffer, not through this syscall
+     * (5101 frames in 199 s with no handler call, docs/perf/0085). Removed rather than left as
+     * code that looks like it does something. */
     if (u32arg(ctx, 0) != CONTEXT_ID || !g_rsx.driver_info) return CELL_EINVAL;
     return context_attribute(u32arg(ctx, 1), u64arg(ctx, 2), u64arg(ctx, 3), u64arg(ctx, 4), u64arg(ctx, 5));
 }
+
 
 LV2_SYSCALL(677, sys_rsx_attribute) { return CELL_OK; }
 
