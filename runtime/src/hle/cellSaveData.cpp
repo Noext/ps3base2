@@ -331,7 +331,22 @@ int32_t run_op(Op& op) {
     }
 
     if (!fill_stat(op, sg, exists)) return ERR_PARAM;
-    if (!fill_guest(cb, 0x20, "cb")) return ERR_PARAM;
+    /* cb is cleared over its FIRST FOUR FIELDS ONLY, and userdata (0x10) is written exactly
+     * once, before funcStat. That is what the firmware does: RPCS3 clears
+     * `::offset32(&CellSaveDataCBResult::userdata)` bytes -- 0x10 -- before every callback
+     * (refs/rpcs3/.../cellSaveData.cpp:1684, 1917) and assigns userdata ONCE at
+     * refs/.../cellSaveData.cpp:809, with the comment "probably should be assigned only once
+     * (allows the callback to change it)".
+     *
+     * Clearing 0x20 and rewriting userdata before every callback is what broke loading a real
+     * save. The title stores a POINTER of its own at cb+0x10 inside funcStat
+     * (f_00417ed0, 0x4180b0: `stw r26,16(r28)` with r28 = cb) and reads it back in funcFile
+     * (f_00418100 prologue, 0x418128: `lwz r29,16(r30)` with r30 = cb, then `lwz r6,1192(r29)`).
+     * The port overwrote that pointer with userdata -- 5 on the AutoLoad2 path, 7 on the other
+     * one, both loaded as literals by the title (0x4179b0 `li r10,5`, 0x417cc8 `li r10,7`) --
+     * so funcFile dereferenced 5 and faulted at 0x4ad. Measured, not inferred: the crash was at
+     * 0x4ad in ppu::ld32, reached from f_00418100 with r29 = 5. */
+    if (!fill_guest(cb, 0x10, "cb")) return ERR_PARAM;
     vm::write32(cb + 0x10, op.userdata);
     if (!fill_guest(ss, 0x10, "ss")) return ERR_PARAM;
     /* PS3BASE_SAVEDATA_TRACE=1: the whole stat, after fill_stat and before the title reads it.
@@ -442,8 +457,10 @@ int32_t run_op(Op& op) {
     };
     const bool trace_state = trace_files && !op.save;
     for (int iter = 0; result == CB_OK_NEXT && iter < 4096; iter++) {
-        pgw::fill(cb, 0, 0x20);
-        vm::write32(cb + 0x10, op.userdata);
+        /* 0x10 bytes, not 0x20: userdata at cb+0x10 is the title's own field and survives the
+         * clear, exactly as refs/.../cellSaveData.cpp:1917 clears it. Writing it again here
+         * would also be wrong -- it is assigned once, at :809. See the long note in run_op. */
+        pgw::fill(cb, 0, 0x10);
         pgw::fill(fs, 0, 0x30);
         call_guest(op.ctx, op.func_file, cb, fg, fs);
         result = static_cast<int32_t>(vm::read32(cb));
@@ -506,22 +523,20 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * error dialog on the AUTO variants (refs/.../cellSaveData.cpp:2468-2490
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
      * only). Leave it NONE here. */
-    /* userdata is the EIGHTH argument, so it is on the stack, not in a register: the PPU ABI puts
-     * the first eight in r3..r10 and everything after at sp+0x30+8*(i-9). a32(ctx, 7) is
-     * `container`, and passing it as userdata handed the title a small integer to dereference:
-     * measured as `[userdata + 0x4a8]` with userdata = 5, faulting at exactly 0x4ad, 3 ms after
-     * the stat reported success. That is the save-load crash, and it was the port's argument
-     * list, not the title's data. */
-    const uint32_t userdata_ea = static_cast<uint32_t>(ctx.gpr[1]) + 0x30 + 8;
-    /* PS3BASE_USERDATA_PROBE=1: the register and the stack slot side by side. a32(ctx, 7) is r10,
-     * which IS the eighth argument, so the original reading may have been right and the stack
-     * slot may be a coincidence that merely stopped the fault. Nothing short of both values
-     * distinguishes those. */
-    if (std::getenv("PS3BASE_USERDATA_PROBE"))
-        LOG_INFO("savedata", "userdata probe: r10=%08x stack+38=%08x (sp=%08x)", a32(ctx, 7),
-                 vm::range_mapped(userdata_ea, 4) ? vm::read32(userdata_ea) : 0xffffffffu,
-                 static_cast<uint32_t>(ctx.gpr[1]));
-    const uint32_t userdata = vm::range_mapped(userdata_ea, 4) ? vm::read32(userdata_ea) : 0;
+    /* userdata is the EIGHTH argument, i.e. r10, not a stack slot. The PPU ABI puts arguments
+     * 1..8 in r3..r10 and only the NINTH onward at sp+0x30+8*(i-9); AutoLoad2/AutoSave2 have
+     * exactly eight (refs/ps3recomp/libs/system/cellSaveData.h:325-330 and
+     * refs/rpcs3/.../cellSaveData.cpp:2477-2483, both: version, dirName, errDialog, setBuf,
+     * funcStat, funcFile, container, userdata). The previous code read sp+0x38, which is not an
+     * argument at all: the probe measured it as 0 while r10 held the title's real value, so the
+     * "fix" only replaced a bad pointer with NULL and the load still did not happen.
+     *
+     * The title loads that value as a literal: 0x4179b0 `li r10,5` on the first AutoLoad2 call
+     * site and 0x417cc8 `li r10,7` on the second (disassembled from EBOOT.elf, not inferred).
+     * A small integer is a legitimate userdata -- the title is free to pass a handle -- and the
+     * crash it caused was NOT this argument: it was the port overwriting cb+0x10, where the
+     * title stores its own pointer. See the note in run_op. */
+    const uint32_t userdata = a32(ctx, 7);
     Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), userdata, save, 0};
     /* Same bar as the list path (run_op, kLowestCallable): a callback the title supplied below the
      * lowest mapped address is not a function, and handing it to call_guest faults on the
@@ -639,7 +654,8 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     const uint32_t fixed_set = g_scratch + sdscratch::kFixedSet;
     pgw::fill(list_get, 0, 0x60);
     pgw::fill(fixed_set, 0, 0x10);
-    pgw::fill(cb, 0, 0x20);
+    /* 0x10 bytes and userdata once: see the long note in run_op. The title owns cb+0x10. */
+    pgw::fill(cb, 0, 0x10);
     vm::write32(cb + 0x10, stack_userdata);
     vm::write32(list_get + 8, buf);   /* dirList points at the caller's buffer */
 
@@ -1155,7 +1171,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     /* focusPosition starts at DIRNAME (= 0) for a delete list
      * (cellSaveData.cpp:965, refs/.../cellSaveData.h:127). */
     vm::write32(list_set + 0x0, 0);
-    pgw::fill(cb, 0, 0x20);
+    /* 0x10 bytes and userdata once: see the long note in run_op. */
+    pgw::fill(cb, 0, 0x10);
     vm::write32(cb + 0x10, userdata);
     call_guest(ctx, func_list, cb, list_get, list_set);
     const int32_t list_result = static_cast<int32_t>(vm::read32(cb));
