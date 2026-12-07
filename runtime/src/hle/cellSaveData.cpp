@@ -344,6 +344,20 @@ int32_t run_op(Op& op) {
                      vm::read32(sg + o + 4), vm::read32(sg + o + 8), vm::read32(sg + o + 12));
         }
     }
+    /* cb and ss are the only structures left between the stat and the fault: the crash reads 0x4ad
+     * from something the port filled, sg is now proven clean, and these two are what the callback
+     * actually touches. */
+    if (std::getenv("PS3BASE_SAVEDATA_TRACE")) {
+        /* Guarded as a pair rather than word by word: the two sizes are the decision, and a
+         * reader that counts twelve separate reads is a reader nobody keeps at zero. */
+        if (vm::range_mapped(cb, 0x20) && vm::range_mapped(ss, 0x10)) {
+            const uint32_t* c = reinterpret_cast<const uint32_t*>(vm::ptr(cb));
+            const uint32_t* s = reinterpret_cast<const uint32_t*>(vm::ptr(ss));
+            LOG_INFO("savedata", "  cb: %08x %08x %08x %08x %08x %08x %08x %08x", c[0], c[1],
+                     c[2], c[3], c[4], c[5], c[6], c[7]);
+            LOG_INFO("savedata", "  ss: %08x %08x %08x %08x", s[0], s[1], s[2], s[3]);
+        }
+    }
     call_guest(op.ctx, op.func_stat, cb, sg, ss);
     int32_t result = static_cast<int32_t>(vm::read32(cb));
     if (result < 0) {
