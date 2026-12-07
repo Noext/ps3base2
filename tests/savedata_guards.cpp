@@ -80,6 +80,13 @@ int main(int argc, char** argv) {
         const char* fn;
         const char* guard;
     };
+    /* write_param moved to savedata_sfo.cpp when it was lifted out of ps3base_runtime so a
+     * test could link it. Search that file too. */
+    std::ifstream in2(root + "/runtime/src/hle/savedata_sfo.cpp");
+    std::stringstream buf2;
+    buf2 << in2.rdbuf();
+    const std::string src_sfo = buf2.str();
+
     const Case cases[] = {
         /* op.set_buf is NOT checked in fill_stat: its guard is at the caller, in
          * cellSaveDataListAutoLoad -- the category that tripped the read detector twenty
@@ -91,7 +98,8 @@ int main(int argc, char** argv) {
     };
 
     for (const Case& c : cases) {
-        const std::string body = body_of(src, c.fn);
+        std::string body = body_of(src, c.fn);
+        if (body.empty()) body = body_of(src_sfo, c.fn);
         if (body.empty()) {
             fail("%s not found -- renamed? update this test", c.fn);
             continue;

@@ -35,6 +35,11 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
                                                const std::string& dir_name,
                                                const std::string& list_param);
 
+/* Reads a CellSaveDataSystemFileParam (0x610 bytes) and writes its PARAM.SFO, or does
+ * nothing if the pointer is not mapped. It needs the guest memory helpers, so a test
+ * links it against ps3base_ppu_ops, which carries them without the GPU. */
+void write_param(const std::string& dir, const std::string& dir_name, uint32_t param);
+
 }  // namespace savedata
 }  // namespace hle
 

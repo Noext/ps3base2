@@ -96,17 +96,6 @@ uint32_t content_type(const std::string& name) {
  * reads a CellSaveDataSystemFileParam and calls this; the split exists so the construction
  * can be tested without a ppu::Context -- it takes only plain values.
  * tests/savedata_sfo.cpp drives it. */
-void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
-    /* Same rule as fill_param below: a guard in the function that reads cannot be
-     * forgotten by a new caller. Six fields are read from CellSaveDataSystemFileParam
-     * (0x610 bytes) before anything writes. */
-    if (!vm::range_mapped(param, 0x610)) return;
-    savedata::write_psf(dir + "/PARAM.SFO",
-              savedata::build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
-                              gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
-                              vm::read32(param + P_PARENTAL),
-                              dir_name, gstr(param + P_LIST_PARAM, 8)));
-}
 void fill_param(uint32_t param, const vfs::Psf& sfo) {
     /* CellSaveDataSystemFileParam is 0x610 bytes. Guarded HERE rather than at the
      * callers: two of them did and a third would have reintroduced the bug. A
@@ -338,7 +327,7 @@ int32_t run_op(Op& op) {
             for (const auto& de : fsys::directory_iterator(op.dir, ec)) fsys::remove(de.path(), ec);
         }
         fsys::create_directories(op.dir, ec);
-        if (set_param) write_param(op.dir, op.dir_name, set_param);
+        if (set_param) savedata::write_param(op.dir, op.dir_name, set_param);
     }
     LOG_INFO("savedata", "%s '%s' (%s) stat result %d setParam 0x%x recreate 0x%x indicator 0x%x needKB %d progress %u", op.save ? "save" : "load", op.dir_name.c_str(), exists ? "existing" : "new", result,
              set_param, vm::read32(ss + 0x4), vm::read32(ss + 0x8), static_cast<int32_t>(vm::read32(cb + 0x8)), vm::read32(cb + 0x4));

@@ -2,6 +2,9 @@
 
 #include "savedata_sfo.h"
 
+#include "common.h"
+#include <runtime/memory.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -70,5 +73,26 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
     return e;
 }
 
+
+/* write_param lives here rather than in cellSaveData.cpp so it can be linked into a test:
+ * it needs vm::read32 and vm::range_mapped, which ps3base_ppu_ops provides without the GPU.
+ * In cellSaveData.cpp it was reachable only through ps3base_runtime, which pulls Vulkan. */
+constexpr uint32_t P_TITLE = 0x0;
+constexpr uint32_t P_SUBTITLE = 0x80;
+constexpr uint32_t P_DETAIL = 0x100;
+constexpr uint32_t P_ATTRIBUTE = 0x500;
+constexpr uint32_t P_PARENTAL = 0x504;
+constexpr uint32_t P_LIST_PARAM = 0x508;
+
+void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
+    /* A guard in the function that reads cannot be forgotten by a new caller. Six fields are
+     * read from CellSaveDataSystemFileParam (0x610 bytes) before anything writes. */
+    if (!vm::range_mapped(param, 0x610)) return;
+    write_psf(dir + "/PARAM.SFO",
+              build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
+                              gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
+                              vm::read32(param + P_PARENTAL),
+                              dir_name, gstr(param + P_LIST_PARAM, 8)));
+}
 }  // namespace savedata
 }  // namespace hle
