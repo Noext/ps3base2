@@ -972,7 +972,11 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     /* The 7th argument (userdata) is the first stack argument: the PPU ABI puts
      * it at sp+0x70 (refs/.../PPUThread.cpp:3251 get_stack_arg returns
      * gpr[1] + 0x30 + 8*(i-1)), never in a register. */
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    const uint32_t sp_arg = static_cast<uint32_t>(ctx.gpr[1]) + 0x70;
+    /* The stack slot is in the guest stack, which is mapped -- unless sp sits at the very end
+     * of it, where +0x70 falls off. One range_mapped per call is cheaper than a read that
+     * faults in the middle of a delete. */
+    const uint32_t userdata = vm::range_mapped(sp_arg, 4) ? vm::read32(sp_arg) : 0;
 
     LOG_INFO("savedata",
              "cellSaveDataListDelete(setList 0x%08x setBuf 0x%08x funcList 0x%08x "
