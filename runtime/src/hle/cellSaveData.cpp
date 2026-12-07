@@ -513,6 +513,14 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * the stat reported success. That is the save-load crash, and it was the port's argument
      * list, not the title's data. */
     const uint32_t userdata_ea = static_cast<uint32_t>(ctx.gpr[1]) + 0x30 + 8;
+    /* PS3BASE_USERDATA_PROBE=1: the register and the stack slot side by side. a32(ctx, 7) is r10,
+     * which IS the eighth argument, so the original reading may have been right and the stack
+     * slot may be a coincidence that merely stopped the fault. Nothing short of both values
+     * distinguishes those. */
+    if (std::getenv("PS3BASE_USERDATA_PROBE"))
+        LOG_INFO("savedata", "userdata probe: r10=%08x stack+38=%08x (sp=%08x)", a32(ctx, 7),
+                 vm::range_mapped(userdata_ea, 4) ? vm::read32(userdata_ea) : 0xffffffffu,
+                 static_cast<uint32_t>(ctx.gpr[1]));
     const uint32_t userdata = vm::range_mapped(userdata_ea, 4) ? vm::read32(userdata_ea) : 0;
     Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), userdata, save, 0};
     /* Same bar as the list path (run_op, kLowestCallable): a callback the title supplied below the
