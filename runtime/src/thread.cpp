@@ -51,6 +51,19 @@ void body(std::shared_ptr<Thread> t) {
         }
     }
     LOG_INFO("ppu", "thread 0x%x '%s' start entry opd 0x%08x", t->id, t->name.c_str(), t->entry_opd);
+    /* PS3BASE_THREAD_ARG_TRACE=1: the argument buffer AS THE THREAD SEES IT. The create-time dump
+     * showed shader-path leftovers at +16 and the fault read 5 there -- something rewrote the word
+     * between create and the prologue. This dump is taken after that window, so it names what the
+     * title actually handed its own thread, and settles whether the word was written too late,
+     * never, or by a recycled allocation. */
+    if (std::getenv("PS3BASE_THREAD_ARG_TRACE")) {
+        const uint32_t a = static_cast<uint32_t>(t->ctx.gpr[3]);
+        if (a && a < 0xC0000000u && vm::range_mapped(a, 64)) {
+            const uint32_t* w = reinterpret_cast<const uint32_t*>(vm::ptr(a));
+            LOG_INFO("threadarg", "at-start '%s' arg 0x%08x: %08x %08x %08x %08x %08x %08x %08x %08x",
+                     t->name.c_str(), a, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        }
+    }
     /* A thread that starts and immediately exits has stopped running too, so a
      * creator waiting on it is released rather than parked for the whole budget. */
     uint64_t status = 0;
