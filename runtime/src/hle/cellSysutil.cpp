@@ -175,6 +175,20 @@ HLE_FUNC(cellSysutil, cellSysutilGetSystemParamString) {
  * hardcoded 720p mode with a fabricated refreshRates; a title asking for the
  * secondary output got the primary's answer.
  */
+HLE_FUNC(cellSysutil, cellVideoOutGetNumberOfDevice) {
+    /* refs/.../cellVideoOut.cpp:425-436. The game asks this at t=0.05, before anything
+     * else in the video path, and received the unimplemented-import warning instead of an
+     * answer -- so it never learned how many outputs exist. The decision already lives in
+     * sysutil_hle.h; only the entry point was missing. */
+    const uint32_t video_out = a32(ctx, 0), out = a32(ctx, 1);
+    if (!out) return ret(ctx, su::VIDEO_OUT_ERR_ILLEGAL_PARAMETER);
+    if (!mapped(out, 4)) return ret(ctx, su::VIDEO_OUT_ERR_ILLEGAL_PARAMETER);
+    uint32_t count = 0;
+    const int32_t rc = su::video_out_number_of_device(video_out, count);
+    if (rc < 0) return ret(ctx, rc);
+    vm::write32(out, count);
+    ret(ctx, 0);
+}
 HLE_FUNC(cellSysutil, cellVideoOutGetState) {
     const uint32_t video_out = a32(ctx, 0), device_index = a32(ctx, 1), out = a32(ctx, 2);
     if (!out) return ret(ctx, su::VIDEO_OUT_ERR_ILLEGAL_PARAMETER);   /* :129-132 */
