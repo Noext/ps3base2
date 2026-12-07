@@ -146,6 +146,12 @@ LV2_SYSCALL(53, sys_ppu_thread_start) {
      * The rule lives in runtime/include/runtime/start_gate.h and is behind the
      * advanced.ppu_start_gate option. */
     guest::Thread* me = guest::current();
+    /* Named because it was invisible: the log showed every create and every thread start, but
+     * nothing said when start was asked for. A thread that began running before its creator had
+     * finished writing the argument structure therefore looked identical to one that began after.
+     * That distinction is the whole question for auto_load. */
+    LOG_INFO("ppu", "sys_ppu_thread_start 0x%x '%s' (creator 0x%x prio %d)", t->id,
+             t->name.c_str(), me ? me->id : 0, me ? me->prio : INT32_MIN);
     guest::start(t, me ? me->prio : INT32_MIN, me ? me->id : 0);
     return CELL_OK;
 }
