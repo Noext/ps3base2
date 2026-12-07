@@ -582,6 +582,10 @@ HLE_FUNC(cellSysutil, cellSaveDataAutoSave2) { ret(ctx, auto_op(ctx, true)); }
  */
 int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
                           uint32_t set_buf, uint32_t func_fixed, uint32_t stack_userdata) {
+    /* Both structures come from the caller. CellSaveDataSetBuf covers 0x28 bytes and
+     * CellSaveDataSetList 0x10; reading past an unmapped pointer faults far from here. */
+    if (!vm::range_mapped(set_buf, 0x28)) return ERR_ACCESS;
+    if (!vm::range_mapped(set_list, 0x10)) return ERR_ACCESS;
     const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
     const uint32_t buf_size = vm::read32(set_buf + 0x20);
     const uint32_t buf = vm::read32(set_buf + 0x24);
