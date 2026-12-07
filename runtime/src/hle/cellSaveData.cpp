@@ -165,6 +165,14 @@ bool fill_stat(const Op& op, uint32_t sg, bool exists) {
     uint32_t list_max = vm::read32(op.set_buf + 4);
     uint32_t buf = vm::read32(op.set_buf + 0x24);
     uint32_t buf_size = vm::read32(op.set_buf + 0x20);
+    /* buf is an address the TITLE put in its own CellSaveDataSetBuf, and it goes back into
+     * the stat the title then walks. A non-zero but unmapped value makes the title follow a
+     * pointer that is not there: measured as signal 11 on the auto_load thread 1.5 ms after
+     * a stat that reported success, with no file read in between. */
+    if (buf && buf_size && !vm::range_mapped(buf, buf_size)) {
+        LOG_WARN("savedata", "file list 0x%08x+0x%x is not readable", buf, buf_size);
+        return false;
+    }
     vm::write32(sg + SG_FILE_LIST, buf);
     if (!exists) return true;
     vm::write64(sg + SG_DIR + 0x0, file_time(op.dir, 0));
