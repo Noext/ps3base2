@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
 READ = re.compile(r"\bvm::(?:read32|read64|read16|read8)\s*\(\s*(\w+)")
-GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|fits|in_range)\s*\(\s*(\w+)")
+GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|is_mapped|fits|in_range)\s*\(\s*(\w+)")
 FUNC = re.compile(r"^HLE_FUNC\((\w+),\s*(\w+)\)")
 
 
