@@ -210,7 +210,17 @@ int32_t resolve(uint32_t index, ImportSlot& slot) {
         if (imp.name && *imp.name && l.find(std::string(",") + imp.name + ",") != std::string::npos) slot.log_args = true;
     }
     if (imp.name && *imp.name) slot.tap = hle::find_tap(imp.module, imp.name);
-    for (uint32_t i = 0; i < image::export_count; i++) {
+    /* Two cellGcmSys callbacks must resolve to the HLE even though liblv2 exports them.
+     * Measured: the title registers both at t=0.113 (r3=0x750EE8 and 0x750EF0), liblv2's
+     * f_33007f98 takes the early-return branch and stores neither -- a scan of the whole
+     * guest memory finds 0 occurrences of either address afterwards. The callbacks are lost,
+     * and RenderQueue waits for a signal nobody sends. Kept to these two NIDs: making the HLE
+     * win everywhere would change the target of dozens of imports at once, unmeasured. */
+    const bool gcm_callback =
+        imp.module && std::strcmp(imp.module, "cellGcmSys") == 0 && imp.name &&
+        (std::strcmp(imp.name, "cellGcmSetFlipHandler") == 0 ||
+         std::strcmp(imp.name, "cellGcmSetVBlankHandler") == 0);
+    for (uint32_t i = 0; !gcm_callback && i < image::export_count; i++) {
         const image::ExportEntry& e = image::exports[i];
         if (e.nid == imp.nid && std::strcmp(e.module, imp.module) == 0 && loader::image_loaded(static_cast<int>(e.image))) {
             return static_cast<int32_t>(i);
@@ -676,6 +686,22 @@ void call_indirect(Context& ctx, uint8_t* base, uint32_t addr) {
 void call_import_body(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& slot, int32_t st, const image::ImportEntry& imp);
 
 void call_import(Context& ctx, uint8_t* base, uint32_t index) {
+    /* GOWA_IMPORT_PROBE=49,52: log the first call of each listed import index. The probes
+     * placed on lifted functions said the title registers its GCM handlers and that the
+     * imports are then never reached; this asks the runtime directly, which cannot be misled
+     * by a hook flag that is set but not read. */
+    if (const char* pl = std::getenv("GOWA_IMPORT_PROBE")) {
+        static std::atomic<uint64_t> seen[1024];
+        if (index < 1024 && seen[index].fetch_add(1, std::memory_order_relaxed) == 0) {
+            char buf[128];
+            std::snprintf(buf, sizeof buf, ",%u,", index);
+            if (std::strstr(pl, buf)) {
+                const image::ImportEntry& e = image::imports[index];
+                LOG_WARN("improbe", "first call of index %u = %s::%s r3=0x%llx", index, e.module,
+                         e.name ? e.name : "?", static_cast<unsigned long long>(ctx.gpr[3]));
+            }
+        }
+    }
     ImportSlot& slot = import_slots()[index];
     int32_t st = slot.state.load(std::memory_order_acquire);
     if (st == kUnresolved || st == kNone) {

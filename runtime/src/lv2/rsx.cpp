@@ -42,6 +42,10 @@ void profile_thread(void* native, const char* name);
 
 namespace rdcapture { void maybe_capture(uint64_t flips); }
 
+namespace hle {
+void gcm_call_flip_handler();
+}  // namespace hle
+
 namespace lv2 {
 
 struct RsxState {
@@ -214,6 +218,16 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
          * is whether the difference is lost here or further down. */
         static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
         const bool presented = gpu::rsx::present(buffer);
+        /* A console calls the title's flip handler once per presented frame. The address is
+         * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
+         * the callback was stored and never invoked, so a signal the world waits for was
+         * never raised. See docs/perf/0081 and 0082. */
+        /* DISABLED: calling the guest callback from the RSX thread with a fresh Context crashes
+         * the title after one frame (measured: flip 1 at t=0.087, then status at t=0.615). The
+         * callback needs a guest thread whose stack and TOC are live, so this belongs on the
+         * guest thread that issued the flip, not on the host RSX thread. Kept as a note rather
+         * than a call: docs/perf/0083. */
+        /* hle::gcm_call_flip_handler(); */
         if (!presented) gpu::flip(buffer);
         if (flip_count) {
             static std::atomic<uint64_t> ok{0}, no{0};

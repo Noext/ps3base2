@@ -1,6 +1,8 @@
 #include "common.h"
 
 #include "runtime/rsx_iomap.h"
+#include "runtime/memory.h"
+#include "runtime/thread.h"
 
 /* cellGcmSys: the RSX command interface.
  *
@@ -169,6 +171,23 @@ HLE_FUNC(cellGcmSys, cellGcmSetVBlankHandler) {
     g_vblank_handler.store(handler, std::memory_order_release);
     LOG_INFO("gcm", "cellGcmSetVBlankHandler(0x%08x)", handler);
     ret(ctx, 0);
+}
+
+/* Called from the RSX thread once per presented frame: a console invokes the handler the title
+ * registered. The address is an OPD; call_opd resolves it. Nothing happens until the title has
+ * registered one, so the first frames cost a null check. */
+void gcm_call_flip_handler() {
+    const uint32_t opd = g_flip_handler.load(std::memory_order_acquire);
+    if (!opd) return;
+    static std::atomic<uint64_t> calls{0};
+    const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed);
+    uint8_t* base = vm::g_base;
+    if (!base) return;
+    ppu::Context ctx{};
+    ctx.thread_id = 0;
+    guest::call_opd(ctx, base, opd);
+    if (n < 3) LOG_INFO("gcm", "flip handler 0x%08x called (#%llu)", opd,
+                     (unsigned long long)(n + 1));
 }
 
 }  // namespace hle
