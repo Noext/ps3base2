@@ -149,6 +149,5 @@ void blockwatch_arm(uint32_t lo, uint32_t hi);
 
 void init();
 void start_scan();
-void measure_pattern();
 
 }

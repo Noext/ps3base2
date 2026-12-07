@@ -395,25 +395,7 @@ void init() {
  * Measures how specific the shape is, so a future run can be judged against a
  * number instead of a feeling.
  * ---------------------------------------------------------------------- */
-void measure_pattern() {
-    std::thread([] {
-        for (;;) {
-            host::sleep_ms(5000);
-            if (!g_on.load()) return;
-            uint32_t hits = 0, run3 = 0;
-            for (uint64_t a = 0x30000000ull; a < 0x3D000000ull; a += 4) {
-                uint32_t v = vm::read32(static_cast<uint32_t>(a));
-                if (v != 0x00721f30u) continue;
-                const uint32_t w1 = vm::read32(static_cast<uint32_t>(a) - 4);
-                const uint32_t w2 = vm::read32(static_cast<uint32_t>(a) - 8);
-                const uint32_t w3 = vm::read32(static_cast<uint32_t>(a) - 12);
-                if (w1 <= 0x10000 && w2 <= 0x10000 && w3 <= 0x10000) run3++;
-                hits++;
-            }
-            LOG_INFO("codewatch", "pattern t=%.1f: %u occurrences of 0x00721f30 in the heap, %u preceded by three small ints", logging::uptime(), hits, run3);
-        }
-    }).detach();
-}
+
 
 /* ------------------------------------------------------------------------
  * Sweep. Some stores do not cross rsv::store_range at all: direct
