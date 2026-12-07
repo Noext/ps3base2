@@ -40,6 +40,10 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
  * links it against ps3base_ppu_ops, which carries them without the GPU. */
 void write_param(const std::string& dir, const std::string& dir_name, uint32_t param);
 
+/* True when the file looks like a save written by a real console: encrypted, so this
+ * port cannot decrypt it. Entropy over the first 4 KiB, threshold 7.5 bits per byte. */
+bool looks_encrypted(const std::string& path);
+
 }  // namespace savedata
 }  // namespace hle
 

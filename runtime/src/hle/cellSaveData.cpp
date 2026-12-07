@@ -247,6 +247,14 @@ int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
     uint32_t done = 0;
     switch (oper) {
     case OP_READ: {
+        /* Refuse a console-encrypted file rather than hand the title noise it will
+         * dereference. The repo rule: an explicit error, never a success that did not
+         * happen. Measured: without this the auto_load thread dies 3 ms later. */
+        if (savedata::looks_encrypted(path)) {
+            LOG_WARN("savedata", "%s is encrypted (a console save); this port cannot decrypt it",
+                     path.c_str());
+            return ERR_ACCESS;
+        }
         FILE* f = std::fopen(path.c_str(), "rb");
         if (!f) return ERR_NODATA;
         _fseeki64(f, offset, SEEK_SET);

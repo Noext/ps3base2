@@ -6,6 +6,7 @@
 #include <runtime/memory.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -93,6 +94,32 @@ void write_param(const std::string& dir, const std::string& dir_name, uint32_t p
                               gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
                               vm::read32(param + P_PARENTAL),
                               dir_name, gstr(param + P_LIST_PARAM, 8)));
+}
+bool looks_encrypted(const std::string& path) {
+    /* A save written by a real console is encrypted: the console decrypts on the way in
+     * and out, so the title never sees those bytes. This port has no console key, so
+     * handing the raw file over makes the title read noise, and it then dereferences a
+     * pointer built from noise -- measured as signal 11 on auto_load, about 3 ms after
+     * it first reads SYS-DATA.
+     *
+     * Entropy, not printable-byte counting: random bytes are ~37 % printable, so a
+     * printable threshold never fires. A real save measures 7.96 bits per byte; text
+     * and structured data sit well below 7. */
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint8_t head[4096];
+    const size_t got = std::fread(head, 1, sizeof(head), f);
+    std::fclose(f);
+    if (got < 512) return false;
+    double hist[256] = {};
+    for (size_t i = 0; i < got; i++) hist[head[i]] += 1.0;
+    double h = 0.0;
+    for (int i = 0; i < 256; i++) {
+        if (hist[i] == 0.0) continue;
+        const double p = hist[i] / static_cast<double>(got);
+        h -= p * std::log2(p);
+    }
+    return h > 7.5;
 }
 }  // namespace savedata
 }  // namespace hle
