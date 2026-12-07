@@ -133,22 +133,37 @@ void write_psf(const std::string& path, const std::map<std::string, PsfEntry>& e
     }
 }
 
-void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
-    /* Same rule as fill_param below, and the same reason: a guard in the function that reads
-     * cannot be forgotten by a new caller. Six fields are read from CellSaveDataSystemFileParam
-     * (0x610 bytes) before anything writes. */
-    if (!vm::range_mapped(param, 0x610)) return;
+/* The SFO construction, separated from the guest read that feeds it. write_param below
+ * reads a CellSaveDataSystemFileParam and calls this; the split exists so the construction
+ * can be tested without a ppu::Context -- it takes only plain values.
+ * tests/savedata_sfo.cpp drives it. */
+std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
+                                               const std::string& subtitle,
+                                               const std::string& detail,
+                                               uint32_t attribute,
+                                               const std::string& dir_name,
+                                               const std::string& list_param) {
     std::map<std::string, PsfEntry> e;
     e["CATEGORY"] = {0x0204, 4, "SD", 0};
-    e["TITLE"] = {0x0204, 128, gstr(param + P_TITLE, 128), 0};
-    e["SUB_TITLE"] = {0x0204, 128, gstr(param + P_SUBTITLE, 128), 0};
-    e["DETAIL"] = {0x0204, 1024, gstr(param + P_DETAIL, 1024), 0};
-    e["ATTRIBUTE"] = {0x0404, 4, "", vm::read32(param + P_ATTRIBUTE)};
+    e["TITLE"] = {0x0204, 128, title, 0};
+    e["SUB_TITLE"] = {0x0204, 128, subtitle, 0};
+    e["DETAIL"] = {0x0204, 1024, detail, 0};
+    e["ATTRIBUTE"] = {0x0404, 4, "", attribute};
     e["SAVEDATA_DIRECTORY"] = {0x0204, 64, dir_name, 0};
-    e["SAVEDATA_LIST_PARAM"] = {0x0004, 8, gstr(param + P_LIST_PARAM, 8), 0};
-    write_psf(dir + "/PARAM.SFO", e);
+    e["SAVEDATA_LIST_PARAM"] = {0x0004, 8, list_param, 0};
+    return e;
 }
 
+void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
+    /* Same rule as fill_param below: a guard in the function that reads cannot be
+     * forgotten by a new caller. Six fields are read from CellSaveDataSystemFileParam
+     * (0x610 bytes) before anything writes. */
+    if (!vm::range_mapped(param, 0x610)) return;
+    write_psf(dir + "/PARAM.SFO",
+              build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
+                              gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
+                              dir_name, gstr(param + P_LIST_PARAM, 8)));
+}
 void fill_param(uint32_t param, const vfs::Psf& sfo) {
     /* CellSaveDataSystemFileParam is 0x610 bytes. Guarded HERE rather than at the
      * callers: two of them did and a third would have reintroduced the bug. A
