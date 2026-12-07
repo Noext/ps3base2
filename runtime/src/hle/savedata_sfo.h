@@ -31,6 +31,7 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
                                                const std::string& subtitle,
                                                const std::string& detail,
                                                uint32_t attribute,
+                                               uint32_t parental_level,
                                                const std::string& dir_name,
                                                const std::string& list_param);
 

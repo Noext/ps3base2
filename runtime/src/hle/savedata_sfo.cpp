@@ -52,6 +52,7 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
                                                const std::string& subtitle,
                                                const std::string& detail,
                                                uint32_t attribute,
+                                               uint32_t parental_level,
                                                const std::string& dir_name,
                                                const std::string& list_param) {
     std::map<std::string, PsfEntry> e;
@@ -60,6 +61,10 @@ std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
     e["SUB_TITLE"] = {0x0204, 128, subtitle, 0};
     e["DETAIL"] = {0x0204, 1024, detail, 0};
     e["ATTRIBUTE"] = {0x0404, 4, "", attribute};
+    /* PARENTAL_LEVEL sits between attribute and listParam in CellSaveDataSystemFileParam
+     * (refs/.../cellSaveData.h:235). The reference writes it and this builder did not, which
+     * left the file the game reads short a key. */
+    e["PARENTAL_LEVEL"] = {0x0404, 4, "", parental_level};
     e["SAVEDATA_DIRECTORY"] = {0x0204, 64, dir_name, 0};
     e["SAVEDATA_LIST_PARAM"] = {0x0004, 8, list_param, 0};
     return e;

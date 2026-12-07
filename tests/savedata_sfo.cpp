@@ -38,8 +38,8 @@ int main() {
     fsys::create_directories(dir);
 
     const auto e = hle::savedata::build_param_sfo("Grove Test", "Sub", "A detail string",
-                                                  0, "BLES02219TEST", "01");
-    check(e.size() == 7, "build_param_sfo did not return seven keys");
+                                                  0, 0, "BLES02219TEST", "01");
+    check(e.size() == 8, "build_param_sfo did not return eight keys");
     check(e.count("TITLE") == 1, "TITLE is missing");
     check(e.at("TITLE").str == "Grove Test", "TITLE carries the wrong value");
     check(e.at("TITLE").max == 128, "TITLE's maximum is not 128");
@@ -59,7 +59,8 @@ int main() {
         check(body.size() > 20, "PARAM.SFO has no header");
         check(body.compare(0, 4, std::string("\0PSF", 4)) == 0, "PARAM.SFO has no magic");
         for (const char* key : {"CATEGORY", "TITLE", "SUB_TITLE", "DETAIL", "ATTRIBUTE",
-                                 "SAVEDATA_DIRECTORY", "SAVEDATA_LIST_PARAM"}) {
+                                 "SAVEDATA_DIRECTORY", "SAVEDATA_LIST_PARAM",
+                                 "PARENTAL_LEVEL"}) {
             if (body.find(key) == std::string::npos) {
                 std::printf("FAIL: key %s is missing from the file\n", key);
                 ++g_fail;

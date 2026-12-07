@@ -66,6 +66,7 @@ constexpr uint32_t P_TITLE = 0x0;
 constexpr uint32_t P_SUBTITLE = 0x80;
 constexpr uint32_t P_DETAIL = 0x100;
 constexpr uint32_t P_ATTRIBUTE = 0x500;
+constexpr uint32_t P_PARENTAL = 0x504;   /* CellSaveDataSystemFileParam.parental_level */
 constexpr uint32_t P_LIST_PARAM = 0x508;
 
 std::mutex g_lock;
@@ -103,6 +104,7 @@ void write_param(const std::string& dir, const std::string& dir_name, uint32_t p
     savedata::write_psf(dir + "/PARAM.SFO",
               savedata::build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
                               gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
+                              vm::read32(param + P_PARENTAL),
                               dir_name, gstr(param + P_LIST_PARAM, 8)));
 }
 void fill_param(uint32_t param, const vfs::Psf& sfo) {
@@ -1132,7 +1134,7 @@ void write_sfo_for_test(const std::string& dir, const std::string& title,
                         uint32_t attribute, const std::string& dir_name,
                         const std::string& list_param) {
     savedata::write_psf(dir + "/PARAM.SFO",
-              savedata::build_param_sfo(title, subtitle, detail, attribute, dir_name, list_param));
+              savedata::build_param_sfo(title, subtitle, detail, attribute, 0, dir_name, list_param));
 }
 
 }  // namespace savedata
