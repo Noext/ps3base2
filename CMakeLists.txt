@@ -510,6 +510,11 @@ target_compile_options(savedata_scratch PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(savedata_scratch PRIVATE runtime/include)
 add_test(NAME savedata_scratch COMMAND savedata_scratch)
 
+add_executable(savedata_guards tests/savedata_guards.cpp)
+target_compile_options(savedata_guards PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_guards PRIVATE runtime/include)
+add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
+
 add_executable(rtc_datetime tests/rtc_datetime.cpp)
 target_compile_options(rtc_datetime PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(rtc_datetime PRIVATE runtime/include)
