@@ -53,21 +53,21 @@ uint64_t now_ticks() {
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClockLocalTime) {
     const uint32_t p = a32(ctx, 0);
-    if (!p) return ret(ctx, static_cast<int32_t>(0x80010508));
-    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010602));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClock) {
     const uint32_t p = a32(ctx, 0);
-    if (!p) return ret(ctx, static_cast<int32_t>(0x80010508));
-    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010602));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentTick) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 8)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p || !vm::range_mapped(p, 8)) return ret(ctx, static_cast<int32_t>(0x80010602));
     vm::write64(p, now_ticks());
     ret(ctx, 0);
 }
@@ -76,12 +76,12 @@ HLE_FUNC(cellRtc, cellRtcSetTick) {
     const uint32_t p = a32(ctx, 0);
     const uint32_t src = a32(ctx, 1);
     if (!p || !src || !vm::range_mapped(p, rtcdt::kDateTimeBytes) || !vm::range_mapped(src, 8))
-        return ret(ctx, static_cast<int32_t>(0x80010508));
+        return ret(ctx, static_cast<int32_t>(0x80010602));
     const uint64_t ticks = vm::read64(src);
     const std::time_t secs = static_cast<std::time_t>((ticks - RTC_MAGIC_OFFSET) / 1000000ull);
     std::tm tm{};
     localtime_r(&secs, &tm);
-    if (!write_date(p, tm, static_cast<uint32_t>(ticks % 1000000ull))) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!write_date(p, tm, static_cast<uint32_t>(ticks % 1000000ull))) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
@@ -91,7 +91,7 @@ HLE_FUNC(cellRtc, cellRtcGetDayOfWeek) {
     const int month = static_cast<int32_t>(a32(ctx, 1));
     const int day = static_cast<int32_t>(a32(ctx, 2));
     if (month < 1 || month > 12 || day < 1 || day > 31)
-        return ret(ctx, static_cast<int32_t>(0x80010502));
+        return ret(ctx, static_cast<int32_t>(0x80010602));
     std::tm tm{};
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;
