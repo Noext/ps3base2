@@ -298,12 +298,20 @@ int32_t run_op(Op& op) {
      * title's own callback, so the title could not tell "no save yet" from "the
      * save system is broken" and retried forever. A title that IS told ON_NEXT with
      * isNew set takes its "create a fresh save" path, which is what a first boot is. */
-    if (!fill_stat(op, sg, exists)) return ERR_PARAM;
-    if (!vm::range_mapped(op.func_stat, 4) || !vm::range_mapped(op.func_file, 4)) {
-        LOG_WARN("savedata", "'%s' callback pointers 0x%08x/0x%08x are not mapped",
+    /* range_mapped is not enough for a CALLBACK: a guest address like 0x4ad is inside the
+     * 8 GiB mapping, so range_mapped accepts it, and call_guest then jumps to a pointer that
+     * is not an OPD at all -- observed as a signal 11 on the auto_load thread when the game
+     * loads a real save. Anything below the guest base is not code. */
+    /* Guest code lives well above this: the lowest mapped region starts at 0x10000. */
+    constexpr uint32_t kLowestCallable = 0x10000u;
+    if (!vm::range_mapped(op.func_stat, 4) || !vm::range_mapped(op.func_file, 4) ||
+        op.func_stat < kLowestCallable || op.func_file < kLowestCallable) {
+        LOG_WARN("savedata", "'%s' callback pointers 0x%08x/0x%08x are not callable",
                  op.dir_name.c_str(), op.func_stat, op.func_file);
         return ERR_PARAM;
     }
+
+    if (!fill_stat(op, sg, exists)) return ERR_PARAM;
     if (!fill_guest(cb, 0x20, "cb")) return ERR_PARAM;
     vm::write32(cb + 0x10, op.userdata);
     if (!fill_guest(ss, 0x10, "ss")) return ERR_PARAM;
@@ -442,7 +450,15 @@ int32_t run_op(Op& op) {
 }
 
 int32_t auto_op(ppu::Context& ctx, bool save) {
-    std::string name = gstr(a32(ctx, 1), 64);
+    /* gstr copies 64 bytes from the guest and does not check that they are mapped. A
+     * real save makes the title hand us a pointer we cannot read, and this crashed on the
+     * auto_load thread (signal 11, guest 0x4ad) before the guard existed. */
+    const uint32_t name_ea = a32(ctx, 1);
+    if (!vm::range_mapped(name_ea, 64)) {
+        LOG_WARN("savedata", "AutoLoad/AutoSave dirName 0x%08x is not readable", name_ea);
+        return ERR_PARAM;
+    }
+    std::string name = gstr(name_ea, 64);
     /* cellSaveDataAutoSave2/AutoLoad2 take no errDialog argument: there is no
      * error dialog on the AUTO variants (refs/.../cellSaveData.cpp:2468-2490
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
