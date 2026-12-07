@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "object.h"
 #include <atomic>
 #include <climits>
@@ -21,7 +22,12 @@ LV2_SYSCALL(43, sys_ppu_thread_yield) {
      * its creator resume from (refs/rpcs3 .../sys_ppu_thread.cpp:610-611: "A
      * preempted thread stays ahead of the caller in the scheduler queue"). */
     guest::open_start_gate(guest::current());
-    std::this_thread::yield();
+    /* GOWA_YIELD_NOOP=1: diagnostic. sched_yield is 31.9 % of RenderQueue's samples in
+     * mode 30 -- 10.8 ms of a 34.3 ms image spent handing the CPU over and taking it
+     * back. This measures what that costs; it is not a fix, because a thread that never
+     * yields can starve the ones it is handing over to. */
+    static const bool yield_noop = std::getenv("GOWA_YIELD_NOOP") != nullptr;
+    if (!yield_noop) std::this_thread::yield();
     return CELL_OK;
 }
 
