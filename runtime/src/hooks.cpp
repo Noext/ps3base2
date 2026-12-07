@@ -1642,6 +1642,22 @@ void init() {
         LOG_INFO("r29", "probe armed on f_00418d18 (entry), flag=%u",
                  unsigned(ppu::hook_flag_for(0x418d18) ? *ppu::hook_flag_for(0x418d18) : 0));
     }
+    if (std::getenv("PS3BASE_FLAG_PROBE")) {
+        /* f_0001a734 (gta_000.cpp:14375) is the ONLY writer of 0x7CD558, the byte f_00056eec
+         * spins on. Measured: the byte is zero for 300 s while draw stays 0.2%, so the writer
+         * either never runs or its store is lost. This says which. */
+        add_guard(0x1a734, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 5)
+                LOG_INFO("flagprobe", "#%d f_0001a734 ENTER th=0x%x lr=0x%08x",
+                         k, ctx.thread_id, static_cast<uint32_t>(ctx.lr));
+            return false;
+        });
+        set_hook_flag(0x1a734);
+        LOG_INFO("flagprobe", "probe armed on f_0001a734, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x1a734) ? *ppu::hook_flag_for(0x1a734) : 0));
+    }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by
          * 1000 and issues syscall 141. Guarding the WRAPPER rather than the
