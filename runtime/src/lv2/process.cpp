@@ -166,10 +166,20 @@ LV2_SYSCALL(141, sys_timer_usleep) {
          * 1310733 measured sleeps unattributed, which is why nine levers each moved nothing:
          * they each removed one wait while others kept the loop paced. docs/perf/0100. */
         if (std::getenv("GOWA_USLEEP_SITES") && (total.fetch_add(1, std::memory_order_relaxed) % 500000) == 499999) {
+            uint64_t attributed = 0;
+            int used = 0;
             for (int i = 0; i < 64; i++) {
                 const uint64_t k = cnt[i].load(std::memory_order_relaxed);
-                if (k) LOG_INFO("usleepsite", "lr=0x%08x count %llu", seen[i].load(std::memory_order_relaxed), (unsigned long long)k);
+                if (!k) continue;
+                attributed += k;
+                used++;
+                LOG_INFO("usleepsite", "lr=0x%08x count %llu", seen[i].load(std::memory_order_relaxed), (unsigned long long)k);
             }
+            /* The total is printed so the dump can be checked against the histogram. Twelve sites
+             * once summed to 140000 against 1310733 measured, and nothing said so: a partial answer
+             * that looks complete is the failure mode this session kept hitting. */
+            LOG_INFO("usleepsite", "TOTAL attributed %llu across %d site(s); %d slot(s) free",
+                     (unsigned long long)attributed, used, 64 - used);
         }
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
