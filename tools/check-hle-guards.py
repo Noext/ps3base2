@@ -68,7 +68,10 @@ def main():
             print("check-hle-guards: %s is not a directory" % hle, file=sys.stderr)
             return 2
     total = 0
-    for f in sorted(hle.glob("*.cpp")):
+    # Recursive on purpose: passing runtime/src used to scan only that directory's own .cpp
+    # files, quietly skipping runtime/src/hle -- 7 sites instead of 56, and neither number
+    # said what it covered. Same defect check-figures.py had over docs/dev/.
+    for f in sorted(hle.rglob("*.cpp")):
         hits = check_file(f)
         if hits:
             print(f.name)
