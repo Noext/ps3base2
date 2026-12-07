@@ -2,6 +2,7 @@
 #include "common.h"
 #include "runtime/pgwrite.h"
 #include "savedata_hle.h"
+#include "savedata_sfo.h"
 
 #include "runtime/cbwatch.h"
 #include "runtime/force.h"
@@ -88,79 +89,19 @@ uint32_t content_type(const std::string& name) {
     return 1;
 }
 
-struct PsfEntry {
-    uint16_t fmt;
-    uint32_t max;
-    std::string str;
-    uint32_t num;
-};
 
-void write_psf(const std::string& path, const std::map<std::string, PsfEntry>& entries) {
-    std::string keys;
-    std::vector<uint8_t> data;
-    std::vector<uint8_t> index;
-    auto put16 = [](std::vector<uint8_t>& v, uint16_t x) { v.push_back(uint8_t(x)); v.push_back(uint8_t(x >> 8)); };
-    auto put32 = [](std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back(uint8_t(x >> (8 * i))); };
-    for (const auto& [key, e] : entries) {
-        put16(index, static_cast<uint16_t>(keys.size()));
-        put16(index, e.fmt);
-        uint32_t len = e.fmt == 0x0404 ? 4 : static_cast<uint32_t>(std::min<size_t>(e.str.size() + (e.fmt == 0x0204 ? 1 : 0), e.max));
-        put32(index, len);
-        put32(index, e.max);
-        put32(index, static_cast<uint32_t>(data.size()));
-        keys += key;
-        keys.push_back('\0');
-        size_t at = data.size();
-        data.resize(at + e.max, 0);
-        if (e.fmt == 0x0404) {
-            for (int i = 0; i < 4; i++) data[at + i] = uint8_t(e.num >> (8 * i));
-        } else {
-            std::memcpy(&data[at], e.str.data(), std::min<size_t>(e.str.size(), e.max));
-        }
-    }
-    while (keys.size() % 4) keys.push_back('\0');
-    std::vector<uint8_t> out = {0, 'P', 'S', 'F'};
-    put32(out, 0x101);
-    put32(out, static_cast<uint32_t>(20 + index.size()));
-    put32(out, static_cast<uint32_t>(20 + index.size() + keys.size()));
-    put32(out, static_cast<uint32_t>(entries.size()));
-    out.insert(out.end(), index.begin(), index.end());
-    out.insert(out.end(), keys.begin(), keys.end());
-    out.insert(out.end(), data.begin(), data.end());
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-        std::fwrite(out.data(), 1, out.size(), f);
-        std::fclose(f);
-    }
-}
 
 /* The SFO construction, separated from the guest read that feeds it. write_param below
  * reads a CellSaveDataSystemFileParam and calls this; the split exists so the construction
  * can be tested without a ppu::Context -- it takes only plain values.
  * tests/savedata_sfo.cpp drives it. */
-std::map<std::string, PsfEntry> build_param_sfo(const std::string& title,
-                                               const std::string& subtitle,
-                                               const std::string& detail,
-                                               uint32_t attribute,
-                                               const std::string& dir_name,
-                                               const std::string& list_param) {
-    std::map<std::string, PsfEntry> e;
-    e["CATEGORY"] = {0x0204, 4, "SD", 0};
-    e["TITLE"] = {0x0204, 128, title, 0};
-    e["SUB_TITLE"] = {0x0204, 128, subtitle, 0};
-    e["DETAIL"] = {0x0204, 1024, detail, 0};
-    e["ATTRIBUTE"] = {0x0404, 4, "", attribute};
-    e["SAVEDATA_DIRECTORY"] = {0x0204, 64, dir_name, 0};
-    e["SAVEDATA_LIST_PARAM"] = {0x0004, 8, list_param, 0};
-    return e;
-}
-
 void write_param(const std::string& dir, const std::string& dir_name, uint32_t param) {
     /* Same rule as fill_param below: a guard in the function that reads cannot be
      * forgotten by a new caller. Six fields are read from CellSaveDataSystemFileParam
      * (0x610 bytes) before anything writes. */
     if (!vm::range_mapped(param, 0x610)) return;
-    write_psf(dir + "/PARAM.SFO",
-              build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
+    savedata::write_psf(dir + "/PARAM.SFO",
+              savedata::build_param_sfo(gstr(param + P_TITLE, 128), gstr(param + P_SUBTITLE, 128),
                               gstr(param + P_DETAIL, 1024), vm::read32(param + P_ATTRIBUTE),
                               dir_name, gstr(param + P_LIST_PARAM, 8)));
 }
@@ -1190,8 +1131,8 @@ void write_sfo_for_test(const std::string& dir, const std::string& title,
                         const std::string& subtitle, const std::string& detail,
                         uint32_t attribute, const std::string& dir_name,
                         const std::string& list_param) {
-    write_psf(dir + "/PARAM.SFO",
-              build_param_sfo(title, subtitle, detail, attribute, dir_name, list_param));
+    savedata::write_psf(dir + "/PARAM.SFO",
+              savedata::build_param_sfo(title, subtitle, detail, attribute, dir_name, list_param));
 }
 
 }  // namespace savedata
