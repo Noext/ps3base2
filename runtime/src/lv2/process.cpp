@@ -160,6 +160,17 @@ LV2_SYSCALL(141, sys_timer_usleep) {
             if (cur == 0 && seen[i].compare_exchange_strong(cur, lr)) { n.fetch_add(1); slot = i; break; }
         }
         static std::atomic<uint64_t> cnt[64];
+        static std::atomic<uint64_t> total{0};
+        /* Dump EVERY known site, not just the one that happens to cross the threshold first.
+         * The single-site log answered "who is waiting" for one caller and left ~560000 of the
+         * 1310733 measured sleeps unattributed, which is why nine levers each moved nothing:
+         * they each removed one wait while others kept the loop paced. docs/perf/0100. */
+        if (std::getenv("GOWA_USLEEP_SITES") && (total.fetch_add(1, std::memory_order_relaxed) % 500000) == 499999) {
+            for (int i = 0; i < 64; i++) {
+                const uint64_t k = cnt[i].load(std::memory_order_relaxed);
+                if (k) LOG_INFO("usleepsite", "lr=0x%08x count %llu", seen[i].load(std::memory_order_relaxed), (unsigned long long)k);
+            }
+        }
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
             if ((c % 50000) == 0) {
