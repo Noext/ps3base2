@@ -38,7 +38,7 @@ std::string read_all(const fsys::path& p) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     if (!vm::init()) {
         std::printf("FAIL: vm::init() failed, the guest memory could not be reserved\n");
         return 1;
@@ -56,6 +56,15 @@ int main() {
     vm::write32(param + 0x504, 5);
     std::memcpy(vm::ptr(param + 0x508), "07", 3);
 
+    /* With a path argument, write a correct PARAM.SFO there and stop: this is how the
+     * VFS copy used for the in-game check is produced, without a second program. */
+    if (argc > 1) {
+        fsys::create_directories(argv[1]);
+        hle::savedata::write_param(argv[1], "BLES02219SETTINGS", param);
+        vm::dealloc(param);
+        std::printf("ok: wrote %s/PARAM.SFO\n", argv[1]);
+        return 0;
+    }
     const fsys::path dir = fsys::temp_directory_path() / "savedata_guest_test";
     fsys::remove_all(dir);
     fsys::create_directories(dir);
