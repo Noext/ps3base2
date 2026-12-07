@@ -394,6 +394,13 @@ void impl_body(Hook* h, ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::Bo
 std::string batch_state(uint32_t obj) {
     std::string s;
     char b[160];
+    /* Six words are read from obj+0xcc to obj+0xdc before anything checks that obj
+     * is a guest address at all, and the spurs block below is read straight out of
+     * vm::g_base, which bypasses every accessor and every guard. A diagnostic that
+     * faults costs more than the sample is worth. */
+    if (!obj || !vm::range_mapped(obj, 0xe0)) {
+        return "batch_state: object not mapped";
+    }
     std::snprintf(b, sizeof b, "added %u done %u cur %u lists %u mode %u per %u", vm::read32(obj + 0xcc), vm::read32(obj + 0xd0), vm::read32(obj + 0xd4), vm::read32(obj + 0xd8), vm::read32(obj + 0xdc), vm::read32(obj + 0xc8));
     s += b;
     uint32_t hdr = vm::read32(obj);
@@ -411,9 +418,15 @@ std::string batch_state(uint32_t obj) {
         s += b;
     }
     const uint32_t spurs = 0x3001ad00;
+    /* The spurs block, read only if it exists. Kept as bytes rather than read32
+     * because the fields are one byte wide and the region is not documented here. */
+    const bool spurs_ok = vm::is_mapped(spurs) && vm::range_mapped(spurs, 0x80);
+    const auto sb = [spurs_ok](uint32_t off) -> unsigned {
+        return spurs_ok ? unsigned(vm::g_base[spurs + off]) : 0u;
+    };
     uint32_t wid = vm::read32(obj + 8) & 31;
-    std::snprintf(b, sizeof b, " | wid %u ready %u cont %02x pend %02x idling %02x ssm %02x sig %04x flagrecv %02x", wid, vm::g_base[spurs + (wid & 15) + (wid < 16 ? 0 : 0x10)], vm::g_base[spurs + 0x20 + (wid & 15)],
-                  vm::g_base[spurs + 0x30 + (wid & 15)], vm::g_base[spurs + 0x73], vm::g_base[spurs + 0x72], vm::read16(spurs + 0x70), vm::g_base[spurs + 0x77]);
+    std::snprintf(b, sizeof b, " | wid %u ready %u cont %02x pend %02x idling %02x ssm %02x sig %04x flagrecv %02x", wid, sb((wid & 15) + (wid < 16 ? 0 : 0x10)), sb(0x20 + (wid & 15)),
+                  sb(0x30 + (wid & 15)), sb(0x73), sb(0x72), spurs_ok ? vm::read16(spurs + 0x70) : 0u, sb(0x77));
     s += b;
     return s;
 }
