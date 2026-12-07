@@ -21,6 +21,16 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Lower these when you fix a case. Never raise them. A raise means a guard was lost.
+#
+# SCOPE, written down because three separate confusions came from leaving it implicit:
+#   these budgets cover runtime/src/hle/ ONLY -- 56 writes and 36 reads.
+#   The tool is invoked with no argument, and its default is that directory.
+#   runtime/src as a whole has 243 writes, most of them outside hle/ (the lv2 emulation:
+#   thread, synchronisation, memory). Those are not counted here on purpose: they are a
+#   different review, and folding them in would take the budget from 56 to 243 in one step,
+#   which would stop measuring anything. Measured 2026-12-07, docs/perf/0095.
+#
+# If you change the scope, change these numbers in the same commit and say why.
 MAX_READS = 36
 MAX_WRITES = 56
 
