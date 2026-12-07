@@ -506,7 +506,15 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * error dialog on the AUTO variants (refs/.../cellSaveData.cpp:2468-2490
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
      * only). Leave it NONE here. */
-    Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), save, 0};
+    /* userdata is the EIGHTH argument, so it is on the stack, not in a register: the PPU ABI puts
+     * the first eight in r3..r10 and everything after at sp+0x30+8*(i-9). a32(ctx, 7) is
+     * `container`, and passing it as userdata handed the title a small integer to dereference:
+     * measured as `[userdata + 0x4a8]` with userdata = 5, faulting at exactly 0x4ad, 3 ms after
+     * the stat reported success. That is the save-load crash, and it was the port's argument
+     * list, not the title's data. */
+    const uint32_t userdata_ea = static_cast<uint32_t>(ctx.gpr[1]) + 0x30 + 8;
+    const uint32_t userdata = vm::range_mapped(userdata_ea, 4) ? vm::read32(userdata_ea) : 0;
+    Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), userdata, save, 0};
     /* Same bar as the list path (run_op, kLowestCallable): a callback the title supplied below the
      * lowest mapped address is not a function, and handing it to call_guest faults on the
      * auto_load thread. Measured: 0x4ad, 1.5 ms after the stat reported success. The list path
