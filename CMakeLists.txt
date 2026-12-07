@@ -1108,6 +1108,19 @@ add_test(NAME vdec_get_picture COMMAND vdec_get_picture)
 # the gap is a red test instead of a prose note. See docs/dev/test-runner-gaps.md.
 add_test(NAME check_tests COMMAND ${CMAKE_SOURCE_DIR}/tools/check-tests.sh ${CMAKE_BINARY_DIR})
 
+# The range-extent detector found two guards that stopped short of what they protected --
+# 0x1100 against 0x1200, 4 bytes against 0xa2c. It returns 0 with the count printed, so it
+# fails only when a guard is provably shorter than a read inside its scope. A review aid that
+# runs nowhere is a file; this makes it a test.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME check_range_extents
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-range-extents.py
+                     ${CMAKE_SOURCE_DIR}/runtime/src)
+    set_tests_properties(check_range_extents PROPERTIES
+                         FAIL_REGULAR_EXPRESSION "guard\(s\) too short[^0]*[1-9]")
+endif()
+
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     add_executable(ppu_conformance tests/ppu_conformance/harness.cpp "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     target_include_directories(ppu_conformance PRIVATE tests/ppu_conformance)
