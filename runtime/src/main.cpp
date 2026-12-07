@@ -1,3 +1,4 @@
+#include "runtime/stack_budget.h"
 #include "runtime/placement.h"
 #include "runtime/pgwrite.h"
 #include "runtime/cbwatch.h"
@@ -63,6 +64,26 @@ namespace {
 uint32_t push_strings(uint32_t& sp, const char* const* list, int count) {
     uint32_t ptrs = 0;
     std::vector<uint32_t> addrs;
+    /* The guest stack is 0x7d000 (512 KiB) for the main thread and the guard page
+     * below it is 64 KiB. Nothing bounded `sp` here: a long enough GOWA_ARGS, or
+     * enough of them, walked the pointer down into the guard and faulted several
+     * frames from the real cause. Refuse before that, with a message that names
+     * the total. The floor is the same region every guest write must stay inside
+     * (pgw::write enforces the 4 GiB ceiling; this is the matching floor). */
+    uint64_t need = 0;
+    for (int i = 0; i < count; i++) {
+        if (!list[i]) {
+            LOG_ERROR("main", "push_strings: argument %d is null, not pushing anything", i);
+            return 0;
+        }
+        need += (static_cast<uint64_t>(std::strlen(list[i])) + 1 + 15) & ~15ull;
+    }
+    need += ((static_cast<uint64_t>(count) + 1) * 8 + 15) & ~15ull;
+    if (!stackbudget::fits(sp, need)) {
+        LOG_ERROR("main", "push_strings: %d argument(s) need %llu bytes but the stack has %u above 0x%x; refusing",
+                  count, (unsigned long long)need, sp, stackbudget::kFloor);
+        return 0;
+    }
     for (int i = 0; i < count; i++) {
         uint32_t len = static_cast<uint32_t>(std::strlen(list[i])) + 1;
         sp -= (len + 15) & ~15u;
@@ -71,6 +92,14 @@ uint32_t push_strings(uint32_t& sp, const char* const* list, int count) {
     }
     sp -= static_cast<uint32_t>((addrs.size() + 1) * 8 + 15) & ~15u;
     ptrs = sp;
+    /* The extent the two writes below cover, checked where they happen. The budget
+     * above already guarantees it fits, but a reader and a detector both need to see
+     * the guard beside the write, not two branches away. */
+    const uint32_t table = static_cast<uint32_t>((addrs.size() + 1) * 8);
+    if (!vm::range_mapped(ptrs, table)) {
+        LOG_ERROR("main", "push_strings: pointer table at 0x%08x (%u bytes) is not mapped", ptrs, table);
+        return 0;
+    }
     for (size_t i = 0; i < addrs.size(); i++) vm::write64(ptrs + static_cast<uint32_t>(i) * 8, addrs[i]);
     vm::write64(ptrs + static_cast<uint32_t>(addrs.size()) * 8, 0);
     return ptrs;

@@ -479,6 +479,12 @@ add_test(NAME fs_access COMMAND fs_access)
 # handler because np.cpp pulls in sysutil and cbwatch and cannot be called from a unit
 # test. The defect was an order: the extent was checked after reads had already run past
 # the caller pointer.
+# stack_budget: the guest stack push budget, extracted because an unbounded push
+# walked the pointer into the guard page and faulted far from its cause.
+add_executable(stack_budget tests/stack_budget.cpp)
+target_compile_options(stack_budget PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(stack_budget PRIVATE runtime/include)
+add_test(NAME stack_budget COMMAND stack_budget)
 add_executable(np_basic tests/np_basic.cpp)
 target_compile_options(np_basic PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(np_basic PRIVATE runtime/include)
