@@ -790,7 +790,11 @@ void tick_patches() {
     pal_cadence_30_tick();
     if (off) return;
     const uint32_t spurs = 0x3001ad00;
-    if (!vm::range_mapped(spurs, 0x1100)) return;
+    /* 0x1200, not 0x1100. The loop below reaches spurs + 0x1000 + 15*0x20 for a worker
+     * id of 31, which is 0x11E0, and reads a 64-bit word at info+0x18, ending at 0x1200.
+     * The old extent stopped at 0x1100 and left the last 0x100 bytes unchecked -- the
+     * exact tail the largest worker id touches. */
+    if (!vm::range_mapped(spurs, 0x1200)) return;
     bool changed = false;
     for (Boost& b : boosts) {
         if (b.done || b.wid >= 32) continue;
