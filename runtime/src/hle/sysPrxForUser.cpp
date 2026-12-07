@@ -57,7 +57,9 @@ HLE_FUNC(sysPrxForUser, sys_lwmutex_trylock) {
  * code because resolve() prefers exports. Returning the id the runtime already tracks is a
  * load; this is the one place where the HLE is strictly cheaper and does the same thing. */
 HLE_FUNC(sysPrxForUser, sys_ppu_thread_get_id) {
-    vm::write32(a32(ctx, 0), static_cast<uint32_t>(lv2::current_thread_id()));
+    const uint32_t out = a32(ctx, 0);
+    if (!vm::range_mapped(out, 4)) return ret(ctx, lv2::CELL_EFAULT);
+    vm::write32(out, static_cast<uint32_t>(lv2::current_thread_id()));
     ret(ctx, 0);
 }
 
