@@ -67,6 +67,17 @@ bool load_image(int index) {
     uint64_t phoff = be64(&data[0x20]);
     uint16_t phes = be16(&data[0x36]);
     uint16_t phn = be16(&data[0x38]);
+    /* The header table and every segment are read out of `data` with offsets that come
+     * from the file itself. Nothing checked them: a truncated or malformed ELF walked
+     * &data[phoff + i * phes] past the end of the vector, and a segment whose off+filesz
+     * exceeded the file handed pgw::write a host pointer with a length to match. The
+     * arithmetic is 64-bit on purpose -- phoff and phes are attacker-shaped and a 32-bit
+     * product wraps to something small enough to pass. */
+    if (phes < 0x20 || uint64_t(phn) * phes > data.size() || phoff > data.size() - uint64_t(phn) * phes) {
+        LOG_ERROR("loader", "program header table is out of the file (phoff 0x%llx, phn %u, phes %u, file %zu)",
+                  static_cast<unsigned long long>(phoff), unsigned(phn), unsigned(phes), data.size());
+        return false;
+    }
     for (uint16_t i = 0; i < phn; i++) {
         const uint8_t* ph = &data[phoff + uint64_t(i) * phes];
         uint32_t type = be32(ph);
@@ -75,6 +86,15 @@ bool load_image(int index) {
         uint64_t filesz = be64(ph + 32);
         uint64_t memsz = be64(ph + 40);
         if (type == 1 && memsz) {
+            /* filesz > memsz would make memsz - filesz wrap, and off + filesz past the
+             * end would hand pgw::write a length the buffer does not have. Both are
+             * refused rather than clamped: a segment like this is not a segment to load. */
+            if (filesz > memsz || off > data.size() || filesz > data.size() - off) {
+                LOG_ERROR("loader", "segment %u does not fit its file (off 0x%llx filesz 0x%llx memsz 0x%llx, file %zu)",
+                          unsigned(i), static_cast<unsigned long long>(off),
+                          static_cast<unsigned long long>(filesz), static_cast<unsigned long long>(memsz), data.size());
+                return false;
+            }
             if (!vm::map(static_cast<uint32_t>(vaddr), static_cast<uint32_t>(memsz))) {
                 LOG_ERROR("loader", "map failed 0x%llx+0x%llx", static_cast<unsigned long long>(vaddr), static_cast<unsigned long long>(memsz));
                 return false;
