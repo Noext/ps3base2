@@ -1664,6 +1664,14 @@ void init() {
                          obj, unsigned(ppu::ld8(vm::g_base, obj + 636)), unsigned(ppu::ld8(vm::g_base, obj + 637)),
                          vm::read32(obj + 640), vm::read32(obj + 644), vm::read32(obj + 652),
                          unsigned(ppu::ld8(vm::g_base, obj + 656)), vm::read32(obj + 660), vm::read32(obj + 664));
+                /* Walk the call chain the caller used: obj+32 -> sub-object, +0 -> vtable,
+                 * +0 -> method. If it lands on 0x570d4 the dispatch is sound and only the
+                 * queue state is missing; if not, the vtable is wrong. */
+                const uint32_t sub = vm::read32(obj + 32);
+                const uint32_t vt = (sub && vm::range_mapped(sub, 8)) ? vm::read32(sub) : 0;
+                const uint32_t fn = (vt && vm::range_mapped(vt, 8)) ? vm::read32(vt) : 0;
+                LOG_INFO("spinentry", "  chain: obj+32=0x%08x vtbl=0x%08x method=0x%08x %s",
+                         sub, vt, fn, fn == 0x570d4u ? "-> f_000570d4 (sound)" : "-> NOT 0x570d4");
             } else {
                 LOG_WARN("spinentry", "  obj=0x%08x not mapped", obj);
             }
