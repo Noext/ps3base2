@@ -1656,6 +1656,17 @@ void init() {
                          (unsigned long long)ctx.gpr[28], (unsigned long long)ctx.gpr[29],
                          (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
                          (unsigned long long)ctx.gpr[3], (unsigned)ctx.lr);
+            /* The loop reads these offsets on its object; print them all so a field that never
+             * changes can be named instead of guessed. */
+            const uint32_t obj = static_cast<uint32_t>(ctx.gpr[31]);
+            if (obj && vm::range_mapped(obj, 0x2C0)) {
+                LOG_INFO("spinentry", "  obj=0x%08x  +636=%u +637=%u +640=0x%08x +644=%u +652=0x%08x +656=%u +660=0x%08x +664=0x%08x",
+                         obj, unsigned(ppu::ld8(vm::g_base, obj + 636)), unsigned(ppu::ld8(vm::g_base, obj + 637)),
+                         vm::read32(obj + 640), vm::read32(obj + 644), vm::read32(obj + 652),
+                         unsigned(ppu::ld8(vm::g_base, obj + 656)), vm::read32(obj + 660), vm::read32(obj + 664));
+            } else {
+                LOG_WARN("spinentry", "  obj=0x%08x not mapped", obj);
+            }
             return false;
         });
         set_hook_flag(0x570d4);
