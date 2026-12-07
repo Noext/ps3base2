@@ -1395,6 +1395,25 @@ static bool usleep_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* PS3BASE_USLEEP_SHORT: the OTHER half of the picture. The 24 ips come from ~2.6 million
+ * sleeps under 300 us in 377 s, not from a long cadencer sleep; usleep_probe above keeps
+ * only sleeps >= 500 ms, so it cannot see them. This names the caller of the short ones. */
+static bool usleep_short_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_USLEEP_SHORT") != nullptr;
+    if (!on) return false;
+    const uint32_t ms = static_cast<uint32_t>(ctx.gpr[3]);
+    if (ms > 1) return false;          /* only the short ones */
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 60) return false;
+    const guest::Thread* t = guest::current();
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    LOG_INFO("usleepshort", "#%d t=%.3f th=0x%x '%s' ms=%u lr=0x%08x r3=0x%llx",
+             k, logging::uptime(), t ? t->id : 0u, t ? t->name.c_str() : "?",
+             ms, lr, (unsigned long long)ctx.gpr[3]);
+    return false;
+}
+
 /* PS3BASE_USLEEP_EA + this probe: the leaf of the 1 s idle loop.
  *
  * main_thread parks in f_00550b34 (rdr_053.cpp:24883), whose L_550c10 is an
@@ -1592,12 +1611,44 @@ void init() {
         set_hook_flag(0x2ea564);
         LOG_INFO("loadprobe", "probes installed: f_002eee64 (arbiter), f_002e4120 (arm), f_002eeb78 (setter), f_002ea564 (state-5 writer)");
     }
+    if (std::getenv("PS3BASE_R29_PROBE")) {
+        /* f_00418d18 crashes at guest 0x4ae = 1192 + 6, i.e. ld32(base, r29 + 1192) with
+         * r29 = 6. Two hypotheses were reasoned about and one was refuted by measurement;
+         * this probe stops the guessing. It names r29, the argument registers and the
+         * caller at entry, so the source of the 6 is a value and not an idea. */
+        add_guard(0x418d18, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 10)
+                LOG_INFO("r29", "#%d f_00418d18 r29=0x%llx r3=0x%llx r31=0x%llx r1=0x%llx lr=0x%08x th=0x%x",
+                         k, (unsigned long long)ctx.gpr[29], (unsigned long long)ctx.gpr[3],
+                         (unsigned long long)ctx.gpr[31], (unsigned long long)ctx.gpr[1],
+                         static_cast<uint32_t>(ctx.lr), ctx.thread_id);
+            /* The fatal read is ld32(r31 + 16) then ld32(that + 1192). Read the source
+             * HERE, at entry, so the value is named before the function can change it. */
+            if (k < 3) {
+                const uint32_t g31 = static_cast<uint32_t>(ctx.gpr[31]);
+                if (g31 && vm::range_mapped(g31, 0x20)) {
+                    LOG_INFO("r29", "  [r31+0x10] = 0x%08x   autour:", vm::read32(g31 + 16));
+                    for (int i = 0; i < 8; i++)
+                        LOG_INFO("r29", "    [r31+%2d] = 0x%08x", i * 4, vm::read32(g31 + i * 4));
+                } else {
+                    LOG_WARN("r29", "  r31=0x%08x is not mapped, the object does not exist", g31);
+                }
+            }
+            return false;
+        });
+        set_hook_flag(0x418d18);
+        LOG_INFO("r29", "probe armed on f_00418d18 (entry), flag=%u",
+                 unsigned(ppu::hook_flag_for(0x418d18) ? *ppu::hook_flag_for(0x418d18) : 0));
+    }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by
          * 1000 and issues syscall 141. Guarding the WRAPPER rather than the
          * syscall keeps this a lifted-code hook, so ctx.lr is the guest return
          * address of the site that asked for the sleep. */
         add_guard(0x2a9168, usleep_probe);
+        add_guard(0x2a9168, usleep_short_probe);
         if (!ppu::hook_impl) ppu::hook_impl = impl;
         set_hook_flag(0x2a9168);
         LOG_INFO("usleepprobe", "guard installed on f_002a9168 (usleep wrapper), hook_impl=%s flag=%u",

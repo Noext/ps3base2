@@ -172,6 +172,18 @@ LV2_SYSCALL(141, sys_timer_usleep) {
      * for 30 us and its own helper ADDS 100 before the syscall, so the request is
      * always 130 -- above the default floor of 100. Lowering the floor therefore
      * changed nothing and told us nothing. */
+    /* GOWA_USLEEP_YIELD_UNDER=<us>: under this threshold, do not sleep -- yield. */
+    /*
+     * Measured: f_000570d4 asks for 130 us and loops, 5434 times per second. At 24 images per
+     * second that is 226 sleeps per image, and a clock_nanosleep of 130 us returns in 150 to
+     * 200 us real, so 29 ms of every 41.7 ms frame is the overhead of waking up.
+     *
+     * yield() is not a spin: it RETURNS the CPU to the scheduler, which is what the earlier
+     * refuted experiment (cap below the floor) did not do -- that one kept the CPU and starved
+     * the RSX thread.
+     */
+    static const long yield_under = std::getenv("GOWA_USLEEP_YIELD_UNDER") ? std::atol(std::getenv("GOWA_USLEEP_YIELD_UNDER")) : 0;
+    if (yield_under > 0 && us < uint64_t(yield_under)) { host::sleep_us(0); return CELL_OK; }
     static const long cap_us = std::getenv("GOWA_USLEEP_CAP") ? std::atol(std::getenv("GOWA_USLEEP_CAP")) : 0;
     /* Floor first, then cap. The other order makes the cap useless: with the
      * default floor of 100, capping 130 to 1 and then raising it back to 100

@@ -96,6 +96,9 @@ LV2_SYSCALL(52, _sys_ppu_thread_create) {
     if (prio < 0 || prio > 3071) return CELL_EINVAL;
     if ((flags & 3) == 3) return CELL_EPERM;
     std::string name = namep ? reinterpret_cast<const char*>(vm::ptr(namep)) : "";
+    if (std::getenv("PS3BASE_R29_PROBE") && name.find("settings") != std::string::npos)
+        LOG_INFO("r29", "create: param=0x%08x entry=0x%08x arg=0x%llx namep=0x%08x tls=0x%08x",
+                 param, entry, (unsigned long long)arg, namep, tls);
     auto t = guest::create(name, entry, arg, unk, prio, stack ? stack : 0x4000, tls, (flags & 1) != 0);
     if (!t) return CELL_ENOMEM;
     vm::write64(out, t->id);
