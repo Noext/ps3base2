@@ -164,7 +164,10 @@ HLE_FUNC(cellSysutil, cellOskDialogUnloadAsync) {
     if (!result_ea) return ret(ctx, ERR_PARAM);
     Osk& s = state();
     std::lock_guard lk(s.m);
-    if (!vm::range_mapped(result_ea, 8)) return ret(ctx, -1);
+    /* 12, not 8: CellOskDialogCallbackReturnParam is { result, numCharsResultString,
+     * pResultString }, three words, and the body reads all three -- the last one at
+     * result_ea + 8. A guard of 8 covered the first two and let the third through. */
+    if (!vm::range_mapped(result_ea, 12)) return ret(ctx, -1);
     const uint32_t capacity = vm::read32(result_ea + 4);
     const uint32_t buf = vm::read32(result_ea + 8);
     const uint32_t n = to_guest(buf, capacity, s.text);

@@ -443,7 +443,12 @@ int32_t run_op(Op& op) {
         result = static_cast<int32_t>(vm::read32(cb));
         if (trace_state) {
             const uint32_t g = sd_global();
-            if (g && vm::range_mapped(g + 332, 4)) {
+            /* The block below reads from g+332 to g+2600, so the guard has to cover
+             * that, not the four bytes at g+332. It used to check 4 bytes and then
+             * dereference g+2324, g+2592 and g+2596 -- a two-kilobyte overrun past the
+             * only thing that was checked, in a trace path that runs while a save is
+             * being written. */
+            if (g && vm::range_mapped(g + 332, 0xa2c)) {
                 const uint32_t step = vm::read32(g + 332);
                 const uint32_t gbuf = vm::read32(g + 2324), gsz = vm::read32(g + 2328);
                 const uint32_t tbuf = vm::read32(g + 2592), tsz = vm::read32(g + 2596);
