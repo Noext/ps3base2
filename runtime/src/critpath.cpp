@@ -98,6 +98,12 @@ void drop_watch(uint32_t i) {
 }
 
 uint16_t list_min(uint32_t at) {
+    /* 16 bytes are read, from at+2 to at+14, and nothing checked that they exist.
+     * The sibling below (batch_obj) guards both its pointer and its extent, so the
+     * pattern was already in this file -- it just was not on this function. Returns
+     * the sentinel unchanged when the range is not there, which reads the same to
+     * every caller as an empty list. */
+    if (!at || !vm::range_mapped(at, 16)) return 0xFFFF;
     uint16_t m = 0xFFFF;
     for (uint32_t k = 2; k < 16; k += 2) {
         uint16_t v = vm::read16(at + k);
@@ -538,7 +544,15 @@ void spu_store(const SpuState& s, uint32_t slot, uint32_t ea, uint32_t size) {
         e.a = w;
         e.b = (size & 0xFFFF) | (slot << 16) | ((s.open ? s.wid : s.last_wid) << 24);
         e.e = s.open ? s.src : s.last_src;
-        if (g_watch[i].mode == 1) {
+        /* The watched address is read here without checking it exists. A watch armed on a
+         * guest address that is later unmapped -- or simply never mapped -- faults inside
+         * the trace path, where the crash report costs more than the sample is worth. The
+         * extent read depends on `len`, so validate the largest one the branch can touch. */
+        if (!vm::range_mapped(w, 16)) {
+            e.c = 0;
+            e.d = 0;
+            e.f = 0;
+        } else if (g_watch[i].mode == 1) {
             e.c = vm::read32(w);
             e.f = batch_mins(w - 0x40);
         } else {
