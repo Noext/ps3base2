@@ -234,9 +234,16 @@ LONG WINAPI handler(EXCEPTION_POINTERS* ep) {
     }
     if (t) {
         auto& c = t->ctx;
-        LOG_ERROR("crash", "  guest lr 0x%llx r1 0x%llx r2 0x%llx r3 0x%llx r4 0x%llx r5 0x%llx", static_cast<unsigned long long>(c.lr),
-                  static_cast<unsigned long long>(c.gpr[1]), static_cast<unsigned long long>(c.gpr[2]), static_cast<unsigned long long>(c.gpr[3]),
-                  static_cast<unsigned long long>(c.gpr[4]), static_cast<unsigned long long>(c.gpr[5]));
+        /* Every GPR, not the first six. A guest pointer that kills the title is almost never in
+         * r1-r5: the crash being chased reported "fault ... (guest 0x4ad)" and nothing else, so
+         * six candidate explanations had to be eliminated one run at a time. The registers were
+         * in this structure the whole time -- only the printer hid them. */
+        LOG_ERROR("crash", "  guest lr 0x%llx ctr 0x%llx", static_cast<unsigned long long>(c.lr),
+                  static_cast<unsigned long long>(c.ctr));
+        for (int i = 0; i < 32; i += 4)
+            LOG_ERROR("crash", "  guest r%-2d %016llx %016llx %016llx %016llx", i,
+                      static_cast<unsigned long long>(c.gpr[i + 0]), static_cast<unsigned long long>(c.gpr[i + 1]),
+                      static_cast<unsigned long long>(c.gpr[i + 2]), static_cast<unsigned long long>(c.gpr[i + 3]));
     }
     if (!std::getenv("GOWA_CRASH_NO_BLACKBOX")) hooks::capture("crash");
     return EXCEPTION_CONTINUE_SEARCH;
