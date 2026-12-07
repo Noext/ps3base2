@@ -185,7 +185,11 @@ bool watched_line(uint32_t line) {
         return v;
     }();
     static const bool jm = std::getenv("GOWA_RSV_LOG") && std::string(std::getenv("GOWA_RSV_LOG")).rfind("jm", 0) == 0;
-    if (jm && (vm::read32(line) == 0x007a7b00u || line == 0x3001ad00u)) return true;
+    /* line comes from a caller that may not have checked it, and the first read used to be
+     * unguarded under a diagnostic flag. The comparison to 0x3001ad00 already tests the
+     * address rather than the memory, so only the read needs the guard. */
+    if (jm && (line == 0x3001ad00u || (vm::is_mapped(line) && vm::read32(line) == 0x007a7b00u)))
+        return true;
     for (uint32_t l : lines) if (l == line) return true;
     return false;
 }
