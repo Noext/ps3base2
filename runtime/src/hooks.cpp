@@ -1642,6 +1642,26 @@ void init() {
         LOG_INFO("r29", "probe armed on f_00418d18 (entry), flag=%u",
                  unsigned(ppu::hook_flag_for(0x418d18) ? *ppu::hook_flag_for(0x418d18) : 0));
     }
+    if (std::getenv("GOWA_SPIN_ENTRY")) {
+        /* f_000570d4 is the RenderQueue spin. The earlier dump sat in the syscall helper, two
+         * calls deep, so r30/r31 there were not the ones the loop tests. This one is at the
+         * function the loop lives in. */
+        add_guard(0x570d4, [](ppu::Context& ctx) -> bool {
+            if (ctx.thread_id != 0x1000007u) return false;
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 12)
+                LOG_INFO("spinentry", "#%d r26=0x%llx r27=0x%llx r28=0x%llx r29=0x%llx r30=0x%llx r31=0x%llx r3=0x%llx lr=0x%08x",
+                         k, (unsigned long long)ctx.gpr[26], (unsigned long long)ctx.gpr[27],
+                         (unsigned long long)ctx.gpr[28], (unsigned long long)ctx.gpr[29],
+                         (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
+                         (unsigned long long)ctx.gpr[3], (unsigned)ctx.lr);
+            return false;
+        });
+        set_hook_flag(0x570d4);
+        LOG_INFO("spinentry", "armed on f_000570d4 entry, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x570d4) ? *ppu::hook_flag_for(0x570d4) : 0));
+    }
     if (std::getenv("PS3BASE_FLAG_PROBE")) {
         /* f_0001a734 (gta_000.cpp:14375) is the ONLY writer of 0x7CD558, the byte f_00056eec
          * spins on. Measured: the byte is zero for 300 s while draw stays 0.2%, so the writer
