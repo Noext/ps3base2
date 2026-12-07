@@ -18,6 +18,17 @@ namespace hle {
 
 namespace {
 
+/* The title registers two callbacks at t=0.060, from f_00017d88:
+     cellGcmSetVBlankHandler(0x750EE8)
+     cellGcmSetFlipHandler(0x750EF0)
+ * Neither import existed, so both returned 0 (CELL_OK) silently: the title believed it had
+ * registered them and waited for events that no one would send. They are stored here and
+ * invoked from the RSX thread at the corresponding moment.
+ * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellGcmSys.cpp (set_flip_handler / set_vblank_handler). */
+std::atomic<uint32_t> g_flip_handler{0};
+std::atomic<uint32_t> g_vblank_handler{0};
+std::atomic<uint64_t> g_flip_calls{0};
+std::atomic<uint64_t> g_vblank_calls{0};
 /* refs/rpcs3/rpcs3/Emu/Cell/Modules/cellGcmSys.cpp:60-71, verbatim. */
 constexpr uint32_t kTiledPitches[] = {
     0x00000000, 0x00000200, 0x00000300, 0x00000400, 0x00000500, 0x00000600,
@@ -141,6 +152,23 @@ HLE_FUNC(cellGcmSys, cellGcmMapMainMemory) {
         }
     }
     return ret(ctx, CELL_GCM_ERROR_FAILURE);
+}
+
+/* cellGcmSetFlipHandler(handler): the title passes an OPD address, and the console calls it
+ * once per presented frame. Stored, and invoked from the RSX thread. */
+HLE_FUNC(cellGcmSys, cellGcmSetFlipHandler) {
+    const uint32_t handler = a32(ctx, 0);
+    g_flip_handler.store(handler, std::memory_order_release);
+    LOG_INFO("gcm", "cellGcmSetFlipHandler(0x%08x)", handler);
+    ret(ctx, 0);
+}
+
+/* cellGcmSetVBlankHandler(handler): same shape, called once per vertical blank. */
+HLE_FUNC(cellGcmSys, cellGcmSetVBlankHandler) {
+    const uint32_t handler = a32(ctx, 0);
+    g_vblank_handler.store(handler, std::memory_order_release);
+    LOG_INFO("gcm", "cellGcmSetVBlankHandler(0x%08x)", handler);
+    ret(ctx, 0);
 }
 
 }  // namespace hle

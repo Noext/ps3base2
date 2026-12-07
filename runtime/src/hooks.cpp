@@ -1698,6 +1698,36 @@ void init() {
         LOG_INFO("spinentry", "armed on f_000570d4 entry, flag=%u",
                  unsigned(ppu::hook_flag_for(0x570d4) ? *ppu::hook_flag_for(0x570d4) : 0));
     }
+    /* GOWA_HANDLERS_PROBE=1: does the title ever register its GCM handlers?
+     * f_00017d88 calls cellGcmSetVBlankHandler(0x750EE8) and cellGcmSetFlipHandler(0x750EF0).
+     * Neither import exists in this runtime, and no "unimplemented" line appears in any log,
+     * so either the function never runs or those imports are filtered. This answers which. */
+    if (std::getenv("GOWA_HANDLERS_PROBE")) {
+        add_guard(0x17d88, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 4) LOG_WARN("handl", "f_00017d88 entered (#%d)", k + 1);
+            return false;
+        });
+        set_hook_flag(0x17d88);
+        /* The two call_import calls inside f_00017d88 are not reached: the handlers never
+         * register. These mark how far down its body the run gets. 0x55a80 is the first call
+         * it makes, 0x63bc28 the last one before the imports. */
+        for (uint32_t addr : {0x55938u, 0x62ee88u, 0x6309b8u, 0x63bc28u}) {
+            add_guard(addr, [](ppu::Context& ctx) -> bool {
+                static std::atomic<int> n{0};
+                const int k = n.fetch_add(1, std::memory_order_relaxed);
+                if (k == 0) LOG_WARN("handl", "reached lr=0x%08x", static_cast<uint32_t>(ctx.lr));
+                return false;
+            });
+            set_hook_flag(addr);
+            const uint8_t* f = ppu::hook_flag_for(addr);
+            LOG_WARN("handl", "arm 0x%08x flag=%s", addr,
+                     f ? (f[0] ? "1" : "0") : "absent");
+        }
+        LOG_INFO("handl", "probe armed on 0x17d88, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x17d88) ? *ppu::hook_flag_for(0x17d88) : 0));
+    }
     if (std::getenv("PS3BASE_FLAG_PROBE")) {
         /* f_0001a734 (gta_000.cpp:14375) is the ONLY writer of 0x7CD558, the byte f_00056eec
          * spins on. Measured: the byte is zero for 300 s while draw stays 0.2%, so the writer
