@@ -105,6 +105,18 @@ LV2_SYSCALL(52, _sys_ppu_thread_create) {
     if (std::getenv("PS3BASE_R29_PROBE") && name.find("settings") != std::string::npos)
         LOG_INFO("r29", "create: param=0x%08x entry=0x%08x arg=0x%llx namep=0x%08x tls=0x%08x",
                  param, entry, (unsigned long long)arg, namep, tls);
+    /* PS3BASE_THREAD_ARG_TRACE=1: the first 64 bytes of the structure the thread is handed.
+     * Measured need: auto_load reads r29 = [arg + 16] and got 5, where the title expects a
+     * pointer -- and the argument address appeared in no log at all, so nothing said whether
+     * the port filled it or the title did. This is the same dump that settled sg, cb and ss. */
+    if (std::getenv("PS3BASE_THREAD_ARG_TRACE") && arg && arg < 0xC0000000ull &&
+        vm::range_mapped(uint32_t(arg), 64)) {
+        const uint32_t* w = reinterpret_cast<const uint32_t*>(vm::ptr(uint32_t(arg)));
+        LOG_INFO("threadarg", "'%s' arg 0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x", name.c_str(),
+                 static_cast<unsigned long long>(arg), w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        LOG_INFO("threadarg", "'%s' arg 0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x", name.c_str(),
+                 static_cast<unsigned long long>(arg), w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
+    }
     auto t = guest::create(name, entry, arg, unk, prio, stack ? stack : 0x4000, tls, (flags & 1) != 0);
     if (!t) return CELL_ENOMEM;
     vm::write64(out, t->id);
