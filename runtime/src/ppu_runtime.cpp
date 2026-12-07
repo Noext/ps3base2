@@ -220,7 +220,11 @@ int32_t resolve(uint32_t index, ImportSlot& slot) {
         imp.module && std::strcmp(imp.module, "cellGcmSys") == 0 && imp.name &&
         (std::strcmp(imp.name, "cellGcmSetFlipHandler") == 0 ||
          std::strcmp(imp.name, "cellGcmSetVBlankHandler") == 0);
-    for (uint32_t i = 0; !gcm_callback && i < image::export_count; i++) {
+    /* sys_ppu_thread_get_id is called 5 434 times per second from the main loop and the lifted
+     * libsysPrxForUser version costs far more than the load this returns (docs/perf/0091). */
+    const bool cheap_hle = imp.module && std::strcmp(imp.module, "sysPrxForUser") == 0 && imp.name &&
+                          std::strcmp(imp.name, "sys_ppu_thread_get_id") == 0;
+    for (uint32_t i = 0; !gcm_callback && !cheap_hle && i < image::export_count; i++) {
         const image::ExportEntry& e = image::exports[i];
         if (e.nid == imp.nid && std::strcmp(e.module, imp.module) == 0 && loader::image_loaded(static_cast<int>(e.image))) {
             return static_cast<int32_t>(i);

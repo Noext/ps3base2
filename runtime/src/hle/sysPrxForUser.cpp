@@ -1,4 +1,5 @@
 #include "common.h"
+#include "../lv2/object.h"
 #include "lwmutex_hle.h"
 
 /* sysPrxForUser: the userspace half of the synchronisation primitives.
@@ -49,6 +50,15 @@ HLE_FUNC(sysPrxForUser, sys_lwmutex_create) {
 
 HLE_FUNC(sysPrxForUser, sys_lwmutex_trylock) {
     ret(ctx, hle::lwmutex::trylock(a32(ctx, 0)));
+}
+
+/* sys_ppu_thread_get_id: the caller's thread id. Measured hot: the main loop calls it 5 434
+ * times per second (docs/perf/0091), and until now it resolved to the lifted libsysPrxForUser
+ * code because resolve() prefers exports. Returning the id the runtime already tracks is a
+ * load; this is the one place where the HLE is strictly cheaper and does the same thing. */
+HLE_FUNC(sysPrxForUser, sys_ppu_thread_get_id) {
+    vm::write32(a32(ctx, 0), static_cast<uint32_t>(lv2::current_thread_id()));
+    ret(ctx, 0);
 }
 
 }  // namespace hle
