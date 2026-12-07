@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+namespace fsys = std::filesystem;
+
 /* cellGame: boot check, content permission and game-data creation.
  *
  * Every constant, key name and branch below comes from
@@ -370,6 +372,61 @@ HLE_FUNC(cellGame, cellGameGetParamInt) {
     if (!value) LOG_INFO("cellGame", "cellGameGetParamInt(%u): key '%s' absent", id, key);
     vm::write32(value_ea, value);
     LOG_INFO("cellGame", "cellGameGetParamInt(%u) -> %u", id, value);
+    ret(ctx, RET_OK);
+}
+
+/* cellGameGetSizeKB(size)
+ * refs/.../cellGame.cpp:1630-1687. Reports the size of the GAMEDATA directory in
+ * KiB, the directory cellGameDataCheck established. The reference zeroes the output
+ * first, then walks the directory: an absent directory is CELL_OK with size 0, a
+ * walk that fails on a present directory is ACCESS_ERROR.
+ *
+ * This title calls it on its boot path (import index 93, and cellGameDataCheck is
+ * 92 right before it). It was unimplemented, so the title read whatever the output
+ * slot held and its own "is there room" arithmetic went negative --
+ * cellGameContentErrorDialog(102, -41937664), the "Not enough free space" box that
+ * ended every run. -41937664 is exactly -(40*1024*1024 - 256), the free-space
+ * constant this port reports, read out of a slot that was never written. */
+HLE_FUNC(cellGame, cellGameGetSizeKB) {
+    const uint32_t size_ea = a32(ctx, 0);
+    if (!size_ea) return ret(ctx, ERR_PARAM);
+    if (!vm::range_mapped(size_ea, 4)) return ret(ctx, ERR_PARAM);
+    /* Always reset to 0 at start, is the reference's own comment. */
+    vm::write32(size_ea, 0);
+
+    Permission& p = perm();
+    if (p.mode == CheckMode::NotSet) {
+        LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
+        return ret(ctx, ERR_FAILURE);
+    }
+
+    const std::string host =
+        !p.temp_host.empty() ? p.temp_host : vfs::host_path(p.guest_dir);
+    std::error_code ec;
+    if (host.empty() || !fsys::exists(host, ec)) {
+        /* refs/.../cellGame.cpp:1672-1675: a missing directory is CELL_OK, size 0. */
+        LOG_INFO("cellGame", "cellGameGetSizeKB -> 0 (no directory at '%s')", p.guest_dir.c_str());
+        ret(ctx, RET_OK);
+        return;
+    }
+
+    uint64_t bytes = 0;
+    bool bad = false;
+    for (const auto& de : fsys::recursive_directory_iterator(host, ec)) {
+        if (ec) { bad = true; break; }
+        if (!de.is_regular_file(ec) || ec) continue;
+        const auto n = de.file_size(ec);
+        if (ec) continue;
+        bytes += static_cast<uint64_t>(n);
+    }
+    if (bad || ec) {
+        LOG_WARN("cellGame", "cellGameGetSizeKB: cannot walk '%s'", host.c_str());
+        return ret(ctx, ERR_ACCESS);
+    }
+    const uint32_t kb = static_cast<uint32_t>(bytes / 1024);
+    vm::write32(size_ea, kb);
+    LOG_INFO("cellGame", "cellGameGetSizeKB -> %u KiB ('%s', %llu bytes)", kb, p.guest_dir.c_str(),
+             static_cast<unsigned long long>(bytes));
     ret(ctx, RET_OK);
 }
 
