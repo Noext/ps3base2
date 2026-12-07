@@ -1013,14 +1013,12 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     const uint32_t func_list = a32(ctx, 2);
     const uint32_t func_done = a32(ctx, 3);
     const uint32_t container = a32(ctx, 4);
-    /* The 7th argument (userdata) is the first stack argument: the PPU ABI puts
-     * it at sp+0x70 (refs/.../PPUThread.cpp:3251 get_stack_arg returns
-     * gpr[1] + 0x30 + 8*(i-1)), never in a register. */
-    const uint32_t sp_arg = static_cast<uint32_t>(ctx.gpr[1]) + 0x70;
-    /* The stack slot is in the guest stack, which is mapped -- unless sp sits at the very end
-     * of it, where +0x70 falls off. One range_mapped per call is cheaper than a read that
-     * faults in the middle of a delete. */
-    const uint32_t userdata = vm::range_mapped(sp_arg, 4) ? vm::read32(sp_arg) : 0;
+    /* userdata is the SIXTH argument of cellSaveDataListDelete (refs/
+    * cellSaveData.cpp: setList, setBuf, funcList, funcDone, container, userdata), so it is
+    * a32(ctx, 5) -- the last register argument, r10. The previous code read sp+0x70, which
+    * is the slot of a ninth argument this function does not take: the same class of bug as
+    * the auto path's userdata, which cost the save-load crash (0x4ad, see auto_op). */
+    const uint32_t userdata = a32(ctx, 5);
 
     LOG_INFO("savedata",
              "cellSaveDataListDelete(setList 0x%08x setBuf 0x%08x funcList 0x%08x "
