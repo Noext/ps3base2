@@ -32,7 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #
 # If you change the scope, change these numbers in the same commit and say why.
 MAX_READS = 26
-MAX_WRITES = 56
+MAX_WRITES = 55
 
 
 def count(tool):

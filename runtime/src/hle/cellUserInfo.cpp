@@ -30,6 +30,10 @@ constexpr uint32_t kUserMax = 16;        /* CELL_USERINFO_USER_MAX */
 /* CellUserInfoUserStat: u32 id, char name[64]. */
 void write_userstat(uint32_t ea, uint32_t id, const char* name)
 {
+    /* CellUserInfoUserStat is u32 id followed by char name[64], so this writes 68 bytes. The
+     * caller only checked ea non-zero. vm::write32 alone is safe by construction; the memset
+     * below is not, because it goes through vm::ptr. Guard here, where it cannot be forgotten. */
+    if (!vm::range_mapped(ea, 4 + kUsernameSize)) return;
     vm::write32(ea, id);
     char* dst = reinterpret_cast<char*>(vm::ptr(ea + 4));
     std::memset(dst, 0, kUsernameSize);
