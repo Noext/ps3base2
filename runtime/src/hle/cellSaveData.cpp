@@ -334,6 +334,16 @@ int32_t run_op(Op& op) {
     if (!fill_guest(cb, 0x20, "cb")) return ERR_PARAM;
     vm::write32(cb + 0x10, op.userdata);
     if (!fill_guest(ss, 0x10, "ss")) return ERR_PARAM;
+    /* PS3BASE_SAVEDATA_TRACE=1: the whole stat, after fill_stat and before the title reads it.
+     * The crash being chased reads 0x4ad from somewhere the port filled, and the registers alone
+     * say which register held it, not which field produced it. Sixteen lines of four words name
+     * every field; a wrong guess here costs another run. */
+    if (std::getenv("PS3BASE_SAVEDATA_TRACE")) {
+        for (uint32_t o = 0; o < SG_SIZE; o += 16) {
+            LOG_INFO("savedata", "  sg+%03x: %08x %08x %08x %08x", o, vm::read32(sg + o),
+                     vm::read32(sg + o + 4), vm::read32(sg + o + 8), vm::read32(sg + o + 12));
+        }
+    }
     call_guest(op.ctx, op.func_stat, cb, sg, ss);
     int32_t result = static_cast<int32_t>(vm::read32(cb));
     if (result < 0) {
