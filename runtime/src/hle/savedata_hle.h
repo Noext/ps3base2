@@ -260,6 +260,12 @@ inline DoneGet done_of(bool had_directory, const std::string& dir_name,
  * without a guest. Defined in cellSaveData.cpp. */
 void write_param_for_test(const std::string& dir, const std::string& dir_name, uint32_t param);
 
+/* Writes what build_param_sfo produces, from plain values, so a header-only test
+ * can read the bytes back. Defined in cellSaveData.cpp. */
+void write_sfo_for_test(const std::string& dir, const std::string& title,
+                        const std::string& subtitle, const std::string& detail,
+                        uint32_t attribute, const std::string& dir_name,
+                        const std::string& list_param);
 }  // namespace savedata
 }  // namespace hle
 

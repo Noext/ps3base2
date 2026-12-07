@@ -1183,5 +1183,16 @@ void write_param_for_test(const std::string& dir, const std::string& dir_name, u
     write_param(dir, dir_name, param);
 }
 
+/* Writes the SFO build_param_sfo produces, from plain values, so a header-only test can
+ * read the bytes back. PsfEntry is local to this file, so the map cannot cross the
+ * boundary -- the file it lands in can. */
+void write_sfo_for_test(const std::string& dir, const std::string& title,
+                        const std::string& subtitle, const std::string& detail,
+                        uint32_t attribute, const std::string& dir_name,
+                        const std::string& list_param) {
+    write_psf(dir + "/PARAM.SFO",
+              build_param_sfo(title, subtitle, detail, attribute, dir_name, list_param));
+}
+
 }  // namespace savedata
 }
