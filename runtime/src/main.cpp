@@ -494,7 +494,10 @@ int main(int argc, char** argv) {
             std::string line;
             for (uint32_t addr : peeks) {
                 char buf[32];
-                std::snprintf(buf, sizeof buf, " %x=%08x", addr, vm::read32(addr));
+                /* addr comes from GOWA_PEEK, which is typed by hand. An unmapped one would
+                 * fault inside the diagnostic that was supposed to report it. */
+                const uint32_t v = vm::range_mapped(addr, 4) ? vm::read32(addr) : 0u;
+                std::snprintf(buf, sizeof buf, " %x=%08x", addr, v);
                 line += buf;
             }
             LOG_INFO("peek", "%s", line.c_str());
