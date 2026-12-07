@@ -162,8 +162,19 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         static std::atomic<uint64_t> cnt[64];
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
-            if ((c % 50000) == 0) LOG_INFO("usleepcall", "th=0x%x site=0x%08x lr=0x%08x us=%llu count %llu", ctx.thread_id, site, lr,
-                                                    (unsigned long long)us, (unsigned long long)c);
+            if ((c % 50000) == 0) {
+                if (lr == 0x00057268u && ctx.thread_id == 0x1000007u) {
+                    /* f_000570d4 is the RenderQueue spin. r30 is the value f_00056eec returned,
+                     * which is what keeps the loop going; r31 is the base of the object it works
+                     * on. Dumping them here is the measurement that replaces guessing at the flag. */
+                    LOG_INFO("usleepstate", "r28=0x%llx r29=0x%llx r30=0x%llx r31=0x%llx r3=0x%llx",
+                             (unsigned long long)ctx.gpr[28], (unsigned long long)ctx.gpr[29],
+                             (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
+                             (unsigned long long)ctx.gpr[3]);
+                }
+                LOG_INFO("usleepcall", "th=0x%x site=0x%08x lr=0x%08x us=%llu count %llu", ctx.thread_id, site, lr,
+                         (unsigned long long)us, (unsigned long long)c);
+            }
         }
     }
 #endif
