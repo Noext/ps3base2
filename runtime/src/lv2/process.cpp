@@ -193,6 +193,10 @@ LV2_SYSCALL(141, sys_timer_usleep) {
                              (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
                              (unsigned long long)ctx.gpr[3]);
                 }
+                /* A diagnostic trace, unguarded before: a run that did not ask for it still
+                 * paid the format and the write, every 50 000 calls. Behind its own variable
+                 * now, like every other probe in this file. */
+                if (std::getenv("GOWA_USLEEP_LOG"))
                 LOG_INFO("usleepcall", "th=0x%x site=0x%08x lr=0x%08x us=%llu count %llu", ctx.thread_id, site, lr,
                          (unsigned long long)us, (unsigned long long)c);
             }

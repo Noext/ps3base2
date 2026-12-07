@@ -1157,4 +1157,16 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     ret(ctx, 1);
 }
 
+
+namespace savedata {
+
+/* Exposed for tests/savedata_write.cpp. write_param stays in the anonymous namespace with
+ * the rest of the file; this wrapper exists only so a test can reach it. It takes no
+ * ppu::Context, which makes the write path observable without a guest: the guard and the
+ * PARAM.SFO it produces are both checkable. Declared in savedata_hle.h. */
+void write_param_for_test(const std::string& dir, const std::string& dir_name, uint32_t param) {
+    write_param(dir, dir_name, param);
+}
+
+}  // namespace savedata
 }
