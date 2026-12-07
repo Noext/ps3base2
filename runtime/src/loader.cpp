@@ -85,16 +85,25 @@ bool load_image(int index) {
         uint64_t vaddr = be64(ph + 16);
         uint64_t filesz = be64(ph + 32);
         uint64_t memsz = be64(ph + 40);
+        /* Every branch below indexes data with off, and one of them computes
+         * data.size() - off, which wraps when off is past the end. Checked once,
+         * here, rather than in the branch that happened to be written first: the
+         * PT_PROC_PARAM branch was reading &data[off] with no check at all. */
+        if (off > data.size()) {
+            LOG_ERROR("loader", "segment %u starts past the end of its file (off 0x%llx, file %zu)",
+                      unsigned(i), static_cast<unsigned long long>(off), data.size());
+            return false;
+        }
         if (type == 1 && memsz) {
             /* filesz > memsz would make memsz - filesz wrap, and off + filesz past the
-             * end would hand pgw::write a length the buffer does not have. Both are
-             * refused rather than clamped: a segment like this is not a segment to load. */
-            if (filesz > memsz || off > data.size() || filesz > data.size() - off) {
+             * end would hand pgw::write a length the buffer does not have. */
+            if (filesz > memsz || filesz > data.size() - off) {
                 LOG_ERROR("loader", "segment %u does not fit its file (off 0x%llx filesz 0x%llx memsz 0x%llx, file %zu)",
                           unsigned(i), static_cast<unsigned long long>(off),
                           static_cast<unsigned long long>(filesz), static_cast<unsigned long long>(memsz), data.size());
                 return false;
             }
+
             if (!vm::map(static_cast<uint32_t>(vaddr), static_cast<uint32_t>(memsz))) {
                 LOG_ERROR("loader", "map failed 0x%llx+0x%llx", static_cast<unsigned long long>(vaddr), static_cast<unsigned long long>(memsz));
                 return false;
