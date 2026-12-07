@@ -319,6 +319,15 @@ void remove(uint32_t id) {
 }
 
 void call_opd(ppu::Context& ctx, uint8_t* base, uint32_t opd) {
+    /* An OPD is two words: entry point and TOC. Neither read was bounded, and this is the
+     * path every indirect call takes -- a bad opd inside a hook or the wasm boot faults here,
+     * where the traceback points at the reader rather than at the caller that got the address
+     * wrong. vm::read32 would fault loudly, not silently; the guard turns that into a message
+     * that names the address. */
+    if (!opd || !vm::range_mapped(opd, 8)) {
+        LOG_ERROR("thread", "call_opd: 0x%08x + 8 is not mapped, not calling", opd);
+        return;
+    }
     uint32_t code = vm::read32(opd);
     ctx.gpr[2] = vm::read32(opd + 4);
     ctx.lr = 0;
