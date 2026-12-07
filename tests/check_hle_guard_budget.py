@@ -31,7 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #   which would stop measuring anything. Measured 2026-12-07, docs/perf/0095.
 #
 # If you change the scope, change these numbers in the same commit and say why.
-MAX_READS = 32
+MAX_READS = 27
 MAX_WRITES = 56
 
 

@@ -493,8 +493,15 @@ void tap_open(const uint64_t*, uint64_t result) {
 
 void tap_item(const uint64_t* a, uint64_t result) {
     if (static_cast<int32_t>(result) != 0) return;
-    uint32_t item = vm::read32(static_cast<uint32_t>(a[1]));
-    uint32_t info = vm::read32(item + 0x48);
+    /* A tap runs on the guest's own pointers, so it is exactly as safe as they are -- and it
+     * runs on every GetPicItem call, successful or not. Both hops are range-checked: the out
+     * cell holds an item address, and the item holds an info address at +0x48. */
+    const uint32_t cell = static_cast<uint32_t>(a[1]);
+    if (!vm::range_mapped(cell, 4)) return;
+    const uint32_t item = vm::read32(cell);
+    if (!vm::range_mapped(item + 0x48, 4)) return;
+    const uint32_t info = vm::read32(item + 0x48);
+    if (!vm::range_mapped(info, 4)) return;
     dump_state().w = vm::read16(info);
     dump_state().h = vm::read16(info + 2);
 }
@@ -503,7 +510,11 @@ void tap_picture(const uint64_t* a, uint64_t result) {
     DumpState& d = dump_state();
     if (static_cast<int32_t>(result) != 0) return;
     uint32_t n = d.count++;
-    if (n % d.every) return;
+    /* d.every is set from the environment and could be 0: a modulo by zero faults in the tap,
+     * which runs on every decoded picture. Treat 0 as "dump every picture". */
+    const uint32_t every = d.every ? d.every : 1;
+    if (n % every) return;
+    if (!vm::range_mapped(static_cast<uint32_t>(a[1]), 4)) return;
     uint32_t type = vm::read32(static_cast<uint32_t>(a[1]));
     uint32_t buf = static_cast<uint32_t>(a[2]);
     size_t bytes = size_t(d.w) * d.h * (type <= FMT_RGBA ? 4 : type == FMT_UYVY ? 2 : 1);
