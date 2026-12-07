@@ -8,6 +8,7 @@
  * What it proves when it runs: the guest executes real game code in wasm, which is
  * the milestone's claim. It does not draw.
  */
+#include "runtime/guest_argv.h"
 #include "runtime/stack_budget.h"
 #include "runtime/menu_marker.h"
 #include "runtime/pgwrite.h"
@@ -159,42 +160,7 @@ int main(int argc, char** argv) {
      * branch. No disc means no TITLE_ID, so the generic form is used. */
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     auto push_strings = [](uint32_t& sp, const char* const* list, int count) {
-        std::vector<uint32_t> addrs;
-        /* The same budget as the native boot (runtime/stack_budget.h): this copy was
-         * written separately and had no bound either. One argument today, but the
-         * bound belongs where the pointer walks, not where the current caller happens
-         * to be safe. */
-        uint64_t need = 0;
-        for (int i = 0; i < count; i++) {
-            if (!list[i]) {
-                LOG_ERROR("main", "push_strings(wasm): argument %d is null", i);
-                return 0u;
-            }
-            need += (static_cast<uint64_t>(std::strlen(list[i])) + 1 + 15) & ~15ull;
-        }
-        need += ((static_cast<uint64_t>(count) + 1) * 8 + 15) & ~15ull;
-        if (!stackbudget::fits(sp, need)) {
-            LOG_ERROR("main", "push_strings(wasm): %d argument(s) need %llu bytes but the stack has %u above 0x%x; refusing",
-                      count, (unsigned long long)need, sp, stackbudget::kFloor);
-            return 0u;
-        }
-        for (int i = 0; i < count; i++) {
-            uint32_t len = static_cast<uint32_t>(std::strlen(list[i])) + 1;
-            sp -= (len + 15) & ~15u;
-            pgw::write(sp, list[i], len);
-            addrs.push_back(sp);
-        }
-        sp -= static_cast<uint32_t>((addrs.size() + 1) * 8 + 15) & ~15u;
-        const uint32_t ptrs = sp;
-        const uint32_t table = static_cast<uint32_t>((addrs.size() + 1) * 8);
-        if (!vm::range_mapped(ptrs, table)) {
-            LOG_ERROR("main", "push_strings(wasm): pointer table at 0x%08x (%u bytes) is not mapped", ptrs, table);
-            return 0u;
-        }
-        for (size_t i = 0; i < addrs.size(); i++)
-            vm::write64(ptrs + static_cast<uint32_t>(i) * 8, addrs[i]);
-        vm::write64(ptrs + static_cast<uint32_t>(addrs.size()) * 8, 0);
-        return ptrs;
+        return guestargv::push_strings(sp, list, count);
     };
     const char* argv0 = "/dev_bdvd/PS3_GAME/USRDIR/EBOOT.SELF";
     const char* args[] = {argv0};
