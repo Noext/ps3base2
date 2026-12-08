@@ -522,6 +522,13 @@ add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
 # imports and which once produced the "Not enough free space" dialogue.
 # The three defects that had drifted into cellJpgDec's tail: a neighbour module's
 # error code, a fake success, and a leaked handle.
+# Two HLE_FUNC macros on one registry key compile and run, with the winner
+# decided by link order. np.cpp and sceNpTrophy.cpp had eight such pairs.
+add_executable(hle_unique tests/hle_unique.cpp)
+target_compile_options(hle_unique PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(hle_unique PRIVATE runtime/include)
+add_test(NAME hle_unique COMMAND hle_unique ${CMAKE_SOURCE_DIR})
+
 add_executable(jpgdec_tail tests/jpgdec_tail.cpp)
 target_compile_options(jpgdec_tail PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(jpgdec_tail PRIVATE runtime/include)
