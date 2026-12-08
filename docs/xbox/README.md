@@ -261,6 +261,39 @@ n'est pas une raison d'abandonner D3D12 (la console en a besoin), mais c'est une
 pas batir le plan de mesure sur Wine pour ce chemin : prevoir un Windows (ou la console) pour
 valider D3D12, et garder Wine pour Vulkan.
 
+### 5.4.1 Correction mesuree : D3D12 marche sous Wine, avec le **d3d12 de Wine**
+
+Le constat « D3D12 KO sous Wine » du 2026-12-08 etait **faux dans sa conclusion** : il valait pour
+vkd3d-proton charge a la place du d3d12 de Wine. Mesure refaite sans aucun
+`WINEDLLOVERRIDES` (donc d3d12 **builtin** de Wine 11, qui s'appuie sur son propre portage de
+vkd3d) :
+
+```
+$ cd tools/xbox/probes && wine probe.exe            # offscreen
+adapter: backend=4 vendor=9.21.13.9135
+device ok
+pixel0 = 26 204 51 255 (attendu ~25 204 51 255)
+PASS: D3D12 render+readback works
+```
+
+Et surtout, la **chaine complete de presentation**, avec `wgpu_present.c` (fenetre Win32,
+`WGPUSurfaceSourceWindowsHWND`, chaine de permutation, 200 images presentees) :
+
+```
+wine present.exe
+surface: 6 formats, using 28; present modes 3
+PASS: presented 200 frames through the surface
+```
+
+![Chaine de permutation wgpu en D3D12 sous Wine](../images/wgpu-present-d3d12.png)
+
+Donc, sous Wine, D3D12 se developpe et se **voit** : c'est ce qui rend le chemin console
+travaillable avant d'avoir la console. Deux regles :
+
+- **ne pas** forcer `d3d12` en natif : vkd3d-proton echoue (`Parent device is lost`) ;
+- activer le mode evenementiel (`WGPUCallbackMode_AllowProcessEvents`), `wgpuInstanceWaitAny`
+  n'etant pas implemente dans la release v29.
+
 Deux pieges deja payes, ecrits dans `tools/xbox/probes/README.md` : `wgpuInstanceWaitAny`
 panique dans la release v29 (utiliser `WGPUCallbackMode_AllowProcessEvents`), et
 `WINEDLLOVERRIDES` doit nommer `d3d12` **et** `d3d12core`.

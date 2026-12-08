@@ -208,3 +208,12 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Solution : le poser a l'emplacement attendu (`bin/<jeu>/<image>.elf`), comme `bin/gta/EBOOT.elf`
   pour GTA et `bin/mc/mc.elf` pour Minecraft.
 
+
+### D3D12 sous Wine : utiliser le d3d12 **de Wine**, pas vkd3d-proton
+- Mesure 2026-12-08 : sans `WINEDLLOVERRIDES`, wgpu-native obtient un adaptateur D3D12,
+  un peripherique, fait un clear et **presente 200 images** sur une fenetre Win32
+  (`surface: 6 formats, present modes 3`).
+- Avec vkd3d-proton (2.12/2.14/3.2) force en natif : `Parent device is lost`.
+- Consequence : le chemin D3D12 se developpe et se valide sous Wine ; la console utilisera de
+  toute facon le vrai pilote D3D12.
+
