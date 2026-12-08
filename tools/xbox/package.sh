@@ -101,17 +101,44 @@ cat > "$STAGE/AppxManifest.xml" <<EOF
 EOF
 
 MSIX="$OUT/$XBOX_PACKAGE_NAME-$VERSION-$ARCH.msix"
-if command -v makeappx.exe >/dev/null 2>&1; then
+
+# Three ways to go from the staged folder to a package, in the order a Linux
+# machine can actually use:
+#   1. the MSIX SDK (Microsoft's own cross-platform packer, the same code as
+#      makeappx): use it when present -- MSIX_PACK, or makemsix on PATH;
+#   2. makeappx.exe, when this runs on Windows;
+#   3. otherwise say exactly what to run elsewhere.
+# Measured 2026-12-08: the MSIX SDK packs and osslsigncode signs, both on Linux.
+PACK=""
+if [ -n "${MSIX_PACK:-}" ] && [ -x "${MSIX_PACK}" ]; then PACK="$MSIX_PACK";
+elif command -v makemsix >/dev/null 2>&1; then PACK=$(command -v makemsix); fi
+
+if [ -n "$PACK" ]; then
+    "$PACK" pack -d "$STAGE" -p "$MSIX" >/dev/null || exit 3
+    echo "xbox-package: packed with the MSIX SDK: $MSIX"
+elif command -v makeappx.exe >/dev/null 2>&1; then
     makeappx.exe pack /d "$STAGE" /p "$MSIX" /o || exit 3
 else
-    echo "xbox-package: makeappx.exe not found." >&2
+    echo "xbox-package: no packer found (MSIX SDK or makeappx.exe)." >&2
     echo "  staged at: $STAGE" >&2
-    echo "  run on a Windows machine:  makeappx.exe pack /d \"$STAGE\" /p \"$MSIX\" /o" >&2
+    echo "  on Linux:  pip install pymsix, or build github.com/microsoft/msix-packaging," >&2
+    echo "             then re-run with MSIX_PACK=/path/to/makemsix" >&2
+    echo "  on Windows: makeappx.exe pack /d \"$STAGE\" /p \"$MSIX\" /o" >&2
     exit 2
 fi
 
 if [ -n "$SIGN" ]; then
     [ -f "$SIGN" ] || die "no such certificate: $SIGN"
-    signtool.exe sign /fd SHA256 /a /f "$SIGN" /p "$XBOX_CERT_PASSWORD" "$MSIX" || exit 4
+    if command -v osslsigncode >/dev/null 2>&1; then
+        osslsigncode sign -pkcs12 "$SIGN" -pass "${XBOX_CERT_PASSWORD:?set XBOX_CERT_PASSWORD}" \
+            -h sha256 -in "$MSIX" -out "$MSIX.tmp" >/dev/null || exit 4
+        mv "$MSIX.tmp" "$MSIX"
+        echo "xbox-package: signed with osslsigncode"
+    elif command -v signtool.exe >/dev/null 2>&1; then
+        signtool.exe sign /fd SHA256 /a /f "$SIGN" /p "$XBOX_CERT_PASSWORD" "$MSIX" || exit 4
+    else
+        echo "xbox-package: no signing tool (osslsigncode or signtool.exe)" >&2
+        exit 4
+    fi
 fi
 echo "== package: $MSIX"

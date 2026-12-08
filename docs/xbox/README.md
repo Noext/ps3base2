@@ -605,9 +605,30 @@ Le manifeste genere par le script est dans `dist/stage/AppxManifest.xml` : ident
 `MinVersion 10.0.19041.0`, aucune capacite (le jeu n'a besoin ni de reseau ni de peripherique),
 et **pas** de `runFullTrust` (refuse sur Xbox).
 
-**Mesure du 2026-12-08** : `makeappx.exe` (SDK BuildTools, execute sous Wine 10 **et** Wine 11)
-demarre, affiche sa banniere, puis sort en code 1 sans message ; le journal de Wine montre la
-cause — `Rtl*GenericTableAvl` est un **stub** dans ntdll, dans les deux versions :
+**Le paquet se fabrique finalement sous Linux** (mesure 2026-12-08). Microsoft publie le
+**MSIX SDK** (`github.com/microsoft/msix-packaging`), « une bibliotheque partagee qui permet de
+fabriquer des paquets MSIX sous Linux », et la documentation officielle le dit
+([MSIX sur Linux](https://learn.microsoft.com/en-us/windows/msix/msix-sdk/msix-linux)). Le
+paquet Python `pymsix` embarque ce SDK (`msix/bin/makemsix` + `libmsix.so`) :
+
+```sh
+pip install pymsix
+MSIX_BIN=$(. python3 -c 'import msix,os;print(os.path.join(os.path.dirname(msix.__file__),"bin"))')
+chmod +x $MSIX_BIN/makemsix
+MSIX_PACK=$MSIX_BIN/makemsix LD_LIBRARY_PATH=$MSIX_BIN \
+  XBOX_CERT_PASSWORD=... tools/xbox/package.sh --config monjeu.env \
+  --binary build-win/ps3base.exe --out dist --sign moncertificat.pfx
+```
+
+`package.sh` prepare le dossier, appelle `makemsix pack`, puis signe avec `osslsigncode`. Mesure :
+paquet de 11 627 octets, `AppxSignature.p7x` present, `osslsigncode verify -CAfile cert.pem`
+-> **Succeeded**. Ce qui reste a valider sur la console : que le paquet y soit accepte (contenu
+= vraie application UWP) et que le certificat y soit installe.
+
+Pour la trace, la voie Windows reste valable et son echec sous Wine est mesure : `makeappx.exe`
+(SDK BuildTools, execute sous Wine 10 **et** Wine 11) demarre, affiche sa banniere, puis sort en
+code 1 sans message ; le journal de Wine montre la cause — `Rtl*GenericTableAvl` est un **stub**
+dans ntdll, dans les deux versions :
 
 ```
 fixme:ntdll:RtlInitializeGenericTableAvl ... stub
