@@ -1501,6 +1501,48 @@ depuis le tableau de bord, ou redemarrer la console, avant de pouvoir mesurer.
 Les deux correctifs sont compiles et empaquetes (v0.1.8.0) ; le prochain essai est une simple
 installation + capture, des que la console accepte de relancer.
 
+### 5.43 Essai a blanc du guide sur un second jeu (Minecraft) -- jusqu'ou il mene (mesure 2026-12-08)
+
+Le guide doit servir a un autre jeu deja porte sous Linux. Essai reel sur Minecraft
+(`/root/Dev/ps3base2-travail`, profil `mc`, ELF `mc.elf`, disque `BLES01976`), en suivant les
+etapes telles qu'elles sont ecrites.
+
+**Ce qui marche, et c'est generique** : la configuration croisee depuis Linux, avec les memes
+variables et le meme outil que pour GTA --
+
+```sh
+cmake -S <runtime> -B /workspace/mcbuild -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE=<runtime>/cmake/toolchain-mingw64.cmake \
+    -DPS3BASE_GENERATED_DIR=/workspace/mc/out-mc/ppu \
+    -DGOWA_SPU_GENERATED_DIR=/workspace/mc/out-mc/spu \
+    -DWGPU_DIR=/workspace/wgpu-hdr
+```
+
+**CFG_OK** en une passe, avec deux precisions que le guide ne disait pas et qu'il dit maintenant :
+
+- le generateur est **Ninja** (`-G Ninja`), sinon CMake cherche `make` et echoue sur
+  « unable to find a build program » ;
+- les *sources generees* sont **deux** repertoires, PPU **et** SPU (`GOWA_SPU_GENERATED_DIR`), et
+  CMake refuse de configurer sans le second : message clair, mais il faut le lire.
+
+**La ou ca s'arret, et c'est le vrai enseignement** : la compilation echoue sur le code genere du
+second jeu, pas sur le runtime :
+
+```
+/workspace/mc/out-mc/ppu/libfs_000.cpp:598:14: error: 'bc_cond_at' is not a member of 'ppu'
+```
+
+Symptome : des dizaines d'erreurs `X is not a member of ppu` dans les fichiers `out-*/ppu/*.cpp`.
+Cause : ces sources ont ete **produites par une version anterieure du runtime**, et l'API a change
+depuis (`bc_cond_at` -> `bc_cond`). Correction : **regenerer** les sources PPU/SPU du jeu avec le
+*lifter* de l'arbre courant (`tools/lift-title-S1.sh <titre>` dans le depot de portage), puis
+reconfigurer. Autrement dit : le code genere est lie a la version du runtime, comme un en-tete
+precompile — et le guide doit le dire **avant** l'etape de compilation, pas apres l'echec.
+
+C'est exactement ce qu'un essai a blanc doit produire : une etape manquante, trouvee sur un second
+jeu, ecrite dans le guide pour les suivants.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
