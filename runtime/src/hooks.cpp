@@ -1601,6 +1601,44 @@ void init() {
      * -- the guard was installed, logged "guard installed", and never called.
      * That is why earlier runs reported "0 false alarms": it was not watching.
      * Assign it again after the guard is registered. */
+    if (std::getenv("GOWA_CADENCE_PROBE")) {
+        /* Qui ecrit le drapeau PAL ? Trois sites le touchent dans le code lifté de
+         * cette version : 0x3e0798 le met a 1 (chemin du mode video), 0x3e2648
+         * l'ecrit avec r24, 0x2b6040 le remet a 0 avec tout un bloc de drapeaux
+         * d'affichage. Sans cette sonde, une bascule observee ne dit pas QUI l'a
+         * faite. */
+        add_guard(0x3e0798, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e0798 (pose le drapeau) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x3e2648, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e2648 (ecrit r24) th=0x%x lr=0x%08x r24=%llu flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), (unsigned long long)ctx.gpr[24], unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6040, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6040 (remet le bloc a 0) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6518, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6518 (efface via 0x3e2648) lr=0x%08x (site appelant) flag(avant)=%u",
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6744, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6744 (redispatch mode video) lr=0x%08x flag(avant)=%u",
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x3e2d08, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e2d08 (dispatch mode video) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        LOG_INFO("cadwho", "writer probes armed");
+    }
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
