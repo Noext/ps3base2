@@ -570,6 +570,35 @@ l'ordre du moins couteux :
 4. lire le journal d'evenements du modele d'application sur la console (pas expose par l'API du
    Device Portal a ce jour).
 
+### 5.12 Le test qui tranche : sans XAML aussi, `0x8027025B` (mesure 2026-12-08)
+
+Le processus n'existe pas (le dossier local de l'application reste vide), donc la question etait :
+est-ce XAML, ou est-ce le paquet ? La reponse est tombee en construisant une **application
+`CoreApplication`/`IFrameworkView`, sans une ligne de XAML** : elle s'installe, et le lancement
+donne **exactement le meme code**, `0x8027025B`. XAML est donc hors de cause.
+
+| variante testee | binaire | lancement |
+|---|---|---|
+| `Application` XAML + `SwapChainPanel` | 246 272 o | `0x8027025B` |
+| `CoreApplication` + `IFrameworkView`, aucun XAML | 231 424 o | `0x8027025B` |
+
+Le meme essai a revele deux defauts **reels** dans le PE, corriges depuis :
+
+- la version de sous-systeme valait **0.0** (invalide ; lld-link ne la remplit pas par defaut). Corrige
+  avec `/SUBSYSTEM:WINDOWS,6.02` ;
+- aucun `resources.pri` dans le paquet (toutes les applications empaquetees en ont un). `makepri.exe`
+  est present dans le SDK mais **ne tourne pas sous Wine** (`PRI222`, `0x80004001`) : c'est une
+  piste ouverte, pas une conclusion.
+
+Exports testes sans effet : `WINRT_GetActivationFactory`/`WINRT_CanUnloadNow`, puis leurs alias
+`DllGetActivationFactory`/`DllCanUnloadNow`.
+
+**Ou en est la question** : le paquet, le manifeste ou le binaire, pas le framework. Le prochain
+test utile n'est plus une variante de notre code mais une **comparaison avec un paquet UWP
+officiel** minimal (structure, manifeste, presence de `resources.pri`, drapeaux du PE) : la
+difference designera la cause. Les paquets de test ont ete desinstalles de la console pour ne rien
+y laisser qui ne demarre pas.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
