@@ -97,7 +97,15 @@ void body(std::shared_ptr<Thread> t) {
         lv2::syscall_error_report("process exit");
         lv2::queue_counts_report("process exit");
         std::fflush(nullptr);
+#if defined(_WIN32) && defined(__MINGW32__)
+        /* mingw's libstdc++ does not declare std::quick_exit, and the closest
+         * observable behaviour is ExitProcess: the process ends now with this
+         * status, no destructors, no CRT teardown -- which is what quick_exit
+         * does, minus the at_quick_exit list this tree never registers. */
+        ExitProcess(e.status);
+#else
         std::quick_exit(e.status);
+#endif
     }
     LOG_INFO("ppu", "thread 0x%x '%s' exit 0x%llx lr=0x%08x", t->id, t->name.c_str(),
              static_cast<unsigned long long>(status), static_cast<uint32_t>(t->ctx.lr));

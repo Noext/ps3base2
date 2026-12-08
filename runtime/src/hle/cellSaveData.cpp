@@ -1145,7 +1145,11 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
         /* RPCS3 uses the directory's own mtime for sorting
          * (cellSaveData.cpp:908-910). */
         struct _stat64 st {};
-        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
+        /* path::value_type is wchar_t on Windows, so c_str() does not convert to
+         * the char* _stat64 takes in the compat shim; string() gives the narrow
+         * form on both platforms for the ASCII paths the VFS hands out. */
+        const std::string dir_path = de.path().string();
+        if (_stat64(dir_path.c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
         entries.push_back(std::move(e));
     }
     savedata::sort_entries(entries, sort_type, sort_order);

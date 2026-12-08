@@ -283,6 +283,14 @@ std::string sample_stack(void* native, int depth) {
 int sample_stack(CONTEXT& c, DWORD64* pcs, int depth) {
     int n = 0;
     t_sampling = true;
+#if defined(_MSC_VER)
+    /* Structured exception handling, MSVC and clang-cl only. It is here because
+     * unwinding a thread that is being sampled can fault (the sampled thread may
+     * be inside a prologue), and the SEH frame turns that fault into "stop
+     * walking" instead of killing the process. mingw's GCC has no __try/__except:
+     * the fallback below walks without that net, which is what a non-faulting
+     * sample does anyway. The console build is MSVC, so it gets the guarded
+     * version. */
     __try {
         for (; n < depth; n++) {
             pcs[n] = c.Rip;
@@ -307,6 +315,28 @@ int sample_stack(CONTEXT& c, DWORD64* pcs, int depth) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         n++;
     }
+#else
+    for (; n < depth; n++) {
+        pcs[n] = c.Rip;
+        if (n + 1 >= depth) {
+            n++;
+            break;
+        }
+        DWORD64 image = 0;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+        if (!fn) {
+            n++;
+            break;
+        }
+        PVOID handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+        if (!c.Rip) {
+            n++;
+            break;
+        }
+    }
+#endif
     t_sampling = false;
     return n;
 }

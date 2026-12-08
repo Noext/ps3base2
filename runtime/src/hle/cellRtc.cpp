@@ -33,6 +33,17 @@ bool write_date(uint32_t p, const std::tm& tm, uint32_t usec) {
     return true;
 }
 
+/* localtime, portably. The UCRT spells it localtime_s with the arguments
+ * swapped and has no localtime_r; POSIX has the opposite. Both call sites in
+ * this file go through here so the pair cannot drift. */
+bool local_time(std::time_t t, std::tm& out) {
+#ifdef _WIN32
+    return localtime_s(&out, &t) == 0;
+#else
+    return localtime_r(&t, &out) != nullptr;
+#endif
+}
+
 bool fill_now(uint32_t p) {
     /* The guard belongs HERE, not at the two call sites: a guard at every caller is a
      * convention the next caller breaks. Returns false when the caller structure does
@@ -40,7 +51,7 @@ bool fill_now(uint32_t p) {
     if (!vm::range_mapped(p, rtcdt::kDateTimeBytes)) return false;
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
-    localtime_r(&t, &tm);
+    local_time(t, tm);
     return write_date(p, tm, 0);
     return true;
 }
@@ -80,7 +91,7 @@ HLE_FUNC(cellRtc, cellRtcSetTick) {
     const uint64_t ticks = vm::read64(src);
     const std::time_t secs = static_cast<std::time_t>((ticks - RTC_MAGIC_OFFSET) / 1000000ull);
     std::tm tm{};
-    localtime_r(&secs, &tm);
+    local_time(secs, tm);
     if (!write_date(p, tm, static_cast<uint32_t>(ticks % 1000000ull))) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }

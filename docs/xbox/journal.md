@@ -1,0 +1,20 @@
+# Journal des essais -- portage Xbox du runtime
+
+Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire**
+([README.md](README.md)) ; ce journal dit **ce qui a ete tente**, avec le resultat chiffre.
+
+| quand | essai | resultat mesure | garde / annule |
+|---|---|---|---|
+| 2026-12-08 | Compiler les 158 unites de `runtime/src` pour Windows x64 (mingw 14.2) | 120 passent deja ; 38 echecs dont 21 fichiers de jobs SPU GoWA (en-tetes generes absents) et 2 du lanceur ImGui ; **15 ecarts reels dans 8 fichiers** | mesure gardee |
+| 2026-12-08 | Ajouter `runtime/symbols.{h,cpp}` (dladdr POSIX / module+offset Windows) et y brancher codewatch, ppu_runtime, hostsleep | 4 fichiers compilent, 0 erreur Windows | **garde** |
+| 2026-12-08 | `backtrace_port` : `CaptureStackBackTrace` sous Windows | compile, meme contrat (trames a partir de l'appel) | **garde** |
+| 2026-12-08 | `cellFiber` : fibres Win32 (`CreateFiberEx`/`SwitchToFiber`, `FIBER_FLAG_FLOAT_SWITCH`) | compile ; `cellfiber_contract` passe sous Wine | **garde** |
+| 2026-12-08 | SEH `__try` sous mingw | refus du compilateur ; garde `_MSC_VER` + repli | **garde** |
+| 2026-12-08 | `std::quick_exit`, `localtime_r`, `path::c_str()`, `setenv` sous Windows | 4 corrections, chacune avec sa branche documentee | **garde** |
+| 2026-12-08 | Table du lift : reference faible sous PE/COFF | 8 references non resolues ; macro `PS3BASE_WEAK_TABLE` + table vide de test | **garde** |
+| 2026-12-08 | Lier `synchronization` pour `WaitOnAddress` | lien ok | **garde** |
+| 2026-12-08 | Lier statiquement le runtime mingw (`-static`) | les binaires demarrent dans un prefix Wine nu (avant : statut `c0000135`) | **garde** |
+| 2026-12-08 | `logical_cpus()` sous Wine | renvoyait 0 ; repli `GetActiveProcessorCount` -> 4 | **garde** |
+| 2026-12-08 | Executer les 12 tests de plateforme sous Wine | **12/12 passent** (platform_contract 18 verifications) | mesure gardee |
+| 2026-12-08 | Memes tests compiles nativement pour Linux, gcc 14 puis clang 19 | **12/12 passent** dans les deux cas | mesure gardee |
+| 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

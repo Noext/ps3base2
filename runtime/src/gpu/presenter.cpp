@@ -614,7 +614,10 @@ bool init() {
         fit_window(cw, ch, (work.right - work.left) - (frame.right - frame.left), (work.bottom - work.top) - (frame.bottom - frame.top));
         RECT r{0, 0, cw, ch};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-        HWND h = CreateWindowExW(0, L"GOWA", L"God of War: Ascension", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
+        /* The title is the disc's own (window_title_w reads TITLE from PARAM.SFO);
+         * it was hardcoded to the fork's origin game, which is the wrong name on
+         * every other title and the wrong name on a console build. */
+        HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                                  r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (h && want_fullscreen()) toggle_fullscreen(h);
         {

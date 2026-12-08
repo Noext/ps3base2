@@ -1,0 +1,97 @@
+# Pieges rencontres
+
+Une entree par probleme reel : le **symptome** (ce qu'on lit), la **cause**, la **solution**.
+Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
+
+## Build Windows (mingw)
+
+### `undefined reference to image::images` (ou `ppu::hook_flags`)
+- Symptome : le lien echoue sur les tables du lift, alors que le fichier qui les definit est
+  dans le lien.
+- Cause : ces symboles sont declares `__attribute__((weak))` pour qu'un test puisse se lier
+  sans code recompile. ELF resout la reference faible a zero ; **PE/COFF ne sait pas faire
+  ca** : mingw emet une reference externe et un « weak external » que le linker ne lie pas.
+- Solution : `runtime/include/runtime/image.h` definit `PS3BASE_WEAK_TABLE` vide sous
+  Windows ; un binaire sans lift fournit alors une table vide explicite
+  (`tests/platform_image_table.cpp`). Meme chose pour `ppu::hook_flags`.
+
+### `.debug_info` : `undefined reference` alors que le code se lie
+- Symptome : seules les references de la section de debogage apparaissent.
+- Cause : meme symboles faibles, mais vus par les informations DWARF.
+- Solution : la table est **forte** sous Windows (voir ci-dessus) ; le probleme disparait.
+  (Piste intermediaire, insuffisante : compiler ce fichier en `-g0`.)
+
+### `undefined reference to WaitOnAddress` / `WakeByAddress*`
+- Cause : ces fonctions vivent dans `synchronization.lib` dans le SDK Windows, pas dans
+  `kernel32.lib`.
+- Solution : lier `synchronization` (fait dans la cible `PS3BASE_PLATFORM_ONLY`).
+
+### `err:module:import_dll Library libwinpthread-1.dll ... not found`, statut `c0000135`
+- Symptome : le `.exe` ne demarre pas sous Wine, sans aucune sortie du programme.
+- Cause : mingw lie dynamiquement sa bibliotheque C++ par defaut ; un prefix Wine nu n'a pas
+  ces DLL.
+- Solution : `set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")` dans le fichier de chaine d'outils.
+  Un paquet de console ne peut de toute facon pas compter sur des DLL exterieures.
+
+### `fatal error: execinfo.h` / `dlfcn.h` / `ucontext.h`
+- Cause : en-tetes POSIX.
+- Solution : `backtrace_port.cpp` (CaptureStackBackTrace), `symbols.cpp` (module + offset),
+  `cellFiber.cpp` (fibres Win32).
+
+### `error: expected 'catch' before '__except'`
+- Cause : `__try`/`__except` sont du SEH MSVC ; mingw-GCC ne les implemente pas.
+- Solution : garde `#if defined(_MSC_VER)`, repli sans filet pour mingw. Le build console est
+  MSVC et garde la protection.
+
+### `'quick_exit' is not a member of 'std'`
+- Cause : libstdc++ de mingw ne declare pas `std::quick_exit`.
+- Solution : `ExitProcess(code)` sous mingw, meme effet observable (arret immediat, code de
+  sortie conserve, pas de destructeurs).
+
+### `'localtime_r' was not declared`
+- Cause : le CRT Windows n'a pas `localtime_r` ; il a `localtime_s`, arguments inverses.
+- Solution : un helper `local_time()` a **un seul endroit** (deux sites d'appel avaient
+  divergé).
+
+### `cannot convert 'const wchar_t*' to 'const char*'` sur `path::c_str()`
+- Cause : `std::filesystem::path::value_type` est `wchar_t` sous Windows.
+- Solution : `path().string()` avant l'appel C.
+
+### `'setenv' was not declared in this scope`
+- Cause : POSIX ; le CRT Windows a `_putenv_s`.
+- Solution : `runtime/include/runtime/compat.h` fournit `setenv`/`unsetenv` pour Windows.
+
+### `logical_cpus()` renvoie 0 sous Wine
+- Symptome : `platform_contract` echoue sur « at least one CPU », sur une machine a 4 cœurs.
+- Cause : `GetProcessAffinityMask` reussit mais renvoie un masque vide sous Wine.
+- Solution : repli sur `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`, qui est aussi la
+  bonne reponse sur une machine a plus de 64 cœurs.
+
+## Execution sous Wine
+
+### `err:winediag:nodrv_CreateWindow` / `XDG_RUNTIME_DIR is invalid`
+- Ce n'est pas une erreur du programme : Wine n'a pas d'ecran. Sans fenetre il continue ;
+  avec fenetre il faut `Xvfb`.
+
+### `it looks like wine32 is missing`
+- Bruit : les binaires sont x64. Ignorer, sauf si on veut lancer du 32 bits.
+
+### Un programme D3D12 s'arrete a la creation du peripherique
+- Cause : `d3d12.dll` de Wine est un talon.
+- Solution : vkd3d-proton + `WINEDLLOVERRIDES="d3d12=n,b"`.
+
+## Plateforme / conception
+
+### `presenter.cpp` compile sous Windows mais n'ouvre aucune fenetre
+- Cause : la branche SDL est sous `#ifndef _WIN32` ; le chemin Windows est un `CreateWindowExW`
+  + `VK_KHR_win32_surface` (herite du port Windows d'origine), inutilisable en UWP.
+- Solution pour l'UWP : `CoreWindow` + `CreateSwapChainForCoreWindow` (etape 4, non ecrite).
+
+### Un jeu lit ses fichiers par `/dev_bdvd/...`
+- Cause : c'est le chemin console, que le VFS traduit vers `PS3BASE_DISC_DIR` sous Linux.
+- Sous UWP il n'y a pas de chemin arbitraire : le VFS doit pointer vers le paquet ou
+  `ApplicationData`.
+
+### SDL3 ne compile pas en UWP
+- Cause : le backend WinRT/UWP a ete supprime de SDL3 en 2024 (PR #10731).
+- Solution : couche fenetre/entrees UWP dediee (`CoreWindow`, `Windows.Gaming.Input`).

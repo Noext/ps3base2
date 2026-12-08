@@ -1,0 +1,462 @@
+# Porter un jeu PS3 deja porte sous Linux vers la Xbox Series X
+
+Ce guide s'adresse a quelqu'un -- ou a un agent -- qui n'a jamais fait de portage Xbox et qui
+**part d'un titre deja jouable sous Linux avec ce runtime** (ps3base). L'exemple de bout en
+bout est *GTA San Andreas* (PS3), mais rien ici ne lui est propre : ce qui depend du jeu est
+dans **un fichier de configuration** (section [Ce qui depend du jeu](#ce-qui-depend-du-jeu)),
+et le journal du cas GTA est dans le depot du port, pas ici.
+
+Etat du guide : ecrit le 2026-12-08 sur la base d'un portage en cours. Les etapes 0 a 3 sont
+**verifiees** sur ce runtime ; les etapes 4 a 6 decrivent le travail restant et disent
+explicitement ce qui n'a pas encore ete execute. Chaque affirmation mesuree a une commande
+et une sortie attendue.
+
+---
+
+## 1. Ce que produit ce guide, et ce qu'il ne fait pas
+
+Le portage se fait en cinq couches. Une seule est propre au jeu :
+
+| Couche | Qui la fournit | Change d'un jeu a l'autre ? |
+|---|---|---|
+| Code PPU recompile en x86-64 | le lift du jeu (depot du port) | oui, par le lift |
+| Runtime PS3 (LV2, HLE, RSX) | ps3base | non |
+| **Couche plateforme Windows/UWP** | ps3base (`runtime/src`, `runtime/include`) | **non** |
+| Rendu sur la console (D3D12) | ps3base (backend graphique) | non |
+| Paquet, configuration, donnees | **depot du jeu** + `tools/xbox/` | **oui** |
+
+Ce guide ne remplace pas le guide de portage PS3 (lift, HLE, renderer) : il commence quand le
+jeu **tourne deja sous Linux**. Si ce n'est pas le cas, finir cela d'abord : la Xbox ne
+corrige aucun bug du jeu.
+
+## 2. Prerequis
+
+### 2.1 La machine Linux (celle qui compile)
+
+Verifie avec, le 2026-12-08, sur Debian 13 :
+
+| outil | version exacte verifiee | installation |
+|---|---|---|
+| clang / clang++ | 18.1.3 | `apt install clang lld` |
+| cmake | 3.28.3 (minimum requis : 3.28) | `apt install cmake` |
+| ninja | 1.11+ | `apt install ninja-build` |
+| python3 | 3.12 | `apt install python3` |
+| pkg-config | 1.8+ | `apt install pkg-config` |
+| SDL3 | 3.2.31 (Linux seulement) | `apt install libsdl3-dev` |
+| en-tetes Vulkan | 1.3+ | `apt install libvulkan-dev vulkan-tools mesa-vulkan-drivers` |
+| **g++-mingw-w64 (posix)** | 14.2.0 | `apt install g++-mingw-w64-x86-64-posix` |
+| **wine64** | 10.0 (minimum 9.0) | `apt install wine64` |
+| **vkd3d-proton** | 2.14 ou plus recent | voir section 4.2 |
+
+La variante `-posix` de mingw est obligatoire : la variante `-win32` n'a pas de `std::thread`,
+et le runtime en utilise partout.
+
+### 2.2 La machine Windows (celle qui signe et empaquette)
+
+La couche UWP **ne se compile pas avec mingw** : il faut l'ABI MSVC et C++/WinRT.
+
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools
+# Dans le programme d'installation, cocher :
+#   Developpement Desktop en C++
+#   Outils de build universels Windows (C++/WinRT, SDK UWP)
+#   Windows 10/11 SDK (10.0.22621.0 ou plus recent)
+```
+
+Verification :
+
+```powershell
+makepkg --help 2>$null; where.exe makeappx.exe signtool.exe cl.exe
+```
+
+On doit voir trois chemins sous `Windows Kits\10\bin\...`. Si `cl.exe` manque, c'est que la
+charge de travail C++ n'a pas ete cochee.
+
+### 2.3 Le compte et la console (ce que seul le proprietaire peut faire)
+
+1. **Compte Partner Center** de developpeur d'application (gratuit) : <https://partner.microsoft.com>.
+2. Sur la console : installer **Xbox Dev Mode** (Store), la lancer, noter le code.
+3. Sur <https://partner.microsoft.com/xboxconfig/devices>, saisir le code, accepter.
+4. Relancer *Xbox Dev Mode* -> **Switch and restart** : la console demarre en mode developpeur.
+   En mode developpeur, les jeux du commerce ne demarrent plus (retour par *Dev Home* ->
+   *Leave Dev Mode*).
+5. Sur la console, *Dev Home* -> **Remote Access Settings** -> activer **Xbox Device Portal**,
+   fixer un nom d'utilisateur et un mot de passe, noter l'adresse affichee.
+6. Placer la console et la machine de compilation sur le meme reseau.
+
+Sources : [activation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation),
+[Device Portal](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox).
+
+### 2.4 Qui fait quoi
+
+| tache | qui |
+|---|---|
+| lift et build Linux du jeu | l'agent |
+| ecriture de la couche plateforme, des scripts, du paquet | l'agent |
+| compte Partner Center, activation du mode developpeur | **le proprietaire** |
+| identifiants du Device Portal (nom + mot de passe) | **le proprietaire** |
+| copie des fichiers du jeu sur la console | **le proprietaire** (accompagne) |
+| execution du jeu et mesure sur la console | l'agent, avec le proprietaire devant l'ecran |
+
+---
+
+## 3. Etape 0 -- le jeu tourne deja sous Linux
+
+Rien ne commence avant. Le critere est mecanique, pas declaratif :
+
+```sh
+cd /chemin/vers/le/depot-du-jeu
+tools/build.sh                      # ou la commande du port
+tools/play.sh                       # doit afficher le jeu
+```
+
+Ce qu'on doit voir : le jeu demarre, l'image avance, le compteur de flips augmente dans le
+journal. Si ce n'est pas le cas, ce guide ne s'applique pas encore.
+
+## 4. Etape 1 -- le socle plateforme, sur Linux
+
+Le runtime a une **cible de test qui ne depend d'aucun jeu** : c'est elle qui dit si la couche
+plateforme fonctionne sur une machine, avant de toucher a Windows.
+
+```sh
+cd /chemin/vers/ps3base
+cmake -B build-platform -G Ninja -DPS3BASE_PLATFORM_ONLY=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-platform -j 4
+ctest --test-dir build-platform --output-on-failure
+```
+
+Ce qu'on doit voir : `100% tests passed`, et en particulier
+
+```
+platform_contract ........ Passed   (memoire virtuelle, reveil sur adresse, horloge,
+                                      sommeil, identifiants et noms de fils, cœurs)
+cellfiber_contract ....... Passed   (les fibres invitees demarrent et rendent la main)
+```
+
+Si `platform_contract` echoue, la plateforme est en cause, pas le jeu : c'est la seule
+regression qu'on puisse attribuer sans ambiguite.
+
+## 5. Etape 2 -- la couche plateforme, pour Windows x64
+
+C'est ici qu'on decouvre -- et corrige -- ce que le runtime suppose de POSIX. La cible est la
+meme, avec un fichier de chaine d'outils :
+
+```sh
+cmake -B build-win -G Ninja -DPS3BASE_PLATFORM_ONLY=ON \
+      -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchain-mingw64.cmake" \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-win -j 4
+```
+
+Ce qu'on doit voir : la configuration annonce
+
+```
+PS3BASE_PLATFORM_ONLY: platform core and Windows tests only
+-- Configuring done
+-- Generating done
+```
+
+puis douze executables `.exe` dans `build-win/`. Aucune erreur n'est acceptable : les messages
+du type `undefined reference to image::images` ou `WaitOnAddress` sont des problemes de
+plateforme, pas du jeu.
+
+Pourquoi mingw ici et MSVC plus tard : mingw compile **hors de Windows**, donc il peut
+tourner dans un bac a sable, dans la meme image que le reste ; il attrape les erreurs
+d'API Windows (types, en-tetes, bibliotheques). Ce qu'il ne peut pas faire : l'ABI MSVC,
+donc pas l'UWP. La regle est : **mingw est une porte, MSVC est la livraison**.
+
+### 5.1 Ce que la couche plateforme remplace, et pourquoi
+
+| POSIX | Windows | fichier |
+|---|---|---|
+| `mmap`/`mprotect` | `VirtualAlloc`/`VirtualProtect` | `runtime/src/host.cpp` |
+| `futex` | `WaitOnAddress`/`WakeByAddress*` | `runtime/src/host.cpp` |
+| `pthread_setaffinity_np` | `SetThreadAffinityMask` | `runtime/src/host.cpp` |
+| `pthread_setname_np` | `SetThreadDescription` | `runtime/src/host.cpp` |
+| `dladdr` | `GetModuleHandleExW` + nom de module | `runtime/src/symbols.cpp` |
+| `backtrace(3)` | `CaptureStackBackTrace` | `runtime/src/backtrace_port.cpp` |
+| signaux + `ucontext` | handler d'exceptions vectorise | `runtime/src/crash.cpp` |
+| `ucontext` (fibres) | `CreateFiberEx`/`SwitchToFiber` | `runtime/src/hle/cellFiber.cpp` |
+| `localtime_r`, `setenv`, `quick_exit` | `localtime_s`, `_putenv_s`, `ExitProcess` | divers |
+
+La memoire invitee (4 Gio d'espace d'adressage PS3) est reservee et non commitee sur les deux
+systemes : `VirtualAlloc(MEM_RESERVE)` puis `MEM_COMMIT` a la demande, exactement ce que
+`mmap(PROT_NONE)` + `mprotect` fait sous Linux. Les protections de page servent au mode
+d'observation du renderer (voir `runtime/src/memory.cpp`) : elles existent aussi sous Windows
+(`PAGE_READONLY`/`PAGE_NOACCESS`).
+
+### 6.0 Le bac a sable Harbor
+
+Les builds et les executions de jeu se font dans un **bac a sable Harbor** : une Debian 13
+jetable, sur le reseau, ou l'on peut installer les outils et compiler sans occuper la machine
+de travail. Les outils sont des fonctions MCP (`harbor__*`) ; les memes commandes valent pour
+un humain avec `ssh`.
+
+```text
+sandbox_create({ name: "xbox-port", gpu: true })      -> id, ip
+sandbox_exec({ sandbox: "xbox-port", command: "...", detached: true })
+sandbox_command({ sandbox: "xbox-port", commandId: "..." })
+sandbox_fetch({ sandbox: "xbox-port", url: "http://<lan>/src.tgz", path: "/workspace/src.tgz" })
+sandbox_delete({ sandbox: "xbox-port" })              -> a la fin, toujours
+```
+
+`gpu: true` donne une carte AMD (RX 6600) et un ecran virtuel (`DISPLAY=:0`), necessaires des
+que le jeu tourne. Pour compiler seulement, `gpu: false` suffit et laisse la carte aux autres.
+
+Le transfert de sources se fait **par le reseau**, pas par la conversation : on sert le
+dossier sur la machine de travail (`python3 -m http.server 8911 --bind 0.0.0.0`) et le bac a
+sable le telecharge lui-meme (`sandbox_fetch`) ; les fichiers modifies ensuite passent par un
+petit `tar` et `sandbox_fetch`.
+
+Un build qui depasse la minute se lance en **detache** et se releve avec `sandbox_command` :
+un appel synchrone est coupe a 290 s.
+
+## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
+
+Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
+quand meme, parce que c'est la premiere fois que du code de ce depot s'execute sous Windows.
+
+```sh
+export WINEPREFIX=$HOME/.wine-xbox
+wineboot -i                       # premier lancement seulement
+WINEDEBUG=-all wine build-win/platform_contract.exe
+```
+
+Ce qu'on doit voir : `ok: 18 checks`, et rien d'autre. Wine bavarde sur `XDG_RUNTIME_DIR` et
+sur l'absence de driver graphique : ce n'est pas une erreur de notre cote, le programme de
+test n'ouvre pas de fenetre.
+
+Les douze programmes de test doivent passer. Sorties attendues (mesurees le 2026-12-08) :
+
+```
+platform_contract       ok: 18 checks
+memory_map              vm: guest base ... (backing: os)        [rc 0]
+memspace                vm: guest base ... (backing: os)        [rc 0]
+write_paths             blockwatch: host: write_paths.exe+0x... [rc 0]
+lock_counter            vm: guest base ...                      [rc 0]
+reservation_increment   8 checks, 0 failures
+reservation_line        7 checks, 0 failures
+guest_spinlock          3 checks, 0 failures
+stack_budget            ok: 9 checks
+lv2_clock               ok: 5 checks
+fiber_stack             ok: 7 checks
+cellfiber_contract      (aucune sortie = succes)
+```
+
+### 6.1 Le rendu sous Wine : vkd3d-proton
+
+Le jour ou le runtime rend en **D3D12** (et non en Vulkan), Wine a besoin de
+**vkd3d-proton**, qui implemente D3D12 au-dessus de Vulkan. Sans lui, le programme s'arrete a
+la creation du peripherique avec `DXGI_ERROR_UNSUPPORTED` -- ce qui ressemble a un probleme de
+pilote et n'en est pas un.
+
+```sh
+VKD3D_VER=2.14
+curl -L -o /tmp/vkd3d.tar.zst \
+  https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v$VKD3D_VER/vkd3d-proton-$VKD3D_VER.tar.zst
+tar --zstd -xf /tmp/vkd3d.tar.zst -C /tmp
+cp /tmp/vkd3d-proton-$VKD3D_VER/x64/*.dll "$WINEPREFIX/drive_c/windows/system32/"
+WINEDLLOVERRIDES="d3d12=n,b" wineboot -u
+```
+
+L'override `d3d12=n,b` est la partie qui compte : sans lui, `d3d12.dll` reste celui de Wine,
+qui est un talon.
+
+Puis, avec un ecran :
+
+```sh
+Xvfb :99 -screen 0 1280x720x24 &
+DISPLAY=:99 tools/xbox/run-wine.sh --config monjeu.env \
+           --exe build-win/ps3base.exe --seconds 120 --frames /tmp/frames
+```
+
+Ce qu'on doit voir : le processus **survit** a `--seconds` (code 124 de `timeout`, que le
+script traduit en succes), le journal du runtime annonce `gpu: ...`, et le compteur d'images
+augmente. Une sortie avant la fin est un echec, et le journal dit ou.
+
+Ce que Wine ne prouve pas : ni la cadence, ni la memoire, ni la disponibilite du GPU de la
+console. Il prouve que le chemin Windows s'execute et dessine.
+
+## 7. Etape 4 -- la couche UWP
+
+C'est la partie que Win32 ne donne pas. Trois elements, et rien d'autre ne depend de la
+console :
+
+1. **La fenetre** : `CoreWindow` (`Windows.UI.Core`), pas de HWND. Le presenter doit en
+   obtenir un et creer sa chaine de permutation D3D12 avec
+   `IDXGIFactory2::CreateSwapChainForCoreWindow`.
+2. **Les entrees** : `Windows.Gaming.Input.Gamepad` (manette), plus `KeyDown`/`PointerMoved`
+   de `CoreWindow` pour clavier et souris.
+3. **Les fichiers** : plus de `/dev_bdvd` ; les donnees sont dans le paquet
+   (`Windows.ApplicationModel.Package.Current.InstalledLocation`) ou dans
+   `ApplicationData.Current.LocalFolder`.
+
+SDL3 ne peut pas servir ici : son support WinRT/UWP a ete supprime en 2024
+([PR #10731](https://github.com/libsdl-org/SDL/pull/10731)). La couche fenetre/entrees du
+runtime est donc a ecrire pour l'UWP, derriere la meme interface que les autres hotes.
+
+**Etat au 2026-12-08 : non ecrite.** Le runtime a deja un chemin fenetre Win32 complet
+(`runtime/src/gpu/presenter.cpp`, `CreateWindowExW` + `VK_KHR_win32_surface`, herite du port
+Windows d'origine), qui sert de reference pour ce que la couche doit fournir.
+
+## 8. Etape 5 -- le paquet
+
+```sh
+# sur Linux : prepare le dossier et le manifeste, puis s'arrete si makeappx manque
+tools/xbox/package.sh --config monjeu.env --binary build-win/ps3base.exe --out dist
+
+# sur Windows, dans le meme dossier :
+makeappx.exe pack /d dist/stage /p dist/monjeu-1.0.0.0-x64.msix /o
+signtool.exe sign /fd SHA256 /a /f moncertificat.pfx /p "$CERT_PASSWORD" dist/monjeu-1.0.0.0-x64.msix
+```
+
+Le manifeste genere par le script est dans `dist/stage/AppxManifest.xml` : identite
+(`XBOX_PACKAGE_NAME`, `XBOX_PUBLISHER`, `XBOX_VERSION`), `Windows.Universal` en
+`MinVersion 10.0.19041.0`, aucune capacite (le jeu n'a besoin ni de reseau ni de peripherique),
+et **pas** de `runFullTrust` (refuse sur Xbox).
+
+Un certificat auto-signe suffit pour un usage prive :
+
+```sh
+openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+  -keyout monjeu.key -out monjeu.cer -subj "/CN=MonJeu" -addext "extendedKeyUsage=codeSigning"
+openssl pkcs12 -export -out monjeu.pfx -inkey monjeu.key -in monjeu.cer -passout pass:"$CERT_PASSWORD"
+```
+
+### Mode « jeu » (5 Go) contre mode « application » (1 Go)
+
+Un paquet sideloade est une **application** : 1 Go de memoire et une part du GPU. Le mode jeu
+(5 Go, GPU entier) passe par le *Xbox Live Creators Program*, donc par une identite de magasin
+et une soumission. Pour un usage prive, on vise 1 Go et on mesure ; le jour ou ce n'est pas
+tenable, la decision se prend avec le chiffre en main.
+
+## 9. Etape 6 -- deployer et lancer
+
+```sh
+export XBOX_DEVICE_PASSWORD='...'        # jamais en argument de commande
+tools/xbox/deploy.sh --config monjeu.env --host 192.168.1.50 --user monjeu \
+                     --package dist/monjeu-1.0.0.0-x64.msix --cert monjeu.cer
+```
+
+Si l'API repond 404/400 (elle n'est pas verifiee sur console a ce jour), faire la meme chose
+dans un navigateur : `https://<ip>:11443` -> **Apps** -> ajouter le certificat, puis le paquet.
+Dans les deux cas, le lancement se fait **sur la console** : *Dev Home* -> *Apps*.
+
+Ce qu'on doit voir au premier lancement : l'application apparait, se lance, et le journal
+(ecrit dans son dossier local) montre le boot du runtime. Un ecran noir avec un journal qui
+avance n'est pas un echec : c'est le rendu qui manque.
+
+## 10. Les fichiers du jeu
+
+`broadFileSystemAccess` n'existe pas sur Xbox
+([source](https://learn.microsoft.com/en-us/uwp/extension-sdks/uwp-limitations-on-xbox)) : les
+donnees doivent etre **dans le paquet** ou dans `ApplicationData`. Le script de paquet les
+copie dans `Game/` du paquet quand `XBOX_DATA_FILES` les liste ; `XBOX_DATA_DIR` dit ou elles
+sont sur la machine de build.
+
+Regle absolue, la meme que pour le depot : **aucun fichier du jeu n'est commite, envoye ou
+publie**. Le paquet reste sur la machine du proprietaire.
+
+## 10.1 Copier les fichiers du jeu sur la console
+
+Trois routes, de la plus sure a la plus incertaine. La premiere est celle que ce guide
+recommande.
+
+1. **Dans le paquet** (recommande) : `XBOX_DATA_FILES` les liste, `package.sh` les copie dans
+   `Game/` du paquet, et le deploiement installe tout d'un coup. Rien n'est copie a la main sur
+   la console, et le contenu reste dans un fichier que seul le proprietaire possede.
+2. **Dans `ApplicationData` par l'application** : le titre copie lui-meme ses fichiers depuis
+   le paquet vers son dossier local au premier lancement, si le format l'exige (lecture
+   sequentielle, fichiers modifies). Le code qui fait cette copie est du runtime, pas du jeu.
+3. **Par l'explorateur de fichiers du Device Portal** : `https://<ip>:11443` -> *File* ->
+   naviguer jusqu'au dossier de l'application. **Non verifie** : l'acces de l'explorateur au
+   stockage local d'une application installee depend de la version du portail. A essayer et a
+   noter ici ; si ca ne marche pas, revenir a la route 1.
+
+Dans les trois cas : les fichiers du jeu ne quittent pas les machines du proprietaire, et le
+`EBOOT.elf` n'est jamais copie sur la console -- le code du jeu est deja dans l'executable.
+
+## 11. Ce qui depend du jeu
+
+Tout est dans **un fichier** : `xbox.env` (modele : `tools/xbox/xbox.env.example`), place dans
+le depot du jeu. La liste complete des cles, et ce qu'elles changent :
+
+| cle | ce qu'elle decide |
+|---|---|
+| `XBOX_GAME_NAME` | nom affiche dans les journaux et la fenetre |
+| `XBOX_TITLE_ID` | l'identifiant du disque que le VFS monte (`BLES…`) |
+| `XBOX_PACKAGE_NAME` | identite MSIX (DNS inverse, minuscules) |
+| `XBOX_PUBLISHER` / `XBOX_PUBLISHER_DISPLAY` | sujet du certificat / nom dans la liste d'applications |
+| `XBOX_VERSION` | version du paquet (quatre nombres) |
+| `XBOX_DATA_DIR` | ou sont les fichiers du disque sur la machine de build |
+| `XBOX_DATA_FILES` | lesquels entrent dans le paquet |
+| `XBOX_GENERATED_DIR` | le lift du jeu (`out/ppu`) |
+| `XBOX_PROFILE` | le profil de jeu compile dans le runtime (`PS3BASE_PROFILE`) |
+| `XBOX_CMAKE_ARGS` | arguments supplementaires du configure |
+| `XBOX_ICON`, `XBOX_SPLASH` | images du manifeste (PNG) |
+| `XBOX_ENV` | reglages passes au titre |
+
+Deux choses ne se configurent pas et se **verifient** pour un nouveau jeu : le lift (le jeu
+doit deja tourner sous Linux) et le profil de jeu (`runtime/src/game_profile.cpp`), s'il en a
+un.
+
+## 12. Pieges rencontres
+
+Chaque ligne est un probleme reel, avec son symptome et sa cause. La liste vit dans
+[pieges.md](pieges.md) et s'alimente a chaque etape ; le guide n'en garde que la lecture
+utile.
+
+## 13. Limites de la console en mode developpeur
+
+| limite | valeur | source |
+|---|---|---|
+| execution | paquets **UWP x64** signes, rien d'autre | [mode developpeur](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation) |
+| memoire, application | **1 Go** (5 Go si jeu *Creators Program*) | [allocation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/system-resource-allocation) |
+| CPU, application | part de 2 a 4 cœurs | idem |
+| GPU, application | part du GPU (45 % documentes sur Xbox One) | idem |
+| DirectX | D3D11 FL11.0 et **D3D12 FL11.0** | [walbourn](https://walbourn.github.io/directx-and-uwp-on-xbox-series-x-s/) |
+| fichiers | pas de `broadFileSystemAccess` | [limitations](https://learn.microsoft.com/en-us/uwp/extension-sdks/uwp-limitations-on-xbox) |
+| mode retail | inaccessible tant qu'on est en mode developpeur | mode developpeur |
+| XRAD (13,5 Go) | reserve aux partenaires ID@Xbox, avec GDKX | [XRAD](https://docs.xbox.com/home/setup-install/retail-console-dev-kits) |
+
+## 14. Ordre de travail recommande
+
+1. Etape 0 (Linux) -- le jeu tourne. **Bloquant.**
+2. Etape 1 (socle plateforme, Linux) -- tests verts.
+3. Etape 2 (socle plateforme, Windows) -- build vert.
+4. Etape 3 (Wine) -- les tests Windows tournent.
+5. **Choisir le rendu** (D3D12 : wgpu-native ou backend natif). C'est la decision qui
+   commande tout le reste ; la mesurer avant de l'ecrire.
+6. Etape 4 (fenetre/entrees UWP) puis le rendu choisi.
+7. Etapes 5-6 (paquet, deploiement), puis les mesures sur la console.
+
+Une etape n'est finie que si la **sortie attendue** a ete vue. Un « ca devrait marcher »
+n'est pas une etape.
+
+## 15. Essai a blanc sur un second jeu (2026-12-08)
+
+Le guide a ete rejoue sur un autre arbre PS3 deja porte (branche `perf/vulkan`,
+`/root/Dev/ps3base2-travail/natif`, Minecraft), **sans lift disponible** : les etapes 1 et 2
+seulement, ce qui est deja celles qui doivent marcher sur n'importe quel jeu.
+
+### Ce qui a marche du premier coup
+
+- les ancres du `CMakeLists.txt` sont identiques (ligne 44 pour `ps3base_ppu_ops`, ligne 46
+  pour ses options) : le bloc `PS3BASE_PLATFORM_ONLY` s'insere sans conflit ;
+- la configuration annonce `platform core and Windows tests only` ;
+- les fichiers de plateforme se compilent sur cet arbre plus ancien.
+
+### Ce qui a du etre change
+
+| constat | correction apportee |
+|---|---|
+| trois tests de la liste n'existent pas dans cet arbre plus ancien (`stack_budget`, `lv2_clock`, `fiber_stack`) : la configuration echouait | la cible de test **nomme et saute** un source absent (`platform: skip <test> (missing <fichier>)`) au lieu de faire echouer le gate. Un source absent n'est pas un test en echec, et le saut est affiche |
+| `runtime/fiber_stack.h` absent de l'arbre ancien | copie depuis la branche de plateforme ; en vrai, il arrive avec le merge |
+| a l'edition de liens : `undefined reference to cw::note_hit` -- `reservation.cpp` de l'arbre ancien appelle une API de `codewatch` qui a change depuis | **conclusion du guide : on ne copie pas des fichiers entre branches.** Le travail de plateforme s'apporte par `git merge`/rebase de la branche, et l'ecart d'API se resout la, une fois, visiblement |
+
+### La lecon, ecrite dans le guide
+
+La couche plateforme est un **ensemble versionne** (fichiers + contrat de tests), pas une
+liste de rustines. Sur un nouveau jeu : rebaser l'arbre du jeu sur la branche de plateforme,
+puis ne remplacer que le fichier de configuration. Copier des fichiers un par un casse des
+contrats internes sans le dire, et l'erreur apparait a l'edition de liens, loin de sa cause.

@@ -1,0 +1,117 @@
+#!/bin/sh
+# tools/xbox/package.sh -- build the MSIX package of a ported title.
+#
+#   tools/xbox/package.sh --config <game xbox.env> --binary <ps3base.exe> \
+#                          [--out dist] [--sign <pfx>]
+#
+# It stages: the executable, the title's data files, an AppxManifest.xml
+# generated from the config, and the two images the manifest requires. Then it
+# calls makeappx.exe (and signtool.exe when --sign is given).
+#
+# makeappx/signtool come from the Windows SDK and run on Windows, or under Wine
+# if the SDK is installed in the prefix. This script does not install them: if
+# they are absent it prints the exact command to run and stops with 2.
+#
+# Sideloading a package the console does not trust fails with 0x80073CF0; the
+# certificate must be installed on the console first (deploy.sh does both).
+set -eu
+
+die() { echo "xbox-package: $*" >&2; exit 1; }
+
+CONFIG="" BINARY="" OUT="dist" SIGN=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --config) CONFIG=$2; shift 2 ;;
+        --binary) BINARY=$2; shift 2 ;;
+        --out) OUT=$2; shift 2 ;;
+        --sign) SIGN=$2; shift 2 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        *) die "unknown argument: $1" ;;
+    esac
+done
+
+[ -n "$CONFIG" ] || die "--config is required"
+[ -f "$CONFIG" ] || die "no such config: $CONFIG"
+. "$CONFIG"
+[ -n "$BINARY" ] && [ -f "$BINARY" ] || die "--binary <exe> is required"
+
+: "${XBOX_PACKAGE_NAME:?}" "${XBOX_PUBLISHER:?}" "${XBOX_PUBLISHER_DISPLAY:?}"
+VERSION=${XBOX_VERSION:-1.0.0.0}
+ARCH=x64
+
+STAGE="$OUT/stage"
+rm -rf "$OUT"
+mkdir -p "$STAGE/Assets" "$STAGE/Game"
+
+cp "$BINARY" "$STAGE/"
+# The title's data files. They stay OUT of git in every repository; the package
+# is the only place they are copied to, and it stays on the owner's machines.
+if [ -n "${XBOX_DATA_FILES:-}" ]; then
+    for f in $XBOX_DATA_FILES; do
+        src="${XBOX_DATA_DIR:-.}/$f"
+        [ -f "$src" ] || die "missing data file: $src"
+        cp "$src" "$STAGE/Game/"
+    done
+fi
+
+for asset in icon splash; do
+    var=$(echo "XBOX_$(echo $asset | tr a-z A-Z)")
+    eval "path=\${$var:-}"
+    if [ -z "$path" ] || [ ! -f "$path" ]; then
+        die "$var must name an existing PNG (icons are 44x44, 150x150, 620x300; a sideload tolerates one file for all three, a Store submission does not)"
+    fi
+    ext=$asset
+    cp "$path" "$STAGE/Assets/$ext.png"
+done
+
+# AppxManifest.xml. Every field here has a reason:
+#  - Application/EntryPoint names the class the UWP bootstrap hands to the
+#    framework (an IFrameworkViewSource implementation, e.g. "App"). It is NOT
+#    filled by this script: it belongs to the UWP entry written in step 4, and a
+#    wrong value fails at ACTIVATION with 0x8027025B, not at packaging.
+#    XBOX_UWP_ENTRY overrides the placeholder;
+#  - TargetDeviceFamily Windows.Universal with MinVersion 10.0.19041.0: what the
+#    Series X|S accepts for a sideloaded UWP app;
+#  - runFullTrust is NOT requested: it is refused on Xbox, and a port that needs
+#    it is not a UWP app any more;
+#  - no capability at all: the title needs no network, no library and no device.
+cat > "$STAGE/AppxManifest.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+  <Identity Name="$XBOX_PACKAGE_NAME" Publisher="$XBOX_PUBLISHER" Version="$VERSION" ProcessorArchitecture="$ARCH" />
+  <Properties>
+    <DisplayName>$XBOX_PUBLISHER_DISPLAY</DisplayName>
+    <PublisherDisplayName>$XBOX_PUBLISHER_DISPLAY</PublisherDisplayName>
+    <Logo>Assets\icon.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+  <Resources><Resource Language="fr-fr" /></Resources>
+  <Applications>
+    <Application Id="App" Executable="ps3base.exe" EntryPoint="${XBOX_UWP_ENTRY:-App}">
+      <uap:VisualElements DisplayName="$XBOX_PUBLISHER_DISPLAY" Description="$XBOX_GAME_NAME"
+                          BackgroundColor="#101010" Square150x150Logo="Assets\icon.png"
+                          Square44x44Logo="Assets\icon.png" />
+    </Application>
+  </Applications>
+</Package>
+EOF
+
+MSIX="$OUT/$XBOX_PACKAGE_NAME-$VERSION-$ARCH.msix"
+if command -v makeappx.exe >/dev/null 2>&1; then
+    makeappx.exe pack /d "$STAGE" /p "$MSIX" /o || exit 3
+else
+    echo "xbox-package: makeappx.exe not found." >&2
+    echo "  staged at: $STAGE" >&2
+    echo "  run on a Windows machine:  makeappx.exe pack /d \"$STAGE\" /p \"$MSIX\" /o" >&2
+    exit 2
+fi
+
+if [ -n "$SIGN" ]; then
+    [ -f "$SIGN" ] || die "no such certificate: $SIGN"
+    signtool.exe sign /fd SHA256 /a /f "$SIGN" /p "$XBOX_CERT_PASSWORD" "$MSIX" || exit 4
+fi
+echo "== package: $MSIX"

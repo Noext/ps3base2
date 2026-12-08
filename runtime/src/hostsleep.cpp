@@ -1,6 +1,6 @@
 #include <atomic>
-#include <dlfcn.h>
 #include "runtime/hostsleep.h"
+#include "runtime/symbols.h"
 #include "runtime/log.h"
 
 #include <chrono>
@@ -32,12 +32,8 @@ static void short_sleep_probe(uint64_t us) {
     if (!on || us < 100 || us > 1000) return;
     static std::atomic<int> n{0};
     if (n.fetch_add(1, std::memory_order_relaxed) >= 40) return;
-    Dl_info info{};
     const void* ra = __builtin_return_address(1);
-    const bool ok = ra && dladdr(ra, &info) != 0;
-    LOG_INFO("usleepshort", "us=%llu ra=%p %s+0x%llx",
-             (unsigned long long)us, ra, ok && info.dli_sname ? info.dli_sname : "?",
-             ok ? (unsigned long long)((const char*)ra - (const char*)info.dli_fbase) : 0ull);
+    LOG_INFO("usleepshort", "us=%llu ra=%p %s", (unsigned long long)us, ra, ra ? symbols::of(ra).c_str() : "?");
 }
 
 void sleep_us(uint64_t us) {

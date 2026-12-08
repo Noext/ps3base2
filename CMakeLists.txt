@@ -45,6 +45,107 @@ add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservati
 target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
+# ---------------------------------------------------------------------------
+# PS3BASE_PLATFORM_ONLY: the platform core alone, with the tests that pin it.
+#
+# The platform layer -- guest memory, host threads, guest fibres, the crash
+# reporter, the clocks -- is what a new host has to port: Windows x64 today, an
+# application package on a console tomorrow. It is also the only part of this
+# tree that can be built and tested WITHOUT lifting a title, because a full
+# configure refuses to run without the generated PPU sources (by design: the
+# export gate is there so an incomplete lift cannot be mistaken for a working
+# build).
+#
+#   cmake -B build-platform -DPS3BASE_PLATFORM_ONLY=ON
+#   cmake --build build-platform -j 4
+#   ctest --test-dir build-platform --output-on-failure
+#
+# The Windows cross-check uses the same option and a toolchain file:
+#   cmake -B build-win -DPS3BASE_PLATFORM_ONLY=ON \
+#         -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake
+#
+# It stops the configure here: everything below -- glslang, Vulkan, SDL, the
+# lifted sources, the renderer, the launcher -- is not part of this surface.
+# ---------------------------------------------------------------------------
+option(PS3BASE_PLATFORM_ONLY "Build only the platform core (guest memory, threads, fibres, crash, clocks) and its tests" OFF)
+if(PS3BASE_PLATFORM_ONLY)
+    if(WIN32)
+        # WaitOnAddress/WakeByAddress* (host::wait_on) are Windows 8 declarations
+        # that the SDK hides behind the Windows version macro; winmm is
+        # timeBeginPeriod (init_timers), dbghelp is the crash reporter's walker.
+        target_compile_definitions(ps3base_ppu_ops PUBLIC _WIN32_WINNT=0x0A00)
+        # synchronization is WaitOnAddress/WakeByAddress* (wait_on); the MSVC SDK
+        # carries them in that library, and a mingw build needs it named.
+        target_link_libraries(ps3base_ppu_ops PUBLIC winmm dbghelp synchronization)
+    else()
+        target_link_libraries(ps3base_ppu_ops PUBLIC pthread ${CMAKE_DL_LIBS})
+    endif()
+    enable_testing()
+
+    # The memory core: exactly what the full build compiles into
+    # ps3base_ppu_ops, plus the two files only some tests need. Kept explicit
+    # rather than globbed, so the platform surface cannot grow by accident.
+    set(PS3BASE_PLATFORM_SOURCES
+        runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp
+        runtime/src/backtrace_port.cpp runtime/src/symbols.cpp runtime/src/memory.cpp
+        runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp
+        runtime/src/host.cpp runtime/src/hostsleep.cpp)
+    add_library(ps3base_platform STATIC ${PS3BASE_PLATFORM_SOURCES})
+    target_include_directories(ps3base_platform PUBLIC runtime/include)
+    target_compile_options(ps3base_platform PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+    target_link_libraries(ps3base_platform PUBLIC ps3base_ppu_ops)
+
+    if(WIN32)
+        # PE/COFF has no weak data reference: see tests/platform_image_table.cpp.
+        set(PS3BASE_PLATFORM_IMAGE_TABLE tests/platform_image_table.cpp)
+    else()
+        set(PS3BASE_PLATFORM_IMAGE_TABLE "")
+    endif()
+
+    # A game tree carried over from an older runtime may not have every test
+    # below: the platform work adds them over time. A missing SOURCE is a
+    # different thing from a failing test, so it is named and skipped -- a gate
+    # that stops on a test it does not have teaches the reader nothing about the
+    # platform. The skip is printed, never silent.
+    function(ps3base_platform_test name)
+        set(missing "")
+        foreach(src ${ARGN})
+            if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${src}")
+                list(APPEND missing ${src})
+            endif()
+        endforeach()
+        if(missing)
+            message(STATUS "platform: skip ${name} (missing ${missing})")
+            return()
+        endif()
+        add_executable(${name} ${ARGN} ${PS3BASE_PLATFORM_IMAGE_TABLE})
+        target_include_directories(${name} PRIVATE runtime/include runtime/src)
+        target_compile_options(${name} PRIVATE ${PS3BASE_ARCH_FLAGS})
+        target_link_libraries(${name} PRIVATE ps3base_platform)
+        add_test(NAME ${name} COMMAND ${name})
+    endfunction()
+
+    ps3base_platform_test(platform_contract tests/platform_contract.cpp)
+    ps3base_platform_test(memory_map tests/memory_map.cpp)
+    ps3base_platform_test(memspace tests/memspace.cpp runtime/src/cycles.cpp)
+    ps3base_platform_test(write_paths tests/write_paths.cpp)
+    ps3base_platform_test(lock_counter tests/lock_counter.cpp)
+    ps3base_platform_test(reservation_increment tests/reservation_increment.cpp)
+    ps3base_platform_test(reservation_line tests/reservation_line.cpp)
+    ps3base_platform_test(guest_spinlock tests/guest_spinlock.cpp)
+    ps3base_platform_test(stack_budget tests/stack_budget.cpp)
+    ps3base_platform_test(lv2_clock tests/lv2_clock.cpp)
+    # hook_flags is NOT here on purpose: it builds its own image table to prove
+    # the per-image arrays stay in bounds, so it must not be given the empty one.
+    ps3base_platform_test(fiber_stack tests/fiber_stack.cpp)
+    # cellFiber is the one HLE module the platform owns: it starts a guest fibre
+    # on a host stack, and that is the part with no POSIX equivalent on Windows.
+    ps3base_platform_test(cellfiber_contract tests/cellfiber_contract.cpp runtime/src/hle/cellFiber.cpp)
+
+    message(STATUS "PS3BASE_PLATFORM_ONLY: platform core and ${CMAKE_SYSTEM_NAME} tests only")
+    return()
+endif()
+
 file(GLOB GOWA_RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/lv2/*.cpp runtime/src/hle/*.cpp runtime/src/media/*.cpp runtime/src/spu/*.cpp runtime/src/spu/edge/*.cpp runtime/src/spu/renjob/*.cpp runtime/src/spu/scream/*.cpp runtime/src/spu/cloth/*.cpp runtime/src/spu/shadows/*.cpp runtime/src/spu/meshprep/*.cpp runtime/src/spu/pm/*.cpp runtime/src/spu/edgejob/*.cpp runtime/src/spu/meshhier/*.cpp runtime/src/spu/anim/*.cpp runtime/src/spu/tasks/*.cpp runtime/src/spu/mpjob/*.cpp runtime/src/jobsys/*.cpp runtime/src/rsx/*.cpp runtime/src/gpu/*.cpp runtime/src/crypto/*.cpp)
 
 # The God of War SPU job rewrites. They are registered only by

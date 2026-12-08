@@ -15,8 +15,8 @@
 #include <thread>
 #include <vector>
 
-#include <dlfcn.h>
 #include "runtime/backtrace_port.h"
+#include "runtime/symbols.h"
 
 namespace cw {
 
@@ -55,17 +55,10 @@ bool seen(uint32_t a) {
 }
 
 std::string frame(void* p) {
-    Dl_info info{};
-    char b[80];
-    if (dladdr(p, &info) && info.dli_sname)
-        std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_sname,
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(info.dli_saddr)));
-    else if (info.dli_fname)
-        std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_fname,
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(info.dli_fbase)));
-    else
-        std::snprintf(b, sizeof b, " %p", p);
-    return b;
+    /* symbols::of is dladdr on POSIX and module+offset on Windows: the caller
+     * prints a name when the loader has one and a lookup-able offset otherwise,
+     * on both platforms. */
+    return " " + symbols::of(p);
 }
 
 std::string bt(int depth) {
@@ -243,19 +236,7 @@ std::string host_stack() {
     void* pcs[16];
     const int n = backtrace_port::capture(pcs, 16);
     std::string s;
-    char b[160];
-    for (int i = 1; i < n; i++) {
-        Dl_info info{};
-        if (dladdr(pcs[i], &info) && info.dli_sname)
-            std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_sname,
-                          static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pcs[i]) - reinterpret_cast<uintptr_t>(info.dli_saddr)));
-        else if (info.dli_fname)
-            std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_fname,
-                          static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pcs[i]) - reinterpret_cast<uintptr_t>(info.dli_fbase)));
-        else
-            std::snprintf(b, sizeof b, " %p", pcs[i]);
-        s += b;
-    }
+    for (int i = 1; i < n; i++) s += " " + symbols::of(pcs[i]);
     return s;
 }
 
