@@ -1148,6 +1148,39 @@ Ce qui reste : le decodage s'arrete encore avant le miroir (aucune ligne `ring b
 `wgpu: mirror`). Le prochain point a instruire est donc `draw()` ligne a ligne — programme, vertex,
 fragment, cibles — avec `GOWA_TRACE_AT` pour faire parler `skip()`.
 
+### 5.31 Ou le decodage s'arrete, mesure a la ligne (mesure 2026-12-08)
+
+Apres avoir ouvert le flux de methodes et pose des no-ops pour tout Vulkan, `draw()` est bien
+appele sur la console — et `PS3BASE_SKIP_LOG=1` dit exactement ou il abandonne :
+
+```
+   1777 draw skipped at line 3186      <- pas de cible de rendu
+      4 draw skipped at line 3177      <- programme de fragment pas pret
+      3 draw skipped at line 3174      <- programme de vertex pas pret
+```
+
+Le cas dominant (1777) est le plus instructif, parce que **les registres lus sont corrects** :
+
+```
+no target: color target 0x1 dmaA 0xfeed0000 dmaB 0xfeed0000 zeta 0xfeed0000
+           fmt 0x90a0148 offA 0x6c0000 offZ 0x300000 pitchA 0x1400 clip 1280x720
+```
+
+Cible couleur 0x1, offset 0x6c0000, pitch 0x1400 (5120), format 0x90a0148, 1280x720 : tout est
+la. Ce qui manque n'est pas l'information, c'est **l'objet** : `color_targets()` construit des
+`Surface` a partir d'images Vulkan, et sans peripherique il n'en cree aucune et rend un vecteur
+vide.
+
+Le travail restant est donc precis et unique : **detacher `Surface` de `VkImage`**. Une cible doit
+pouvoir etre decrite par ce que le decodage utilise reellement — offset, pitch, largeur, hauteur,
+format, pointeur memoire — et le backend wgpu s'en sert tel quel ; le chemin Vulkan, lui, continue
+de creer son image. Tant que ce n'est pas fait, aucune cible n'existe et aucun tirage n'arrive au
+miroir, meme avec toutes les autres briques en place.
+
+Deux choses au passage, utiles au guide : `PS3BASE_SKIP_LOG` et `PS3BASE_DRAW_LOG` sont les deux
+interrupteurs qui rendent ce diagnostic possible (le `GOWA_TRACE_AT` ne suffit pas : il est arme
+depuis le chemin de presentation, celui qu'un lancement sans Vulkan n'atteint jamais).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

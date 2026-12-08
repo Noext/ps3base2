@@ -3132,7 +3132,8 @@ std::map<int, uint64_t> g_skip_lines;
 
 bool skip(int line) {
     g_skip_lines[line]++;
-    if (g_trace) LOG_INFO("rsx", "  draw skipped at line %d", line);
+    static const bool log_all = std::getenv("PS3BASE_SKIP_LOG") != nullptr;
+    if (g_trace || log_all) LOG_INFO("rsx", "  draw skipped at line %d", line);
     return false;
 }
 
@@ -3141,6 +3142,17 @@ std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
 
 bool draw() {
+    /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
+     * where the decode gives up, but a run where nothing is logged needs the
+     * other question answered first. */
+    {
+        static const bool log_in = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+        static std::atomic<uint32_t> seen{0};
+        if (log_in) {
+            const uint32_t n = seen.fetch_add(1, std::memory_order_relaxed);
+            if ((n % 200) == 0) LOG_INFO("rsx", "draw entered #%u", n);
+        }
+    }
     {
         static std::atomic<uint32_t> dn{0};
         static const bool on = std::getenv("PS3BASE_VTX_LOG") != nullptr;
@@ -3787,6 +3799,14 @@ bool draw() {
      * uploaded above. Re-decoding any of it here would make a pixel
      * difference unattributable, so nothing is re-derived. */
     if (wgpu::enabled()) {
+        {
+            static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+            static std::atomic<uint32_t> m{0};
+            if (log_m) {
+                const uint32_t n = m.fetch_add(1, std::memory_order_relaxed);
+                if ((n % 200) == 0) LOG_INFO("rsx", "mirror block entered #%u", n);
+            }
+        }
         wgpu::DrawInputs win;
         /* The declared mask and the data are separate: a declared slot can have no
          * host data (the edge-compute path keeps its stream on the GPU), and the
@@ -3949,6 +3969,14 @@ bool draw() {
                 LOG_WARN("wgpu", "no wgpu module for vp %016llx fp %016llx; draw not mirrored",
                          (unsigned long long)vp->hash, (unsigned long long)fp->hash);
             return skip(__LINE__);
+        }
+        {
+            static std::atomic<uint32_t> md{0};
+            static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+            if (log_m) {
+                const uint32_t n = md.fetch_add(1, std::memory_order_relaxed);
+                if ((n % 200) == 0) LOG_INFO("rsx", "mirror draw #%u", n);
+            }
         }
         wgpu::draw(win);
     }
