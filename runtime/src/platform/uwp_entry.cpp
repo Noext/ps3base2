@@ -22,7 +22,7 @@
 int ps3base_main(int argc, char** argv);
 
 namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
-namespace gpu::wgpu { void set_panel(void* panel_native); }
+namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); }
 
 namespace {
 void (*g_log)(const char*) = nullptr;
@@ -103,6 +103,29 @@ void set_env(const wchar_t* name, const wchar_t* dir, const wchar_t* leaf) {
 // panel_native  : the ISwapChainPanelNative (kept as void*, no Windows headers).
 // log_fn        : the shell's logger, which knows where a packaged app may write.
 // writable_dir  : that folder, e.g. ...\LocalState\ (with a trailing backslash).
+/* Bring the wgpu device up ON THE CALLING THREAD. A XAML SwapChainPanel wants to be
+ * configured from the UI thread, and doing it on the render thread crashed inside
+ * wgpuSurfaceConfigure (measured). The shell calls this from its Loaded handler,
+ * then starts the game thread, which finds the device already up. */
+extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native, void (*log_fn)(const char*)) {
+    if (log_fn) g_log = log_fn;
+    /* preinit: the wgpu switches must be set here, not only in main(), because
+     * this runs FIRST. Measured: without them init() looked at PS3BASE_WGPU,
+     * saw nothing, and "refused" on the UI thread while the game then ran with
+     * no renderer at all. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU", L"1");
+    _putenv_s("PS3BASE_WGPU", "1");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
+    _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
+    SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
+    _putenv_s("PS3BASE_LOG", "info");
+    ps3base::uwp::set_swapchain_panel(panel_native);
+    gpu::wgpu::set_panel(panel_native);
+    const bool ok = gpu::wgpu::init(1280, 720);
+    say(ok ? "runtime: wgpu device up on the UI thread" : "runtime: wgpu device refused on the UI thread");
+    return ok ? 0 : 1;
+}
+
 extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                                                      void (*log_fn)(const char*),
                                                      const wchar_t* writable_dir) {

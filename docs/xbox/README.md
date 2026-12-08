@@ -1346,6 +1346,28 @@ XAML doit se faire sur le thread d'interface ; nous l'appelons depuis le thread 
 Note methodologique : le proprietaire du panneau et la creation de la surface sont deux sujets
 differents ; les avoir confondus a fait conclure trop vite sur une capture.
 
+### 5.38 Configurer la swapchain XAML sur le thread d'interface (mesure 2026-12-08)
+
+`wgpuSurfaceConfigure` plantait quand il etait appele depuis le thread de rendu. La piste suivie :
+une swapchain XAML se configure depuis le **thread d'interface**. L'entree UWP expose donc un
+second point d'entree, `ps3base_uwp_gpu_preinit(panel, log)`, que la coquille appelle depuis son
+gestionnaire `Loaded` — instance, adaptateur, peripherique, surface et configuration se font la ;
+le thread du jeu trouve ensuite le peripherique deja pret (`wgpu::init` rend `true` aussitot).
+
+Deux mesures utiles en chemin :
+
+- **premier essai : `wgpu device refused on the UI thread`** — parce que les variables
+  `PS3BASE_WGPU`/`PS3BASE_WGPU_BACKEND` n'etaient posees que dans `ps3base_uwp_main`, qui tourne
+  **apres** le preinit. `wgpu::enabled()` lisait donc un environnement vide. Corrige : le preinit
+  pose lui-meme les variables (et `_putenv_s`, pas seulement `SetEnvironmentVariableW`, sans quoi
+  `getenv` ne les voit pas) ;
+- **`launch=400`, `ErrorCode -2147219196` (E_ABORT) apres plusieurs installations successives
+  pendant qu'une instance tournait** : le portail refuse de lancer une application deja vivante, et
+  il n'existe **aucun point d'API pour la terminer** (deja constate : DELETE taskmanager 400, POST
+  resourcemanager 404). Il faut la fermer depuis la console. A retenir pour la boucle de mise au
+  point : une installation pendant qu'une instance tourne laisse l'app dans un etat ou elle ne peut
+  plus etre lancee, et seule la manette peut la fermer.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
