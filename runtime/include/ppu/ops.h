@@ -145,6 +145,14 @@ inline bool bc_cond(Context& c, uint32_t bo, uint32_t bi) {
     return ctr_ok && cond_ok;
 }
 
+/* Le lift appelle bc_cond_at(ctx, addr, bo, bi) : la meme condition que bc_cond,
+ * avec l'adresse de l'instruction portee dans ctx.cia -- c'est le champ que les
+ * traces et les sondes lisent pour dire d'ou vient le branchement. */
+inline bool bc_cond_at(Context& c, uint32_t addr, uint32_t bo, uint32_t bi) {
+    c.cia = addr;
+    return bc_cond(c, bo, bi);
+}
+
 inline uint64_t add_ca(uint64_t a, uint64_t b, uint64_t ci, uint8_t& co) {
     uint64_t r = a + b;
     uint8_t c1 = r < a;
