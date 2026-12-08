@@ -298,6 +298,38 @@ Deux pieges deja payes, ecrits dans `tools/xbox/probes/README.md` : `wgpuInstanc
 panique dans la release v29 (utiliser `WGPUCallbackMode_AllowProcessEvents`), et
 `WINEDLLOVERRIDES` doit nommer `d3d12` **et** `d3d12core`.
 
+### 5.5 Le backend wgpu est dans le binaire Windows (mesure 2026-12-08)
+
+Le miroir wgpu de `explore/rR2` est desormais **compile et lie dans le binaire Windows** du
+runtime, et il **demarre un peripherique D3D12 dans le processus du jeu** :
+
+```sh
+cmake -B build-win -DWGPU_DIR=$PWD/third_party/wgpu-native ...   # release wgpu-native v29.0.1.1
+PS3BASE_WGPU=1 PS3BASE_WGPU_BACKEND=d3d12 wine ps3base.exe --no-launcher
+```
+
+```
+wgpu: adapter 'ATI Radeon HD 5600 Series' vendor '9.21.10.1280'
+wgpu: target resize 1 -> 1280x720 (had 0x0)
+wgpu: device ready beside the Vulkan renderer
+```
+
+(Le nom d'adaptateur est celui que le d3d12 **de Wine** annonce ; le vrai pilote de la console
+en donnera un autre. Les deux chemins tournent en meme temps : le presenter Vulkan continue
+d'afficher le jeu, wgpu est inerte jusqu'a ce que le renderer l'appelle.)
+
+Points mesures au passage :
+
+- `PS3BASE_WGPU_BACKEND=d3d12|vulkan` a ete ajoute parce que sans lui wgpu choisit **Vulkan**
+  sous Wine : un essai cense mesurer l'API de la console mesurait l'autre ;
+- le drapeau de compilation doit etre pose sur **les deux** cibles CMake (`ps3base_runtime` et
+  `ps3base`) : `main.cpp` appartient a l'executable, et sans le define l'appel est compile sans
+  un mot, ce qui ressemble a « le backend ne demarre pas » ;
+- la release wgpu-native vit dans `third_party/wgpu-native` (ignoree par git) : les en-tetes
+  suffisent a compiler, la bibliotheque se lie en statique ;
+- le lien statique de la bibliotheque Rust ajoute ~15 Mo au binaire et plusieurs minutes de lien
+  avec mingw (a prevoir dans les delais).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

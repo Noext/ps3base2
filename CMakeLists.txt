@@ -345,7 +345,27 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/stb/stb_image.h" AND NOT EXISTS "${CM
     list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
 endif()
 
+
+# WebGPU backend, for the D3D12 path the console requires (taken from the
+# explore/rR2 branch of this repository, which measured it on the web build).
+#
+# It compiles BESIDE the Vulkan renderer and stays inert until PS3BASE_WGPU=1, so
+# a build that has it behaves exactly like one that does not on the Vulkan path --
+# that is what makes an A/B comparison of the two images honest.
+set(WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native prefix")
+
 add_library(ps3base_runtime OBJECT ${GOWA_RUNTIME_SOURCES})
+
+if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    target_sources(ps3base_runtime PRIVATE
+        "${CMAKE_SOURCE_DIR}/runtime/src/gpu/wgpu_backend.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/gpu/wgpu_map.cpp")
+    target_include_directories(ps3base_runtime PRIVATE "${WGPU_DIR}/include")
+    target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_HAVE_WGPU=1)
+    message(STATUS "WebGPU backend: wgpu-native at ${WGPU_DIR}")
+else()
+    message(STATUS "WebGPU backend disabled: ${WGPU_DIR}/include/webgpu/webgpu.h missing")
+endif()
 file(GLOB GOWA_EDGE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/*.cpp")
 file(GLOB GOWA_RENJOB_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/renjob/*.cpp")
 file(GLOB GOWA_SCREAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/*.cpp")
@@ -481,6 +501,24 @@ else()
     message(STATUS "Launcher disabled: third_party/imgui or third_party/stb missing")
 endif()
 target_link_libraries(ps3base PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+
+# The WebGPU backend is optional: link the release drop only when it is present,
+# so a checkout without it still builds and runs the Vulkan path.
+if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    # main.cpp asks the backend to come up when PS3BASE_WGPU=1, and that file
+    # belongs to the executable target, not to ps3base_runtime: both need the
+    # define and the include directory, or the call is compiled out silently.
+    target_include_directories(ps3base PRIVATE "${WGPU_DIR}/include")
+    target_compile_definitions(ps3base PRIVATE PS3BASE_HAVE_WGPU=1)
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.so")
+    endif()
+    if(WIN32)
+        target_link_libraries(ps3base PRIVATE ws2_32 userenv bcrypt ntdll ole32 oleaut32)
+    endif()
+endif()
 target_include_directories(ps3base PRIVATE runtime/include)
 target_compile_options(ps3base PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 

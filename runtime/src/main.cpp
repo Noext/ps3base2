@@ -18,6 +18,9 @@
 #include "runtime/hooks.h"
 #include "runtime/memory.h"
 #include "gpu/presenter.h"
+#if defined(PS3BASE_HAVE_WGPU)
+#include "gpu/wgpu_backend.h"
+#endif
 #include "runtime/thread.h"
 #include "runtime/game_profile.h"
 
@@ -260,6 +263,19 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(lvl, "debug")) logging::set_level(logging::Level::Debug);
     }
     LOG_INFO("main", "GOWA-pc: %u images, %u functions, %u imports, %u exports, root %s", image::image_count, image::function_count, image::import_count, image::export_count, loader::g_root.c_str());
+#if defined(PS3BASE_HAVE_WGPU)
+    /* PS3BASE_WGPU=1: bring the WebGPU device up beside Vulkan, before any
+     * guest code runs. Provenance: the backend comes from explore/rR2 of this
+     * repository, where it was measured on the web build; this call is what
+     * turns it from a translation unit into something the Windows binary
+     * actually exercises, on the D3D12 path the console requires. Inert, and
+     * silent, unless the variable is set. */
+    if (gpu::wgpu::enabled()) {
+        const bool ok = gpu::wgpu::init(1280, 720);
+        if (ok) LOG_INFO("wgpu", "device ready beside the Vulkan renderer");
+        else LOG_WARN("wgpu", "device init failed; Vulkan-only run");
+    }
+#endif
     /* Print the landmarks at boot, once, with their resolved addresses. A
      * landmark exists to make a later report readable, and a mapping that is
      * only visible when something goes wrong cannot be checked before it does.
