@@ -1368,6 +1368,56 @@ Deux mesures utiles en chemin :
   point : une installation pendant qu'une instance tourne laisse l'app dans un etat ou elle ne peut
   plus etre lancee, et seule la manette peut la fermer.
 
+### 5.39 Priorite : l'application doit rester vivante (mesure 2026-12-08)
+
+L'application s'ouvrait puis se fermait **en moins de trois secondes**. Le journal donne le point
+exact : `wgpuSurfaceConfigure+0x185`, c'est-a-dire un **abandon Rust** a l'interieur de wgpu quand on
+configure la swapchain d'un `SwapChainPanel`. Un abandon ne se rattrape pas : tout le processus meurt,
+quel que soit le thread (mesure sur le thread de rendu **et** sur le thread d'interface via un
+preinit).
+
+Decision prise, et c'est la priorite : **le runtime ne touche plus au panneau**. `set_panel()` n'est
+plus appele depuis `ps3base_uwp_main`, le preinit n'est plus appele par la coquille. Resultat mesure,
+avec le protocole de capture qui va bien :
+
+| temps | `Grove.exe` |
+|---|---|
+| 5 s | vivant, 312 Mo |
+| 10 s | vivant, 319 Mo |
+| 15 s | vivant, 325 Mo |
+| 20 s | vivant, 608 Mo |
+| 25 s | vivant, 823 Mo |
+| 30 s | vivant, 736 Mo |
+| 35 s | vivant, 916 Mo |
+
+et **toujours vivant apres les trois captures** (563 Mo). Le jeu charge donc normalement.
+
+### Le protocole de capture, obligatoire
+
+Une capture isolee ne prouve rien : elle tombe sur l'ecran de demarrage, sur Dev Home quand
+l'application est morte, ou sur une image figee. `tools/xbox/deploy.sh --screenshot` impose
+desormais :
+
+1. attendre que le processus soit **vivant depuis 15 s** (`XBOX_ALIVE_SECONDS`),
+2. prendre **trois** captures a 3 s d'intervalle (`XBOX_SHOTS`),
+3. **reverifier** que le processus est encore vivant, et echouer sinon (`the app died during the
+   captures: the pictures prove nothing`).
+
+### Verdict des trois captures, et ce qu'il reste
+
+**Bleu.** Les trois captures montrent le fond de la page XAML : le runtime ne presente toujours
+rien, puisqu'il n'a plus de surface du tout. C'est coherent, et c'est l'etape suivante : faire
+posseder la surface par la **coquille** (cela a deja fonctionne : 60 images presentees) et lui faire
+afficher les images produites par le runtime — le miroir dessine deja, il ne manque que le
+transfert des pixels.
+
+### Terminer un processus : l'appel qui manquait
+
+`DELETE /api/taskmanager/process?pid=<pid>` avec le couple CSRF habituel, le pid se lisant dans
+`GET /api/resourcemanager/processes` (champ `ProcessId`). Mesure : 200. Sans cela, une application
+laissee vivante empeche toute relance (`launch=400`, `E_ABORT`), et il n'y a aucun moyen de la fermer
+depuis le poste.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

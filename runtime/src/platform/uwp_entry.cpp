@@ -120,6 +120,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     ps3base::uwp::set_swapchain_panel(panel_native);
+    /* no surface this run: configuring the panel swapchain crashes inside
+     * wgpuSurfaceConfigure whatever the thread (measured on the console). The
+     * runtime stays offscreen until the shell hands it finished pixels. */
     gpu::wgpu::set_panel(panel_native);
     const bool ok = gpu::wgpu::init(1280, 720);
     say(ok ? "runtime: wgpu device up on the UI thread" : "runtime: wgpu device refused on the UI thread");
@@ -132,7 +135,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     g_log = log_fn;
     // Hand the host panel to the renderer before anything looks for a surface.
     ps3base::uwp::set_swapchain_panel(panel_native);
-    gpu::wgpu::set_panel(panel_native);
+    (void)panel_native;   /* no surface: see the note below */
     char line[160];
     snprintf(line, sizeof line, "runtime: ps3base_uwp_main entered, panel %p", panel_native);
     say(line);

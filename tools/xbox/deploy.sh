@@ -111,12 +111,45 @@ fi
 if [ "$SHOT" = "1" ]; then
     # GET /ext/screenshot: the whole 1920x1080 screen, PNG. Documented at
     # learn.microsoft.com/windows/uwp/xbox-apps/wdp-media-capture-api.
-    curl -sS -k -m 60 -o "$OUT" -w 'screenshot http %{http_code} %{size_download} bytes -> '"$OUT"'\n' \
-        "$BASE/ext/screenshot" || die "screenshot failed"
-    [ -s "$OUT" ] || die "the console returned an empty picture"
+    #
+    # A capture proves something only under a protocol, and that protocol was
+    # learned the hard way: one picture can land on the start screen, on Dev Home
+    # after the app died, or on a stale frame. So: wait until the app's process
+    # has been alive for a while, take N captures a few seconds apart, then check
+    # the process again. Anything less is not evidence.
+    app=${XBOX_PACKAGE_NAME:-}
+    shots=${XBOX_SHOTS:-3}
+    wait_alive=${XBOX_ALIVE_SECONDS:-15}
+    if [ -n "$app" ]; then
+        echo "== waiting for an app of $app to stay alive for ${wait_alive}s"
+        i=0
+        while [ "$i" -lt "$((wait_alive / 3))" ]; do
+            sleep 3
+            i=$((i + 1))
+            alive=$(curl -sS -k -m 15 "$BASE/api/resourcemanager/processes" | tr ',' '\n' | grep -c "$app" || true)
+            [ "${alive:-0}" -gt 0 ] || die "the app is not running: nothing to capture (launch it first)"
+        done
+    fi
+    n=1
+    while [ "$n" -le "$shots" ]; do
+        out=$OUT
+        [ "$shots" -gt 1 ] && out=$(printf '%s' "$OUT" | sed "s/\([.][a-z]*\)$/-$n\1/")
+        curl -sS -k -m 60 -o "$out" -w 'screenshot http %{http_code} %{size_download} bytes -> '"$out"'\n' \
+            "$BASE/ext/screenshot" || die "screenshot failed"
+        [ -s "$out" ] || die "the console returned an empty picture"
+        n=$((n + 1))
+        [ "$n" -le "$shots" ] && sleep 3
+    done
+    if [ -n "$app" ]; then
+        alive=$(curl -sS -k -m 15 "$BASE/api/resourcemanager/processes" | tr ',' '\n' | grep -c "$app" || true)
+        if [ "${alive:-0}" -gt 0 ]; then
+            echo "== the app is still running after the captures"
+        else
+            die "the app died during the captures: the pictures prove nothing"
+        fi
+    fi
     exit 0
 fi
-
 if [ "$CHECK" = "1" ]; then
     perf=$(gw -w '\n%{http_code}' "$BASE/api/resourcemanager/systemperf") || true
     if [ "$(printf '%s' "$perf" | tail -n1)" = "200" ]; then

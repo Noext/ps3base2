@@ -1275,13 +1275,29 @@ bool init(uint32_t width, uint32_t height) {
      *    timeout returns, and the panic reproduces in a 20-line program that
      *    requests only ShaderSourceSPIRV.
      */
-    static WGPUInstanceFeatureName features[] = {WGPUInstanceFeatureName_ShaderSourceSPIRV, WGPUInstanceFeatureName_TimedWaitAny};
-    WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
-    idesc.requiredFeatureCount = 2;
-    idesc.requiredFeatures = features;
-    g.instance = wgpuCreateInstance(&idesc);
+    /* instance fallback: ask for what we WANT, then for less, and say which
+     * level we got. Asking for TimedWaitAny on a build that does not implement
+     * it makes wgpuCreateInstance return null -- and then there is no instance,
+     * no surface, and nothing presented (measured on the console: "instance
+     * creation refused (ShaderSourceSPIRV unavailable)", then "present
+     * requested but no surface"). */
+    static WGPUInstanceFeatureName want[] = {WGPUInstanceFeatureName_ShaderSourceSPIRV, WGPUInstanceFeatureName_TimedWaitAny};
+    static WGPUInstanceFeatureName spirv_only[] = {WGPUInstanceFeatureName_ShaderSourceSPIRV};
+    struct { WGPUInstanceFeatureName* f; size_t n; const char* what; } tries[] = {
+        {want, 2, "SPIR-V + TimedWaitAny"},
+        {spirv_only, 1, "SPIR-V only"},
+        {nullptr, 0, "no features"},
+    };
+    for (auto& t : tries) {
+        WGPUInstanceDescriptor d = WGPU_INSTANCE_DESCRIPTOR_INIT;
+        d.requiredFeatureCount = t.n;
+        d.requiredFeatures = t.f;
+        g.instance = wgpuCreateInstance(&d);
+        if (g.instance) { LOG_INFO("wgpu", "instance created with %s", t.what); break; }
+        LOG_WARN("wgpu", "instance refused with %s", t.what);
+    }
     if (!g.instance) {
-        std::fprintf(stderr, "wgpu: instance creation refused (ShaderSourceSPIRV unavailable)\n");
+        std::fprintf(stderr, "wgpu: instance creation refused at every level\n");
         return false;
     }
 
@@ -2192,6 +2208,13 @@ void present_frame() {
     }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
+    /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
+     * Measured: the app died within seconds of starting, with the panel kept
+     * offscreen on purpose. */
+    if (!g.surface) return;
+    /* wgpu-native PANICS on a null surface: the app died within seconds when the
+     * panel was kept offscreen on purpose. */
+    if (!g.surface) return;
     wgpuSurfaceGetCurrentTexture(g.surface, &st);
     if (!st.texture) return;
     if (g.surface_format == g.color_format) {
