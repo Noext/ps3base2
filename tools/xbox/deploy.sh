@@ -212,7 +212,21 @@ if [ "$LAUNCH" = "1" ]; then
     [ -n "$entry" ] || die "$name is not installed on this console"
     appid=$(printf '%s' "$entry" | base64 -w0 | sed 's/+/%2B/g;s|/|%2F|g;s/=/%3D/g')
     echo "== launching $entry"
-    gw_post "/api/taskmanager/app?appid=$appid" -d '' || die "launch refused (see the code above: a Win32 executable in a UWP package cannot be activated)"
+    if ! gw_post "/api/taskmanager/app?appid=$appid" -d ''; then
+        # E_ABORT with NO process alive means the console still believes the app is
+        # running; nothing on the API side clears it (DELETE taskmanager/process has
+        # no target, applications/terminate answers 404). The last resort is a reboot,
+        # which needs an empty body WITH Content-Length: 0 (a bare POST answers 411).
+        echo "== launch refused; checking for a live process before the last resort"
+        alive=$(curl -sS -k -m 15 "$BASE/api/resourcemanager/processes" | tr ',' '\n' | grep -c "$name" || true)
+        if [ "${alive:-0}" -eq 0 ]; then
+            echo "== no process alive: restarting the console (POST /api/control/restart)"
+            curl -sS -k -m 120 -X POST -H "Cookie: CSRF-Token=$csrf" -H "X-CSRF-Token: $csrf"                 -H 'Content-Length: 0' -o /dev/null -w 'restart http %{http_code}\n'                 "$BASE/api/control/restart" || die "restart request failed"
+            echo "== console restarting; wait for the portal, then launch again"
+            exit 0
+        fi
+        die "launch refused while the app is alive: close it on the console"
+    fi
     echo "== launch request accepted"
     exit 0
 fi

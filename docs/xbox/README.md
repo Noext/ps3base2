@@ -1568,6 +1568,41 @@ dataient d'une autre version du runtime -- d'ou `bc_cond_at`.
 La compilation qui suit porte sur 480 objets ; elle est lancee avec les sources fraiches. Le detail
 du resultat est au journal (tour ou l'essai se termine).
 
+### 5.45 Apres redemarrage de la console : le lancement echoue toujours, et le journal dit ou (mesure 2026-12-09)
+
+La console a ete redemarree a distance (`POST /api/control/restart`, corps vide **avec**
+`Content-Length: 0`, sinon 411). Le portail repond, l'installation passe (`install=202`), et le
+lancement repond toujours :
+
+```
+launch=400  {"ErrorCode": -2147219196}   (E_ABORT)   -- aucun processus Grove.exe, meme a 3 s
+```
+
+Le redemarrage innocentait donc l'hypothese « etat bloque » : **l'application meurt au demarrage**,
+et le portail traduit cela en `E_ABORT`.
+
+Le journal de la coquille donne le point exact, et il est plus loin qu'avant :
+
+```
+gpu: instance acquired
+gpu: surface created from the panel
+gpu: adapter acquired
+gpu: device and queue acquired          <-- s'arrete ici
+```
+
+Autrement dit elle meurt dans **`wgpuSurfaceConfigure` cote coquille** — alors que la meme
+configuration fonctionnait en 0.1.7.2. C'est donc ma reecriture de `panel_gpu.cpp` qui a introduit la
+regression, pas le runtime.
+
+**Et je ne peux pas lire la panique**, parce que la coquille n'a pas de `stderr` capture (seul le
+runtime redirige le sien). Lecon a mettre dans le guide, tout de suite : **une coquille UWP doit
+rediriger son propre `stderr` vers un fichier des la premiere ligne**, sans quoi un abandon Rust cote
+coquille est invisible et le diagnostic s'arrete au dernier `gpu:` affiche.
+
+`deploy.sh --launch` gere desormais le dernier recours : si le lancement est refuse **et** qu'aucun
+processus n'est vivant, il redemarre la console (avec `Content-Length: 0`), sinon il s'arrete en
+disant de fermer l'application sur la console.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
