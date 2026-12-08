@@ -21,6 +21,8 @@
 // declared without extern "C" -- that mismatch cost one build.
 int ps3base_main(int argc, char** argv);
 
+namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
+
 namespace {
 void (*g_log)(const char*) = nullptr;
 
@@ -35,8 +37,47 @@ extern "C" unsigned long __stdcall GetEnvironmentVariableW(const wchar_t* name, 
 
 constexpr int MAX_PATH_LIKE = 1024;
 extern "C" int _putenv_s(const char*, const char*);
+extern "C" void* __stdcall CreateFileW(const wchar_t*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
+extern "C" int __stdcall SetStdHandle(unsigned long, void*);
+extern "C" int __stdcall CloseHandle(void*);
+extern "C" int __stdcall CreateDirectoryW(const wchar_t*, void*);
+extern "C" int __stdcall SetCurrentDirectoryW(const wchar_t*);
 
 
+
+// A packaged app starts with an empty writable folder: the runtime expects
+// <root>/bin/<profile>/EBOOT.elf and <disc dir>, so the tree is created here
+// rather than by hand over the Device Portal (whose folder API refused).
+void make_tree(const wchar_t* dir) {
+    wchar_t path[MAX_PATH_LIKE];
+    int base = 0;
+    for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
+    path[base] = 0;
+    const wchar_t* leaves[] = {L"bin", L"bin\\gta", L"disc", L"out-gta", L"out-gta\\gen", L"out-gta\\gen\\reloc", L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR"};
+    for (const wchar_t* leaf : leaves) {
+        int i = base;
+        for (const wchar_t* s = leaf; *s && i < MAX_PATH_LIKE - 1; ++s) path[i++] = *s;
+        path[i] = 0;
+        CreateDirectoryW(path, nullptr);
+    }
+}
+
+/* A packaged app has no console, so anything a library writes to stderr --
+ * a Rust panic from wgpu-native, for instance -- disappears. Point the standard
+ * error handle at a file in the writable folder and it becomes visible.
+ * Measured need: the app vanished after its first mirrored draw with an empty
+ * log, while the same code under Wine printed a Rust panic on stderr. */
+void redirect_stderr(const wchar_t* dir) {
+    wchar_t path[MAX_PATH_LIKE];
+    int i = 0;
+    for (const wchar_t* s2 = dir; *s2 && i < MAX_PATH_LIKE - 32; ++s2) path[i++] = *s2;
+    const wchar_t* leaf = L"stderr.log";
+    for (const wchar_t* s2 = leaf; *s2 && i < MAX_PATH_LIKE - 1; ++s2) path[i++] = *s2;
+    path[i] = 0;
+    void* h = CreateFileW(path, 0x40000000 /* GENERIC_WRITE */, 1 /* share read */, nullptr,
+                          2 /* CREATE_ALWAYS */, 0x80 /* NORMAL */, nullptr);
+    if (h && h != (void*)-1) SetStdHandle((unsigned long)-12 /* STD_ERROR_HANDLE */, h);
+}
 void set_env_crt(const char* name, const wchar_t* dir, const wchar_t* leaf) {
     char value[2048];
     int i = 0;
@@ -65,6 +106,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                                                      void (*log_fn)(const char*),
                                                      const wchar_t* writable_dir) {
     g_log = log_fn;
+    // Hand the host panel to the renderer before anything looks for a surface.
+    ps3base::uwp::set_swapchain_panel(panel_native);
     char line[160];
     snprintf(line, sizeof line, "runtime: ps3base_uwp_main entered, panel %p", panel_native);
     say(line);
@@ -72,6 +115,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     // The packaged working directory is read-only, so both the log and the game
     // data have to be pointed at the one folder the app may write.
     if (writable_dir) {
+        make_tree(writable_dir);
+        redirect_stderr(writable_dir);
+        SetCurrentDirectoryW(writable_dir);
+        set_env(L"GOWA_ROOT", writable_dir, L"");
+        set_env_crt("GOWA_ROOT", writable_dir, L"");
+        set_env(L"PS3BASE_PROFILE", L"", L"gta");
+        set_env_crt("PS3BASE_PROFILE", L"", L"gta");
         set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
@@ -80,6 +130,46 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     }
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
+    SetEnvironmentVariableW(L"PS3BASE_DRAW_LOG", L"1");
+    _putenv_s("PS3BASE_DRAW_LOG", "1");
+    SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");
+    _putenv_s("PS3BASE_SKIP_LOG", "1");
+    if (!GetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");
+        _putenv_s("PS3BASE_SKIP_LOG", "1");
+    }
+    if (!GetEnvironmentVariableW(L"GOWA_TRACE_AT", nullptr, 0)) {
+        SetEnvironmentVariableW(L"GOWA_TRACE_AT", L"20");
+        _putenv_s("GOWA_TRACE_AT", "20");
+    }
+    // The runtime only brings its wgpu backend up when asked; on this host it is
+    // the ONLY renderer (there is no Vulkan in an app container), and the panel
+    // was handed over above.
+    if (!GetEnvironmentVariableW(L"PS3BASE_WGPU", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_WGPU", L"1");
+        _putenv_s("PS3BASE_WGPU", "1");
+    }
+    if (!GetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
+        _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
+    }
+    // Frame dump: reads guest memory directly, so it works headless. One frame
+    // every 400 flips is about one every 10 s at 40 fps.
+    if (!GetEnvironmentVariableW(L"PS3BASE_DUMP_FRAMES", nullptr, 0)) {
+        if (writable_dir) {
+            set_env(L"PS3BASE_FRAME_DIR", writable_dir, L"frames");
+            set_env_crt("PS3BASE_FRAME_DIR", writable_dir, L"frames");
+        }
+        SetEnvironmentVariableW(L"PS3BASE_DUMP_FRAMES", L"400");
+        _putenv_s("PS3BASE_DUMP_FRAMES", "400");
+    }
+    // Thread placement pins guest threads to core ids read from the host; inside
+    // an app container the usable cores are a subset, and pinning to a core the
+    // container does not own starves the thread. Measure with it off first.
+    if (!GetEnvironmentVariableW(L"GOWA_PLACE", nullptr, 0)) {
+        SetEnvironmentVariableW(L"GOWA_PLACE", L"off");
+        _putenv_s("GOWA_PLACE", "off");
+    }
 
     const char* argv[] = {"ps3base", "--no-launcher", nullptr};
     int rc = ps3base_main(2, const_cast<char**>(argv));

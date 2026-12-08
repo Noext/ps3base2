@@ -4940,7 +4940,10 @@ static void dump_presented(uint32_t buffer_id, uint64_t n)
 }
 
 bool present(uint32_t buffer_id) {
-    if (!enabled()) return false;
+    /* Not "only when Vulkan is up": the wgpu backend presents the frame on a
+     * host that has no Vulkan, and this early return is why the first decoded
+     * draw reached the mirror and then never reached the screen. */
+    if (!enabled() && !wgpu::device_ready()) return false;
     /* The WebGPU mirror's frame ends here, with the Vulkan frame: submitting
      * and reading back per present is what makes the two images the SAME
      * moment of the SAME run rather than two runs that happen to look alike.

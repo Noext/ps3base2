@@ -27,6 +27,7 @@
  *    drawing without depth -- a black frame with no exception. Vulkan only
  *    warns. This is the single place the two backends differ in shape.
  */
+#include "runtime/log.h"
 #include "gpu/wgpu_backend.h"
 
 #if defined(PS3BASE_UWP)
@@ -209,6 +210,13 @@ bool poll_until(const bool& done) {
 }
 
 WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
+    /* wgpu-native PANICS ("Shader not provided.", conv.rs) when it is handed a
+     * shader source with no code, and a panic in a no-unwind function aborts the
+     * whole process -- measured on a Series X: the app vanished after its first
+     * mirrored draw, with nothing in the log. An empty module is not a shader:
+     * refuse it here and let the caller skip the draw instead. */
+    { static std::atomic<uint32_t> n{0}; if ((n.fetch_add(1) % 50) == 0) LOG_INFO("wgpu", "shader module: words %p count %zu", (const void*)words, count); }
+    if (!words || !count) { LOG_WARN("wgpu", "empty shader module refused"); return nullptr; }
     WGPUShaderSourceSPIRV spirv = WGPU_SHADER_SOURCE_SPIRV_INIT;
     spirv.codeSize = uint32_t(count);
     spirv.code = words;

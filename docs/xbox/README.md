@@ -1231,6 +1231,35 @@ Reste : l'application se ferme apres ces deux tirages (Dev Home reprend l'ecran)
 encore presente dans le `SwapChainPanel`. Le miroir dessine ; il faut maintenant qu'il presente, et
 que l'application reste au premier plan.
 
+### 5.34 Le rendu est branche, et l'application mourait sans le dire (mesure 2026-12-08)
+
+`present()` commencait par `if (!enabled()) return false;` — donc le miroir dessinait et rien
+n'etait presente. Corrige (`if (!enabled() && !wgpu::device_ready()) return false;`), le backend
+presente, et l'application **mourait juste apres le premier tirage miroir**, sans une ligne dans le
+journal applicatif ni dans le gestionnaire de crash.
+
+La cause a ete rendue visible par un moyen generique, qui vaut d'etre dans le guide : **une
+application empaquetee n'a pas de console, donc tout ce qu'une bibliotheque ecrit sur `stderr`
+disparait**. L'entree UWP ouvre `<LocalState>\stderr.log` et fait `SetStdHandle(STD_ERROR_HANDLE, h)`
+avant d'appeler le runtime. On lit alors :
+
+```
+thread '<unnamed>' panicked at src/conv.rs:783:5:
+Shader not provided.
+panic in a function that cannot unwind -> aborting
+```
+
+C'est un **panic Rust dans wgpu-native** : un panic dans une fonction « qui ne peut pas se derouler »
+abandonne le processus, ce qui explique la disparition silencieuse.
+
+`conv.rs:783` est le point ou wgpu decide quelle source de shader il a recu ; « Shader not provided »
+signifie qu'il **ne voit aucune source** alors que nous lui passons une chaine SPIR-V de 2467 mots
+(`wgpu: shader module: words ... count 2467` dans notre journal). L'hypothese la plus solide est un
+**desaccord de revision** entre l'en-tete `webgpu.h` avec lequel le runtime est compile et la DLL
+`wgpu_native.dll` chargee sur la console (les valeurs de `WGPUSType` changent d'une revision a
+l'autre) ; le prochain essai doit reconstruire la DLL depuis l'arbre dont on compile les en-tetes,
+et garder les deux au meme endroit.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
