@@ -514,6 +514,14 @@ add_executable(savedata_guards tests/savedata_guards.cpp)
 target_compile_options(savedata_guards PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(savedata_guards PRIVATE runtime/include)
 add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
+
+# cellSync2 had no test, and 13 of its 14 handlers are imported by this title.
+# Static, like savedata_guards: the handlers take a ppu::Context& and block on
+# host primitives, so driving them would mostly test the harness.
+add_executable(sync2_contract tests/sync2_contract.cpp)
+target_compile_options(sync2_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(sync2_contract PRIVATE runtime/include)
+add_test(NAME sync2_contract COMMAND sync2_contract ${CMAKE_SOURCE_DIR})
 add_executable(savedata_sfo tests/savedata_sfo.cpp runtime/src/hle/savedata_sfo.cpp)
 target_compile_options(savedata_sfo PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(savedata_sfo PRIVATE runtime/include runtime/src)
