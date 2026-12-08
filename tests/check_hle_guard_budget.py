@@ -42,7 +42,16 @@ MAX_READS = 26
 # wrote `current` with only a null check on its early path, and `list_num` with no
 # extent check at all. Both now refuse an unmapped pointer with the handler's own
 # error instead of faulting. See docs/perf/0238-celluserinfo-gardes.md.
-MAX_WRITES = 22
+#
+# 2026-12-08: 22 -> 6, and this one is the DETECTOR, not the runtime. It now knows
+# two more things: a buffer assigned from vm::alloc() is mapped (that removed the
+# sixteen cellSaveData hits, all of them `g_scratch + offset`), and the tree's two
+# house guards vdec::destination_ok and fill_guest count like range_mapped (one
+# more). The remaining six were each read and judged: cellAudio's pointer comes
+# from alloc_index_area, cellFiber writes the guest stack, cellL10n tests dst_ea
+# and the module is never imported by this title, and cellSaveData's `fg` is a
+# parameter its caller checks with fill_guest. See docs/perf/0239-guards-intersection.md.
+MAX_WRITES = 6
 
 
 def count(tool):
