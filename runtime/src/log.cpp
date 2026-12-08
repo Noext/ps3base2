@@ -65,7 +65,13 @@ void write(Level level, const char* channel, const char* fmt, ...) {
     va_end(ap);
     double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
     std::lock_guard lk(g_lock);
-    if (!g_file) g_file = std::fopen("gowa.log", "w");
+    if (!g_file) {
+        // PS3BASE_LOG_FILE exists for hosts whose working directory is read-only:
+        // a packaged app cannot create gowa.log beside itself, and a log that
+        // silently goes nowhere is worse than none.
+        const char* path = std::getenv("PS3BASE_LOG_FILE");
+        g_file = std::fopen(path && *path ? path : "gowa.log", "w");
+    }
     char line[2300];
     int n = std::snprintf(line, sizeof line, "%s %10.6f [%5u] %s: %s\n", tag(level), t, host::tid(), channel, msg);
     if (g_file) {

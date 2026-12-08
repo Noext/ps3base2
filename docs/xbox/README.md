@@ -852,6 +852,38 @@ ecrit sur `stderr`, qui n'existe pas dans une application empaquetee) ; (2) mett
 jeu dans le paquet et definir `PS3BASE_DISC_DIR` vers le dossier du paquet ; (3) viser l'ecran
 titre.
 
+### 5.21 Le journal du runtime sur la console, et ou il en est (mesure 2026-12-08)
+
+`gowa.log` est ecrit dans le `LocalState` de l'application et se lit par l'API du portail. Son
+contenu, tel quel :
+
+```
+I settings: applied: GOWA_TURBO=1 ... PS3BASE_PPU_START_GATE=1
+I settings: environment overrides settings.ini: PS3BASE_DISC_DIR
+I codewatch: 22703 legal call targets registered
+W gpu: Vulkan loader not available, running headless
+I main: GOWA-pc: 9 images, 22703 functions, 361 imports, 781 exports, root .
+I vm: guest base 000001bde4000000 (backing: os)
+I main: game profile: '(none)' -- generic runtime only
+E loader: cannot read ./bin/gta/EBOOT.elf
+```
+
+Autrement dit : **la machine virtuelle du jeu se construit sur la console** (22703 fonctions, base
+d'invite reservee), et l'arret est net et unique — les fichiers du jeu manquent.
+
+Deux details qui ont demande une correction chacun :
+
+- le journal etait ecrit dans le dossier courant (`gowa.log`), **lecture seule** dans une
+  application empaquetee : la variable `PS3BASE_LOG_FILE` a ete ajoutee au runtime (generique, pas
+  specifique au jeu) et pointe desormais vers `LocalState` ;
+- `SetEnvironmentVariableW` ne suffit pas : `getenv()` lit la copie du **CRT**, donc l'entree de la
+  DLL appelle aussi `_putenv_s`. Sans cela le runtime ne voyait rien et n'ecrivait aucun journal.
+
+Ce qu'il reste pour l'ecran titre : mettre dans `LocalState` l'ELF du jeu (`bin/gta/EBOOT.elf`), le
+profil (`PS3BASE_PROFILE=gta`), et les donnees du disque ; puis faire demarrer le runtime avec
+`LocalState` comme dossier courant (`SetCurrentDirectoryW`) pour que ses chemins relatifs
+tombent juste.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
