@@ -845,6 +845,12 @@ cmake --build build-mc -j 4 --target ps3base
 # [100%] Built target ps3base   ->  build-mc/ps3base.exe, 126 302 007 octets
 ```
 
+**Non-regression (2026-12-08, apres ~2 000 lignes de changement)** : le meme arbre, avec le
+backend wgpu, le talon sans wgpu, les correctifs de decompilateur et le refactor CMake, recreate
+et relie le binaire Minecraft (`[100%] Built target ps3base`) et le jeu demarre toujours
+(disque `BLES01976`, presenter Vulkan RADV, `cellAudioInit` a 0,2 s). Le guide vaut donc encore
+pour un second jeu apres ces changements.
+
 **Et il demarre.** Apres avoir pose l'ELF d'origine a l'endroit que le chargeur attend
 (`bin/mc/mc.elf`, sans quoi le journal dit `loader: cannot read ./bin/mc/mc.elf` et le jeu
 s'arrete), le binaire Windows de Minecraft monte son disque (`BLES01976 01.00`), cree sa chaine
