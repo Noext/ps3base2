@@ -748,6 +748,35 @@ Trois details qui coutent sinon une compilation : `sType` doit etre converti en 
 utiliser `WGPUCallbackMode_AllowProcessEvents` avec une boucle de `wgpuInstanceProcessEvents`
 (`wgpuInstanceWaitAny` n'est pas implemente).
 
+### 5.17 La manette, lue sur la console (mesure 2026-12-08)
+
+Le journal de l'application, tel qu'il est revenu du `LocalState` :
+
+```
+pad: a gamepad was added
+pad: boutons 0x00000000 LS 0.00/0.00  RS 0.00/0.00  G 0.00 D 0.00
+pad: boutons 0x00000240 LS 0.12/-0.02 RS 0.03/-0.01  G 0.00 D 0.00
+```
+
+Les valeurs bougent quand la manette bouge : `Windows.Gaming.Input` fonctionne dans
+l'application empaquetee.
+
+### Le piege cppwinrt/clang, et ses deux contournements
+
+Sous clang, les membres de projection qui ont un **type de retour deduit** ne sont pas
+utilisables : `IVector::Append`, `IVectorView::Size`, `IVectorView::GetAt`. L'erreur est
+« function 'Append' with deduced return type cannot be used before it is defined », et
+`/Zc:twoPhase-` comme `-fdelayed-template-parsing` n'y changent rien (essayes). Deux
+contournements qui marchent, tous deux mesures ici :
+
+| besoin | contournement |
+|---|---|
+| ajouter un element a `Children()` | `children.as<IVector<UIElement>>()` puis `.Append(...)` sur l'interface **de base** |
+| parcourir `Gamepad::Gamepads()` | soit l'**evenement** `GamepadAdded` (qui donne la manette directement), soit l'**ABI** : `abi_t<IVectorView<T>>->get_Size/GetAt` puis `T{ptr, take_ownership_from_abi}` |
+
+Le second est utilise pour la premiere manette deja branchee, le premier pour celles qui
+arrivent ensuite.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
