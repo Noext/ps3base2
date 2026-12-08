@@ -599,6 +599,36 @@ officiel** minimal (structure, manifeste, presence de `resources.pri`, drapeaux 
 difference designera la cause. Les paquets de test ont ete desinstalles de la console pour ne rien
 y laisser qui ne demarre pas.
 
+### 5.13 LA CAUSE : `init_apartment` avant `Run` (mesure 2026-12-08)
+
+Une application UWP construite hors de Visual Studio demarrait en `0x8027025B` et le diagnostic a
+demande trois techniques. Le resultat d'abord : **l'application demarre** (`launch=200`, processus
+vivant, `View::Run` avec un `CoreWindow`), et la cause etait une seule ligne.
+
+| ce qui etait ecrit | ce que le modele d'application en fait |
+|---|---|
+| `winrt::init_apartment(single_threaded)` puis `CoreApplication::Run(...)` | `Run` leve **`0x8001010E` RPC_E_WRONG_THREAD** : l'hote UWP installe lui-meme le thread, en **MTA** (le modele officiel porte `[Platform::MTAThread]`) |
+| `winrt::init_apartment(multi_threaded)` puis `Run(...)` | **demarre** |
+
+Les trois techniques de diagnostic, dans l'ordre ou elles ont servi :
+
+1. **Une duree de vie artificielle** : `Sleep(8000)` au debut de `wWinMain`, puis lecture repetee de
+   `/api/resourcemanager/processes`. Le processus est apparu (9 s) : il **etait** cree, contrairement
+   a ce que laissait croire l'absence de journal. (« Une conclusion tiree de l'absence d'un journal
+   est invalide tant qu'on n'a pas montre que le journal pouvait apparaitre. » — la lecon a coute
+   deux tours.)
+2. **La memoire comme canal de sortie** : `VirtualAlloc` d'1 Gio a chaque etape ; le portail expose
+   `VirtualSize`, donc 1/2/3/4 Gio disent ou l'application s'est arretee. C'est ainsi qu'on a vu
+   qu'elle atteignait `Run` puis levait une exception.
+3. **Le journal dans `LocalState`**, ecrit via `ApplicationData::Current().LocalFolder()`, puis lu
+   par `GET /api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=<nom COMPLET avec
+   version>&path=%5CLocalState&filename=grove-start.log`. Deux details qui font echouer la lecture :
+   `packagefullname` veut le **nom complet avec la version** (pas le nom de famille), et `path` doit
+   commencer par une barre oblique encodee. C'est ce journal qui a donne `0x8001010E`.
+
+Note : le journal ecrit via `%LOCALAPPDATA%` ne produit rien dans le conteneur applicatif, et il le
+fait **silencieusement** — d'ou l'interet du point 3.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
