@@ -434,6 +434,38 @@ faisait deja), ce qui est sans effet sur le chemin Vulkan.
 17 s, pendant que le miroir traite ses premiers tirages (le chien de garde du runtime ecrit son
 `status:`). C'est le prochain point a instruire.
 
+### 5.8 Compiler pour Windows sans Windows : clang-cl + xwin (mesure 2026-12-08)
+
+Le paquet ne suffit pas a faire demarrer une application UWP, et un binaire Win32 ne se lance
+pas sur la console (mesure : `400 Failed to launch the application.`, -2147219190). Il faut donc
+compiler une **application UWP**, hors de Windows. La chaine existe :
+
+```sh
+# 1. le SDK et le CRT de Microsoft, telecharges une fois (Linux aussi)
+cargo install xwin --locked
+xwin --accept-license splat --output /workspace/xwin       # 631 Mo, ~3 min
+
+# 2. compiler du code C++/WinRT avec clang-cl
+X=/workspace/xwin
+INC="/imsvc$X/crt/include /imsvc$X/sdk/include/ucrt /imsvc$X/sdk/include/shared \
+     /imsvc$X/sdk/include/um /imsvc$X/sdk/include/cppwinrt"
+clang --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++20 /EHsc \
+      /D_WIN32_WINNT=0x0A00 $INC /c app_uwp.cpp /Fo:app_uwp.obj
+```
+
+Resultat mesure : `#include <winrt/Windows.UI.Xaml.Controls.h>`, `Windows.Gaming.Input` et
+`Windows.UI.Xaml.Application` **compilent** contre ces en-tetes (seul `pads.Size()` demande un
+contournement : type de retour deduit non defini avec clang). Les en-tetes de projection vivent
+dans `$X/sdk/include/cppwinrt/winrt/`, et c'est ce dossier qui doit servir de racine a
+`#include <winrt/...>` — pas `.../include/winrt`, qui contient les memes fichiers un cran plus
+bas.
+
+Ce qui **manque** pour que l'application demarre : le *module glue* (l'export de la fabrique
+d'activation que le modele d'application appelle pour la classe nommee dans `EntryPoint`).
+`cppwinrt.exe` le genere ; l'ecrire de memoire ne marche pas (essaye : `winrt::impl::factory`
+n'existe pas). Deux voies : faire tourner `cppwinrt.exe` (application .NET, a essayer avec
+`dotnet`), ou recopier la forme exacte depuis un modele de projet.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
