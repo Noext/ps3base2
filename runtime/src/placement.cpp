@@ -105,6 +105,13 @@ std::string default_spec(const Config& c) {
     for (size_t k = pairs; slots.size() < 6; k++) slots.push_back("c" + std::to_string(2 + k % rest));
     std::string spec = "mode=mask;ppu:main_thread=c0;fifo=c1;spu=";
     for (size_t i = 0; i < slots.size(); i++) spec += (i ? "," : "") + slots[i];
+    /* The roles the runtime actually asks to place, and which the spec above
+     * did not cover: without a rule, apply() returns early and the thread is
+     * left to the host scheduler. Measured consequence: MainThread,
+     * RenderQueue and audiops3 ended up on one core, 96 % of it between the
+     * three, with 34 % run_delay. These four rules put the two heaviest
+     * non-main threads on a core the main thread does not use. */
+    spec += ";vblank=c1;ppu:RenderQueue=c2;audio=c2;host=c0";
     const char* ns = std::getenv("GOWA_NATIVE_SCHED");
     if (ns && *ns && *ns != '0') {
         const char* ap = std::getenv("GOWA_NATIVE_SCHED_PLACE");
@@ -163,8 +170,22 @@ const Config& config() {
 void apply(const std::string& role) {
     const Config& c = config();
     if (c.mode == Mode::OFF && c.rules.empty()) return;
+    /* A role is looked up three ways, in order: exactly, by the part before a
+     * ':', and by the alphabetic prefix. The third one exists because
+     * spu/thread.cpp asks for "spu0", "spu1", ... while a spec naturally
+     * writes one rule, "spu". Without it, substr(0, find(':')) returns the
+     * whole string when there is no ':', so "spu0" was looked up as "spu0",
+     * never matched "spu", and every SPU thread silently ignored its rule. */
     auto it = c.rules.find(role);
-    if (it == c.rules.end()) it = c.rules.find(role.substr(0, role.find(':')));
+    if (it == c.rules.end()) {
+        size_t colon = role.find(':');
+        if (colon != std::string::npos) it = c.rules.find(role.substr(0, colon));
+    }
+    if (it == c.rules.end()) {
+        size_t alpha = 0;
+        while (alpha < role.size() && !(role[alpha] >= '0' && role[alpha] <= '9')) alpha++;
+        if (alpha && alpha < role.size()) it = c.rules.find(role.substr(0, alpha));
+    }
     if (it == c.rules.end()) return;
     const Rule& r = it->second;
     bool ok = true;
