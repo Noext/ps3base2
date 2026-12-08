@@ -590,7 +590,7 @@ HLE_FUNC(cellPngDec, cellPngDecClose) {
 HLE_FUNC(cellJpgDec, cellJpgDecCreate) {
     /* Same **handle contract as cellPngDecCreate. */
     const uint32_t slot_ea = a32(ctx, 0);
-    if (!slot_ea) return ret(ctx, static_cast<int32_t>(0x80611201));
+    if (!slot_ea) return ret(ctx, static_cast<int32_t>(0x80611103));
     auto* ih = new ImageHandle();
     ih->magic = 0x4A504721u;   /* "JPG!" */
     const uint32_t id = add_image_handle(ih);
@@ -601,7 +601,7 @@ HLE_FUNC(cellJpgDec, cellJpgDecCreate) {
 
 HLE_FUNC(cellJpgDec, cellJpgDecDestroy) {
     const uint32_t handle_ea = a32(ctx, 0);
-    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611103);
     const uint32_t handle = vm::read32(handle_ea);
     release_image_handle(handle);
     LOG_INFO("cellJpgDec", "Destroy: handle %u, rc 0", handle);
@@ -610,7 +610,7 @@ HLE_FUNC(cellJpgDec, cellJpgDecDestroy) {
 
 HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
     const uint32_t handle_ea = a32(ctx, 0);
-    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611103);
     const uint32_t handle = vm::read32(handle_ea);
     const uint32_t main_ea = a32(ctx, 1);
     const uint32_t src_ea = a32(ctx, 2);
@@ -648,8 +648,8 @@ HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
      * fonction non implementee rend une erreur explicite et journalise son nom.
      *
      * Le code d erreur a ete releve depuis : refs/rpcs3/.../cellJpgDec.h:8 donne
-     * CELL_JPGDEC_ERROR_ARG = 0x80611103. La valeur precedente, 0x80611201, n existait dans
-     * aucune constante du module -- elle avait ete inventee pour rendre un echec explicite.
+     * CELL_JPGDEC_ERROR_ARG = 0x80611103. La valeur precedente, 0x80611201, n existait pas
+     * dans ce module : c'est CELL_PNGDEC_ERROR_HEADER, un code du module VOISIN.
      *
      * Mesure : ce handler n est JAMAIS appele par ce titre (0 sur quatre runs de 300 s),
      * donc le changement est latent et sans risque de regression.
@@ -662,15 +662,28 @@ HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
 
 HLE_FUNC(cellJpgDec, cellJpgDecDecodeData) {
     const uint32_t handle_ea = a32(ctx, 0);
-    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611103);
     const uint32_t handle = vm::read32(handle_ea);
     ImageHandle* ih = get_image_handle(handle);
-    LOG_INFO("cellJpgDec", "DecodeData: handle %u, image %dx%d, rc 0",
-             handle, ih ? ih->width : 0, ih ? ih->height : 0);
+    /* An unknown handle used to be answered with CELL_OK, which told the caller
+     * the frame had been produced. refs/rpcs3/.../cellJpgDec.cpp:200-203 answers
+     * CELL_JPGDEC_ERROR_FATAL (0x80611106) when the sub-handle is not there. */
+    if (!ih) {
+        LOG_WARN("cellJpgDec", "DecodeData: handle %u is not open -> ERR_FATAL", handle);
+        return ret(ctx, (int32_t)0x80611106);
+    }
+    LOG_INFO("cellJpgDec", "DecodeData: handle %u, image %dx%d, rc 0", handle, ih->width, ih->height);
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecClose) {
+    /* This handler returned CELL_OK without releasing the decoded image, so the
+     * handle table grew by one ImageHandle (and its RGBA buffer) for every open
+     * the title never got back. cellPngDecClose releases; this is its mirror. */
+    const uint32_t sub = a32(ctx, 1);
+    if (!sub) return ret(ctx, (int32_t)0x80611103);
+    if (!get_image_handle(sub)) return ret(ctx, (int32_t)0x80611106);
+    release_image_handle(sub);
     ret(ctx, 0);
 }
 

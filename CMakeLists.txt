@@ -520,6 +520,13 @@ add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
 # host primitives, so driving them would mostly test the harness.
 # The TROPHY.TRP parser behind sceNpTrophyGetRequiredDiskSpace, which this title
 # imports and which once produced the "Not enough free space" dialogue.
+# The three defects that had drifted into cellJpgDec's tail: a neighbour module's
+# error code, a fake success, and a leaked handle.
+add_executable(jpgdec_tail tests/jpgdec_tail.cpp)
+target_compile_options(jpgdec_tail PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(jpgdec_tail PRIVATE runtime/include)
+add_test(NAME jpgdec_tail COMMAND jpgdec_tail ${CMAKE_SOURCE_DIR})
+
 add_executable(trp_parser tests/trp_parser.cpp)
 target_compile_options(trp_parser PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(trp_parser PRIVATE runtime/include runtime/src)
