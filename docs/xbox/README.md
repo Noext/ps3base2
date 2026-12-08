@@ -1036,6 +1036,29 @@ rendu reste `headless` (Vulkan absent) et la surface wgpu affiche encore le clea
 Les deux chantiers qui restent sont donc (1) comprendre l'absence de tirages, (2) brancher le
 backend wgpu du runtime sur le `SwapChainPanel` au lieu de son chemin Vulkan.
 
+### 5.27 La cause de « 0 tirage » : l'epinglage des threads (mesure 2026-12-08)
+
+Le jeu tournait mais ne dessinait rien (`draw 0.0% (0k/s)`), alors que la meme image sous Wine, y
+compris **sans Vulkan**, dessine (`draw 0.0% (1k/s)`). La difference n'etait ni le disque (1145
+`ENOENT` identiques des deux cotes) ni les fichiers : c'etait **l'epinglage des threads**.
+
+Le runtime place ses threads d'invite sur des cœurs lus sur l'hote (`place: thread placement
+'mode=mask;ppu:main_thread=c0;fifo=c1;...', cores [0,1] [2,3] [4,5] [6,7]`). Dans un conteneur
+applicatif, les cœurs reellement utilisables sont un **sous-ensemble** : epingler un thread sur un
+cœur que le conteneur ne possede pas le laisse affame.
+
+Mesure, avec `GOWA_PLACE=off` dans la meme application sur la console :
+
+```
+I rsx: fifo 5s packets: draw 0.0% (1k/s) flip 0.1% (0k/s) bulk 17k/s other 30k/s
+I rsx: flip 1621 (buffer 0) worst 22.0 ms, >50ms 0, >100ms 0
+```
+
+**Les tirages apparaissent** (1k/s, comme la reference Wine) et la cadence monte a ~41 img/s sans
+pas de plus de 50 ms. L'entree UWP desactive donc l'epinglage par defaut (`GOWA_PLACE=off` si la
+variable n'est pas fournie) ; le jour ou le placement sera voulu sur console, il faudra le derivier
+des cœurs que le conteneur possede, pas de ceux de l'hote.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
