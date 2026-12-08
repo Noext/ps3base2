@@ -251,3 +251,8 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - A faire : re-tester sur Windows (D3D12 + DXC) ou sur la console ; le chemin sans `PS3BASE_WGPU_PRESENT`
   reste sain (captures ecrites).
 
+
+### `sh: .: <config>: not found` alors que le fichier est la
+- Cause : en `sh` POSIX, `. fichier` sans barre oblique cherche dans `PATH`.
+- Solution : resoudre le chemin en absolu avant de charger (fait dans les quatre scripts).
+

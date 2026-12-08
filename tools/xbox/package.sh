@@ -33,6 +33,17 @@ done
 [ -n "$CONFIG" ] || die "--config is required"
 [ -f "$CONFIG" ] || die "no such config: $CONFIG"
 # shellcheck source=/dev/null
+# POSIX `sh`'s `.' searches PATH when the name has no slash, so `. config.env`
+# fails even when the file is in the current directory. Absolutise first.
+abs_config() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+    esac
+}
+CONFIG=$(abs_config "$CONFIG")
+[ -f "$CONFIG" ] || die "no such config: $CONFIG"
+# shellcheck source=/dev/null
 . "$CONFIG"
 [ -n "$BINARY" ] && [ -f "$BINARY" ] || die "--binary <exe> is required"
 

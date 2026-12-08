@@ -698,6 +698,33 @@ Le certificat (ou son .cer) s'installe sur la console : sans lui, l'installation
 **ne tournent pas sous Wine** : mesure, Wine 10 comme Wine 11, `Rtl*GenericTableAvl` est un stub
 de ntdll et `makeappx` sort en code 1 sans message. C'est cette impasse qui a mene au MSIX SDK.
 
+### 8.1 Le paquet du vrai binaire, fabrique sous Linux (mesure 2026-12-08)
+
+Avec le binaire reel du jeu (108 274 092 octets, le build Windows du port), la chaine Linux
+produit :
+
+```
+xbox-package: packed with the MSIX SDK: dist/....msix
+xbox-package: signed with osslsigncode
+== package: dist/local.privategrove.sanandreas-0.1.0.0-x64.msix
+```
+
+| grandeur | valeur |
+|---|---|
+| paquet signe | **25 867 680 octets** (24,7 Mo, compresse depuis 108 Mo) |
+| contenu | `ps3base.exe`, `Assets/icon.png`, `Assets/splash.png`, `AppxManifest.xml`, `AppxBlockMap.xml` (121 202 octets), `[Content_Types].xml`, `AppxSignature.p7x` |
+| verification | `osslsigncode verify -CAfile cert.pem` -> **Succeeded** |
+| sha256 du paquet | `b7a6d281…a5f4258` |
+
+Ce que cela prouve : la chaine de paquet fonctionne sur le vrai binaire, sans Windows. Ce que
+cela ne prouve pas : que le paquet demarre sur la console — le binaire dedans est un executable
+de bureau Win32, pas une application UWP ; l'entree `App` du manifeste ne l'activera pas.
+
+Piege trouve en le faisant (corrige dans les quatre scripts) : en `sh` POSIX, `. config.env`
+cherche le fichier dans `PATH` quand le nom n'a pas de barre oblique, meme s'il est dans le
+repertoire courant. Les scripts resolvent maintenant le chemin du fichier de configuration en
+absolu avant de le charger.
+
 ### Mode « jeu » (5 Go) contre mode « application » (1 Go)
 
 Un paquet sideloade est une **application** : 1 Go de memoire et une part du GPU. Le mode jeu

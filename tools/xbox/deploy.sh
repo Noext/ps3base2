@@ -38,7 +38,19 @@ done
 [ -n "$USER_NAME" ] || die "--user <portal user> is required"
 : "${XBOX_DEVICE_PASSWORD:?set XBOX_DEVICE_PASSWORD (never pass a password as an argument)}"
 # shellcheck source=/dev/null
-[ -n "$CONFIG" ] && [ -f "$CONFIG" ] && . "$CONFIG"
+# POSIX `sh`'s `.' searches PATH when the name has no slash, so `. config.env`
+# fails even when the file is in the current directory. Absolutise first.
+abs_config() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+    esac
+}
+if [ -n "$CONFIG" ]; then
+    CONFIG=$(abs_config "$CONFIG")
+    # shellcheck source=/dev/null
+    [ -f "$CONFIG" ] && . "$CONFIG"
+fi
 
 BASE="https://$HOST:11443"
 
