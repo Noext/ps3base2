@@ -276,14 +276,29 @@ list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/jobsys/jo
 # detection is a text search of the generated table, so a fresh lift that carries
 # them gets its own definitions and this fallback is not compiled at all.
 file(READ "${PS3BASE_GENERATED_DIR}/table.cpp" PS3BASE_TABLE_TEXT)
-foreach(opt_sym landmarks function_spans inline_hook_sites)
-    string(FIND "${PS3BASE_TABLE_TEXT}" "${opt_sym}" _opt_pos)
-    if(_opt_pos EQUAL -1)
-        list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp")
-        message(STATUS "table.cpp has no ${opt_sym}: empty table supplied by the runtime")
-        break()
+# One flag per optional table, set only when the lift actually carries it: a
+# lift may have some and not the others, and defining a table twice is a link
+# error under COFF (measured on Minecraft: landmarks + spans present, inline
+# hook sites absent).
+set(PS3BASE_IMAGE_OPT_DEFS "")
+foreach(pair "landmarks=PS3BASE_HAS_LANDMARKS"
+             "function_spans=PS3BASE_HAS_FUNCTION_SPANS"
+             "inline_hook_sites=PS3BASE_HAS_INLINE_HOOK_SITES")
+    string(REPLACE "=" ";" _pair "${pair}")
+    list(GET _pair 0 _sym)
+    list(GET _pair 1 _def)
+    string(FIND "${PS3BASE_TABLE_TEXT}" "${_sym}" _pos)
+    if(_pos EQUAL -1)
+        message(STATUS "table.cpp has no ${_sym}: empty table supplied by the runtime")
+    else()
+        list(APPEND PS3BASE_IMAGE_OPT_DEFS ${_def}=1)
     endif()
 endforeach()
+list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp")
+if(PS3BASE_IMAGE_OPT_DEFS)
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp"
+        PROPERTIES COMPILE_DEFINITIONS "${PS3BASE_IMAGE_OPT_DEFS}")
+endif()
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/window_title.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/rdcapture.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES ${GOWA_SPU_GEN_SOURCES})

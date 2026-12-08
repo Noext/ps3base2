@@ -602,6 +602,55 @@ seulement, ce qui est deja celles qui doivent marcher sur n'importe quel jeu.
 | `runtime/fiber_stack.h` absent de l'arbre ancien | copie depuis la branche de plateforme ; en vrai, il arrive avec le merge |
 | a l'edition de liens : `undefined reference to cw::note_hit` -- `reservation.cpp` de l'arbre ancien appelle une API de `codewatch` qui a change depuis | **conclusion du guide : on ne copie pas des fichiers entre branches.** Le travail de plateforme s'apporte par `git merge`/rebase de la branche, et l'ecart d'API se resout la, une fois, visiblement |
 
+### Second temps (meme jour) : jusqu'au **binaire Windows** de Minecraft
+
+Le lift de Minecraft existait dans l'arbre principal (`out-mc`, `bin/mc/mc.elf`). Le guide a donc
+ete rejoue jusqu'au bout de l'etape 3, dans le meme bac a sable GPU que GTA. Trois ecarts, tous
+mesures, tous traites.
+
+**Ecart 1 -- un lift ancien ne compile pas contre un runtime neuf.** Premier essai avec le lift
+de novembre : 821 erreurs, la premiere etant
+
+```
+libfs_000.cpp:598:14: error: 'bc_cond_at' is not a member of 'ppu'; did you mean 'bc_cond'?
+```
+
+Le code genere est couple a l'ABI du runtime : le recompilateur d'alors emettait
+`ppu::bc_cond_at`, celui d'aujourd'hui emet `ppu::bc_cond`. Un lift se refait avec le
+recompilateur **de l'arbre utilise** — mesure : quelques minutes pour 100 fichiers, 22 684
+fonctions.
+
+```sh
+python3 recomp/ppu/codegen.py recomp/images-mc.json ref/nid_db.json /tmp/mc-lift/ppu
+```
+
+**Ecart 2 -- le garde-fou des tables optionnelles supposait « tout ou rien ».** Le lift de
+Minecraft definit `landmarks` et `function_spans` mais pas `inline_hook_sites` ; l'ancien test
+ajoutait la table de secours des qu'une des trois manquait, et cette table definissait les trois
+— edition de liens en echec (`multiple definition of image::landmarks`). Corrige : chaque table
+de secours est gardee par un drapeau que CMake pose **quand il trouve** le symbole
+(`PS3BASE_HAS_LANDMARKS`, `PS3BASE_HAS_FUNCTION_SPANS`, `PS3BASE_HAS_INLINE_HOOK_SITES`).
+
+**Ecart 3 -- l'emplacement du lift compte pour le garde-fou des exports.**
+`check_export_coverage.py` resout les chemins d'ELF enregistres dans le lift
+(`out-mc/gen/reloc/liblv2.elf`) contre la racine du depot : un lift range ailleurs fait echouer
+le garde-fou avec `image file missing`. Il faut `<depot runtime>/out-<jeu>/gen/reloc/`, ou
+`-DPS3BASE_EXPORT_GATE=OFF` en connaissance de cause.
+
+**Resultat mesure :**
+
+```
+cmake -B build-mc -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
+      -DCMAKE_BUILD_TYPE=Release -DPS3BASE_GENERATED_DIR=/workspace/mc/out-mc/ppu2/ppu \
+      -DGOWA_SPU_GENERATED_DIR=/workspace/mc/out-mc/spu -DPS3BASE_GENERATED_OPT=-O0
+cmake --build build-mc -j 4 --target ps3base
+# [100%] Built target ps3base   ->  build-mc/ps3base.exe, 126 302 007 octets
+```
+
+Sans une ligne de code propre a Minecraft, le meme arbre produit donc **le binaire Windows d'un
+deuxieme jeu**. Restent dependants du jeu : son lift, son `xbox.env`, et son execution (l'ecran
+de depart de Minecraft n'a pas ete verifie ici).
+
 ### La lecon, ecrite dans le guide
 
 La couche plateforme est un **ensemble versionne** (fichiers + contrat de tests), pas une
