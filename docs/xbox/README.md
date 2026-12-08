@@ -1543,6 +1543,31 @@ precompile — et le guide doit le dire **avant** l'etape de compilation, pas ap
 C'est exactement ce qu'un essai a blanc doit produire : une etape manquante, trouvee sur un second
 jeu, ecrite dans le guide pour les suivants.
 
+### 5.44 Essai a blanc, suite : la regeneration fonctionne (mesure 2026-12-08)
+
+L'etape manquante trouvee au tour precedent (regenerer les sources du jeu avec le lifter de l'arbre
+courant) est **executee et validee** sur Minecraft :
+
+```sh
+# 1. graines statiques, une par image du manifeste
+python3 tools/static_seeds.py --elf <elf> --name <image> --out <out>/gen/seeds/<image>.txt
+# 2. generation du code PPU
+python3 recomp/ppu/codegen.py recomp/images-mc.json ref/nid_db.json <out>/ppu
+```
+
+Resultat mesure : `total functions 23302 imports 590 exports 781` pour 9 images (9742 fonctions pour
+l'ELF principal), et les fichiers `mc_000.cpp` ... sont ecrits. Les sources precedentes, elles,
+dataient d'une autre version du runtime -- d'ou `bc_cond_at`.
+
+**Deux dependances que le guide doit nommer** (elles ont bloque cet essai) :
+
+- `ref/nid_db.json` (246 580 octets) : la base des NID, indispensable a `codegen.py`. Absente du
+  bac a sable, il faut la copier depuis le depot de portage ;
+- `tools/static_seeds.py` : les graines se calculent **avant** la generation, une par image.
+
+La compilation qui suit porte sur 480 objets ; elle est lancee avec les sources fraiches. Le detail
+du resultat est au journal (tour ou l'essai se termine).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
