@@ -162,6 +162,15 @@ bool fill_stat(const Op& op, uint32_t sg, bool exists) {
         LOG_WARN("savedata", "stat buffer 0x%08x is not %u mapped bytes", sg, unsigned(SG_SIZE));
         return false;
     }
+    /* op.set_buf is the title's own CellSaveDataSetBuf, and three fields are read
+     * through it four lines down. run_list guards the same pointer with
+     * range_mapped(set_buf, 0x28) before touching it; the auto path only checked
+     * that it was non-zero, so an unmapped-but-nonzero value faulted here instead
+     * of being refused. Same structure, same extent, same guard. */
+    if (!vm::range_mapped(op.set_buf, 0x28)) {
+        LOG_WARN("savedata", "set buffer 0x%08x is not 0x28 mapped bytes", op.set_buf);
+        return false;
+    }
     pgw::fill(sg, 0, SG_SIZE);
     vm::write32(sg + SG_FREE_KB, 40 * 1024 * 1024);
     vm::write32(sg + SG_IS_NEW, exists ? 0 : 1);
