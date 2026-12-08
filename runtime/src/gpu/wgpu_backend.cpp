@@ -230,8 +230,22 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
     d.usage = usage;
     d.size = size;
     d.mappedAtCreation = data != nullptr;
+    /* wgpu-native hands back a handle even when creation FAILED with a
+     * validation error, and mapping such a buffer PANICS ("Buffer with '' label
+     * is invalid"), which aborts the process -- measured on a Series X, with
+     * nothing in the log to say which buffer. The error count tells us whether
+     * creation really succeeded; a size of 0 or a size over the limit is the
+     * usual reason, so log it and refuse instead of dying. */
+    const int before = g.errors;
     WGPUBuffer b = wgpuDeviceCreateBuffer(g.device, &d);
     if (!b) return nullptr;
+    if (g.errors != before) {
+        static std::atomic<uint32_t> bad{0};
+        if (bad.fetch_add(1) < 5) LOG_WARN("wgpu", "buffer creation refused (size %llu, usage 0x%x)",
+                                           (unsigned long long)size, unsigned(usage));
+        wgpuBufferRelease(b);
+        return nullptr;
+    }
     if (data) {
         if (void* dst = wgpuBufferGetMappedRange(b, 0, size)) std::memcpy(dst, data, size_t(size));
         wgpuBufferUnmap(b);

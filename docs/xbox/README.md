@@ -1297,6 +1297,27 @@ fournir au miroir les textures qu'il ignore encore (`mirror tex unit N SKIPPED (
 elles viennent du chemin Vulkan, qu'il faut remplacer par la memoire d'invite, exactement comme
 pour les cibles de rendu (5.32).
 
+### 5.36 L'ecran affiche enfin une image du RUNTIME (mesure 2026-12-08)
+
+La coquille ne dessine plus : elle cree le `SwapChainPanel`, le transmet, et s'arrete. Un seul
+moteur possede la surface, celui du runtime.
+
+Mesure, capture a l'appui (`gta-sa-port/docs/xbox/captures/0007-console-rendu-du-runtime.png`) :
+l'ecran n'est plus orange, il est **bleu nuit**, et le texte de la coquille reste lisible par-dessus.
+Autrement dit : ce que la console affiche vient desormais du **backend wgpu du runtime**, pas d'un
+clear de demonstration.
+
+C'est la fin d'une confusion qui a coute plusieurs essais : **deux instances wgpu sur le meme
+`SwapChainPanel`** — la coquille effacait en orange a chaque image et recouvrait tout ce que le
+runtime presentait, ce qui donnait l'impression que rien n'arrivait. Un panneau, un proprietaire.
+
+Il reste, dans l'ordre :
+
+1. les textures du miroir (`mirror tex unit N SKIPPED (texture null)`) : elles viennent encore du
+   chemin Vulkan, il faut les lire dans la memoire d'invite comme on l'a fait pour les cibles ;
+2. le contenu du jeu lui-meme : il charge encore (aucun tirage avant ~1,2 s, et l'ecran de
+   chargement n'est pas encore produit par ses propres shaders).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

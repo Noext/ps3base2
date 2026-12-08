@@ -101,4 +101,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-08 | Comprendre le panic | nous passons 2467 mots de SPIR-V mais wgpu ne voit aucune source | hypothese : revision d'en-tete vs DLL ; reconstruire la DLL depuis les memes en-tetes |
 | 2026-12-08 | Construire wgpu-native avec `spirv` | DLL 5 223 936 -> **6 383 104** o (`--features dx12,wgsl,spirv`) ; rustup hors PATH et rustc 1.85.1 trop vieux -> `PATH=/root/.cargo/bin:$PATH`, `RUSTUP_TOOLCHAIN=1.93` | garde |
 | 2026-12-08 | Verifier sur la console | **processus vivant 696 Mo apres 20 s**, `panic` : 0, `mirror draw` : 4 et continue | **garde** : le panic est resolu ; l'image reste orange car la coquille efface encore le panneau |
+| 2026-12-08 | Un seul proprietaire du panneau | la coquille ne dessine plus (`grove_gpu_start` remplace par un simple log) : le runtime possede la surface | ecran **bleu nuit** au lieu d'orange : ce qui s'affiche vient du backend wgpu du runtime (capture 0007) |
+| 2026-12-08 | Garder l'app vivante | garde sur `make_buffer` (une creation refusee renvoyait un handle invalide, et `wgpuBufferGetMappedRange` panic) | `Grove.exe` vivant a 612 Mo, `stderr` vide |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |
