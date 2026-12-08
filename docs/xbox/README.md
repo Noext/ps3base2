@@ -1086,6 +1086,32 @@ Deux pieges evites pour ce diagnostic : `PS3BASE_DUMP_FRAMES` doit etre espace (
 les 400, sinon 2,7 Mo x 41 par seconde), et `PS3BASE_FRAME_DIR` doit pointer vers le dossier
 inscriptible — c'est l'entree UWP qui les renseigne.
 
+### 5.29 Le backend wgpu du runtime demarre sur la console (mesure 2026-12-08)
+
+Le runtime ne leve son backend wgpu que si on le lui demande (`PS3BASE_WGPU=1`). L'entree UWP le
+fait maintenant, avec `PS3BASE_WGPU_BACKEND=d3d12`, et le journal de la console dit :
+
+```
+I wgpu: device ready beside the Vulkan renderer
+```
+
+C'est la premiere brique du rendu cote runtime : instance, adaptateur et peripherique wgpu
+**existent sur la console**, a cote (et sans) Vulkan.
+
+Ce qui manque encore, et c'est desormais precis : le miroir ne recoit rien, parce qu'il est appele
+a la fin du chemin Vulkan de `rsx_renderer` — et ce chemin s'arrete tot quand il n'y a pas de
+Vulkan (`frame_cmd`, `init_objects`, creation de pipelines). Le travail restant est donc de
+**traverser `draw()` sans Vulkan** : garder le decodage (indices, sommets, uniformes, textures) et
+la construction de `DrawInputs`, sauter les appels `vkCmd*`, et laisser le miroir dessiner.
+
+Deux obstacles deja identifies dans ce decodage :
+
+- `ring_alloc()` alloue dans un `VkBuffer` hote : sans Vulkan il rend `false`, donc le decodage
+  echoue. Il faut un anneau memoire simple (malloc) quand il n'y a pas de peripherique — le
+  consommateur n'utilise que le pointeur CPU ;
+- `draw()` commence par `VkCommandBuffer cmd = frame_cmd();` et `init_objects()` : a garder sous
+  `if (vk_ready)`.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
