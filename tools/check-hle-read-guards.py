@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
 READ = re.compile(r"\bvm::(?:read32|read64|read16|read8)\s*\(\s*(\w+)")
-GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|is_mapped|fits|in_range)\s*\(\s*(\w+)")
+GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|is_mapped|fits|in_range|destination_ok|fill_guest)\s*\(\s*(\w+)")
 FUNC = re.compile(r"^HLE_FUNC\((\w+),\s*(\w+)\)")
+ASSIGN = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*([^=;]+)")
 
 
 def base_var(arg):
@@ -38,6 +39,16 @@ def check_file(path):
             guarded = set()
         for g in GUARD.finditer(line):
             guarded.add(g.group(1))
+        # Same two rules as the write twin (check-hle-guards.py), and for the
+        # same reason: a pointer derived from a guarded one is guarded, and a
+        # buffer the runtime allocated with vm::alloc() is mapped for its whole
+        # size. Without them, cellSaveData's `cb` and `list_set` -- both
+        # `g_scratch + offset` -- read as unguarded although the handler wrote
+        # through them a few lines earlier.
+        for a in ASSIGN.finditer(line):
+            rhs = set(re.findall(r"\b([A-Za-z_]\w*)\b", a.group(2)))
+            if rhs & guarded or "vm::alloc(" in a.group(2):
+                guarded.add(a.group(1))
         for w in READ.finditer(line):
             var = base_var(w.group(1))
             if var and var not in guarded:
