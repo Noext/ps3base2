@@ -917,6 +917,46 @@ lit ce pointeur quand il construit sa surface (`WGPUSurfaceSourceSwapChainPanel`
 est du cote runtime : le rendu autonome (le miroir consomme encore les donnees produites par le
 chemin Vulkan).
 
+### 5.23 Le jeu demarre et rend sa premiere image sur la console (mesure 2026-12-08)
+
+Une fois les modules de relogement et les fichiers de donnees en place, le journal montre le
+demarrage complet du jeu sur la Series X :
+
+```
+loader: loaded libsysmodule ... prx: load libsysmodule.sprx -> LLE
+loader: loaded libgcm_sys / libsre / libfs
+prx: started libusbd, librtc, libsysutil_game, libresc, libsysutil_savedata, libfiber, libsync2
+rsx: local memory 0xf900000 bytes at 0xc0000000
+rsx: null RSX FIFO thread started
+cellAudio: WASAPI output opened, buffer 4800 frames
+cellSysutil: cellVideoOutGetDeviceInfo -> 4 modes, first 1920x1080
+gpu: display buffer 0: offset 0x6c0000 pitch 5120 1280x720
+rsx: flip 1 (buffer 0) worst 0.0 ms
+cellGame: cellGameBootCheck -> type 2
+```
+
+Autrement dit : mémoire invitée, modules, audio, RSX, tampons d'affichage 1280x720, **premier
+flip**, et les threads du jeu (`file`, `TrophyThread`, `CdStream`, `textdb`) tournent. Le jeu
+demande ensuite ses fichiers et s'arrete faute de les trouver :
+
+```
+fs: open '/dev_bdvd/PS3_GAME/USRDIR/PS3DataMain.obb' -> ENOENT
+fs: open '/dev_bdvd/PS3_GAME/USRDIR/PS3Data.obb'    -> ENOENT
+fs: open '/dev_bdvd/PS3_GAME/USRDIR/TEXT/PS3/AMERICAN.GXT' -> ENOENT
+fs: open '/dev_bdvd/PS3_GAME/USRDIR/DVDFileLayout.txt' -> ENOENT
+crash: exception 0xc0000005 ... (guest 0x0)
+```
+
+Ce qu'il reste a deposer : les deux grosses archives (`PS3DataMain.obb` 1 479 813 213 o,
+`PS3Data.obb` 708 640 703 o) et le dossier `TEXT/` du disque. Le crash suit l'absence des donnees,
+pas autre chose.
+
+Note de methode : le chemin des donnees est `/dev_bdvd/<...>` cote invite, mappe sur
+`<PS3BASE_DISC_DIR>/<...>` cote hote ; deposer les fichiers a plat dans `disc` ne suffit pas, il
+faut l'arborescence `disc/PS3_GAME/USRDIR/`. Comme l'API de dossiers du portail refuse de creer un
+dossier, c'est **l'application** qui cree l'arbre au demarrage (`disc\PS3_GAME\USRDIR`), et les
+fichiers sont ensuite deposes par l'API fichiers.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
