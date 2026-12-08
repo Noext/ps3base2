@@ -184,6 +184,10 @@ inline bool atlas_trace()
 
 struct Surface {
     uint32_t offset = 0;
+    /* Host pointer to this surface's pixels inside guest video memory. Present
+     * with or without Vulkan, and the only thing a backend with no VkImage can
+     * read: the RSX writes here, the wgpu path samples from here. */
+    uint8_t* mem = nullptr;
     uint32_t width = 0;
     uint32_t height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -1273,11 +1277,21 @@ Surface* surface(uint32_t offset, VkFormat format, uint32_t w, uint32_t h, bool 
     ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     if (!depth && srgb_variant(format) != format) ii.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-    if (!allocate_image(ii, s->image, s->memory)) return nullptr;
-    s->view = make_view(s->image, format, VK_IMAGE_VIEW_TYPE_2D, s->aspect, {}, 1, 1);
+    /* A target is a place in guest video memory first and a Vulkan image second.
+     * Without a Vulkan device the image cannot exist -- and that used to mean no
+     * target at all, so every draw was skipped (measured on a Series X: 1777 of
+     * them, 'no target', with perfectly good registers). The memory view is what
+     * the decoder and the wgpu backend actually use. */
+    const bool vk_ok = gpu::enabled();
+    if (vk_ok) {
+        if (!allocate_image(ii, s->image, s->memory)) return nullptr;
+        s->view = make_view(s->image, format, VK_IMAGE_VIEW_TYPE_2D, s->aspect, {}, 1, 1);
+    } else {
+        s->mem = vm::ptr(vm::region_bases().video + offset);
+    }
     LOG_INFO("rsx", "new %s surface at %s 0x%x %ux%u format %d pitch 0x%x%s", depth ? "depth" : "color", main ? "main" : "local", offset, nw, nh, int(format), pitch, old ? " (grown)" : "");
     Surface* raw = s.get();
-    if (old) {
+    if (old && vk_ok) {
         end_pass();
         transition(old, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         transition(raw, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -3582,8 +3596,12 @@ bool draw() {
     k.topology_class = topology_class(topo);
     g_stats.phase[4] += ticks() - ph;
     ph = ticks();
-    VkPipeline pipe = pipeline(k, vp->module, fp->module);
-    if (!pipe) return skip(__LINE__);
+    /* No Vulkan device: there is no VkPipeline to create, and the wgpu backend
+     * builds its own from the SPIR-V below. Requiring one here skipped every
+     * draw (measured: 1201 of them on a Series X). */
+    const bool need_pipe = vk().device != VK_NULL_HANDLE;
+    VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module) : VK_NULL_HANDLE;
+    if (need_pipe && !pipe) return skip(__LINE__);
 
     static int draw_log = std::getenv("GOWA_DRAW_LOG") ? std::atoi(std::getenv("GOWA_DRAW_LOG")) : 0;
     static uint64_t draw_every = std::getenv("GOWA_DRAW_LOG_EVERY") ? std::strtoull(std::getenv("GOWA_DRAW_LOG_EVERY"), nullptr, 0) : 1;

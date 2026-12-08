@@ -1181,6 +1181,26 @@ Deux choses au passage, utiles au guide : `PS3BASE_SKIP_LOG` et `PS3BASE_DRAW_LO
 interrupteurs qui rendent ce diagnostic possible (le `GOWA_TRACE_AT` ne suffit pas : il est arme
 depuis le chemin de presentation, celui qu'un lancement sans Vulkan n'atteint jamais).
 
+### 5.32 Le decodage passe les cibles, l'anneau et le pipeline (mesure 2026-12-08)
+
+Trois obstacles ont ete leves a la suite, chacun mesure par le numero de ligne que `skip()`
+rapporte :
+
+| ce qui bloquait | symptome | correctif |
+|---|---|---|
+| cibles de rendu | 1777 sauts, « pas de cible » alors que les registres etaient bons | `Surface` porte un pointeur memoire hote (`vm::region_bases().video + offset`) et n'exige plus de `VkImage` ; l'image n'est creee que si un peripherique Vulkan existe |
+| anneau de decodage | 1689 sauts, `ring_alloc` faux | repli memoire hote en `VirtualAlloc` (8 Mio par emplacement, pas les 256 Mio de Vulkan) — `_aligned_malloc` echouait sans le dire sur la console |
+| pipeline | 1201 sauts sur `pipeline(k, ...)` | sans peripherique, pas de `VkPipeline` a creer : le wgpu construit le sien depuis le SPIR-V ; la creation n'est plus obligatoire |
+
+Detail qui a coute un essai : le test « a-t-on Vulkan ? » ne peut pas etre `presenter::enabled()`.
+Avec toutes les entrees Vulkan remplacees par des no-ops, le presentateur peut se croire demarre
+alors qu'il n'y a aucun peripherique. Le test honnete est `vk().device != VK_NULL_HANDLE` — c'est
+lui qui a fait apparaitre l'allocation de l'anneau.
+
+Resultat : plus aucun saut en masse, et le decodage va **au-dela** du pipeline. Il s'y arrete
+maintenant sur un appel nul dans un thread hote (`0xc0000005` a l'adresse 0), c'est-a-dire sur du
+code qui supposait encore des objets Vulkan. C'est le point a instruire au tour suivant.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
