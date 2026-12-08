@@ -138,6 +138,9 @@ struct Device {
 };
 
 Device g;
+
+/* Set by the host before init(); see set_panel(). */
+void* g_host_panel = nullptr;
 StatsStore s;
 
 void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
@@ -1254,6 +1257,10 @@ bool enabled() {
 
 bool device_ready() { return enabled() && g.ready; }
 
+void set_panel(void* panel_native) { g_host_panel = panel_native; }
+
+void* host_panel() { return g_host_panel; }
+
 bool init(uint32_t width, uint32_t height) {
     if (g.ready) return true;
     if (!enabled()) return false;
@@ -1283,26 +1290,25 @@ bool init(uint32_t width, uint32_t height) {
      * is already up when this runs (the Vulkan presenter created it first), so
      * on Windows the HWND is valid here. */
 #if defined(PS3BASE_UWP) || defined(_WIN32)
-    /* Two hosts, one surface: a UWP app has a SwapChainPanel and no HWND, a
-     * desktop Windows build has an HWND and no panel. Other hosts do not
-     * present here (the mirror stays offscreen). */
-    static const bool want_present =
-#if defined(PS3BASE_UWP)
-        true;
-#else
-        std::getenv("PS3BASE_WGPU_PRESENT") != nullptr;
-#endif
+    /* One surface, two hosts, and the choice must not depend on a compile-time
+     * define: this file is compiled into the OBJECT LIBRARY, which does not
+     * carry PS3BASE_UWP, so a define-guarded branch here was dead code and no
+     * surface was ever created on the console (the presentation then refused,
+     * frame after frame). The panel pointer decides. */
+    const bool want_present = (g_host_panel != nullptr) || (std::getenv("PS3BASE_WGPU_PRESENT") != nullptr);
     if (want_present) {
-#if defined(PS3BASE_UWP)
-        void* panel = ps3base::uwp::swapchain_panel_native();
-        if (panel) {
-            WGPUSurfaceSourceSwapChainPanel src = WGPU_SURFACE_SOURCE_SWAPCHAIN_PANEL_INIT;
-            src.panelNative = panel;
+        if (g_host_panel) {
+            /* No INIT macro for this one in the shipped headers: build it by hand. */
+            WGPUSurfaceSourceSwapChainPanel src{};
+            src.chain.sType = static_cast<WGPUSType>(WGPUSType_SurfaceSourceSwapChainPanel);
+            src.panelNative = g_host_panel;
             WGPUSurfaceDescriptor sd = {0};
             sd.nextInChain = &src.chain;
             g.surface = wgpuInstanceCreateSurface(g.instance, &sd);
+            LOG_INFO("wgpu", "surface from panel %p -> %p", g_host_panel, (void*)g.surface);
         }
-#else
+#if !defined(PS3BASE_UWP)
+        else{
         void* hwnd = gpu::native_window();
         if (hwnd) {
             WGPUSurfaceSourceWindowsHWND src = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
@@ -1311,6 +1317,7 @@ bool init(uint32_t width, uint32_t height) {
             WGPUSurfaceDescriptor sd = {0};
             sd.nextInChain = &src.chain;
             g.surface = wgpuInstanceCreateSurface(g.instance, &sd);
+        }
         }
 #endif
         if (!g.surface) std::fprintf(stderr, "wgpu: present requested but no surface\n");

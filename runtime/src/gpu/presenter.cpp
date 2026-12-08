@@ -3,6 +3,7 @@
 #include "runtime/host.h"
 #include "gpu/presenter.h"
 #include "gpu/rsx.h"
+#include "gpu/wgpu_backend.h"
 #include "vk_context.h"
 #include "dlssg.h"
 #include "dlssnr.h"
@@ -1167,7 +1168,15 @@ void flip(uint32_t id) {
             dump_frame_png(g.buffers[id], k);
         }
     }
-    if (!g_enabled) return;
+    /* The wgpu backend is the only renderer on a host without Vulkan, and this is
+     * the frame boundary the guest actually reaches: rsx::present() is the Vulkan
+     * path and a console never gets there. Without this call the mirror drew and
+     * nothing was ever presented -- measured as a panel that kept whatever the
+     * shell last put in it. */
+    if (!g_enabled) {
+        if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
+        return;
+    }
     std::lock_guard lk(g.m);
     const DisplayBuffer d = g.buffers[id];
     if (!d.width || !d.height || !d.pitch) return;

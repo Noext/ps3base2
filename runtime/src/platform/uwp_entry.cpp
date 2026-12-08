@@ -22,6 +22,7 @@
 int ps3base_main(int argc, char** argv);
 
 namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
+namespace gpu::wgpu { void set_panel(void* panel_native); }
 
 namespace {
 void (*g_log)(const char*) = nullptr;
@@ -108,6 +109,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     g_log = log_fn;
     // Hand the host panel to the renderer before anything looks for a surface.
     ps3base::uwp::set_swapchain_panel(panel_native);
+    gpu::wgpu::set_panel(panel_native);
     char line[160];
     snprintf(line, sizeof line, "runtime: ps3base_uwp_main entered, panel %p", panel_native);
     say(line);
@@ -130,6 +132,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     }
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_PRESENT_TEST", L"1");
+    _putenv_s("PS3BASE_WGPU_PRESENT_TEST", "1");
     SetEnvironmentVariableW(L"PS3BASE_DRAW_LOG", L"1");
     _putenv_s("PS3BASE_DRAW_LOG", "1");
     SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");

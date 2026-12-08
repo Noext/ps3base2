@@ -1318,6 +1318,34 @@ Il reste, dans l'ordre :
 2. le contenu du jeu lui-meme : il charge encore (aucun tirage avant ~1,2 s, et l'ecran de
    chargement n'est pas encore produit par ses propres shaders).
 
+### 5.37 La surface du panneau existe enfin — et `wgpuSurfaceConfigure` plante (mesure 2026-12-08)
+
+**Correction d'une conclusion precedente, fausse.** Le fond bleu de l'ecran n'etait pas « le fond
+du miroir » : c'etait le fond de la page XAML, visible parce que **rien** n'etait presente. Le
+journal le disait et je ne l'avais pas lu : `wgpu: surface format %d differs from the target's %d;
+not presenting`. Un SwapChainPanel sans presents garde ce que XAML a peint dessous.
+
+La raison de fond : le code qui cree la surface etait sous `#if defined(PS3BASE_UWP)`, et
+`wgpu_backend.cpp` est compile dans la **bibliotheque d'objets**, qui ne porte pas ce define. La
+branche etait donc du code mort sur la console — aucune surface, aucun present, et un refus a
+chaque image. Trois corrections :
+
+1. la decision ne depend plus d'un define mais du **panneau** (`gpu::wgpu::set_panel`, appele par
+   l'entree UWP) ;
+2. l'en-tete d'extension `webgpu/wgpu.h` est inclus (les types SwapChainPanel n'y sont pas dans
+   `webgpu.h`) et la structure est construite a la main — les en-tetes livres n'ont pas de
+   `WGPU_SURFACE_SOURCE_SWAPCHAIN_PANEL_INIT` ;
+3. `PS3BASE_WGPU_PRESENT_TEST=1` efface la surface en **magenta** et presente, pour distinguer un
+   vrai present du fond XAML.
+
+Mesure : le journal affiche desormais `wgpu: surface from panel 0x... -> 0x...`, donc la surface
+est creee. **Mais l'application meurt dans `wgpuSurfaceConfigure`** (`crash #6
+wgpuSurfaceConfigure+0x185`, puis le fond XAML revient). Piste : la configuration d'une swapchain
+XAML doit se faire sur le thread d'interface ; nous l'appelons depuis le thread de rendu.
+
+Note methodologique : le proprietaire du panneau et la creation de la surface sont deux sujets
+differents ; les avoir confondus a fait conclure trop vite sur une capture.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

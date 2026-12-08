@@ -49,6 +49,13 @@ bool enabled();
  * draws at all. */
 bool device_ready();
 
+/* The host's SwapChainPanel (ISwapChainPanelNative*), handed over before init.
+ * Kept as void* so this header needs no WinRT or Windows headers. This is the
+ * only way the backend learns about a panel: relying on a PS3BASE_UWP define
+ * put the surface code in the wrong translation unit (it is compiled into the
+ * object library, not the DLL target) and no surface was ever created. */
+void set_panel(void* panel_native);
+
 /* Bring the device up. Returns false and logs why on failure; a failure is not
  * fatal to the Vulkan path. */
 bool init(uint32_t width, uint32_t height);
