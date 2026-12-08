@@ -815,6 +815,43 @@ renommage de `main` par `-Dmain=ps3base_main` evite d'avoir deux entrees dans un
 `panel_native` est l'`ISwapChainPanelNative` du panneau, garde en `void*` pour que ce fichier n'ait
 aucun en-tete Windows.
 
+### 5.20 LE RUNTIME TOURNE DANS L'APPLICATION, SUR LA CONSOLE (mesure 2026-12-08)
+
+Le code du jeu lui-meme s'execute maintenant dans l'application empaquetee. Journal, tel quel :
+
+```
+runtime: ps3base_uwp.dll loaded
+runtime: calling ps3base_uwp_main
+runtime: ps3base_uwp_main entered, panel 0000000000000000
+runtime: ps3base_main returned 1
+```
+
+`ps3base_main` rend **1** : il n'a pas trouve les fichiers du jeu (ils ne sont pas encore dans le
+paquet, et `PS3BASE_DISC_DIR` n'est pas defini dans le conteneur). C'est attendu a ce stade : ce
+qui est prouve, c'est que la DLL de 90 037 122 octets se charge, que son entree s'execute sur la
+console et que le runtime demarre puis s'arrete proprement.
+
+### Ce que le paquet doit contenir, et ce qu'il faut verifier
+
+| fichier | taille | pourquoi |
+|---|---|---|
+| `Grove.exe` | 293 888 | la coquille (clang-cl) |
+| `ps3base_uwp.dll` | 90 037 122 | le runtime + le jeu (mingw) |
+| `wgpu_native.dll` | 5 223 936 | la DLL UWP (D3D12 seul) |
+| `libwinpthread-1.dll` | 325 114 | mingw |
+| `libgcc_s_seh-1.dll` | 954 773 | mingw |
+| `libstdc++-6.dll` | 26 390 974 | mingw |
+
+Table d'imports de `ps3base_uwp.dll`, verifiee avant envoi : `dbghelp, KERNEL32, MFPlat, msvcrt,
+ole32, libwinpthread-1, api-ms-win-core-synch-l1-2-0, USER32, WINMM, libgcc_s_seh-1,
+libstdc++-6, wgpu_native` — **aucune** des DLL refusees (`opengl32`, `gdi32`, `ws2_32`,
+`api-ms-win-crt-private`, `VCRUNTIME140`).
+
+Prochaines etapes, dans l'ordre : (1) router le journal du runtime vers un fichier lisible (il
+ecrit sur `stderr`, qui n'existe pas dans une application empaquetee) ; (2) mettre les fichiers du
+jeu dans le paquet et definir `PS3BASE_DISC_DIR` vers le dossier du paquet ; (3) viser l'ecran
+titre.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

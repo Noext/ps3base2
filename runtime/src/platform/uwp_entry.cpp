@@ -3,7 +3,8 @@
  * WHY A DLL AND A C SYMBOL: the UWP shell is built with clang-cl (MSVC ABI) and
  * the runtime with mingw, so the two cannot share C++ objects. A C entry called
  * through LoadLibrary/GetProcAddress crosses that boundary without touching the
- * runtime's own types.
+ * runtime's own types, and the shell passes its logging function rather than
+ * letting the DLL guess where it may write.
  *
  * MEASURED BEFORE CHOOSING THIS (2026-12-08): a MinGW DLL loads inside the app
  * container (LoadLibrary -> 0, imports KERNEL32 + msvcrt), which is what makes
@@ -15,26 +16,33 @@
 #include <cstdio>
 #include <cstring>
 
-extern "C" void grove_log_appdata(const char* text);
+// The runtime's own entry, renamed by -Dmain=ps3base_main. C++ linkage, so it is
+// declared without extern "C" -- that mismatch cost one build.
+int ps3base_main(int argc, char** argv);
 
-// The runtime's own entry, renamed in the DLL build (see CMakeLists.txt).
-extern "C" int ps3base_main(int argc, char** argv);
+namespace {
+void (*g_log)(const char*) = nullptr;
+
+void say(const char* text) {
+    if (g_log) g_log(text);
+}
+}  // namespace
 
 // Called by the shell on a worker thread once the SwapChainPanel exists.
-// panel_native is the ISwapChainPanelNative the shell obtained; kept as void* so
-// this file needs no Windows headers.
-extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native) {
-    char line[128];
+// panel_native is the ISwapChainPanelNative the shell obtained; log_fn is the
+// shell's logger (it knows where a packaged app may write).
+extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+                                                     void (*log_fn)(const char*)) {
+    g_log = log_fn;
+    char line[160];
     snprintf(line, sizeof line, "runtime: ps3base_uwp_main entered, panel %p", panel_native);
-    grove_log_appdata(line);
+    say(line);
 
-    // No launcher, no Vulkan: the UWP path exists to boot the machine and, later,
-    // to render through wgpu into the panel.
     const char* argv[] = {"ps3base", "--no-launcher", nullptr};
     int rc = ps3base_main(2, const_cast<char**>(argv));
 
     snprintf(line, sizeof line, "runtime: ps3base_main returned %d", rc);
-    grove_log_appdata(line);
+    say(line);
     return rc;
 }
 

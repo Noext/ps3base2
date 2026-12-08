@@ -1443,6 +1443,7 @@ target_compile_options(spu_conformance PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_E
 option(PS3BASE_BUILD_UWP_DLL "Build the runtime as a DLL the UWP shell loads" OFF)
 if(PS3BASE_BUILD_UWP_DLL)
     add_library(ps3base_uwp SHARED runtime/src/platform/uwp_entry.cpp runtime/src/main.cpp
+                runtime/src/launcher/stb_image_impl.cpp
                 "${PS3BASE_GENERATED_DIR}/table.cpp"
                 $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
     set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
