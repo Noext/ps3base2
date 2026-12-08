@@ -179,3 +179,20 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
   valider D3D12 sur un Windows / sur la console. **Ne pas** conclure que wgpu ne marche pas :
   la meme sonde passe en Vulkan et relit la couleur exacte.
 
+
+### `makeappx.exe` sous Wine : banniere puis code 1, sans message
+- Cause (mesure, Wine 10.0 Debian) : `makeappx` utilise l'API des tables AVL de ntdll, qui est
+  un **stub** dans cette version :
+  `fixme:ntdll:RtlInitializeGenericTableAvl ... stub`, `RtlInsertElementGenericTableAvl ... stub`.
+- Consequence : un MSIX ne se fabrique pas avec le Wine de la distribution ; il faut un Wine
+  plus recent, un Windows, ou un outil Linux alternatif.
+
+### D3D12 sous Wine : `Parent device is lost` (suite)
+- Detail mesure : vkd3d-proton 2.12, 2.14 et 3.2 echouent tous les trois ;
+  `skip_driver_workarounds` supprime l'avertissement « AMDGPU broken kernel » (kernel 6.14.11,
+  plage concernee 6.10.0 a 6.15.8) mais **pas** l'echec ; le message qui reste est
+  `vkd3d_compile_shader_stage: Failed to compile shader, vkd3d result -3` suivi de
+  `d3d12_pipeline_state_init_compute: Failed to create Vulkan compute pipeline, hr 0x80070057`.
+- Ce n'est donc ni la sonde ni wgpu : la **couche** D3D12-sur-Vulkan echoue sur cet hote.
+  Valider D3D12 sur Windows ou sur la console, et garder Wine pour Vulkan.
+

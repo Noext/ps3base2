@@ -45,7 +45,7 @@ Verifie avec, le 2026-12-08, sur Debian 13 :
 | SDL3 | 3.2.31 (Linux seulement) | `apt install libsdl3-dev` |
 | en-tetes Vulkan | 1.3+ | `apt install libvulkan-dev vulkan-tools mesa-vulkan-drivers` |
 | **g++-mingw-w64 (posix)** | 14.2.0 | `apt install g++-mingw-w64-x86-64-posix` |
-| **wine64** | 10.0 (minimum 9.0) | `apt install wine64` |
+| **wine64** | 10.0 et 11.0 verifies | `apt install wine64`, ou le depot WineHQ pour 11 |
 | **vkd3d-proton** | 2.14 ou plus recent | voir section 4.2 |
 
 La variante `-posix` de mingw est obligatoire : la variante `-win32` n'a pas de `std::thread`,
@@ -432,7 +432,21 @@ Le manifeste genere par le script est dans `dist/stage/AppxManifest.xml` : ident
 `MinVersion 10.0.19041.0`, aucune capacite (le jeu n'a besoin ni de reseau ni de peripherique),
 et **pas** de `runFullTrust` (refuse sur Xbox).
 
-**La signature peut se faire depuis Linux** : `osslsigncode` signe les APPX (son README : « PE,
+**Mesure du 2026-12-08** : `makeappx.exe` (SDK BuildTools, execute sous Wine 10 **et** Wine 11)
+demarre, affiche sa banniere, puis sort en code 1 sans message ; le journal de Wine montre la
+cause — `Rtl*GenericTableAvl` est un **stub** dans ntdll, dans les deux versions :
+
+```
+fixme:ntdll:RtlInitializeGenericTableAvl ... stub
+fixme:ntdll:RtlInsertElementGenericTableAvl ... stub
+```
+
+Donc : **le paquet MSIX se fabrique sur un Windows** (une commande `makeappx`), et la signature
+peut se faire des deux cotes (`signtool` sous Windows, `osslsigncode` sous Linux). Les autres
+options — un outil Linux dedie, ou un empaqueteur ecrit a la main (bloc de cartes AppX) — ne
+sont pas ecrites a ce jour.
+
+**La signature, elle, peut se faire depuis Linux** : `osslsigncode` signe les APPX (son README : « PE,
 CAB, CAT, MSI and APPX files »). `makeappx` reste necessaire pour le bloc de cartes du paquet,
 et c'est la seule etape qui demande encore un Windows.
 
