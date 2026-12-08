@@ -9,6 +9,18 @@ header or source of refs/rpcs3.
 
 It does not fail the build. A code can be correct without being in that reference -- the reference is
 incomplete. It reports, and the list is expected to shrink as sources are found.
+
+Comment handling. Comments are stripped before the scan. cellGame.cpp records
+0x8002cb0e inside a comment that says, in as many words, "which is not a cellGame
+code at all" -- history, not a return value, and the tool was asking the reader to
+justify a value the file had already explained. Stripping comments took the count
+of "codes in the runtime" from 60 to 45: fifteen of them were prose.
+
+One entry is expected to stay, and is not a defect: 0x80760000 in cellFiber.cpp
+is the BASE of FIBER_ERROR(n), a macro that ORs an index into it. The codes a
+caller can actually receive are 0x80760001, ...02, ...04 and so on, all present in
+the reference. The bare base is never returned, so requiring it to exist would be
+asking the reference to list a number nothing returns.
 """
 import glob
 import re
@@ -20,11 +32,26 @@ REF_CANDIDATES = [ROOT.parent.parent / 'rpcs3', Path('/root/Dev/rpcs3')]
 PAT = re.compile(r'0x8[0-9a-f]{7}')
 
 
+BLOCK = re.compile(r'/\*.*?\*/', re.S)
+LINE = re.compile(r'//[^\n]*')
+
+
+def strip_comments(text):
+    """Drop comments before looking for literals.
+
+    cellGame.cpp records 0x8002cb0e in a comment that says, in as many words,
+    "which is not a cellGame code at all" -- it is history, not a return value.
+    Counting it made the tool ask the reader to justify a value the file already
+    explains and does not use. A literal a caller can receive lives in code.
+    """
+    return LINE.sub('', BLOCK.sub('', text))
+
+
 def codes(paths):
     out = set()
     for p in paths:
         try:
-            out.update(PAT.findall(open(p, errors='replace').read()))
+            out.update(PAT.findall(strip_comments(open(p, errors='replace').read())))
         except OSError:
             pass
     return out
