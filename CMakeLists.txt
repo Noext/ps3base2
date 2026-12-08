@@ -1436,3 +1436,22 @@ target_compile_options(spu_conformance PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_E
 # conformance vectors generated from RPCS3, which this checkout does not carry.
 # Registering it without them makes ctest red on a test that cannot run, which
 # is the opposite failure from the one this round is fixing.
+
+# --- UWP host -------------------------------------------------------------
+# A DLL the UWP shell loads: see runtime/src/platform/uwp_entry.cpp for why the
+# boundary is a C symbol, and the guide (5.16) for the shell side.
+option(PS3BASE_BUILD_UWP_DLL "Build the runtime as a DLL the UWP shell loads" OFF)
+if(PS3BASE_BUILD_UWP_DLL)
+    add_library(ps3base_uwp SHARED runtime/src/platform/uwp_entry.cpp runtime/src/main.cpp
+                "${PS3BASE_GENERATED_DIR}/table.cpp"
+                $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
+    set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
+    target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1)
+    target_include_directories(ps3base_uwp PRIVATE runtime/include)
+    target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+    target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops
+                          ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+    # The runtime's entry is main(); the DLL calls it under a C name.
+    target_compile_definitions(ps3base_uwp PRIVATE main=ps3base_main)
+endif()
+

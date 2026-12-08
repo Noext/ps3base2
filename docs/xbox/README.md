@@ -777,6 +777,44 @@ contournements qui marchent, tous deux mesures ici :
 Le second est utilise pour la premiere manette deja branchee, le premier pour celles qui
 arrivent ensuite.
 
+### 5.18 Une DLL MinGW SE CHARGE dans le conteneur (mesure 2026-12-08)
+
+La conclusion tiree de wgpu-native etait trop large. Une DLL minuscule construite avec **mingw**,
+la meme chaine que le binaire du jeu, se charge dans le conteneur applicatif :
+
+```
+dll probe: probe_mingw.dll (MinGW) -> 0     <<< se charge
+dll probe: wgpu_native.dll -> 0              <<< la version reconstruite pour UWP
+```
+
+Cette DLL de 217 118 octets n'importe que `KERNEL32.dll` et `msvcrt.dll` — et `msvcrt` est
+visible depuis le conteneur. Ce qui avait echoue (`126`) n'etait donc pas mingw mais les
+**importations de la DLL wgpu d'origine** : `api-ms-win-crt-private-l1-1-0.dll` (API set prive de
+l'UCRT) et des DLL de bureau (`opengl32`, `gdi32`, `setupapi`, `USERENV`).
+
+Consequence pratique, et c'est elle qui commande le portage : **le runtime peut rester en mingw**,
+a condition que sa table d'imports reste propre. A verifier avec
+`llvm-readobj --coff-imports <dll>` avant chaque envoi : refuser `opengl32`, `gdi32`, `ws2_32`
+selon l'usage, `api-ms-win-crt-private`, `VCRUNTIME140`.
+
+### 5.19 Le runtime en DLL, entree C
+
+Le shell (clang-cl, ABI MSVC) et le runtime (mingw, ABI GNU) ne partagent pas d'objets C++ : la
+frontiere est donc un **symbole C**, charge par `LoadLibrary`/`GetProcAddress`.
+
+```cmake
+option(PS3BASE_BUILD_UWP_DLL "Build the runtime as a DLL the UWP shell loads" OFF)
+if(PS3BASE_BUILD_UWP_DLL)
+    add_library(ps3base_uwp SHARED runtime/src/platform/uwp_entry.cpp runtime/src/main.cpp ...)
+    target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1 main=ps3base_main)
+endif()
+```
+
+`runtime/src/platform/uwp_entry.cpp` exporte `ps3base_uwp_main(void* panel_native)` ; le
+renommage de `main` par `-Dmain=ps3base_main` evite d'avoir deux entrees dans un binaire charge.
+`panel_native` est l'`ISwapChainPanelNative` du panneau, garde en `void*` pour que ce fichier n'ait
+aucun en-tete Windows.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
