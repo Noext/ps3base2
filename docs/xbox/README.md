@@ -1448,6 +1448,35 @@ Deux pieges appris ici, tous deux dus a un abandon Rust qui tue le processus san
 2. presenter depuis un thread alors que le peripherique de la coquille n'existe pas (parce qu'on
    avait desactive sa creation) -> `panicked: invalid device`. Un peripherique, un proprietaire.
 
+### 5.41 Ce que la capture 0008 prouvait vraiment, et la regression qui a suivi (mesure 2026-12-08)
+
+La capture 0008 (parallelogramme vert) prouvait que **des pixels du runtime atteignent l'ecran** —
+c'est acquis — mais pas que la geometrie etait juste : le parallelogramme est la signature d'une
+copie dont le `bytesPerRow` ne correspond pas a la largeur de la texture de destination. La
+destination fait 1920 de large (le panneau decide de la taille de la swapchain, pas notre
+configuration), et copier une image de 1280 lignes dedans decale chaque ligne : d'ou le cisaillement.
+
+Tentative de correction ce tour, et **regression assumee** : mise a l'echelle CPU vers 1920x1080
++ swapchain configuree en 1920x1080. Deux consequences mesurees :
+
+- `wgpuSurfaceConfigure` refuse alors la configuration, et l'application meurt ;
+- en revenant a 1280x720, c'est le **runtime** qui abandonne, sur un autre chemin :
+  `panicked at src/conv.rs:1643: invalid bind group entry for bind group descriptor` — une entree de
+  bind group invalide (vue ou sampler nul) lors de la creation, ce qui tue le processus.
+
+Autrement dit : le dernier etat **stable** reste celui de la version 0.1.7.2 (application vivante de
+3 a 18 s, image du runtime a l'ecran, capture 0008), et les deux corrections a faire sont :
+
+1. **valider les entrees du bind group** avant `wgpuDeviceCreateBindGroup` — le meme genre de garde
+   que celle ajoutee pour `make_buffer` : une texture ou un sampler nul doit faire sauter le tirage,
+   pas le processus ;
+2. **copier a la taille reelle de la swapchain** : lire les dimensions effectives de la texture de
+   surface (`wgpuSurfaceGetCurrentTexture`) et adapter la copie, au lieu de supposer 1280x720.
+
+Note de methode, et elle est pour moi : `panel_gpu.cpp` a ete casse par un remplacement de chaine
+dont les bornes (`find`) ne correspondaient pas, et il a fallu le reecrire. Un fichier qui marche ne
+se modifie pas par chirurgie de texte : il se relit avant, et il se garde une copie.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
