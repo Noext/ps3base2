@@ -37,6 +37,7 @@ done
 [ -n "$PACKAGE" ] && [ -f "$PACKAGE" ] || die "--package <msix> is required"
 [ -n "$USER_NAME" ] || die "--user <portal user> is required"
 : "${XBOX_DEVICE_PASSWORD:?set XBOX_DEVICE_PASSWORD (never pass a password as an argument)}"
+# shellcheck source=/dev/null
 [ -n "$CONFIG" ] && [ -f "$CONFIG" ] && . "$CONFIG"
 
 BASE="https://$HOST:11443"

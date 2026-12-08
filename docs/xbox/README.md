@@ -75,6 +75,8 @@ charge de travail C++ n'a pas ete cochee.
 ### 2.3 Le compte et la console (ce que seul le proprietaire peut faire)
 
 1. **Compte Partner Center** de developpeur d'application (gratuit) : <https://partner.microsoft.com>.
+   *Si vous en avez deja un*, ne le recreez pas : verifiez-le (2.3.1). Un compte incomplet se
+   reconnait a une chose precise, et les liens d'activation ne marchent alors pas.
 2. Sur la console : installer **Xbox Dev Mode** (Store), la lancer, noter le code.
 3. Sur <https://partner.microsoft.com/xboxconfig/devices>, saisir le code, accepter.
 4. Relancer *Xbox Dev Mode* -> **Switch and restart** : la console demarre en mode developpeur.
@@ -86,6 +88,33 @@ charge de travail C++ n'a pas ete cochee.
 
 Sources : [activation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation),
 [Device Portal](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox).
+
+### 2.3.1 Verifier un compte Partner Center existant (avant d'en creer un)
+
+La documentation officielle donne un **signe unique** qui distingue un compte complet d'un compte
+a moitie inscrit : une fois connecte a Partner Center, la barre de navigation de gauche montre
+plusieurs sections, et la page **Overview** propose **Create a new app**. Si l'une des deux
+manque, le compte n'est pas completement enregistre comme compte de developpeur d'application, et
+les liens d'activation du mode developpeur ne fonctionnent pas (c'est la documentation qui le dit,
+pas une deduction).
+
+A verifier, dans l'ordre :
+
+1. se connecter a <https://partner.microsoft.com> avec le compte en question ;
+2. verifier que la console d'administration s'ouvre (pas un ecran d'inscription) et que le
+   programme affiche est bien celui de **developpeur d'application** ;
+3. verifier la presence de **Create a new app** sur *Overview* et de plusieurs sections a gauche ;
+4. ouvrir <https://partner.microsoft.com/xboxconfig/devices> : c'est la page qui enregistre une
+   console et qui indique combien d'activations sont utilisees.
+
+Sur le nombre de consoles : la documentation dit « **a limited number of activations**
+associated with your account » sans publier de chiffre, et c'est Partner Center qui affiche
+l'activation consommee. Le chiffre se lit donc **sur cette page**, pas dans ce guide ; ne pas
+s'y fier de memoire.
+
+Source unique de cette section :
+[Xbox Developer Mode activation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation)
+(mise a jour 2023-09-23).
 
 ### 2.4 Qui fait quoi
 
@@ -359,8 +388,9 @@ Windows et sur la console, le meme chemin passe par DXIL/DXC (shader model 6) et
 limite. Pistes pour valider sous Wine : fournir un `d3dcompiler_47.dll` natif ou un
 `dxcompiler.dll` dans le prefixe, ou produire du HLSL sans tableaux de ressources.
 
-Etat resume : **0 tirage rejoue, 954 pipelines ecartes** — la geometrie n'est pas encore
-visible cote D3D12, et ce n'est pas un defaut du port.
+Etat resume a ce moment-la : **0 tirage rejoue, 954 pipelines ecartes**. La suite (5.7) montre
+que ces rejets se levent avec DXC ; ce qui reste ensuite est un blocage different, et lui aussi
+propre a l'environnement.
 
 ### 5.7 Le miroir dessine -- et D3D12 demande DXC (mesure 2026-12-08, suite)
 
@@ -551,9 +581,12 @@ SDL3 ne peut pas servir ici : son support WinRT/UWP a ete supprime en 2024
 ([PR #10731](https://github.com/libsdl-org/SDL/pull/10731)). La couche fenetre/entrees du
 runtime est donc a ecrire pour l'UWP, derriere la meme interface que les autres hotes.
 
-**Etat au 2026-12-08 : non ecrite.** Le runtime a deja un chemin fenetre Win32 complet
-(`runtime/src/gpu/presenter.cpp`, `CreateWindowExW` + `VK_KHR_win32_surface`, herite du port
-Windows d'origine), qui sert de reference pour ce que la couche doit fournir.
+**Etat au 2026-12-08 : ecrite, non compilee.** `runtime/src/platform/uwp.cpp` implemente les
+quatre coutures (panneau, dispatcher, manette, dossiers) ; `runtime/include/runtime/uwp.h` porte
+le contrat et `uwp_host.h` les appels de l'hote. Aucun compilateur MSVC ni en-tete WinRT
+n'existe dans le bac a sable de developpement, donc la premiere compilation sur un Windows est
+attendue avec de petites corrections. Le chemin Win32 reste la reference de ce que la couche
+doit fournir (`runtime/src/gpu/presenter.cpp`, `CreateWindowExW` + `VK_KHR_win32_surface`).
 
 ### 7.1 Un miroir n'est pas un renderer : ce qu'il reste a extraire (mesure 2026-12-08)
 
@@ -611,72 +644,45 @@ defaut reste bon : 421 flips en 15 s, captures ecrites, `wgpu_000150.ppm` avec d
 
 ## 8. Etape 5 -- le paquet
 
-```sh
-# sur Linux : prepare le dossier et le manifeste, puis s'arrete si makeappx manque
-tools/xbox/package.sh --config monjeu.env --binary build-win/ps3base.exe --out dist
-
-# sur Windows, dans le meme dossier :
-makeappx.exe pack /d dist/stage /p dist/monjeu-1.0.0.0-x64.msix /o
-signtool.exe sign /fd SHA256 /a /f moncertificat.pfx /p "$CERT_PASSWORD" dist/monjeu-1.0.0.0-x64.msix
-```
-
-Le manifeste genere par le script est dans `dist/stage/AppxManifest.xml` : identite
-(`XBOX_PACKAGE_NAME`, `XBOX_PUBLISHER`, `XBOX_VERSION`), `Windows.Universal` en
-`MinVersion 10.0.19041.0`, aucune capacite (le jeu n'a besoin ni de reseau ni de peripherique),
-et **pas** de `runFullTrust` (refuse sur Xbox).
-
-**Le paquet se fabrique finalement sous Linux** (mesure 2026-12-08). Microsoft publie le
-**MSIX SDK** (`github.com/microsoft/msix-packaging`), « une bibliotheque partagee qui permet de
-fabriquer des paquets MSIX sous Linux », et la documentation officielle le dit
-([MSIX sur Linux](https://learn.microsoft.com/en-us/windows/msix/msix-sdk/msix-linux)). Le
-paquet Python `pymsix` embarque ce SDK (`msix/bin/makemsix` + `libmsix.so`) :
+Tout se fait **sous Linux** : `package.sh` prepare le dossier puis le manifeste, le **MSIX SDK**
+de Microsoft fabrique le paquet, `osslsigncode` le signe.
 
 ```sh
 pip install pymsix
 MSIX_BIN=$(. python3 -c 'import msix,os;print(os.path.join(os.path.dirname(msix.__file__),"bin"))')
 chmod +x $MSIX_BIN/makemsix
-MSIX_PACK=$MSIX_BIN/makemsix LD_LIBRARY_PATH=$MSIX_BIN \
-  XBOX_CERT_PASSWORD=... tools/xbox/package.sh --config monjeu.env \
-  --binary build-win/ps3base.exe --out dist --sign moncertificat.pfx
+MSIX_PACK=$MSIX_BIN/makemsix LD_LIBRARY_PATH=$MSIX_BIN XBOX_CERT_PASSWORD=... \
+  tools/xbox/package.sh --config monjeu.env --binary build-win/ps3base.exe \
+                         --out dist --sign moncertificat.pfx
 ```
 
-`package.sh` prepare le dossier, appelle `makemsix pack`, puis signe avec `osslsigncode`. Mesure :
-paquet de 11 627 octets, `AppxSignature.p7x` present, `osslsigncode verify -CAfile cert.pem`
--> **Succeeded**. Ce qui reste a valider sur la console : que le paquet y soit accepte (contenu
-= vraie application UWP) et que le certificat y soit installe.
+Le manifeste genere est dans `dist/stage/AppxManifest.xml` : identite (`XBOX_PACKAGE_NAME`,
+`XBOX_PUBLISHER`, `XBOX_VERSION`), `Windows.Universal` en `MinVersion 10.0.19041.0`, aucune
+capacite, et **pas** de `runFullTrust` (refuse sur Xbox).
 
-Pour la trace, la voie Windows reste valable et son echec sous Wine est mesure : `makeappx.exe`
-(SDK BuildTools, execute sous Wine 10 **et** Wine 11) demarre, affiche sa banniere, puis sort en
-code 1 sans message ; le journal de Wine montre la cause — `Rtl*GenericTableAvl` est un **stub**
-dans ntdll, dans les deux versions :
+**Mesure du 2026-12-08** : `makemsix pack` produit le paquet (avec `AppxBlockMap.xml` —
+`LfhSize` et empreintes par bloc — et `[Content_Types].xml`), `osslsigncode` ajoute
+`AppxSignature.p7x`, et `osslsigncode verify -CAfile cert.pem` repond **Succeeded**. Ce qui
+reste a valider sur la console : que le paquet y soit accepte (il faut une vraie application
+UWP dedans) et que le certificat y soit installe.
 
-```
-fixme:ntdll:RtlInitializeGenericTableAvl ... stub
-fixme:ntdll:RtlInsertElementGenericTableAvl ... stub
-```
-
-Donc : **le paquet MSIX se fabrique sur un Windows** (une commande `makeappx`), et la signature
-peut se faire des deux cotes (`signtool` sous Windows, `osslsigncode` sous Linux). Les autres
-options — un outil Linux dedie, ou un empaqueteur ecrit a la main (bloc de cartes AppX) — ne
-sont pas ecrites a ce jour.
-
-**La signature, elle, peut se faire depuis Linux** : `osslsigncode` signe les APPX (son README : « PE,
-CAB, CAT, MSI and APPX files »). `makeappx` reste necessaire pour le bloc de cartes du paquet,
-et c'est la seule etape qui demande encore un Windows.
-
-```sh
-openssl pkcs12 -export -out monjeu.pfx -inkey monjeu.key -in monjeu.cer -passout pass:"$CERT_PASSWORD"
-osslsigncode sign -pkcs12 monjeu.pfx -pass "$CERT_PASSWORD" \
-  -in monjeu-1.0.0.0-x64.msix -out monjeu-signe.msix
-```
-
-Un certificat auto-signe suffit pour un usage prive :
+### Le certificat
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
   -keyout monjeu.key -out monjeu.cer -subj "/CN=MonJeu" -addext "extendedKeyUsage=codeSigning"
 openssl pkcs12 -export -out monjeu.pfx -inkey monjeu.key -in monjeu.cer -passout pass:"$CERT_PASSWORD"
 ```
+
+Le certificat (ou son .cer) s'installe sur la console : sans lui, l'installation echoue en
+`0x80073CF0`. La verification d'un paquet signe exige ce certificat comme racine :
+`osslsigncode verify -CAfile monjeu.cer -in paquet.msix`.
+
+### La voie Windows, pour la trace
+
+`makeappx.exe` + `signtool.exe` restent utilisables (le script les prend s'ils sont la), mais
+**ne tournent pas sous Wine** : mesure, Wine 10 comme Wine 11, `Rtl*GenericTableAvl` est un stub
+de ntdll et `makeappx` sort en code 1 sans message. C'est cette impasse qui a mene au MSIX SDK.
 
 ### Mode « jeu » (5 Go) contre mode « application » (1 Go)
 
@@ -811,11 +817,13 @@ utile.
 1. Etape 0 (Linux) -- le jeu tourne. **Bloquant.**
 2. Etape 1 (socle plateforme, Linux) -- tests verts.
 3. Etape 2 (socle plateforme, Windows) -- build vert.
-4. Etape 3 (Wine) -- les tests Windows tournent.
-5. **Choisir le rendu** (D3D12 : wgpu-native ou backend natif). C'est la decision qui
-   commande tout le reste ; la mesurer avant de l'ecrire.
-6. Etape 4 (fenetre/entrees UWP) puis le rendu choisi.
-7. Etapes 5-6 (paquet, deploiement), puis les mesures sur la console.
+4. Etape 3 (Wine) -- les tests Windows tournent, puis le jeu s'affiche.
+5. **Rendu : decision prise** -- wgpu (le miroir de `explore/rR2`), mesure et rendu correct en
+   Vulkan sous Wine. Ce qui reste n'est pas le choix de l'API mais **l'autonomie** du backend
+   (7.1) : sur la console il n'y a pas de Vulkan pour produire les donnees de tirage.
+6. Etape 4 (fenetre/entrees UWP) -- ecrite, a compiler et brancher (7 et 7.3).
+7. Etapes 5-6 (paquet sous Linux, deploiement verifie), puis les mesures sur la console : c'est
+   la seule etape dont la sortie ne peut pas etre vue sans la console.
 
 Une etape n'est finie que si la **sortie attendue** a ete vue. Un « ca devrait marcher »
 n'est pas une etape.

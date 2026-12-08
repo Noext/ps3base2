@@ -36,6 +36,7 @@ done
 
 [ -n "$CONFIG" ] || die "--config <game xbox.env> is required"
 [ -f "$CONFIG" ] || die "no such config: $CONFIG"
+# shellcheck source=/dev/null
 . "$CONFIG"
 
 : "${XBOX_GAME_NAME:?XBOX_GAME_NAME missing from $CONFIG}"
@@ -43,7 +44,7 @@ done
 
 if [ -z "$RUNTIME" ]; then
     # The scripts live in <runtime>/tools/xbox, so the runtime is two levels up.
-    RUNTIME=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+    RUNTIME=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 fi
 [ -f "$RUNTIME/CMakeLists.txt" ] || die "$RUNTIME is not a ps3base checkout"
 

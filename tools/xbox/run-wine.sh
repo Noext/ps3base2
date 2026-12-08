@@ -40,6 +40,7 @@ done
 
 [ -n "$EXE" ] || die "--exe is required"
 [ -f "$EXE" ] || die "no such executable: $EXE"
+# shellcheck source=/dev/null
 [ -n "$CONFIG" ] && [ -f "$CONFIG" ] && . "$CONFIG"
 
 export WINEPREFIX=${WINEPREFIX:-$HOME/.wine-xbox}
@@ -48,7 +49,8 @@ export WINEDEBUG=${WINEDEBUG:--all}
 
 # The game reads its files through the VFS; give it the disc folder explicitly.
 if [ -n "${XBOX_DATA_DIR:-}" ] && [ -d "$XBOX_DATA_DIR" ]; then
-    export PS3BASE_DISC_DIR=$(CDPATH= cd -- "$XBOX_DATA_DIR" && pwd)
+    PS3BASE_DISC_DIR=$(cd -- "$XBOX_DATA_DIR" && pwd)
+    export PS3BASE_DISC_DIR
     echo "== disc: $PS3BASE_DISC_DIR"
 fi
 if [ -n "$FRAMES" ]; then

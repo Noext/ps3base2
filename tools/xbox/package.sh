@@ -32,6 +32,7 @@ done
 
 [ -n "$CONFIG" ] || die "--config is required"
 [ -f "$CONFIG" ] || die "no such config: $CONFIG"
+# shellcheck source=/dev/null
 . "$CONFIG"
 [ -n "$BINARY" ] && [ -f "$BINARY" ] || die "--binary <exe> is required"
 
