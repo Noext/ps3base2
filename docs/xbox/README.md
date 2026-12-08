@@ -653,6 +653,34 @@ Piege au passage : aucun **arret** d'application n'a ete trouve par l'API de ce 
 404, avec le nom de famille comme avec le nom complet). Une application lancee se ferme a la
 manette ; ce n'est pas bloquant, mais c'est a savoir avant de laisser tourner un essai.
 
+### 5.15 wgpu-native ne se charge PAS dans un conteneur applicatif (mesure 2026-12-08)
+
+Brancher wgpu sur le `SwapChainPanel` a bute sur un mur, et le mur est interessant : la DLL de
+wgpu-native qui sert au binaire Win32 **ne peut pas etre chargee dans un conteneur applicatif**.
+
+Les deux mesures qui l'etablissent :
+
+| essai | resultat |
+|---|---|
+| la DLL est **importee** par l'executable (edition de liens contre `libwgpu_native.dll.a`) | l'application ne demarre plus : `0x8027025B`, aucun journal (le chargeur echoue avant `wWinMain`) |
+| la DLL est seulement **presente** dans le paquet, chargee par `LoadLibraryW("wgpu_native.dll")` | l'application **demarre** (`launch=200`) et le journal dit `dll probe: wgpu_native.dll -> 126` |
+
+`126` = `ERROR_MOD_NOT_FOUND` : un module **dependant** manque. La table d'imports de la DLL dit
+lesquels, et ils sont tous du bureau :
+
+```
+api-ms-win-crt-private-l1-1-0.dll   (API set prive de l'UCRT, absent d'un conteneur)
+opengl32.dll  gdi32.dll  setupapi.dll  USERENV.dll  user32.dll  ws2_32.dll
+```
+
+C'est la DLL GNU MinGW que le port utilise sous Wine. Conclusion pratique : **il faut une DLL
+wgpu-native construite pour UWP**, avec le seul backend D3D12 (pas de GL, pas de fenetrage
+bureau). C'est le prochain travail ; le reste de la chaine est en place.
+
+Note : `/api/resourcemanager/screenshot` repond **404** sur cette console, donc la preuve visuelle
+devra venir d'une capture faite autrement (ou d'une mesure de couleurs lue par l'application
+elle-meme).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
