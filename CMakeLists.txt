@@ -518,6 +518,13 @@ add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
 # cellSync2 had no test, and 13 of its 14 handlers are imported by this title.
 # Static, like savedata_guards: the handlers take a ppu::Context& and block on
 # host primitives, so driving them would mostly test the harness.
+# The TROPHY.TRP parser behind sceNpTrophyGetRequiredDiskSpace, which this title
+# imports and which once produced the "Not enough free space" dialogue.
+add_executable(trp_parser tests/trp_parser.cpp)
+target_compile_options(trp_parser PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(trp_parser PRIVATE runtime/include runtime/src)
+add_test(NAME trp_parser COMMAND trp_parser)
+
 add_executable(sync2_contract tests/sync2_contract.cpp)
 target_compile_options(sync2_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(sync2_contract PRIVATE runtime/include)
