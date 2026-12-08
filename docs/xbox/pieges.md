@@ -256,3 +256,14 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Cause : en `sh` POSIX, `. fichier` sans barre oblique cherche dans `PATH`.
 - Solution : resoudre le chemin en absolu avant de charger (fait dans les quatre scripts).
 
+
+### Device Portal d'une Series X : les quatre pieges qui font perdre une soiree
+- `GET /api/auth/csrf-token` repond **404** : le jeton est un cookie pose par
+  `GET /api/app/packagemanager/packages`, et il faut l'envoyer en `Cookie:` **et** en
+  `X-CSRF-Token:` — sinon 403 vide.
+- Envoi de paquet : HTTP/2 + `Expect:` de curl -> 403 ; `--http1.1 -H 'Expect:'` -> 202.
+- Un 202 ne veut pas dire « installe » : lire `/api/app/packagemanager/state`.
+- `0x8007000B` : le `Publisher` du manifeste doit etre exactement le sujet du certificat.
+- Lancement : `appid` = AUMID **base64** en parametre d'URL, corps vide ; un exe Win32 ne se
+  lance pas dans un paquet UWP (`400 Failed to launch the application.`, -2147219190).
+

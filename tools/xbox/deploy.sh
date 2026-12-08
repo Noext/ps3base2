@@ -1,26 +1,33 @@
 #!/bin/sh
-# tools/xbox/deploy.sh -- install a package on a console in developer mode,
-# from Linux, through the Xbox Device Portal's HTTP API.
+# tools/xbox/deploy.sh -- talk to a console in developer mode, from Linux,
+# through the Xbox Device Portal's HTTP API.
 #
-#   tools/xbox/deploy.sh --config <game xbox.env> --host 192.168.1.50 \
-#                        --user <portal user> --package dist/app.msix [--cert app.cer]
+#   tools/xbox/deploy.sh --check  --config <game xbox.env> [--host <ip>]
+#   tools/xbox/deploy.sh --config <game xbox.env> [--host <ip>] \
+#                        --package dist/app.msix [--cert app.cer] [--user <name>]
 #
-# The password is read from XBOX_DEVICE_PASSWORD, never from the command line:
-# a password in argv is in the process list and in the shell history.
+# --check is READ-ONLY: it asks the console who it is and what is installed,
+# and changes nothing. Run it first; it is the cheap proof that the address,
+# the certificate and the API paths are right.
 #
-# NOT VERIFIED ON A CONSOLE as of 2026-12-08: the console was not available.
-# The two endpoints below are the ones the Device Portal web page uses; if one
-# answers 404 or 400, do the same step by hand in the browser (Apps -> Add),
-# then report the exact request here so this script can be corrected.
+# Without --check the script uploads the certificate (if one is given) and the
+# package. That INSTALLS software on the console: do not run it without an
+# explicit go-ahead from whoever owns the console.
 #
-# What the console must be set up with first (once):
-#   Dev Home -> Remote Access Settings -> Enable Xbox Device Portal, and a
-#   username/password. The address is https://<ip>:11443/ (self-signed: -k).
+# Authentication is OPTIONAL. Measured on a Series X (2026-12-08): the portal
+# answered /api/os/info, /api/app/packagemanager/packages and
+# /api/resourcemanager/systemperf with 200 and no credentials, and
+# /api/auth/csrf-token did not exist (404). So the script uses credentials only
+# when --user is given, and a CSRF token only when the console offers one.
+#
+# The password, when there is one, is read from XBOX_DEVICE_PASSWORD, never
+# from the command line: a password in argv is in the process list and in the
+# shell history.
 set -eu
 
 die() { echo "xbox-deploy: $*" >&2; exit 1; }
 
-CONFIG="" HOST="" USER_NAME="" PACKAGE="" CERT=""
+CONFIG="" HOST="" USER_NAME="" PACKAGE="" CERT="" CHECK=0 LAUNCH=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CONFIG=$2; shift 2 ;;
@@ -28,16 +35,13 @@ while [ $# -gt 0 ]; do
         --user) USER_NAME=$2; shift 2 ;;
         --package) PACKAGE=$2; shift 2 ;;
         --cert) CERT=$2; shift 2 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        --check) CHECK=1; shift ;;
+        --launch) LAUNCH=1; shift ;;
+        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
 
-[ -n "$HOST" ] || die "--host <console ip> is required"
-[ -n "$PACKAGE" ] && [ -f "$PACKAGE" ] || die "--package <msix> is required"
-[ -n "$USER_NAME" ] || die "--user <portal user> is required"
-: "${XBOX_DEVICE_PASSWORD:?set XBOX_DEVICE_PASSWORD (never pass a password as an argument)}"
-# shellcheck source=/dev/null
 # POSIX `sh`'s `.' searches PATH when the name has no slash, so `. config.env`
 # fails even when the file is in the current directory. Absolutise first.
 abs_config() {
@@ -51,29 +55,127 @@ if [ -n "$CONFIG" ]; then
     # shellcheck source=/dev/null
     [ -f "$CONFIG" ] && . "$CONFIG"
 fi
+[ -n "$HOST" ] || HOST=${XBOX_HOST:-}
+[ -n "$HOST" ] || die "no console address: --host <ip> or XBOX_HOST in the config"
 
 BASE="https://$HOST:11443"
+AUTH=""
+if [ -n "$USER_NAME" ]; then
+    : "${XBOX_DEVICE_PASSWORD:?set XBOX_DEVICE_PASSWORD when --user is used}"
+    AUTH="$USER_NAME:$XBOX_DEVICE_PASSWORD"
+fi
 
-csrf=$(curl -sS -k -u "$USER_NAME:$XBOX_DEVICE_PASSWORD" "$BASE/api/auth/csrf-token" \
-       | sed -n 's/.*"CSRF-Token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-[ -n "$csrf" ] || die "no CSRF token from $BASE (wrong host, portal disabled, or wrong password)"
+# One curl wrapper, so every call carries the same options and the same
+# optional credentials. --fail-with-body is not in older builds; -f is enough
+# for a status, and the body is kept for the installer's reply.
+gw() {
+    if [ -n "$AUTH" ]; then
+        curl -sS -k -m 60 -u "$AUTH" "$@"
+    else
+        curl -sS -k -m 60 "$@"
+    fi
+}
+
+echo "== console at $BASE"
+info=$(gw -w '\n%{http_code}' "$BASE/api/os/info") || die "no answer from $BASE (wrong address, portal off, or TLS refused)"
+code=$(printf '%s' "$info" | tail -n1)
+[ "$code" = "200" ] || die "/api/os/info answered http $code"
+printf '%s\n' "$info" | sed '$d' | sed 's/^/   /'
+
+pkgs=$(gw -D /tmp/xbox-hdr.txt -w '\n%{http_code}' "$BASE/api/app/packagemanager/packages") || die "packages call failed"
+code=$(printf '%s' "$pkgs" | tail -n1)
+[ "$code" = "200" ] || die "/api/app/packagemanager/packages answered http $code"
+count=$(printf '%s' "$pkgs" | sed '$d' | grep -o '"PackageFullName"' | wc -l | tr -d ' ')
+echo "== $count installed packages readable through the API"
+
+# The CSRF token comes as a COOKIE scoped to /api/app/packagemanager/, set by that
+# GET (measured on a Series X, 2026-12-08). /api/auth/csrf-token does not exist
+# there (404), and a POST carrying only one of the two forms is refused with a
+# bare 403: BOTH the Cookie header and X-CSRF-Token must carry the same value.
+csrf=$(sed -n 's/^[Ss]et-[Cc]ookie: CSRF-Token=//p' /tmp/xbox-hdr.txt | tr -d '\r' | head -n1)
+if [ -n "$csrf" ]; then
+    echo "== CSRF token read from the packages call"
+else
+    echo "== no CSRF cookie offered; posting without one (see guide if it answers 403)"
+fi
+
+if [ "$CHECK" = "1" ]; then
+    perf=$(gw -w '\n%{http_code}' "$BASE/api/resourcemanager/systemperf") || true
+    if [ "$(printf '%s' "$perf" | tail -n1)" = "200" ]; then
+        echo "== memory as the console reports it:"
+        printf '%s' "$perf" | sed '$d' | sed 's/,/\n/g' | grep -E 'AvailablePages|CommitLimit|CommittedPages|PageSize' | sed 's/^ *//;s/^/   /'
+    fi
+    echo "== read-only check done; nothing was changed"
+    exit 0
+fi
+
+# One POST helper. Two things measured on a Series X (2026-12-08) are baked in:
+#  - both the CSRF cookie and the X-CSRF-Token header must carry the same value,
+#    or the console answers a bare 403;
+#  - a large multipart body over HTTP/2 with curl's default `Expect:` header is
+#    refused with 403 too; --http1.1 -H 'Expect:' answers 202.
+gw_post() {
+    _path=$1
+    shift
+    if [ -n "$csrf" ]; then
+        _out=$(gw --http1.1 -H 'Expect:' -H "Cookie: CSRF-Token=$csrf" -H "X-CSRF-Token: $csrf" "$@" -w '\n%{http_code}' "$BASE$_path")
+    else
+        _out=$(gw --http1.1 -H 'Expect:' "$@" -w '\n%{http_code}' "$BASE$_path")
+    fi
+    _code=$(printf '%s' "$_out" | tail -n1)
+    printf '%s' "$_out" | sed '$d'
+    case "$_code" in
+        2??) return 0 ;;
+        *) echo "xbox-deploy: POST $_path answered http $_code" >&2; return 1 ;;
+    esac
+}
+
+# Wait for the deploy to finish and report what the console says. A 202 only
+# means the request was accepted; the verdict is here, and it carries the error
+# code that explains a refusal (0x8007000B, 0x80073CF0, ...).
+deploy_state() {
+    _i=0
+    while [ "$_i" -lt 30 ]; do
+        _s=$(gw -w '\n%{http_code}' "$BASE/api/app/packagemanager/state")
+        _c=$(printf '%s' "$_s" | tail -n1)
+        _b=$(printf '%s' "$_s" | sed '$d')
+        case "$_b" in
+            *'"Success" : true'*) echo "== deploy state: $_b"; return 0 ;;
+            *'"Success" : false'*) echo "== deploy state: $_b" >&2; return 1 ;;
+        esac
+        [ "$_c" = "200" ] || { echo "== state http $_c" >&2; return 1; }
+        _i=$((_i + 1))
+        sleep 4
+    done
+    echo "== deploy state: still running after $((_i * 4)) s" >&2
+    return 1
+}
+
+if [ "$LAUNCH" = "1" ]; then
+    # The AUMID is PackageFamilyName!AppId, and THIS API wants it base64-encoded
+    # in a query parameter, with an empty body (measured: a plain value answers
+    # 'Failed to decode expected base64 encoded parameter', no body answers 411).
+    name=${XBOX_PACKAGE_NAME:-}
+    [ -n "$name" ] || die "XBOX_PACKAGE_NAME is needed to find the app (config)"
+    entry=$(printf '%s' "$pkgs" | sed '$d' | tr ',' '\n' | grep -A12 "\"PackageFamilyName\" : \"$name\"" | grep -o '"PackageRelativeId" : "[^"]*"' | head -n1 | sed 's/.*: "//;s/"$//')
+    [ -n "$entry" ] || die "$name is not installed on this console"
+    appid=$(printf '%s' "$entry" | base64 -w0 | sed 's/+/%2B/g;s|/|%2F|g;s/=/%3D/g')
+    echo "== launching $entry"
+    gw_post "/api/taskmanager/app?appid=$appid" -d '' || die "launch refused (see the code above: a Win32 executable in a UWP package cannot be activated)"
+    echo "== launch request accepted"
+    exit 0
+fi
+
+[ -n "$PACKAGE" ] && [ -f "$PACKAGE" ] || die "--package <msix> is required (or use --check / --launch)"
 
 if [ -n "$CERT" ]; then
     [ -f "$CERT" ] || die "no such certificate: $CERT"
-    echo "== trusting certificate $CERT"
-    # The console refuses a package it cannot verify (0x80073CF0).
-    curl -sS -k -u "$USER_NAME:$XBOX_DEVICE_PASSWORD" -H "X-CSRF-Token: $csrf" \
-         -F "file=@$CERT" "$BASE/api/app/packagemanager/certificate" \
-         || die "certificate upload failed"
+    echo "== uploading certificate $CERT"
+    gw_post /api/app/packagemanager/certificate -F "file=@$CERT" || die "certificate upload failed"
 fi
 
-echo "== installing $(basename "$PACKAGE")"
-curl -sS -k -u "$USER_NAME:$XBOX_DEVICE_PASSWORD" -H "X-CSRF-Token: $csrf" \
-     -F "file=@$PACKAGE" "$BASE/api/app/packagemanager/package" \
-     -o /tmp/xbox-deploy.json -w 'http %{http_code}\n' || die "upload failed"
-cat /tmp/xbox-deploy.json
+echo "== installing $(basename "$PACKAGE") -- this modifies the console"
+gw_post "/api/app/packagemanager/package?package=$(basename "$PACKAGE")" -F "file=@$PACKAGE" || die "upload refused"
+deploy_state || die "deploy failed (the exact code is above)"
 
-# A successful upload only means the console accepted the bytes. The app shows
-# up in the console's app list; launching it there is the real test, and the
-# first launch is the one to watch.
-echo "== uploaded. On the console: Dev Home -> Apps -> $(printf '%s' "${XBOX_PUBLISHER_DISPLAY:-the app}") -> Launch"
+echo "== installed. Launch it with: $0 --launch --config <config> --host <ip>"

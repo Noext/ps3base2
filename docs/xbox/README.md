@@ -735,25 +735,35 @@ tenable, la decision se prend avec le chiffre en main.
 ## 9. Etape 6 -- deployer et lancer
 
 ```sh
-export XBOX_DEVICE_PASSWORD='...'        # jamais en argument de commande
-tools/xbox/deploy.sh --config monjeu.env --host 192.168.1.50 --user monjeu \
+# 1. lecture seule : la console repond-elle, et ou en est-elle ?
+tools/xbox/deploy.sh --check --config monjeu.env --host <ip>
+
+# 2. installation (modifie la console)
+tools/xbox/deploy.sh --config monjeu.env --host <ip> \
                      --package dist/monjeu-1.0.0.0-x64.msix --cert monjeu.cer
+
+# 3. lancement (AUMID calcule depuis les paquets installes)
+tools/xbox/deploy.sh --launch --config monjeu.env --host <ip>
 ```
 
-L'API est documentee par Microsoft : `POST /api/app/packagemanager/package?package=<nom>`, corps = le
-paquet, et la famille **Xbox** est listee
-dans [la reference](https://learn.microsoft.com/en-us/windows/uwp/debug-test-perf/device-portal-api-core).
-Deux pieges : les POST exigent un jeton **CSRF** (`GET /api/auth/csrf-token`), et sur Xbox le
-certificat ne fait pas partie de ce POST (contrairement a IoT/Desktop) : il s'installe a part,
-avant le paquet.
+Sans authentification, comme sur la console de test : rien de plus a fournir. Avec
+authentification : `--user <nom>` et `XBOX_DEVICE_PASSWORD` (jamais en argument).
 
-Si l'API repond 404/400, faire la meme chose dans un navigateur : `https://<ip>:11443` ->
-**Apps** -> ajouter le certificat, puis le paquet. Dans les deux cas, le lancement se fait **sur
-la console** : *Dev Home* -> *Apps*.
+**Ce que le portail d'une Series X a repondu, mesure le 2026-12-08** (et ce que le script fait
+maintenant) :
 
-Ce qu'on doit voir au premier lancement : l'application apparait, se lance, et le journal
-(ecrit dans son dossier local) montre le boot du runtime. Un ecran noir avec un journal qui
-avance n'est pas un echec : c'est le rendu qui manque.
+| ce qu'on croyait | ce qui se passe vraiment |
+|---|---|
+| le jeton CSRF vient de `GET /api/auth/csrf-token` | cet endpoint **n'existe pas** (404) ; le jeton est un **cookie** pose par un GET sur `/api/app/packagemanager/packages`, et il doit etre envoye **deux fois** : `Cookie: CSRF-Token=...` **et** `X-CSRF-Token: ...`. Un seul des deux -> **403** vide |
+| un `curl -F` suffit pour envoyer le paquet | 25 Mo en HTTP/2 avec l'en-tete `Expect:` de curl -> **403** ; `--http1.1 -H 'Expect:'` -> **202** `Deploy request accepted and being processed` |
+| 202 veut dire installe | non : le verdict est dans `GET /api/app/packagemanager/state` (`Success: true`, ou un code d'erreur explicite) |
+| le manifeste peut nommer l'editeur comme on veut | **0x8007000B** tant que le `Publisher` du manifeste n'est pas **exactement** le sujet du certificat signataire (pas de champs en plus) |
+| l'app se lance avec `POST /api/taskmanager/app` | l'`appid` doit etre l'AUMID **en base64**, en parametre d'URL, avec un **corps vide** ; sinon 411 (`Length Required`) ou 400 (`Failed to decode expected base64 encoded parameter`) |
+
+Et le resultat qui compte : un paquet contenant un **executable Win32** s'installe mais **ne se
+lance pas** — `400 Failed to launch the application.` (`ErrorCode -2147219190`), parce qu'il n'y
+a pas de point d'entree UWP a activer. C'est la couche UWP (section 7) qui fait la difference,
+pas le paquet.
 
 ### 9.1 Verifier `deploy.sh` sans console (mesure 2026-12-08)
 
