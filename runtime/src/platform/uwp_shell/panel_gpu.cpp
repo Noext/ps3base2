@@ -19,6 +19,7 @@ WGPUDevice device = nullptr;
 WGPUQueue queue = nullptr;
 bool adapter_done = false;
 bool device_done = false;
+bool configured_late = false;
 
 void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter a, WGPUStringView, void*, void*) {
     if (status == WGPURequestAdapterStatus_Success) adapter = a;
@@ -99,19 +100,10 @@ void grove_gpu_start(void* panel_native) {
     queue = wgpuDeviceGetQueue(device);
     grove_log_appdata("gpu: device and queue acquired");
 
-    WGPUSurfaceConfiguration cfg{};
-    cfg.device = device;
-    cfg.format = WGPUTextureFormat_BGRA8Unorm;
-    /* CopyDst: the runtime's frames are copied INTO the swapchain image. */
-    cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst;
-    cfg.width = 1280;
-    cfg.height = 720;
-    cfg.presentMode = WGPUPresentMode_Fifo;
-    cfg.alphaMode = WGPUCompositeAlphaMode_Opaque;
-    wgpuSurfaceConfigure(surface, &cfg);
-    grove_log_appdata("gpu: surface configured 1280x720");
-
-    CreateThread(nullptr, 0, orange_thread, nullptr, 0, nullptr);
+    configured_late = false;   /* configured late, by the present thread */
+    /* orange thread removed: it called wgpuSurfaceGetCurrentTexture before the
+     * surface was configured, which panics ("Surface is not configured for
+     * presentation"). The present thread configures, then presents. */
 }
 
 /* Display the runtime's frames.
@@ -130,6 +122,22 @@ extern "C" void grove_present_runtime_frames(void* read_frame) {
     unsigned char* a = static_cast<unsigned char*>(VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     unsigned char* b = static_cast<unsigned char*>(VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!a || !b) return;
+    /* Configure LATE: on the console wgpuSurfaceConfigure crashed when it ran from
+     * the Loaded handler, before the panel had been laid out. */
+    if (!configured_late) {
+        Sleep(2000);
+        WGPUSurfaceConfiguration cfg{};
+        cfg.device = device;
+        cfg.format = WGPUTextureFormat_BGRA8Unorm;
+        cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst;
+        cfg.width = 1280;
+        cfg.height = 720;
+        cfg.presentMode = WGPUPresentMode_Fifo;
+        cfg.alphaMode = WGPUCompositeAlphaMode_Opaque;
+        wgpuSurfaceConfigure(surface, &cfg);
+        configured_late = true;
+        grove_log_appdata("gpu: surface configured late, from the present thread");
+    }
     WGPUTexture tex = nullptr;
     UINT32 tw = 0, th = 0;
     int frames = 0;

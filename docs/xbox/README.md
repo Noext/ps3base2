@@ -1603,6 +1603,34 @@ coquille est invisible et le diagnostic s'arrete au dernier `gpu:` affiche.
 processus n'est vivant, il redemarre la console (avec `Content-Length: 0`), sinon il s'arrete en
 disant de fermer l'application sur la console.
 
+### 5.46 Le stderr de la coquille parle : deux morts differentes (mesure 2026-12-09)
+
+La redirection de `stderr` (`shellerr.cpp`, des la premiere ligne de `OnLaunched`) a transforme le
+diagnostic. Deux versions successives l'illustrent :
+
+| version | ce que dit `shell-stderr.log` | conclusion |
+|---|---|---|
+| 0.1.8.2 | `Surface is not configured for presentation` (abandon Rust) | le thread orange appelait `wgpuSurfaceGetCurrentTexture` **avant** toute configuration : c'est un bug de ma coquille, pas de wgpu |
+| 0.1.8.3 | **fichier vide** (0 octet), processus disparu avant 3 s | plus aucune panique : la mort est **silencieuse**, et elle tombe pile sur `wgpuSurfaceConfigure` appele depuis le thread de presentation |
+
+**Configuration tardive : ce que ca a appris.** Deplacer `wgpuSurfaceConfigure` hors du gestionnaire
+`Loaded` (ou il tuait l'application) vers le thread de presentation, apres 2 s, a fait *vivre*
+l'application plus longtemps et a permis au runtime de demarrer (`ps3base_uwp_main entered`). Le
+`Loaded` est donc bien trop tot pour configurer une swapchain de panneau.
+
+**Ce qui reste, et l'hypothese a tester.** Un abandon silencieux dans `wgpuSurfaceConfigure` ressemble
+a une faute d'acces, pas a une erreur de validation. La piste la plus solide : wgpu 29 documente
+`WGPUSurfaceSourceSwapChainPanel` comme prenant l'interface d'un panneau **WinUI 3**
+(`Microsoft.UI.Xaml.Controls.SwapChainPanel`, `ISwapChainPanelNative` de
+`microsoft.ui.xaml.media.dxinterop`), alors que notre coquille est en **UWP XAML classique**
+(`Windows.UI.Xaml.Controls.SwapChainPanel`) : les IID different. L'experience decisive est de ne plus
+passer par wgpu pour le panneau du tout — creer une swapchain DXGI a la main (`CreateSwapChainForComposition`
+puis `ISwapChainPanelNative::SetSwapChain`) et y copier les pixels du runtime.
+
+Note : le `wgpuSurfaceConfigure` d'une surface de panneau doit **suivre** la mise en page du panneau,
+jamais la preceder ; et un `stderr` non redirige rend une faute silencieuse indiscernable d'un
+`E_ABORT` du portail.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
