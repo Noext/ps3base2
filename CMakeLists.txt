@@ -464,6 +464,20 @@ add_test(NAME check_guard_headers_used
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# check_stub_success: a handler must not answer success without doing anything (D-002).
+# 18 handlers still do: an empty body that returns 0 tells the caller the work ran, and
+# the failure then surfaces far from its cause. The port answers ENOSYS *by name* when it
+# has no handler at all, so an empty OK is strictly worse than no handler.
+# The count may not go up: removing a stub lowers it, adding one fails the test with its
+# file and line. Verified detecting by appending one `HLE_FUNC(x, y) { ret(ctx, 0); }` to
+# cellRtc.cpp: the count went 18 -> 19 and the test failed; the file was restored.
+# One handler is exempt because zero IS its answer: cellFiberPpuSelf returns the fiber id
+# of the calling PPU thread, which is 0 when that thread is not a fiber (RPCS3
+# cellFiber.cpp:221). The first version of the script counted it and was wrong.
+add_test(NAME check_stub_success
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_stub_success.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_executable(lv2_clock tests/lv2_clock.cpp)
 target_compile_options(lv2_clock PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(lv2_clock PRIVATE runtime/include)
