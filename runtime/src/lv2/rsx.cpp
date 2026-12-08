@@ -712,9 +712,30 @@ void fifo_thread() {
                 auto unit_enabled = [&](uint32_t u) { return (reg(0x1A0C + u * 0x20) >> 31) & 1u; };
                 uint32_t te = 0;
                 for (uint32_t u = 0; u < 4; u++) if (unit_enabled(u)) te |= 1u << u;
-                LOG_INFO("draw", "prim 0x%x idx 0x%x/%u vtx 0x%x target 0x%x %ux%u tex %s",
+                /* The surface registers, at the offsets the method table gives
+                 * them (refs/rpcs3/rpcs3/Emu/RSX/gcm_enums.h:560-570):
+                 *   0x0200 SURFACE_CLIP_HORIZONTAL  origin_x | width<<16
+                 *   0x0204 SURFACE_CLIP_VERTICAL    origin_y | height<<16
+                 *   0x0208 SURFACE_FORMAT           colour/depth format, NOT a size
+                 *   0x020C SURFACE_PITCH_A          pitch, NOT a height
+                 *   0x0220 SURFACE_COLOR_TARGET     0 = surface A
+                 *   0x0210 SURFACE_COLOR_AOFFSET    where the colour surface is
+                 * The previous line read 0x0200 as an address, 0x0208 as a width
+                 * and 0x020C as a height, so it printed "0x0 151650632x5120" --
+                 * a format and a pitch dressed as a target. That is what sent
+                 * the diagnosis after a corrupt surface that was never corrupt:
+                 * an instrument that misnames its own registers is worse than
+                 * none, because its numbers look like evidence. */
+                const uint32_t clip_h = reg(0x0200);
+                const uint32_t clip_v = reg(0x0204);
+                const uint32_t surf_fmt = reg(0x0208);
+                const uint32_t surf_pitch = reg(0x020C);
+                const uint32_t surf_target = reg(0x0220);
+                const uint32_t surf_off = reg(0x0210);
+                LOG_INFO("draw", "prim 0x%x idx 0x%x/%u vtx 0x%x target %u off 0x%x %ux%u pitch %u fmt 0x%x tex %s",
                          reg(0x1808), reg(0x1674), reg(0x1678) & 0xFFFF, reg(0x1680),
-                         reg(0x0200), reg(0x0208), reg(0x020C), te ? "on" : "off");
+                         surf_target, surf_off,
+                         clip_h >> 16, clip_v >> 16, surf_pitch, surf_fmt, te ? "on" : "off");
                 /* Which texture is actually bound, per unit. The text runs use a
                  * specific atlas; if the bound address or format is not that
                  * atlas, the striping comes from a wrong binding, not from the
