@@ -151,6 +151,38 @@ int main() {
         }
     }
 
+    /* 4. A non-null but UNMAPPED pointer must be refused, not written through.
+     *
+     * Both of these faulted before the fix: `current` was only null-checked on
+     * the early path, and `list_num` was never range-checked at all. The address
+     * is deliberately far outside the guest window, so range_mapped says no. */
+    const uint32_t unmapped = 0xFFFFFFF0u;
+    check(!vm::range_mapped(unmapped, 4), "the test's unmapped address is really unmapped");
+    {
+        ppu::Context ctx{};
+        ctx.gpr[3] = 0;              /* list_num == 0: the early path */
+        ctx.gpr[4] = 0;
+        ctx.gpr[5] = unmapped;       /* current: non-null, unmapped */
+        auto fn = hle::find("cellUserInfo", "cellUserInfoGetList");
+        if (fn) {
+            fn(ctx, base);
+            check(static_cast<uint32_t>(ctx.gpr[3]) != 0, "GetList refuses an unmapped `current` on the early path");
+        }
+    }
+    {
+        Buf num = alloc(4);
+        Buf list = alloc(LIST_SIZE);
+        ppu::Context ctx{};
+        ctx.gpr[3] = unmapped;       /* list_num: non-null, unmapped */
+        ctx.gpr[4] = list.ea;
+        ctx.gpr[5] = num.ea;
+        auto fn = hle::find("cellUserInfo", "cellUserInfoGetList");
+        if (fn) {
+            fn(ctx, base);
+            check(static_cast<uint32_t>(ctx.gpr[3]) != 0, "GetList refuses an unmapped `list_num`");
+        }
+    }
+
     if (g_failures) {
         std::printf("FAILED %d of %d checks\n", g_failures, g_checks);
         return 1;
