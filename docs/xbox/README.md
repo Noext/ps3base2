@@ -1059,6 +1059,33 @@ pas de plus de 50 ms. L'entree UWP desactive donc l'epinglage par defaut (`GOWA_
 variable n'est pas fournie) ; le jour ou le placement sera voulu sur console, il faudra le derivier
 des cœurs que le conteneur possede, pas de ceux de l'hote.
 
+### 5.28 Le tampon d'affichage est noir sans renderer — console et Wine pareil (mesure 2026-12-08)
+
+Le runtime sait vider une image **sans GPU** : `PS3BASE_DUMP_FRAMES=<n>` ecrit un PPM toutes les n
+images en lisant directement la memoire d'invite, et journalise le nombre de pixels non noirs.
+C'est l'instrument qui manquait pour savoir si le jeu *dessine* quelque chose.
+
+Mesure, meme binaire, meme disque, trois environnements :
+
+| environnement | tirages | `frame: ... nonblack` |
+|---|---|---|
+| console | `draw 1k/s` | **0/921600 (0,00 %)** |
+| Wine, Vulkan **desactive** | `draw 1k/s` | **0/921600 (0,00 %)** |
+| Wine, Vulkan actif | `draw 1k/s` | le port affiche le jeu (mesures precedentes) |
+
+Conclusion nette : **le tampon d'affichage est rempli par le renderer de l'hote, pas par le jeu**.
+Sans renderer, l'image reste noire — sur la console comme sous Wine. Le jeu, lui, soumet bien ses
+tirages (1 k/s) : c'est le rendu qui manque, et il manque de la meme facon des deux cotes.
+
+Cela cadre le travail restant, et il n'y en a qu'un : **faire rasteriser le backend wgpu du runtime**
+au lieu de son chemin Vulkan. Tout le reste est en place sur la console : application UWP qui
+demarre, `SwapChainPanel` dont la surface wgpu est prouvee (60 images), manette lue, jeu qui tourne
+a ~41 img/s dans 289 Mo, donnees en place, journal lisible.
+
+Deux pieges evites pour ce diagnostic : `PS3BASE_DUMP_FRAMES` doit etre espace (une image toutes
+les 400, sinon 2,7 Mo x 41 par seconde), et `PS3BASE_FRAME_DIR` doit pointer vers le dossier
+inscriptible — c'est l'entree UWP qui les renseigne.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
