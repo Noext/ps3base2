@@ -1260,6 +1260,43 @@ signifie qu'il **ne voit aucune source** alors que nous lui passons une chaine S
 l'autre) ; le prochain essai doit reconstruire la DLL depuis l'arbre dont on compile les en-tetes,
 et garder les deux au meme endroit.
 
+### 5.35 La cause du panic : la DLL wgpu sans la fonctionnalite `spirv` (mesure 2026-12-08)
+
+Le panic `Shader not provided` (`conv.rs:783`) n'etait ni un desaccord d'en-tetes ni une chaine
+mal construite : la **DLL wgpu-native avait ete construite sans la fonctionnalite `spirv`**. Dans
+`conv.rs`, la branche qui accepte du SPIR-V est sous `#[cfg(feature = "spirv")]` ; sans elle, un
+module dont la seule source est SPIR-V tombe dans `panic!("Shader not provided.")`, et un panic
+dans une fonction sans deroulement abandonne le processus.
+
+La DLL livree avait ete construite avec `--features dx12,wgsl`. Il faut :
+
+```sh
+cargo build --release --target x86_64-pc-windows-msvc --no-default-features \
+    --features dx12,wgsl,spirv --lib
+```
+
+Mesure : DLL de 5 223 936 o (sans `spirv`) -> **6 383 104 o** (avec). Sur la console, la difference
+est nette :
+
+| | avant | apres |
+|---|---|---|
+| processus apres 20 s | **mort** | **vivant, 696 Mo** |
+| `panic` dans stderr | oui | **0** |
+| `mirror draw` | 1 puis mort | **4 et il continue** |
+
+Deux pieges d'outillage rencontres au passage : `rustup` n'est pas dans le `PATH` d'un script `sh`
+(`PATH=/root/.cargo/bin:$PATH`), et rustc par defaut est **1.85.1**, trop vieux pour wgpu-native
+(`rust-version = 1.87`) ; il faut `RUSTUP_TOOLCHAIN=1.93`.
+
+### Ce qui reste pour l'image
+
+La coquille et le runtime ont chacun leur instance wgpu sur le meme `SwapChainPanel` : la coquille
+efface en orange a chaque image, donc elle recouvre ce que le runtime presente. La prochaine etape
+est de **laisser le panneau au runtime** (la coquille s'arrete apres ses premieres images), et de
+fournir au miroir les textures qu'il ignore encore (`mirror tex unit N SKIPPED (texture null)`) :
+elles viennent du chemin Vulkan, qu'il faut remplacer par la memoire d'invite, exactement comme
+pour les cibles de rendu (5.32).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

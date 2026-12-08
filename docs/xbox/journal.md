@@ -99,4 +99,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-08 | Debloquer la presentation | `present()` sortait si Vulkan etait absent -> condition ouverte a `wgpu::device_ready()` | le backend presente ; l'app meurt juste apres le 1er tirage miroir |
 | 2026-12-08 | Rendre visible la mort silencieuse | `SetStdHandle(STD_ERROR_HANDLE, <LocalState>\stderr.log)` dans l'entree UWP | `panicked at src/conv.rs:783: Shader not provided` puis `panic in a function that cannot unwind -> aborting` |
 | 2026-12-08 | Comprendre le panic | nous passons 2467 mots de SPIR-V mais wgpu ne voit aucune source | hypothese : revision d'en-tete vs DLL ; reconstruire la DLL depuis les memes en-tetes |
+| 2026-12-08 | Construire wgpu-native avec `spirv` | DLL 5 223 936 -> **6 383 104** o (`--features dx12,wgsl,spirv`) ; rustup hors PATH et rustc 1.85.1 trop vieux -> `PATH=/root/.cargo/bin:$PATH`, `RUSTUP_TOOLCHAIN=1.93` | garde |
+| 2026-12-08 | Verifier sur la console | **processus vivant 696 Mo apres 20 s**, `panic` : 0, `mirror draw` : 4 et continue | **garde** : le panic est resolu ; l'image reste orange car la coquille efface encore le panneau |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |
