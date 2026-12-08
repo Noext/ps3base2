@@ -159,3 +159,23 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Cause : `CreateWindowW(..., window_title_w(), ...)` ; la conversion implicite n'existe pas.
 - Solution : `.c_str()`. Le fichier n'avait jamais ete compile sous Windows.
 
+
+### `wgpuInstanceWaitAny` panique (`src/unimplemented.rs:233`, `panic_cannot_unwind`)
+- Cause : la release wgpu-native v29 Windows GNU n'implemente pas l'attente bloquante.
+- Solution : attendre avec `WGPUCallbackMode_AllowProcessEvents` + `wgpuInstanceProcessEvents`
+  dans une boucle (le mode d'une boucle de jeu, de toute facon). Voir `tools/xbox/probes/`.
+
+### `unimplemented function d3d12core.dll.D3D12GetInterface` sous Wine
+- Cause : `WINEDLLOVERRIDES="d3d12=n,b"` seul laisse Wine charger **sa** `d3d12core.dll`.
+- Solution : nommer les deux : `WINEDLLOVERRIDES="d3d12,d3d12core=n,b"`, avec les deux DLL de
+  vkd3d-proton copiees dans `system32`.
+
+### D3D12 sous Wine : `Parent device is lost` a la creation du peripherique
+- Symptome : l'adaptateur D3D12 est enumere, puis wgpu rapporte `no device -- Parent device is
+  lost` ; cote vkd3d `d3d12_pipeline_state_init_compute: ... hr 0x80070057`.
+- Constat mesure (2026-12-08, vkd3d-proton 2.14 et 3.2, kernel 6.14.11, wine 10) : la
+  compilation du shader interne de vkd3d echoue apres la detection « AMDGPU broken kernel ».
+- A faire : essayer une autre version de Wine, un reglage `VKD3D_CONFIG` qui evite ce chemin, ou
+  valider D3D12 sur un Windows / sur la console. **Ne pas** conclure que wgpu ne marche pas :
+  la meme sonde passe en Vulkan et relit la couleur exacte.
+

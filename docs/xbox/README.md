@@ -234,6 +234,37 @@ Ce que la configuration Windows **ne fait pas** : SDL (le presenter Windows cree
 Win32 et sa surface `VK_KHR_win32_surface` ; SDL n'est lie que hors Windows), FFmpeg, DLSS et
 Streamline (facultatifs, annonces absents a la configuration).
 
+### 5.4 Verifier wgpu et D3D12 **avant** de porter le rendu (mesure 2026-12-08)
+
+Le rendu est la partie qui coute des semaines ; la question qui la commande tient en un
+programme de 150 lignes, fourni dans `tools/xbox/probes/` : creer une instance wgpu,
+demander un adaptateur, creer un peripherique, faire un clear 4x4, relire les pixels.
+
+```sh
+cd tools/xbox/probes
+# Windows (release GNU de wgpu-native), sous Wine ou sur Windows
+x86_64-w64-mingw32-gcc -O2 -o probe.exe wgpu_probe.c -Iinclude -Llib -lwgpu_native \
+    -lws2_32 -luserenv -lbcrypt -lntdll -lole32 -loleaut32
+WINEDLLOVERRIDES="d3d12,d3d12core=n,b" wine probe.exe
+```
+
+Resultat mesure sur cette machine :
+
+| chemin | resultat |
+|---|---|
+| wgpu-native **Vulkan**, Linux natif | **PASS** : `adapter: backend=6 vendor=radv`, `device ok`, `pixel0 = 25 204 51 255` |
+| wgpu-native **D3D12**, Windows sous Wine + vkd3d-proton 2.14 puis 3.2 | adaptateur enumere (`backend=4`), puis `FAIL: no device -- Parent device is lost` ; cote vkd3d : `d3d12_pipeline_state_init_compute: ... hr 0x80070057` |
+
+Conclusion pour un portage : **le code wgpu est bon** (la sonde passe en Vulkan et relit la
+couleur exacte) ; c'est le couple Wine + vkd3d-proton qui refuse le peripherique D3D12 ici. Ce
+n'est pas une raison d'abandonner D3D12 (la console en a besoin), mais c'est une raison de ne
+pas batir le plan de mesure sur Wine pour ce chemin : prevoir un Windows (ou la console) pour
+valider D3D12, et garder Wine pour Vulkan.
+
+Deux pieges deja payes, ecrits dans `tools/xbox/probes/README.md` : `wgpuInstanceWaitAny`
+panique dans la release v29 (utiliser `WGPUCallbackMode_AllowProcessEvents`), et
+`WINEDLLOVERRIDES` doit nommer `d3d12` **et** `d3d12core`.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
