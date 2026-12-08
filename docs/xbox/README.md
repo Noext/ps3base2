@@ -1006,6 +1006,36 @@ Mesure utile : `POST /api/filesystem/apps/file` accepte un fichier de **1 479 81
 - l'API **ne cree pas les dossiers** : c'est l'application qui cree `disc/PS3_GAME/USRDIR` a son
   demarrage, sinon l'envoi repond `500` (`File move failed`).
 
+### 5.26 90 secondes sur la console : 3961 images, 289 Mo, aucun tirage (mesure 2026-12-08)
+
+Apres 96 s d'execution continue :
+
+```
+I rsx: flip 3961 (buffer 0) worst 93.8 ms, >50ms 4, >100ms 0
+I rsx: fifo 5s: busy 24.5%, idle 75.5%, methods 21.7% (39k/s)
+I rsx: fifo 5s packets: draw 0.0% (0k/s) flip 21.6% (0k/s) bulk 13k/s
+I main: pgw: 17597 host writes, 14928902 bytes, 0 staged for overlap
+I savedata: load 'NPUB31790SETTINGS' -> no data
+I fs: open 'PS3DataMain.obb' flags 00 -> 14
+```
+
+- **3961 images en 96 s, soit ~41 img/s**, aucun crash ;
+- memoire de l'application **stable a 289 Mo** pendant tout l'essai — la limite de 1 Go du mode
+  application n'est pas un probleme pour ce titre ;
+- le jeu lit ses archives et ecrit en memoire (`pgw: 17597 host writes`), cherche ses sauvegardes
+  (`no data`, normal au premier lancement) ;
+- **`draw 0.0%`** : aucune geometrie n'est encore dessinee. Le jeu est dans sa phase de chargement,
+  pas a l'ecran titre.
+
+Une piste concrete dans le journal : le jeu demande des fichiers de shaders qui n'existent pas sur
+le disque (`Shaders/4000031.vert`, `.pix`, ... -> `ENOENT`) ; ils voyagent normalement dans les
+archives, et savoir si le jeu les attend ou les recompile est le prochain point a instruire.
+
+C'est aussi le point ou le plan doit etre honnete : **le jeu tourne, il ne se voit pas**. Le
+rendu reste `headless` (Vulkan absent) et la surface wgpu affiche encore le clear de la coquille.
+Les deux chantiers qui restent sont donc (1) comprendre l'absence de tirages, (2) brancher le
+backend wgpu du runtime sur le `SwapChainPanel` au lieu de son chemin Vulkan.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
