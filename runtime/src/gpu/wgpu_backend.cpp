@@ -2132,6 +2132,23 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * reads is the one a monitor sees. */
 void present_frame() {
     if (!g.ready) return;
+    /* PS3BASE_WGPU_STATS=<n>: report what the mirror has accumulated every n
+     * presents. Added to answer one question by measurement: the mirror draws
+     * and then the run stops, so the exit-time summary never prints. If a
+     * counter grows without bound, that is the answer. */
+    {
+        static const long every = std::getenv("PS3BASE_WGPU_STATS") ? std::atol(std::getenv("PS3BASE_WGPU_STATS")) : 0;
+        static uint64_t presents = 0;
+        if (every > 0 && (presents % uint64_t(every)) == 0) {
+            std::fprintf(stderr,
+                         "wgpu: stats at present %llu: draws %llu pipelines %llu textures %llu uploaded %.1f MiB errors %d skipped %llu\n",
+                         (unsigned long long)presents, (unsigned long long)s.draws,
+                         (unsigned long long)s.pipelines, (unsigned long long)s.textures,
+                         double(s.upload_bytes) / (1024.0 * 1024.0), g.errors,
+                         (unsigned long long)s.skipped);
+        }
+        presents++;
+    }
     end_pass();
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);

@@ -884,6 +884,39 @@ profil (`PS3BASE_PROFILE=gta`), et les donnees du disque ; puis faire demarrer l
 `LocalState` comme dossier courant (`SetCurrentDirectoryW`) pour que ses chemins relatifs
 tombent juste.
 
+### 5.22 Le jeu BOOTE sur la console, jusqu'a l'execution invitée (mesure 2026-12-08)
+
+Apres avoir depose dans `LocalState` l'ELF du jeu et `liblv2.elf`, et fait creer l'arborescence par
+l'application elle-meme (l'API de dossiers du portail refuse de creer un dossier), le runtime va
+beaucoup plus loin qu'aucun essai precedent :
+
+```
+I loader: loaded gta (bin/gta/EBOOT.elf) text 0x00010200-0x006fdb5c toc 0x007855e8 entry 0x0077b718
+I loader: loaded liblv2 (out-gta/gen/reloc/liblv2.elf) text 0x30000000-0x30013b68 toc 0x3001c620
+I ppu: thread 0x1000000 'main_thread' start entry opd 0x30013bd8
+I memory: sys_memory_allocate(0x10000 flags 0x200) -> 0x10000000
+E loader: cannot read .../out-gta/gen/reloc/libsysmodule.elf
+E crash: exception 0xc0000005 at ... (guest 0x4) thread main_thread 0x1000000
+```
+
+Autrement dit : les deux ELF se chargent, **les threads PPU demarrent**, la mémoire invitée
+s'alloue normalement, puis le runtime s'arrete sur `libsysmodule.elf` — le module suivant de la
+liste — et le crash qui suit vient de la, pas d'autre chose.
+
+### Ce que Maxime a demande de noter au plan
+
+L'ecran reste orange, et c'est coherent : le runtime recoit le panneau mais `gpu: Vulkan loader
+not available, running headless`. Le rendu du jeu n'est donc pas encore branche. Le plan doit
+retenir, avant l'ecran titre : **faire dessiner le jeu par son backend wgpu/D3D12 dans le
+`SwapChainPanel` du shell** (l'ancien chemin Vulkan n'existe pas sur la console), et non plus
+seulement presenter un clear de test.
+
+La plomberie est prete depuis ce tour : la coquille passe `winrt::get_unknown(panel)` a
+`ps3base_uwp_main`, l'entree appelle `ps3base::uwp::set_swapchain_panel(panel)` et le backend wgpu
+lit ce pointeur quand il construit sa surface (`WGPUSurfaceSourceSwapChainPanel`). Ce qui manque
+est du cote runtime : le rendu autonome (le miroir consomme encore les donnees produites par le
+chemin Vulkan).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

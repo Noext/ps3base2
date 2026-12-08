@@ -97,3 +97,16 @@ std::string local_folder() {
 }  // namespace ps3base::uwp
 
 #endif  // PS3BASE_UWP
+
+// The host hands its panel over once, before the runtime starts. The pointer is
+// an ISwapChainPanelNative; the wgpu backend reads it back through
+// swapchain_panel_native() when it builds its surface.
+namespace {
+void* g_uwp_panel = nullptr;
+}
+
+namespace ps3base::uwp {
+void set_swapchain_panel(void* panel_native) { g_uwp_panel = panel_native; }
+
+void* swapchain_panel_native() { return g_uwp_panel; }
+}  // namespace ps3base::uwp
