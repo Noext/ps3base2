@@ -603,6 +603,14 @@ void* native_window() { return g.window; }
 
 bool init() {
     if (std::getenv("GOWA_HEADLESS")) return false;
+    /* PS3BASE_NO_VK reproduces, on a desktop, the state a console is always in:
+     * no Vulkan at all. Same code path as a missing loader, but deliberate, so
+     * the Vulkan-free decode can be debugged where symbols and a debugger exist. */
+    if (std::getenv("PS3BASE_NO_VK")) {
+        LOG_WARN("gpu", "Vulkan disabled on request, running the wgpu path");
+        install_vk_nops();
+        return false;
+    }
     if (!dlssg::load_vulkan() && volkInitialize() != VK_SUCCESS) {
         LOG_WARN("gpu", "Vulkan loader not available, running headless");
         /* No Vulkan, but the RSX decoder must still run: on a console the wgpu

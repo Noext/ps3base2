@@ -1201,6 +1201,36 @@ Resultat : plus aucun saut en masse, et le decodage va **au-dela** du pipeline. 
 maintenant sur un appel nul dans un thread hote (`0xc0000005` a l'adresse 0), c'est-a-dire sur du
 code qui supposait encore des objets Vulkan. C'est le point a instruire au tour suivant.
 
+### 5.33 Le miroir recoit enfin les tirages du jeu, sur la console (mesure 2026-12-08)
+
+Deux lignes, dans le journal de la console, qui valent tout le reste :
+
+```
+rsx: mirror block entered #0
+rsx: mirror draw #0
+```
+
+Pour la premiere fois, un tirage decode par le runtime arrive au backend **wgpu**, et celui-ci le
+dessine — sans Vulkan, sans crash (`crash` : 0 pendant l'essai), avec un seul saut residuel.
+
+L'obstacle etait une fonction d'etat oubliee dans la table des no-ops : `vkCmdSetScissor` n'y etait
+pas, donc l'appeler tombait sur un pointeur nul exactement entre le viewport et le scissor.
+Il n'y etait pas a cause du **filtre du generateur** : il excluait par sous-chaine des familles de
+plateforme, et le motif `SCI` (pour `SCI`, extension) attrapait « **Sci**ssor ». La lecon vaut d'etre
+note : un filtre par sous-chaine sur des noms d'API est un piege ; il faut des motifs ancres ou une
+liste blanche, et **verifier ce qui reste** (`grep -c vkCmdSetScissor vk_nop.cpp` -> 0 etait le
+symptome, invisible autrement).
+
+Diagnostic, pour le guide : la sequence `phase post-pipeline` / `A-after-begin-pass` /
+`B-after-push-desc` / `C-before-ib` / `D-after-ib` / `E-after-viewport` / `F-after-scissor`, posee sous
+`PS3BASE_PHASE_LOG`, a borne le crash a un intervalle de quatre appels en deux essais. Sous Wine, la
+trace de pile de l'editeur de liens a donne le fichier fautif en une commande
+(`addr2line -e ps3base.exe`) — la ou le gestionnaire de crash de la console n'imprime que `?`.
+
+Reste : l'application se ferme apres ces deux tirages (Dev Home reprend l'ecran) et rien n'est
+encore presente dans le `SwapChainPanel`. Le miroir dessine ; il faut maintenant qu'il presente, et
+que l'application reste au premier plan.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

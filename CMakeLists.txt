@@ -507,7 +507,13 @@ if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
     # define and the include directory, or the call is compiled out silently.
     target_include_directories(ps3base PRIVATE "${WGPU_DIR}/include")
     target_compile_definitions(ps3base PRIVATE PS3BASE_HAVE_WGPU=1)
-    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
+    # Prefer the import library when there is one: it comes from the same wgpu
+    # build as the DLL that ships beside the binary, so a newer entry point
+    # (measured: wgpuRenderPassEncoderDrawIndexed) cannot go missing, and the
+    # link stays dynamic the way the console requires.
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
         target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.a")
     elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
         target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.so")

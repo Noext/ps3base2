@@ -1527,6 +1527,8 @@ void clear(uint32_t mask) {
         wgpu::clear(mask, cc, dz, z & 0xFF);
     }
     begin_pass(colors, depth, w, h);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase A-after-begin-pass"); }
     VkClearRect rect{};
     float ps = colors.empty() ? depth->scale : colors[0]->scale;
     uint32_t sx0 = x0 ? up(x0, ps) : 0, sy0 = y0 ? up(y0, ps) : 0;
@@ -3602,6 +3604,8 @@ bool draw() {
     const bool need_pipe = vk().device != VK_NULL_HANDLE;
     VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module) : VK_NULL_HANDLE;
     if (need_pipe && !pipe) return skip(__LINE__);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase post-pipeline"); }
 
     static int draw_log = std::getenv("GOWA_DRAW_LOG") ? std::atoi(std::getenv("GOWA_DRAW_LOG")) : 0;
     static uint64_t draw_every = std::getenv("GOWA_DRAW_LOG_EVERY") ? std::strtoull(std::getenv("GOWA_DRAW_LOG_EVERY"), nullptr, 0) : 1;
@@ -3685,7 +3689,10 @@ bool draw() {
             g_qreset_needed = false;
         }
     }
-    if (mv::enabled()) mv_draw(colors, w, h, fp->hash, vp->hash, vcount);
+    /* The motion-vector pass is a Vulkan pass with its own pipeline; without a
+     * device it has nothing to draw into. Called anyway, it was the null call
+     * that killed the process 44 us after the pipeline gate. */
+    if (need_pipe && mv::enabled()) mv_draw(colors, w, h, fp->hash, vp->hash, vcount);
     begin_pass(colors, depth, w, h);
     cmd = frame_cmd();
     g_draws_since_submit++;
@@ -3701,6 +3708,8 @@ bool draw() {
     }
     if (!ds.set || ds.push_textures != fp->textures || ds.push_images != ni || std::memcmp(ds.images, images, ni * sizeof images[0]) != 0 || std::memcmp(ds.ubo, ubo, sizeof ubo) != 0) {
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline_layout, 0, nw, writes);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase B-after-push-desc"); }
         ds.push_textures = fp->textures;
         ds.push_images = ni;
         std::memcpy(ds.images, images, ni * sizeof images[0]);
@@ -3713,21 +3722,29 @@ bool draw() {
         ds.vo[i] = voffs[i];
         ds.vs[i] = vstrides[i];
     }
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase C-before-ib"); }
     if (ds.ib != ib.buffer || ds.ibo != ib.offset) {
         vkCmdBindIndexBuffer(cmd, ib.buffer, ib.offset, VK_INDEX_TYPE_UINT32);
         ds.ib = ib.buffer;
         ds.ibo = ib.offset;
     }
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase D-after-ib"); }
     float ps = colors.empty() ? (depth ? depth->scale : 1.0f) : colors[0]->scale;
     VkViewport viewport{0, 0, float(w) * ps, float(h) * ps, 0.0f, 1.0f};
     if (!ds.set || std::memcmp(&ds.viewport, &viewport, sizeof viewport) != 0) {
         counted_set("Viewport"), vkCmdSetViewport(cmd, 0, 1, &viewport);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase E-after-viewport"); }
         ds.viewport = viewport;
     }
     uint32_t scx0 = x0 ? up(x0, ps) : 0, scy0 = y0 ? up(y0, ps) : 0;
     VkRect2D scissor{{int32_t(scx0), int32_t(scy0)}, {up(x1, ps) - scx0, up(y1, ps) - scy0}};
     if (!ds.set || std::memcmp(&ds.scissor, &scissor, sizeof scissor) != 0) {
         counted_set("Scissor"), vkCmdSetScissor(cmd, 0, 1, &scissor);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase F-after-scissor"); }
         ds.scissor = scissor;
     }
     uint32_t lw = R(LINE_WIDTH);
@@ -3816,6 +3833,8 @@ bool draw() {
      * list already biased to vmin, and the uniform blocks are the structs
      * uploaded above. Re-decoding any of it here would make a pixel
      * difference unattributable, so nothing is re-derived. */
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase pre-mirror"); }
     if (wgpu::enabled()) {
         {
             static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
