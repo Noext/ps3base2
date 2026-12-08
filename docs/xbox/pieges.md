@@ -92,6 +92,23 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Sous UWP il n'y a pas de chemin arbitraire : le VFS doit pointer vers le paquet ou
   `ApplicationData`.
 
+### Device Portal : `403 Forbidden: CSRF Token Invalid`
+- Cause : les POST du portail exigent l'en-tete `X-CSRF-Token`, obtenu par
+  `GET /api/auth/csrf-token` avec l'authentification Basic.
+- Solution : `tools/xbox/deploy.sh` fait le GET d'abord ; sans jeton, rien ne passe.
+
+### Installation du paquet : `0x80073CF0`
+- Cause : la console ne fait pas confiance au certificat de signature.
+- Solution : installer le certificat sur la console **avant** le paquet (Device Portal ->
+  certificats, ou l'option du portail). Microsoft documente que le certificat accompagne le POST
+  pour IoT et Windows Desktop, pas pour Xbox.
+
+### wgpu ne peut pas presenter dans une application UWP
+- Cause : `wgpu-hal` cree sa chaine D3D12 sur un HWND ; une application UWP a un `CoreWindow`
+  (`CreateSwapChainForCoreWindow`). La PR `gfx-rs/wgpu#9214` « WinRT » a ete fermee sans fusion.
+- Solutions : patcher la surface cote `wgpu-hal`, ou rendre hors ecran et copier dans la chaine
+  UWP. A trancher par la mesure (voir le plan du cas GTA).
+
 ### SDL3 ne compile pas en UWP
 - Cause : le backend WinRT/UWP a ete supprime de SDL3 en 2024 (PR #10731).
 - Solution : couche fenetre/entrees UWP dediee (`CoreWindow`, `Windows.Gaming.Input`).

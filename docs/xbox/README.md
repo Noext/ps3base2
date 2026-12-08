@@ -211,6 +211,29 @@ petit `tar` et `sandbox_fetch`.
 Un build qui depasse la minute se lance en **detache** et se releve avec `sandbox_command` :
 un appel synchrone est coupe a 290 s.
 
+### 5.2 Le runtime complet, jeu compris, pour Windows
+
+La porte de plateforme ne compile pas le jeu. Pour un binaire Windows qui lance reellement le
+titre, il faut le lift du jeu (produit par SON depot) et les trois repertoires generes :
+
+```sh
+cmake -B build-win -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchain-mingw64.cmake" \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DPS3BASE_GENERATED_DIR="$LIFT/ppu" \
+      -DGOWA_SPU_GENERATED_DIR="$LIFT/spu" \
+      -DPS3BASE_SPU_NATIVE_GEN_DIR="$LIFT/spu_native"
+cmake --build build-win -j 4 --target ps3base
+```
+
+Ce qu'on doit voir : `-- Configuring done`, puis `build-win/ps3base.exe` apres compilation.
+Le filtrage `--target ps3base` compte : sans lui, la configuration construit aussi les
+executables de test, qui n'ont pas tous de sens sur Windows.
+
+Ce que la configuration Windows **ne fait pas** : SDL (le presenter Windows cree sa fenetre
+Win32 et sa surface `VK_KHR_win32_surface` ; SDL n'est lie que hors Windows), FFmpeg, DLSS et
+Streamline (facultatifs, annonces absents a la configuration).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
@@ -315,6 +338,16 @@ Le manifeste genere par le script est dans `dist/stage/AppxManifest.xml` : ident
 `MinVersion 10.0.19041.0`, aucune capacite (le jeu n'a besoin ni de reseau ni de peripherique),
 et **pas** de `runFullTrust` (refuse sur Xbox).
 
+**La signature peut se faire depuis Linux** : `osslsigncode` signe les APPX (son README : « PE,
+CAB, CAT, MSI and APPX files »). `makeappx` reste necessaire pour le bloc de cartes du paquet,
+et c'est la seule etape qui demande encore un Windows.
+
+```sh
+openssl pkcs12 -export -out monjeu.pfx -inkey monjeu.key -in monjeu.cer -passout pass:"$CERT_PASSWORD"
+osslsigncode sign -pkcs12 monjeu.pfx -pass "$CERT_PASSWORD" \
+  -in monjeu-1.0.0.0-x64.msix -out monjeu-signe.msix
+```
+
 Un certificat auto-signe suffit pour un usage prive :
 
 ```sh
@@ -338,9 +371,16 @@ tools/xbox/deploy.sh --config monjeu.env --host 192.168.1.50 --user monjeu \
                      --package dist/monjeu-1.0.0.0-x64.msix --cert monjeu.cer
 ```
 
-Si l'API repond 404/400 (elle n'est pas verifiee sur console a ce jour), faire la meme chose
-dans un navigateur : `https://<ip>:11443` -> **Apps** -> ajouter le certificat, puis le paquet.
-Dans les deux cas, le lancement se fait **sur la console** : *Dev Home* -> *Apps*.
+L'API est documentee par Microsoft : `POST /api/app/packagemanager/package?package=<nom>`, corps = le
+paquet, et la famille **Xbox** est listee
+dans [la reference](https://learn.microsoft.com/en-us/windows/uwp/debug-test-perf/device-portal-api-core).
+Deux pieges : les POST exigent un jeton **CSRF** (`GET /api/auth/csrf-token`), et sur Xbox le
+certificat ne fait pas partie de ce POST (contrairement a IoT/Desktop) : il s'installe a part,
+avant le paquet.
+
+Si l'API repond 404/400, faire la meme chose dans un navigateur : `https://<ip>:11443` ->
+**Apps** -> ajouter le certificat, puis le paquet. Dans les deux cas, le lancement se fait **sur
+la console** : *Dev Home* -> *Apps*.
 
 Ce qu'on doit voir au premier lancement : l'application apparait, se lance, et le journal
 (ecrit dans son dossier local) montre le boot du runtime. Un ecran noir avec un journal qui
