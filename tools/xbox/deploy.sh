@@ -5,6 +5,13 @@
 #   tools/xbox/deploy.sh --check  --config <game xbox.env> [--host <ip>]
 #   tools/xbox/deploy.sh --config <game xbox.env> [--host <ip>] \
 #                        --package dist/app.msix [--cert app.cer] [--user <name>]
+#   tools/xbox/deploy.sh --screenshot [--host <ip>] [--out shot.png]
+#
+# --screenshot captures what the console is showing right now, through
+# GET /ext/screenshot (PNG 1920x1080). This is the visual proof of a trial: the
+# app must be in the foreground, so launch it, wait a few seconds, then capture.
+# Mind what the picture contains: Dev Home shows the owner's accounts, so do not
+# keep such a capture in a repository.
 #
 # --check is READ-ONLY: it asks the console who it is and what is installed,
 # and changes nothing. Run it first; it is the cheap proof that the address,
@@ -27,7 +34,7 @@ set -eu
 
 die() { echo "xbox-deploy: $*" >&2; exit 1; }
 
-CONFIG="" HOST="" USER_NAME="" PACKAGE="" CERT="" CHECK=0 LAUNCH=0
+CONFIG="" HOST="" USER_NAME="" PACKAGE="" CERT="" CHECK=0 LAUNCH=0 SHOT="" OUT="shot.png"
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CONFIG=$2; shift 2 ;;
@@ -37,6 +44,8 @@ while [ $# -gt 0 ]; do
         --cert) CERT=$2; shift 2 ;;
         --check) CHECK=1; shift ;;
         --launch) LAUNCH=1; shift ;;
+        --screenshot) SHOT=1; shift ;;
+        --out) OUT=$2; shift 2 ;;
         -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -97,6 +106,15 @@ if [ -n "$csrf" ]; then
     echo "== CSRF token read from the packages call"
 else
     echo "== no CSRF cookie offered; posting without one (see guide if it answers 403)"
+fi
+
+if [ "$SHOT" = "1" ]; then
+    # GET /ext/screenshot: the whole 1920x1080 screen, PNG. Documented at
+    # learn.microsoft.com/windows/uwp/xbox-apps/wdp-media-capture-api.
+    curl -sS -k -m 60 -o "$OUT" -w 'screenshot http %{http_code} %{size_download} bytes -> '"$OUT"'\n' \
+        "$BASE/ext/screenshot" || die "screenshot failed"
+    [ -s "$OUT" ] || die "the console returned an empty picture"
+    exit 0
 fi
 
 if [ "$CHECK" = "1" ]; then

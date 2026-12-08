@@ -267,3 +267,10 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Lancement : `appid` = AUMID **base64** en parametre d'URL, corps vide ; un exe Win32 ne se
   lance pas dans un paquet UWP (`400 Failed to launch the application.`, -2147219190).
 
+
+### La capture d'ecran n'est pas a /api/resourcemanager/screenshot
+- `/api/resourcemanager/screenshot` -> **404**.
+- `GET /ext/screenshot` (et `?download=true`) -> **200**, PNG 1920x1080 de l'ecran affiche.
+- L'application doit etre au premier plan ; Dev Home affiche les comptes du proprietaire, donc ne
+  pas garder une telle capture dans un depot.
+

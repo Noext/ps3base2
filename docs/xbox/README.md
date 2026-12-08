@@ -677,9 +677,9 @@ C'est la DLL GNU MinGW que le port utilise sous Wine. Conclusion pratique : **il
 wgpu-native construite pour UWP**, avec le seul backend D3D12 (pas de GL, pas de fenetrage
 bureau). C'est le prochain travail ; le reste de la chaine est en place.
 
-Note : `/api/resourcemanager/screenshot` repond **404** sur cette console, donc la preuve visuelle
-devra venir d'une capture faite autrement (ou d'une mesure de couleurs lue par l'application
-elle-meme).
+Note : `/api/resourcemanager/screenshot` repond **404** sur cette console, mais `/ext/screenshot`
+rend le PNG 1920x1080 de l'ecran (5.24) : c'est la preuve visuelle, et `deploy.sh --screenshot`
+l'encapsule.
 
 ### 5.16 wgpu REND sur la console : surface, device, 60 images (mesure 2026-12-08)
 
@@ -956,6 +956,26 @@ Note de methode : le chemin des donnees est `/dev_bdvd/<...>` cote invite, mappe
 faut l'arborescence `disc/PS3_GAME/USRDIR/`. Comme l'API de dossiers du portail refuse de creer un
 dossier, c'est **l'application** qui cree l'arbre au demarrage (`disc\PS3_GAME\USRDIR`), et les
 fichiers sont ensuite deposes par l'API fichiers.
+
+### 5.24 Capturer l'ecran de la console (mesure 2026-12-08)
+
+La preuve visuelle d'un essai est disponible par une adresse qui n'est pas celle qu'on essaie
+naturellement :
+
+```sh
+curl -k -o shot.png https://<ip>:11443/ext/screenshot     # PNG 1920x1080 de l'ecran affiche
+curl -k -o shot.png 'https://<ip>:11443/ext/screenshot?download=true'
+```
+
+`/api/resourcemanager/screenshot` repond **404** sur cette console ; `/ext/screenshot` repond **200**
+et rend l'image entiere. Source : [WDP media capture API]
+(https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/wdp-media-capture-api).
+
+`tools/xbox/deploy.sh --screenshot [--out shot.png]` l'encapsule. Deux precautions :
+
+- l'application doit etre **au premier plan** : lancer, attendre quelques secondes, puis capturer ;
+- l'ecran de Dev Home **montre les comptes du proprietaire** : une telle capture ne va pas dans un
+  depot. Capturer l'application, pas l'accueil.
 
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
