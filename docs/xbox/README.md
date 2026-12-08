@@ -1509,3 +1509,9 @@ La couche plateforme est un **ensemble versionne** (fichiers + contrat de tests)
 liste de rustines. Sur un nouveau jeu : rebaser l'arbre du jeu sur la branche de plateforme,
 puis ne remplacer que le fichier de configuration. Copier des fichiers un par un casse des
 contrats internes sans le dire, et l'erreur apparait a l'edition de liens, loin de sa cause.
+
+**Essai de capture sur l'application (2026-12-08)** : lancee (`launch=200`), puis capturee 12 s
+plus tard — l'image montre **Dev Home**, pas la coquille : le jeu a plante dans sa premiere seconde
+et l'accueil a repris le premier plan. Une capture ne prouve donc quelque chose que si
+l'application **reste** au premier plan ; a verifier dans l'image avant de la garder, et ne jamais
+conserver une capture de Dev Home (elle affiche les comptes du proprietaire).
