@@ -28,6 +28,10 @@
 #include <SDL3/SDL_vulkan.h>
 #endif
 
+/* Generated in vk_nop.cpp: assigns a no-op to every vk* entry point volk
+ * declares, so recording commands without a device cannot call a null. */
+void install_vk_nops();
+
 namespace gpu {
 
 namespace {
@@ -593,10 +597,21 @@ void* native_window() { return reinterpret_cast<void*>(g.hwnd); }
 void* native_window() { return g.window; }
 #endif
 
+/* A Vulkan entry point that does nothing. Every function the decoder might
+ * call is pointed here when the host has no Vulkan, so recording commands is
+ * harmless and the decoded draws still reach the wgpu backend. */
+
 bool init() {
     if (std::getenv("GOWA_HEADLESS")) return false;
     if (!dlssg::load_vulkan() && volkInitialize() != VK_SUCCESS) {
         LOG_WARN("gpu", "Vulkan loader not available, running headless");
+        /* No Vulkan, but the RSX decoder must still run: on a console the wgpu
+         * backend is the renderer, and it takes the same decoded draws. The
+         * decoder does record commands as it goes, so every vk* entry point has
+         * to be callable. Point them all at one no-op instead of leaving them
+         * null -- a null call was an immediate access violation at 1.2 s. */
+        ::install_vk_nops();
+        LOG_INFO("gpu", "all Vulkan entry points are no-ops, decoding continues");
         return false;
     }
     std::mutex wm;

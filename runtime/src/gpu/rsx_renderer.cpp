@@ -3151,8 +3151,12 @@ bool draw() {
             if ((n2 % 400) == 0) log_attributes("draw", g_regs);
         }
     }
-    VkCommandBuffer cmd = frame_cmd();
-    if (!init_objects()) return skip(__LINE__);
+    /* Without Vulkan there is no command buffer and no objects to create, but
+     * the decode below still has to run: it is what feeds the wgpu backend,
+     * which is the only renderer an app container has. */
+    const bool vk_ok = gpu::enabled();
+    VkCommandBuffer cmd = vk_ok ? frame_cmd() : VK_NULL_HANDLE;
+    if (vk_ok && !init_objects()) return skip(__LINE__);
     uint64_t ph = ticks();
     VpEntry* vp = vertex_program();
     if (!vp || !vp->ready.load(std::memory_order_acquire) || !vp->ok) return skip(__LINE__);
@@ -4709,7 +4713,10 @@ void method(uint32_t reg, uint32_t arg) {
         if (handled) return;
     }
     if (immediate_method(reg, arg)) return;
-    if (!enabled()) return;
+    /* Not "only when Vulkan is up": the wgpu backend is a renderer in its own
+     * right, and on a console it is the only one. Gating here starved it of
+     * every draw (measured: draw 0k/s in the stream, mirror never called). */
+    if (!enabled() && !wgpu::device_ready()) return;
     switch (reg) {
     case CLEAR_SURFACE: clear(arg); break;
     case BEGIN_END:

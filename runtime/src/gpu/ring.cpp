@@ -1,5 +1,9 @@
 #include "ring.h"
 #include "runtime/log.h"
+#include "gpu/presenter.h"
+
+#include <cstdlib>
+#include <cstring>
 
 namespace gpu {
 
@@ -15,7 +19,23 @@ VkDeviceSize g_head = 0;
 VkDeviceSize g_base = 0;
 uint64_t g_serial = ~0ull;
 
+/* The ring is CPU memory that the GPU also reads. On a host with no Vulkan
+ * there is no GPU to read it, but the decoder still needs somewhere to build
+ * vertices and indices -- and the wgpu backend copies from that memory. So the
+ * ring falls back to plain host memory and hands out VK_NULL_HANDLE buffers;
+ * every GPU command that would have used them is guarded elsewhere. */
+bool create_host() {
+    g_ptr = static_cast<uint8_t*>(std::aligned_alloc(4096, RING_SIZE * RING_SLOTS));
+    if (!g_ptr) return false;
+    std::memset(g_ptr, 0, RING_SIZE * RING_SLOTS);
+    g_buffer = VK_NULL_HANDLE;
+    LOG_INFO("gpu", "ring buffer in host memory (%llu MiB, no Vulkan)",
+             static_cast<unsigned long long>((RING_SIZE * RING_SLOTS) >> 20));
+    return true;
+}
+
 bool create() {
+    if (!presenter::enabled()) return create_host();
     const VkCtx& c = vk();
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = RING_SIZE * RING_SLOTS;
@@ -36,7 +56,7 @@ bool create() {
 }
 
 bool ring_alloc(VkDeviceSize size, VkDeviceSize align, RingAlloc& out) {
-    if (!g_buffer && !create()) return false;
+    if (!g_ptr && !create()) return false;
     uint64_t serial = frame_serial();
     if (serial != g_serial) {
         g_serial = serial;

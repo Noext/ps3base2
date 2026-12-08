@@ -1230,6 +1230,8 @@ bool enabled() {
     return on;
 }
 
+bool device_ready() { return enabled() && g.ready; }
+
 bool init(uint32_t width, uint32_t height) {
     if (g.ready) return true;
     if (!enabled()) return false;

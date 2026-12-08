@@ -1112,6 +1112,42 @@ Deux obstacles deja identifies dans ce decodage :
 - `draw()` commence par `VkCommandBuffer cmd = frame_cmd();` et `init_objects()` : a garder sous
   `if (vk_ready)`.
 
+### 5.30 Traverser le decodage sans Vulkan : ce qui est fait (mesure 2026-12-08)
+
+Sur la console, les deux conditions du rendu cote runtime sont desormais reunies dans le meme
+lancement :
+
+```
+I gpu: all Vulkan entry points are no-ops, decoding continues
+I wgpu: device ready beside the Vulkan renderer
+```
+
+et **aucun crash**. Ce qui a ete change, dans l'ordre ou les obstacles se sont presentes :
+
+1. **le flux de methodes etait coupe** par `if (!enabled()) return;` (le presentateur Vulkan) :
+   sans Vulkan, aucune commande `draw`/`clear` n'etait distribuee. La condition est maintenant
+   `if (!enabled() && !gpu::wgpu::device_ready()) return;` — le backend wgpu est un renderer a part
+   entiere, et sur console c'est le seul ;
+2. **l'appel a une entree Vulkan nulle** tuait le processus en 20 ms (`0xc0000005` a l'adresse 0) :
+   `tools/xbox/gen-vk-nop.sh` genere `vk_nop.cpp`, qui pointe **toutes** les entrees que volk declare
+   sur une seule fonction vide (664 affectations). Le fichier est genere, pas ecrit a la main, et il
+   est filtre par famille de plateforme (Android, Xlib, Fuchsia, ...) car volk ne declare celles-la
+   que sous un define ;
+3. **l'anneau de decodage** allouait dans un `VkBuffer` hote : sans peripherique il rendait `false` et
+   le decodage echouait. Il retombe maintenant sur de la memoire hote (`_aligned_malloc`) et rend
+   des handles nuls, que personne n'utilise sans GPU ;
+4. **la bibliotheque d'import de wgpu** etait celle de juin (ancienne) : il manquait
+   `wgpuRenderPassEncoderDrawIndexed` et consorts. Elle est regeneree depuis la DLL v29 livree
+   (`objdump -p` -> `.def` -> `dlltool`), et liee en dynamique — l'archive statique entraine le std
+   de Rust et donc `ws2_32`/`ntdll`, refuses par le conteneur ;
+5. **`PS3BASE_HAVE_WGPU` n'etait pas defini pour `main.cpp`** : il est compile dans la cible de la
+   DLL, pas dans la bibliotheque d'objets, donc le peripherique wgpu n'etait jamais cree. La cible
+   porte maintenant le define et l'inclusion des en-tetes quand ils existent.
+
+Ce qui reste : le decodage s'arrete encore avant le miroir (aucune ligne `ring buffer in host` ni
+`wgpu: mirror`). Le prochain point a instruire est donc `draw()` ligne a ligne — programme, vertex,
+fragment, cibles — avec `GOWA_TRACE_AT` pour faire parler `skip()`.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

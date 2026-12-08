@@ -43,6 +43,12 @@ namespace wgpu {
  * before. */
 bool enabled();
 
+/* True once the wgpu device exists. The rsx decoder keeps running when only
+ * this is true: on a host without Vulkan the wgpu backend is the only renderer,
+ * so gating the whole method stream on the Vulkan presenter left it with no
+ * draws at all. */
+bool device_ready();
+
 /* Bring the device up. Returns false and logs why on failure; a failure is not
  * fatal to the Vulkan path. */
 bool init(uint32_t width, uint32_t height);

@@ -1442,16 +1442,33 @@ target_compile_options(spu_conformance PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_E
 # boundary is a C symbol, and the guide (5.16) for the shell side.
 option(PS3BASE_BUILD_UWP_DLL "Build the runtime as a DLL the UWP shell loads" OFF)
 if(PS3BASE_BUILD_UWP_DLL)
+    # vk_nop.cpp is part of the runtime object library (runtime/src/gpu/*.cpp):
+    # it fills every Vulkan entry point with a no-op, because an app container has
+    # no Vulkan but the RSX decoder still records commands on its way to wgpu.
     add_library(ps3base_uwp SHARED runtime/src/platform/uwp_entry.cpp runtime/src/main.cpp
                 runtime/src/launcher/stb_image_impl.cpp
                 "${PS3BASE_GENERATED_DIR}/table.cpp"
                 $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
     set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
     target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1)
-    target_include_directories(ps3base_uwp PRIVATE runtime/include)
+    target_include_directories(ps3base_uwp PRIVATE runtime/include third_party/volk third_party/stb)
     target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
     target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops
                           ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+    # main.cpp is compiled HERE, not in the object library, so it needs the same
+    # WebGPU define: without it the wgpu device was never brought up and the
+    # console ran with no renderer at all (measured: no "device ready" line).
+    if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+        target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_HAVE_WGPU=1)
+        target_include_directories(ps3base_uwp PRIVATE "${WGPU_DIR}/include")
+    endif()
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        target_link_libraries(ps3base_uwp PRIVATE "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    endif()
+    # The DLL keeps wgpu dynamic: linking the STATIC archive pulls Rust's std in
+    # and drags ws2_32/ntdll along, which the app container refuses. The import
+    # library must come from the same wgpu build as the DLL it will load, or a
+    # newer entry point (measured: wgpuRenderPassEncoderDrawIndexed) is missing.
     # The runtime's entry is main(); the DLL calls it under a C name.
     target_compile_definitions(ps3base_uwp PRIVATE main=ps3base_main)
 endif()
