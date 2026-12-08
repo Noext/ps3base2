@@ -329,12 +329,39 @@ rsx: flip 901 (buffer 0) worst 24.4 ms, >50ms 0, >100ms 0
 Mesure : **~35 a 45 images/s** (901 flips en 26 s ; plus de 4000 en 87 s), sans erreur du
 runtime. Le binaire Windows du port execute donc le jeu sur la carte, sous Wine.
 
-**Ce que ce run ne prouve pas encore** : l'image presentee. Les trames ecrites par
-`PS3BASE_DUMP_FRAMES` sont noires, et le binaire **Linux** du meme jeu, lance dans le meme bac
-a sable avec la meme recette, l'est aussi (jusqu'a 110 s, avec et sans
-`GOWA_HEADLESS_SURFACE=1`). C'est l'artefact deja consigne dans le journal de performance du
-port, pas une regression Windows. La preuve visuelle demande une surface ou une capture qui
-n'existe pas encore ici ; elle est l'objet de l'etape suivante, pas de la compilation.
+**L'image, elle, se capture autrement** : les trames ecrites par `PS3BASE_DUMP_FRAMES` sont
+noires (binaire Windows **et** binaire Linux du meme jeu : artefact deja consigne par le fil
+performance, pas une regression Windows), mais une capture d'ecran sous **Xvfb + lavapipe**
+montre le jeu — ecran de chargement, cinematique, monde 3D. Recette exacte en 6.3. Pour le cas
+GTA, les trois images sont dans le depot du port : `docs/xbox/04-preuves.md`.
+
+
+### 6.3 Voir l'image : ce qui marche et ce qui ne marche pas (mesure 2026-12-08)
+
+Trois chemins ont ete essayes pour prouver visuellement que le binaire Windows dessine :
+
+| chemin | resultat |
+|---|---|
+| `PS3BASE_DUMP_FRAMES` (le tampon invite) | **noir** dans nos deux bac a sable, pour le binaire Windows **et** pour le binaire Linux du meme jeu : artefact deja consigne par le fil performance du port, pas une regression |
+| capture de la fenetre sous `DISPLAY=:0` (Weston) | `BadMatch` / `xwd` vide : le compositeur ne donne pas l'image |
+| **capture de l'ecran sous Xvfb + lavapipe** | **fonctionne** : image non noire, contenu qui evolue (chargement, cinematique, jeu) |
+
+La recette qui marche, telle qu'executee :
+
+```sh
+Xvfb :99 -screen 0 1280x720x24 &
+export DISPLAY=:99 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+# lancer le jeu (ici le binaire Windows sous Wine), attendre 30-90 s
+import -display :99 -window root /tmp/shot.png      # ImageMagick
+```
+
+Ce que lavapipe ne mesure pas : la cadence. Le compteur affiche ~9 images/s en logiciel. La
+cadence reelle se lit sur le compteur de flips du runtime, sur la carte (`gpu: Vulkan presenter
+on ... RADV ...`, lignes `rsx: flip N`).
+
+Regle d'exploitation : **une seule instance de jeu par prefixe Wine a la fois**. Deux runs qui
+partagent `WINEPREFIX` se bloquent l'un l'autre (observe : le second reste a 0,5 s de journal
+avec 0 % de CPU).
 
 ## 7. Etape 4 -- la couche UWP
 
