@@ -234,3 +234,13 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Apres ces deux corrections : 0 pipeline refuse, mais blocage du jeu vers 17 s pendant les
   premiers tirages du miroir (a instruire).
 
+
+### Miroir wgpu en D3D12 sous Wine : blocage apres quelques tirages
+- Symptome : pipelines crees (0 refus avec DXC), 4 a 8 tirages rejoues, puis plus rien ; le chien
+  de garde ecrit son `status:` a ~17 s et le journal s'arrete (main_thread bloquee en attente).
+- Mesure : identique avec `PS3BASE_WGPU_TRIVIAL_FS=1` (4 tirages avant le blocage), donc ce n'est
+  pas la compilation du fragment shader ; le backend **Vulkan** de wgpu, lui, va jusqu'au bout et
+  rend une image correcte.
+- Conclusion : impasse **de l'environnement** (d3d12 de Wine), pas du port ; a reprendre sur un
+  Windows ou sur la console. Ne pas y consacrer d'autres tours sous Wine.
+

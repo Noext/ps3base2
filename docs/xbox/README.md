@@ -619,6 +619,31 @@ Ce qu'on doit voir au premier lancement : l'application apparait, se lance, et l
 (ecrit dans son dossier local) montre le boot du runtime. Un ecran noir avec un journal qui
 avance n'est pas un echec : c'est le rendu qui manque.
 
+### 9.1 Verifier `deploy.sh` sans console (mesure 2026-12-08)
+
+Le protocole du Device Portal se verifie sans console, avec un faux portail :
+
+```sh
+sh tests/deploy_contract.sh
+```
+
+Le test lance `tests/mock_deviceportal.py` en HTTPS sur le port 11443 avec un certificat
+auto-signe, puis execute `tools/xbox/deploy.sh` contre lui et **verifie les requetes recues** :
+
+```
+ok   demande le jeton CSRF
+ok   televerse le certificat
+ok   televerse le paquet
+ok   reutilise le jeton sur chaque POST
+ok   authentifie chaque requete /api/
+ok   envoie un corps non vide
+```
+
+Ce que cela prouve : la forme des requetes (authentification Basic, jeton CSRF reutilise, champ
+`file` en multipart, chemins `/api/app/packagemanager/{certificate,package}`). Ce que cela ne
+prouve pas : que la console repond la meme chose — un vrai portail peut exiger un en-tete ou un
+champ de plus, et c'est la premiere chose a verifier avec la console.
+
 ## 10. Les fichiers du jeu
 
 `broadFileSystemAccess` n'existe pas sur Xbox
