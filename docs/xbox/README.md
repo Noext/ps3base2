@@ -555,6 +555,40 @@ runtime est donc a ecrire pour l'UWP, derriere la meme interface que les autres 
 (`runtime/src/gpu/presenter.cpp`, `CreateWindowExW` + `VK_KHR_win32_surface`, herite du port
 Windows d'origine), qui sert de reference pour ce que la couche doit fournir.
 
+### 7.1 Un miroir n'est pas un renderer : ce qu'il reste a extraire (mesure 2026-12-08)
+
+Le backend wgpu tourne **a cote** du renderer Vulkan et consomme ce que celui-ci a deja calcule
+(sommets, indices, uniforms, textures decodees). C'est ce qui rend la comparaison honnete — et
+c'est aussi ce qui l'empeche de servir seul sur la console, ou Vulkan n'existe pas.
+
+Verifie sur la branche web : son mode sans renderer (`PS3BASE_NO_RENDERER`,
+`rsx_no_display.cpp`) **n'appelle pas wgpu une seule fois**. Le miroir n'a donc jamais ete un
+renderer autonome.
+
+Ce qui manque, en une phrase : **la production des donnees de tirage sans Vulkan**. Le decodage
+RSX et la preparation d'etat vivent dans `rsx_renderer.cpp`, cote Vulkan. Le travail est
+d'extraire cette preparation dans une structure neutre (par exemple `gpu::DrawState`), produite
+par le decodage et consommee par l'un ou l'autre backend. Le miroir a deja la creation de
+pipelines, les bind groups et les envois de tirage : c'est un refactor, pas une reecriture.
+
+### 7.2 Le budget memoire, a verifier avant la console (mesure 2026-12-08)
+
+La console accorde **1 Go** en mode application. Mesure du jeu sous Wine, echantillons sur 40 s :
+
+| grandeur | valeur |
+|---|---|
+| memoire residente (RSS) | **~310 Mo**, stable |
+| espace d'adressage reserve | ~11,1 Go (virtuel, jamais commite) |
+
+Un jeu PS3 tient dans 256 Mo de XDR et 256 Mo de GDDR3 : la reservation est virtuelle, donc sans
+effet sur la limite. A verifier tout de meme sur la console, ou l'overhead de Windows remplace
+celui de Wine. La commande, generique :
+
+```sh
+# sous Linux/Wine : lire la memoire du processus du jeu
+ps -eo rss,vsz,comm --sort=-rss | grep -E 'Host main|<jeu>' | head -1
+```
+
 ## 8. Etape 5 -- le paquet
 
 ```sh
