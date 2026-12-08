@@ -539,6 +539,37 @@ les dependances de framework du manifeste (`Microsoft.VCLibs` n'est pas necessai
 Piege au passage : `/api/app/packagemanager/state` peut repondre **204** juste apres le 202 (la
 consigne de deploiement n'existe pas encore). Un 204 n'est pas un echec : attendre et redemander.
 
+### 5.11 `0x8027025B` : trois hypotheses testees, aucune ne suffit (mesure 2026-12-08)
+
+L'application UWP s'installe et le modele d'application la lance, mais elle meurt avant d'ecrire
+quoi que ce soit (son dossier local reste **vide** : le processus n'atteint meme pas `wWinMain`).
+Trois causes plausibles ont ete testees une par une, sur la console, avec la meme reponse a chaque
+fois : `0x8027025B` `E_APPLICATION_ACTIVATION_EXEC_FAILURE`. Cela vaut la peine de les noter,
+parce que chacune **aurait pu** etre la bonne :
+
+| hypothese | ce qui a ete fait | resultat |
+|---|---|---|
+| la fabrique d'activation n'est pas exportee | `lld-link /EXPORT:WINRT_GetActivationFactory /EXPORT:WINRT_CanUnloadNow` (le repertoire d'export est bien passe de `0x0` a `0x16ed0`) | meme code |
+| dependance cachee au runtime MSVC | recompilation avec `/MT` et edition de liens avec `libcmt`/`libvcruntime`/`libucrt` : plus aucune reference a `VCRUNTIME140.dll` dans la table d'imports | meme code |
+| famille d'appareil inadaptee | `<TargetDeviceFamily Name="Windows.Xbox">` au lieu de `Windows.Universal` | meme code |
+
+Deux corrections **reelles** quand meme : `/APPCONTAINER` (sans lui, un binaire UWP ne demarre pas
+dans le conteneur applicatif) et l'import `VCRUNTIME140` (absent de la console : la CRT doit etre
+statique). Les deux restent dans la recette.
+
+Ce que la litterature dit de `0x8027025B` : `E_APPLICATION_ACTIVATION_EXEC_FAILURE` — « the app
+didn't start ». Autrement dit : le processus n'a pas pu etre cree. Les pistes qui restent, dans
+l'ordre du moins couteux :
+
+1. fournir un `IXamlMetadataProvider` (le `XamlTypeInfo` genere par le compilateur XAML), meme sans
+   aucune page — une application XAML qui n'en a pas peut echouer a l'initialisation ;
+2. declarer la dependance de framework `Microsoft.VCLibs.140.00.UWPDesktop` dans le manifeste (les
+   applications C++ UWP empaquetees la portent presque toutes) ;
+3. essayer le motif **`CoreApplication`/`IFrameworkView`** au lieu de `Application` XAML : si cette
+   variante demarre, la responsabilite de XAML est ciblee ;
+4. lire le journal d'evenements du modele d'application sur la console (pas expose par l'API du
+   Device Portal a ce jour).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
