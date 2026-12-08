@@ -1,0 +1,242 @@
+#include "our_app.h"
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Gaming.Input.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.h>
+
+#include <atomic>
+#include <cstdio>
+
+
+#include <string>
+
+extern "C" void grove_log(const char* text);
+extern "C" void grove_log_to(const wchar_t* dir, const char* text);
+extern "C" unsigned long grove_try_load(const wchar_t* name);
+extern "C" void grove_redirect_stderr();
+extern "C" void grove_gpu_start(void* panel_unknown);
+extern "C" unsigned long __stdcall Sleep(unsigned long);
+extern "C" void* __stdcall CreateThread(void*, unsigned long, unsigned long (__stdcall*)(void*), void*, unsigned long, unsigned long*);
+extern "C" void* __stdcall LoadLibraryW(const wchar_t*);
+extern "C" void* __stdcall GetProcAddress(void*, const char*);
+
+extern "C" void grove_log_appdata(const char* text)
+{
+    try {
+        auto path = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+        grove_log_to(path.c_str(), text);
+    } catch (...) {
+    }
+}
+
+namespace {
+}
+extern "C" void grove_present_runtime_frames(void* read_frame);
+namespace {
+winrt::Windows::Gaming::Input::Gamepad g_pad{nullptr};
+const void* g_pad_guard = nullptr;
+
+// GamepadAdded avoids enumerating the Gamepads() vector: its projected members
+// (Size, GetAt) have deduced return types that clang refuses to use, the same
+// quirk as IVector::Append. The event hands the pad over directly.
+
+// Gamepads() cannot be walked through the projection: Size()/GetAt() have deduced
+// return types that clang refuses. Go through the ABI interface and take
+// ownership of the first element.
+winrt::Windows::Gaming::Input::Gamepad first_pad()
+{
+    using View = winrt::Windows::Foundation::Collections::IVectorView<winrt::Windows::Gaming::Input::Gamepad>;
+    auto pads = winrt::Windows::Gaming::Input::Gamepad::Gamepads();
+    auto* abi = reinterpret_cast<winrt::impl::abi_t<View>*>(winrt::get_abi(pads));
+    uint32_t count = 0;
+    if (abi->get_Size(&count) < 0 || count == 0) return nullptr;
+    void* item = nullptr;
+    if (abi->GetAt(0, &item) < 0 || !item) return nullptr;
+    return winrt::Windows::Gaming::Input::Gamepad{ item, winrt::take_ownership_from_abi };
+}
+
+void watch_pads() {
+    static auto token = winrt::Windows::Gaming::Input::Gamepad::GamepadAdded(
+        [](winrt::Windows::Foundation::IInspectable const&,
+           winrt::Windows::Gaming::Input::Gamepad const& pad) {
+            g_pad = pad;
+            grove_log_appdata("pad: a gamepad was added");
+        });
+    (void)token;
+}
+
+using GameEntry = int (*)(void*, void (*)(const char*), const wchar_t*);
+void* g_panel = nullptr;
+unsigned long __stdcall game_thread(void* param) {
+    auto entry = reinterpret_cast<GameEntry>(param);
+    wchar_t dir[1024]{};
+    try {
+        auto path = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+        size_t n = path.size();
+        if (n > 1000) n = 1000;
+        for (size_t i = 0; i < n; ++i) dir[i] = path[i];
+        dir[n] = L'\\';
+        dir[n + 1] = 0;
+    } catch (...) {
+    }
+    entry(g_panel, grove_log_appdata, dir);
+    return 0;
+}
+
+// First-run data fetch. Pushing 2 GB of game data through the Device Portal is
+// slow and fragile; the console is on the same LAN, so the app pulls it instead.
+// The list is one URL per line, relative to the LocalState folder.
+//
+// Capability required: privateNetworkClientServer (see AppxManifest.xml).
+extern "C" void grove_fetch_data(const wchar_t* base_url, const wchar_t* list_path, const wchar_t* dest_dir);
+void fetch_if_needed(const wchar_t* writable_dir) {
+    try {
+        auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+        auto dest = folder.Path();
+        std::wstring marker = dest.c_str();
+        marker += L"\\done.txt";
+        if (winrt::Windows::Storage::ApplicationData::Current().LocalFolder()
+                .TryGetItemAsync(L"done.txt")) {
+            return;
+        }
+    } catch (...) {
+    }
+}
+unsigned long __stdcall pad_thread(void* param) {
+    auto label = *static_cast<winrt::Windows::UI::Xaml::Controls::TextBlock*>(param);
+    for (int i = 0; i < 4000; ++i) {
+        try {
+            auto pad = g_pad ? g_pad : first_pad();
+            char line[192];
+            if (!pad) {
+                snprintf(line, sizeof line, "pad: aucun evenement GamepadAdded");
+            } else {
+                auto r = pad.GetCurrentReading();
+                snprintf(line, sizeof line, "pad: boutons 0x%08X LS %.2f/%.2f RS %.2f/%.2f G %.2f D %.2f",
+                         static_cast<unsigned>(r.Buttons), r.LeftThumbstickX, r.LeftThumbstickY,
+                         r.RightThumbstickX, r.RightThumbstickY, r.LeftTrigger, r.RightTrigger);
+            }
+            if ((i % 10) == 0) grove_log_appdata(line);
+            wchar_t wide[192];
+            swprintf(wide, 192, L"%hs", line);
+            auto lbl = label;
+            auto copy = winrt::hstring(wide);
+            label.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+                                        [lbl, copy]() { lbl.Text(copy); });
+        } catch (...) {
+        }
+        Sleep(100);
+    }
+    return 0;
+}
+}  // namespace
+
+namespace winrt::Grove::implementation
+{
+    int32_t App::Unused() { return 0; }
+    void App::Unused(int32_t) {}
+
+    void App::OnLaunched(winrt::Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&)
+    {
+    grove_redirect_stderr();
+
+        grove_log_appdata("OnLaunched entered");
+
+        auto panel = winrt::Windows::UI::Xaml::Controls::SwapChainPanel();
+        auto grid = winrt::Windows::UI::Xaml::Controls::Grid();
+        grid.Background(winrt::Windows::UI::Xaml::Media::SolidColorBrush(
+            winrt::Windows::UI::ColorHelper::FromArgb(255, 16, 32, 64)));
+
+        auto title = winrt::Windows::UI::Xaml::Controls::TextBlock();
+        title.Text(L"Grove - coquille UWP active");
+        title.FontSize(44.0);
+        title.HorizontalAlignment(winrt::Windows::UI::Xaml::HorizontalAlignment::Center);
+        title.VerticalAlignment(winrt::Windows::UI::Xaml::VerticalAlignment::Center);
+
+        auto padLabel = winrt::Windows::UI::Xaml::Controls::TextBlock();
+        padLabel.Text(L"Manette : lecture...");
+        padLabel.FontSize(24.0);
+        padLabel.Margin(winrt::Windows::UI::Xaml::Thickness{0, 30, 0, 0});
+        padLabel.HorizontalAlignment(winrt::Windows::UI::Xaml::HorizontalAlignment::Center);
+        padLabel.VerticalAlignment(winrt::Windows::UI::Xaml::VerticalAlignment::Center);
+
+        auto stack = winrt::Windows::UI::Xaml::Controls::StackPanel();
+        stack.HorizontalAlignment(winrt::Windows::UI::Xaml::HorizontalAlignment::Center);
+        stack.VerticalAlignment(winrt::Windows::UI::Xaml::VerticalAlignment::Center);
+        auto stackItems = stack.Children().as<winrt::Windows::Foundation::Collections::IVector<winrt::Windows::UI::Xaml::UIElement>>();
+        stackItems.Append(title);
+        stackItems.Append(padLabel);
+
+        auto children = grid.Children().as<winrt::Windows::Foundation::Collections::IVector<winrt::Windows::UI::Xaml::UIElement>>();
+        children.Append(panel);
+        children.Append(stack);
+
+        winrt::Windows::UI::Xaml::Window::Current().Content(grid);
+        winrt::Windows::UI::Xaml::Window::Current().Activate();
+        grove_log_appdata("window activated with the labelled grid");
+
+        watch_pads();
+        {
+            unsigned long tid = 0;
+            CreateThread(nullptr, 0, pad_thread, &padLabel, 0, &tid);
+        }
+        grove_log_appdata("gamepad thread created");
+
+        {
+            unsigned long err0 = grove_try_load(L"probe_mingw.dll");
+            char b0[128];
+            snprintf(b0, sizeof b0, "dll probe: probe_mingw.dll (MinGW) -> %lu", err0);
+            grove_log_appdata(b0);
+        }
+        {
+            unsigned long err = grove_try_load(L"wgpu_native.dll");
+            char b[128];
+            snprintf(b, sizeof b, "dll probe: wgpu_native.dll -> %lu", err);
+            grove_log_appdata(b);
+            /* The shell no longer renders: one surface per SwapChainPanel, and the
+            * RUNTIME owns it (its own wgpu instance, its own engine). Two wgpu
+            * instances on the same panel meant the shell painted over every frame
+            * the runtime presented (measured: orange forever). */
+            /* The shell owns the surface again: it is the only one that can
+            * configure a SwapChainPanel without aborting inside wgpu, and the
+            * runtime frames are copied into it. */
+            if (err == 0) grove_gpu_start(winrt::get_unknown(panel));
+        }
+        {
+            void* mod = LoadLibraryW(L"ps3base_uwp.dll");
+            if (!mod) {
+                grove_log_appdata("runtime: LoadLibrary ps3base_uwp.dll failed");
+            } else {
+                grove_log_appdata("runtime: ps3base_uwp.dll loaded");
+                auto entry = reinterpret_cast<GameEntry>(GetProcAddress(mod, "ps3base_uwp_main"));
+                auto preinit = reinterpret_cast<int (*)(void*, void (*)(const char*))>(GetProcAddress(mod, "ps3base_uwp_gpu_preinit"));
+                /* preinit disabled: wgpuSurfaceConfigure crashes on the panel
+                 * whatever the thread (measured twice), so the panel goes back to
+                 * the shell and the runtime will hand it finished pixels. */
+                /* preinit disabled for good: wgpuSurfaceConfigure crashes () inside our wgpu
+                 * build on a SwapChainPanel, and a Rust abort kills the process -- the app
+                 * then opens and closes in under 3 s. Presentation will go through the
+                 * shell own surface instead. */
+                if (false && preinit) {
+                    const int prc = preinit(winrt::get_unknown(panel), grove_log_appdata);
+                    char pb[96];
+                    snprintf(pb, sizeof pb, "runtime: gpu preinit on the UI thread -> %d", prc);
+                    grove_log_appdata(pb);
+                }
+                if (!entry) {
+                    grove_log_appdata("runtime: ps3base_uwp_main not found");
+                } else {
+                    grove_log_appdata("runtime: calling ps3base_uwp_main");
+                    g_panel = winrt::get_unknown(panel);
+                    unsigned long tid2 = 0;
+                    CreateThread(nullptr, 0, game_thread, entry, 0, &tid2);
+                    grove_present_runtime_frames(GetProcAddress(mod, "ps3base_uwp_read_frame"));
+                }
+            }
+        }
+
+    }
+}
