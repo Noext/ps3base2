@@ -1477,6 +1477,30 @@ Note de methode, et elle est pour moi : `panel_gpu.cpp` a ete casse par un rempl
 dont les bornes (`find`) ne correspondaient pas, et il a fallu le reecrire. Un fichier qui marche ne
 se modifie pas par chirurgie de texte : il se relit avant, et il se garde une copie.
 
+### 5.42 Les deux correctifs sont ecrits ; la relance est bloquee (mesure 2026-12-08)
+
+**Correctif 1 — garde sur les bind groups (runtime).** wgpu-native **abandonne** sur une entree de
+bind group invalide (`conv.rs:1643`, « invalid bind group entry »), et un abandon tue le processus.
+Le groupe est desormais verifie avant `wgpuDeviceCreateBindGroup` : une vue ou un sampler nul, et le
+tirage est **saute** avec un avertissement au lieu de faire mourir l'application. Les samplers
+retombent aussi sur le sampler factice quand le leur est nul.
+
+**Correctif 2 — copier a la taille reelle de la surface (coquille).** La taille de la swapchain est
+decidee par le panneau (1920x1080), pas par notre configuration : copier une image de 1280 lignes
+dedans decalait chaque ligne, d'ou le parallelogramme. La coquille lit maintenant la taille de la
+texture de surface (`wgpuTextureGetWidth/Height`), met l'image a l'echelle du CPU vers cette taille,
+et copie avec l'etendue correspondante. Le journal dira `present: surface is 1920x1080` au premier
+image.
+
+**Ce qui n'a pas pu etre verifie : la relance.** Apres plusieurs installations, le portail repond
+`launch=400` (`E_ABORT`) alors qu'**aucun processus Grove n'existe** (`/api/resourcemanager/processes`
+est vide) : la console croit encore l'application vivante, et ni `DELETE taskmanager/process` (rien a
+tuer) ni `resourcemanager/applications/terminate` (404) ne la remettent d'aplomb. Il faut la fermer
+depuis le tableau de bord, ou redemarrer la console, avant de pouvoir mesurer.
+
+Les deux correctifs sont compiles et empaquetes (v0.1.8.0) ; le prochain essai est une simple
+installation + capture, des que la console accepte de relancer.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

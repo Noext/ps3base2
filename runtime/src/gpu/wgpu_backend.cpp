@@ -323,7 +323,10 @@ void make_targets(uint32_t width, uint32_t height) {
         ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         ca.loadOp = WGPULoadOp_Clear;
         ca.storeOp = WGPUStoreOp_Store;
-        ca.clearValue = {0.0, 0.0, 0.0, 1.0};
+        /* magenta until the game has an image: a colour the UI never uses, so a
+         * capture showing it proves the runtime rendering path end to end. */
+        if (std::getenv("PS3BASE_WGPU_PRESENT_TEST")) ca.clearValue = {1.0f, 0.0f, 1.0f, 1.0f};
+        else ca.clearValue = {0.0f, 0.0f, 0.0f, 1.0f};
         WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         da.view = g.depth_view;
         da.depthLoadOp = WGPULoadOp_Clear;
@@ -1669,6 +1672,7 @@ void bind_for(const DrawInputs& in) {
              * this fix can be attributed separately instead of as one number. */
             static const bool force_dummy = std::getenv("PS3BASE_WGPU_DUMMY_SAMPLER") != nullptr;
             WGPUSampler unit_sampler = (sampled && !force_dummy) ? sampler_for(in.texture[unit].sampler, unit) : dsampler;
+            if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
             be.push_back(se);
             if (sampled) {
@@ -1728,6 +1732,21 @@ void bind_for(const DrawInputs& in) {
          * fails when it is used, so the check has to be around creation. */
         const int before = g.errors;
         wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
+        /* wgpu-native PANICS on an invalid entry ("invalid bind group entry for
+         * bind group descriptor", conv.rs) and the panic aborts the process. A
+         * null view or sampler is the usual cause, so check before asking: a draw
+         * that cannot be bound is skipped, not fatal. */
+        {
+            bool bad = !dsampler;
+            for (const WGPUBindGroupEntry& e : be) {
+                if (!e.textureView && !e.sampler && !e.buffer) bad = true;
+            }
+            if (bad) {
+                static std::atomic<uint32_t> nb{0};
+                if (nb.fetch_add(1) < 5) LOG_WARN("wgpu", "bind group with a null entry; draw skipped");
+                return;
+            }
+        }
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
         wgpuDevicePoll(g.device, true, nullptr);
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
@@ -2277,7 +2296,22 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
     if (cb) { wgpuQueueSubmit(g.queue, 1, &cb); wgpuCommandBufferRelease(cb); }
-    wgpuDevicePoll(g.device, true, nullptr);
+    /* The map has to be REQUESTED and completed before the range can be read:
+     * asking for the mapped range without it PANICS ("Buffer is not mapped"),
+     * and a panic here aborts the process. wgpu-native delivers the callback
+     * from a poll, so poll until it lands. */
+    struct MapCb { bool done; bool ok; } map_cb{false, false};
+    WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    mci.mode = WGPUCallbackMode_AllowSpontaneous;
+    mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* u1, void*) {
+        auto* st = static_cast<MapCb*>(u1);
+        st->done = true;
+        st->ok = status == WGPUMapAsyncStatus_Success;
+    };
+    mci.userdata1 = &map_cb;
+    wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, size, mci);
+    for (int i = 0; i < 1000 && !map_cb.done; i++) wgpuDevicePoll(g.device, true, nullptr);
+    if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
     const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
     if (!mapped) { wgpuBufferRelease(buf); return false; }
     rgba.resize(size_t(row_bytes) * height);
