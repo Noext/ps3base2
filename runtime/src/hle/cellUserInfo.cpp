@@ -52,6 +52,10 @@ HLE_FUNC(cellUserInfo, cellUserInfoGetList) {
 
     if (!list_num) {
         if (list_buf || !current) return ret(ctx, static_cast<int32_t>(0x8002c303));
+        /* `current` was only null-checked here while the same pointer is
+         * range-checked twelve lines below for the other branch: a caller
+         * passing a non-null but unmapped pointer faulted on this path. */
+        if (!vm::range_mapped(current, 4)) return ret(ctx, static_cast<int32_t>(0x8002c303));
         vm::write32(current, 1);
         return ret(ctx, 0);
     }
@@ -64,6 +68,11 @@ HLE_FUNC(cellUserInfo, cellUserInfoGetList) {
         vm::write32(list_buf, 1);
         for (uint32_t i = 1; i < kUserMax; i++) vm::write32(list_buf + i * 4, 0);
     }
+    /* `list_num` is the caller's field for "how many users", and it was never
+     * range-checked -- only tested for null at the top of the handler. A caller
+     * passing a non-null but unmapped pointer faulted here, after list_buf had
+     * already been written. */
+    if (!vm::range_mapped(list_num, 4)) return ret(ctx, static_cast<int32_t>(0x8002c303));
     vm::write32(list_num, 1);
     if (current && !vm::range_mapped(current, 4)) return ret(ctx, static_cast<int32_t>(0x8002c303));
     vm::write32(current, 1);

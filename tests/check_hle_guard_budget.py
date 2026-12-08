@@ -38,7 +38,11 @@ MAX_READS = 26
 # d->mem_addr + ...`, guarded by range_mapped(d->mem_addr, ...)) is no longer
 # reported. 29 of the 53 hits were that one pattern. The remaining 24 were
 # reviewed by hand: see docs/perf/0234-audit-gardes-hle.md.
-MAX_WRITES = 24
+# 2026-12-08: 24 -> 22. A real fix this time, in the runtime: cellUserInfoGetList
+# wrote `current` with only a null check on its early path, and `list_num` with no
+# extent check at all. Both now refuse an unmapped pointer with the handler's own
+# error instead of faulting. See docs/perf/0238-celluserinfo-gardes.md.
+MAX_WRITES = 22
 
 
 def count(tool):
