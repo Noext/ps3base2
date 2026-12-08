@@ -192,6 +192,13 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t stencil);
 
 /* Read the current colour target back as RGBA8 and write it as a PPM. Returns
  * false on failure. This is what the comparison is computed from. */
+/* End the frame: submit what the encoder holds, then, when a surface exists,
+ * copy the target into the swapchain image and present. Called once per
+ * present, before any capture, so a dumped image and a presented one are the
+ * same frame. Without it the mirror's encoder only ever finished on a capture,
+ * which is why the backend did not submit anything when nothing was dumped. */
+void present_frame();
+
 bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
 
 void shutdown();

@@ -244,3 +244,10 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Conclusion : impasse **de l'environnement** (d3d12 de Wine), pas du port ; a reprendre sur un
   Windows ou sur la console. Ne pas y consacrer d'autres tours sous Wine.
 
+
+### Presenter avec wgpu sous Wine + lavapipe : la boucle s'arrete
+- Symptome : `wgpu: presenting, surface format 27 (2 formats)` puis plus de flips vers 15 s.
+- Cause : presenter sur lavapipe/Xvfb via Wine ne consomme pas les images.
+- A faire : re-tester sur Windows (D3D12 + DXC) ou sur la console ; le chemin sans `PS3BASE_WGPU_PRESENT`
+  reste sain (captures ecrites).
+

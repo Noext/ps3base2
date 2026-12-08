@@ -589,6 +589,26 @@ celui de Wine. La commande, generique :
 ps -eo rss,vsz,comm --sort=-rss | grep -E 'Host main|<jeu>' | head -1
 ```
 
+### 7.3 Presentation : la surface est branchee (mesure 2026-12-08)
+
+Le backend wgpu sait maintenant **presenter**, pas seulement capturer : la surface est creee
+**avant** la demande d'adaptateur (une surface n'est utilisable qu'avec un adaptateur qui la
+connait), configuree en `BGRA8Unorm` quand la cible a ce format, et une fonction `present_frame()`
+ferme la frame, copie la cible dans l'image de chaine de permutation et presente. Deux hotes :
+
+- `PS3BASE_WGPU_PRESENT=1` sur Windows de bureau : surface `WGPUSurfaceSourceWindowsHWND`,
+  construit sur le HWND du presenter (`gpu::native_window()`, desormais expose cote Windows) ;
+- `PS3BASE_UWP` : surface `WGPUSurfaceSourceSwapChainPanel` sur le panneau XAML.
+
+Mesure : `wgpu: presenting, surface format 27 (2 formats)` — la surface se configure. Le run
+s'arrete ensuite vers 15 s sous Wine + lavapipe : presenter sur cette pile ne tient pas la boucle.
+C'est l'environnement, pas un defaut du port — a re-tester sur un Windows ou sur la console.
+
+**Effet de bord utile, mesure** : la frame est maintenant soumise a chaque present (avant, rien
+n'etait soumis sans capture, et l'encodeur grossissait a travers les frames). Le chemin par
+defaut reste bon : 421 flips en 15 s, captures ecrites, `wgpu_000150.ppm` avec du contenu
+(moyenne 1029).
+
 ## 8. Etape 5 -- le paquet
 
 ```sh

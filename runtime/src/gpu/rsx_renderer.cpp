@@ -4874,6 +4874,9 @@ bool present(uint32_t buffer_id) {
      * moment of the SAME run rather than two runs that happen to look alike.
      * The capture path is what writes the comparison image. */
     if (wgpu::enabled()) {
+        /* Close the frame once, here: presentation and capture then read the
+         * SAME submitted frame instead of two different moments. */
+        wgpu::present_frame();
         static const long every_w = std::getenv("PS3BASE_WGPU_DUMP")
                                           ? std::atol(std::getenv("PS3BASE_WGPU_DUMP"))
                                           : 0;

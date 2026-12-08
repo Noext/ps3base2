@@ -29,6 +29,14 @@
  */
 #include "gpu/wgpu_backend.h"
 
+#if defined(PS3BASE_UWP)
+#include "runtime/uwp.h"
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
@@ -40,6 +48,14 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+
+#if defined(_WIN32) && !defined(PS3BASE_UWP)
+namespace gpu {
+/* The window the Vulkan presenter created; see presenter.cpp. Used only to
+ * build a wgpu surface for presentation. */
+void* native_window();
+}  // namespace gpu
+#endif
 #include <thread>
 #include <string>
 #include <vector>
@@ -74,6 +90,11 @@ struct Device {
     WGPUTexture depth = nullptr;
     WGPUTextureView depth_view = nullptr;
     WGPUTextureFormat color_format = WGPUTextureFormat_BGRA8Unorm;
+    /* Presentation (PS3BASE_WGPU_PRESENT, or always under PS3BASE_UWP): the
+     * swapchain wgpu draws into. Null in the default build, where the mirror
+     * renders offscreen and is compared by capture. */
+    WGPUSurface surface = nullptr;
+    WGPUTextureFormat surface_format = WGPUTextureFormat_BGRA8Unorm;
     WGPUTextureFormat depth_format = WGPUTextureFormat_Depth24PlusStencil8;
 
     WGPUCommandEncoder encoder = nullptr;
@@ -1233,8 +1254,48 @@ bool init(uint32_t width, uint32_t height) {
         return false;
     }
 
+    /* The surface has to exist BEFORE the adapter is requested: a surface is
+     * only usable with an adapter that was told about it. The renderer's window
+     * is already up when this runs (the Vulkan presenter created it first), so
+     * on Windows the HWND is valid here. */
+#if defined(PS3BASE_UWP) || defined(_WIN32)
+    /* Two hosts, one surface: a UWP app has a SwapChainPanel and no HWND, a
+     * desktop Windows build has an HWND and no panel. Other hosts do not
+     * present here (the mirror stays offscreen). */
+    static const bool want_present =
+#if defined(PS3BASE_UWP)
+        true;
+#else
+        std::getenv("PS3BASE_WGPU_PRESENT") != nullptr;
+#endif
+    if (want_present) {
+#if defined(PS3BASE_UWP)
+        void* panel = ps3base::uwp::swapchain_panel_native();
+        if (panel) {
+            WGPUSurfaceSourceSwapChainPanel src = WGPU_SURFACE_SOURCE_SWAPCHAIN_PANEL_INIT;
+            src.panelNative = panel;
+            WGPUSurfaceDescriptor sd = {0};
+            sd.nextInChain = &src.chain;
+            g.surface = wgpuInstanceCreateSurface(g.instance, &sd);
+        }
+#else
+        void* hwnd = gpu::native_window();
+        if (hwnd) {
+            WGPUSurfaceSourceWindowsHWND src = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+            src.hinstance = GetModuleHandleW(nullptr);
+            src.hwnd = hwnd;
+            WGPUSurfaceDescriptor sd = {0};
+            sd.nextInChain = &src.chain;
+            g.surface = wgpuInstanceCreateSurface(g.instance, &sd);
+        }
+#endif
+        if (!g.surface) std::fprintf(stderr, "wgpu: present requested but no surface\n");
+    }
+#endif
+
     AdapterResult ar;
     WGPURequestAdapterOptions opts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    opts.compatibleSurface = g.surface;
     opts.powerPreference = WGPUPowerPreference_HighPerformance;
     /* PS3BASE_WGPU_BACKEND=d3d12|vulkan: pick the API on purpose.
      *
@@ -1348,6 +1409,30 @@ bool init(uint32_t width, uint32_t height) {
     g.pipe_layout = wgpuDeviceCreatePipelineLayout(g.device, &pl);
 
     make_targets(width, height);
+
+    if (g.surface) {
+        WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
+        if (wgpuSurfaceGetCapabilities(g.surface, g.adapter, &caps) == WGPUStatus_Success && caps.formatCount) {
+            WGPUTextureFormat fmt = caps.formats[0];
+            for (size_t i = 0; i < caps.formatCount; i++) {
+                if (caps.formats[i] == g.color_format) { fmt = caps.formats[i]; break; }
+            }
+            g.surface_format = fmt;
+            WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
+            cfg.device = g.device;
+            cfg.format = fmt;
+            cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst;
+            cfg.width = width;
+            cfg.height = height;
+            cfg.alphaMode = WGPUCompositeAlphaMode_Opaque;
+            cfg.presentMode = WGPUPresentMode_Fifo;
+            wgpuSurfaceConfigure(g.surface, &cfg);
+            std::fprintf(stderr, "wgpu: presenting, surface format %d (%zu formats)\n", int(fmt), caps.formatCount);
+        } else {
+            std::fprintf(stderr, "wgpu: no surface capabilities; presenting off\n");
+        }
+    }
+
     g.ready = true;
     return true;
 }
@@ -1961,10 +2046,15 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
      * capture black while the draw counter kept climbing. */
     end_pass();
     if (!g.encoder) {
-        /* Not an error in the self-test path, which owns its own encoder. In the
-         * main path it means the frame had no commands at all. */
-        std::fprintf(stderr, "wgpu: readback: no encoder (draws %llu)\n", (unsigned long long)s.draws);
-        return false;
+        /* present_frame() already submitted the frame, so the encoder is gone
+         * while the target still holds the image: take a fresh one and copy
+         * from it, instead of failing the capture. With no draws at all there
+         * is nothing to copy and the capture is a black frame either way. */
+        g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        if (!g.encoder) {
+            std::fprintf(stderr, "wgpu: readback: no encoder (draws %llu)\n", (unsigned long long)s.draws);
+            return false;
+        }
     }
     width = g.width;
     height = g.height;
@@ -2030,6 +2120,59 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 }
 
 }  // namespace
+
+
+/* End the frame and, when a surface exists, put it on screen.
+ *
+ * The encoder is finished here rather than in capture_ppm because that is the
+ * frame boundary: before this function existed, nothing submitted unless a dump
+ * was asked for, so the mirror could not present at all -- and the encoder grew
+ * across frames. Copying the target into the swapchain image (instead of
+ * rendering into it) keeps one code path for both: the same texture a capture
+ * reads is the one a monitor sees. */
+void present_frame() {
+    if (!g.ready) return;
+    end_pass();
+    if (g.encoder) {
+        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
+        wgpuCommandEncoderRelease(g.encoder);
+        g.encoder = nullptr;
+        if (cb) {
+            wgpuQueueSubmit(g.queue, 1, &cb);
+            wgpuCommandBufferRelease(cb);
+        }
+    }
+    if (!g.surface) return;
+    WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(g.surface, &st);
+    if (!st.texture) return;
+    if (g.surface_format == g.color_format) {
+        WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = g.color;
+        src.aspect = WGPUTextureAspect_All;
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = st.texture;
+        dst.aspect = WGPUTextureAspect_All;
+        WGPUExtent3D sz = {g.width, g.height, 1};
+        wgpuCommandEncoderCopyTextureToTexture(e, &src, &dst, &sz);
+        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(e, nullptr);
+        wgpuCommandEncoderRelease(e);
+        if (cb) {
+            wgpuQueueSubmit(g.queue, 1, &cb);
+            wgpuCommandBufferRelease(cb);
+        }
+    } else {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            std::fprintf(stderr, "wgpu: surface format %d differs from the target's %d; not presenting\n",
+                         int(g.surface_format), int(g.color_format));
+        }
+    }
+    wgpuSurfacePresent(g.surface);
+    wgpuTextureRelease(st.texture);
+}
 
 bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
     if (!g.ready) return false;

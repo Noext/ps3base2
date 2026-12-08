@@ -583,7 +583,13 @@ double last_gpu_ms() { return g_last_gpu_ms; }
 
 uint64_t cmd_generation() { return g_cmd_generation; }
 
-#ifndef _WIN32
+/* The window handle, for a second API that needs one (the wgpu mirror's
+ * surface). A UWP build has none: it presents through a SwapChainPanel. */
+#if defined(PS3BASE_UWP)
+void* native_window() { return nullptr; }
+#elif defined(_WIN32)
+void* native_window() { return reinterpret_cast<void*>(g.hwnd); }
+#else
 void* native_window() { return g.window; }
 #endif
 
