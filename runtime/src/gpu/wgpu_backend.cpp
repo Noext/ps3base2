@@ -2245,6 +2245,51 @@ void present_frame() {
     wgpuTextureRelease(st.texture);
 }
 
+/* Read the mirror's colour target back to the CPU as RGBA8.
+ *
+ * WHY THIS EXISTS: on the console the host owns the swapchain (configuring one
+ * from the runtime aborts inside wgpuSurfaceConfigure), so the picture has to
+ * travel from the runtime to the host as pixels. This is that edge. */
+bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
+    if (!g.ready || !g.color || !g.device) return false;
+    width = g.width;
+    height = g.height;
+    if (!width || !height) return false;
+    /* WebGPU aligns buffer rows on 256 bytes: the copy is padded, the result is not. */
+    const uint32_t row_bytes = width * 4;
+    const uint32_t padded = ((row_bytes + 255) / 256) * 256;
+    const uint64_t size = uint64_t(padded) * height;
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.size = size;
+    bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer buf = wgpuDeviceCreateBuffer(g.device, &bd);
+    if (!buf) return false;
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = g.color;
+    src.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dst.buffer = buf;
+    dst.layout.bytesPerRow = padded;
+    dst.layout.rowsPerImage = height;
+    WGPUExtent3D sz = {width, height, 1};
+    wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &sz);
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuCommandEncoderRelease(enc);
+    if (cb) { wgpuQueueSubmit(g.queue, 1, &cb); wgpuCommandBufferRelease(cb); }
+    wgpuDevicePoll(g.device, true, nullptr);
+    const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
+    if (!mapped) { wgpuBufferRelease(buf); return false; }
+    rgba.resize(size_t(row_bytes) * height);
+    for (uint32_t y = 0; y < height; y++) {
+        std::memcpy(rgba.data() + size_t(y) * row_bytes,
+                    static_cast<const uint8_t*>(mapped) + size_t(y) * padded, row_bytes);
+    }
+    wgpuBufferUnmap(buf);
+    wgpuBufferRelease(buf);
+    return true;
+}
+
 bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
     if (!g.ready) return false;
     std::fprintf(stderr, "wgpu: capture (draws %llu, pipelines %llu, textures %llu, errors %d, encoder %d, pass %d)\n",

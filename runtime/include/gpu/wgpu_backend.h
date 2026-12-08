@@ -214,6 +214,12 @@ void present_frame();
 
 bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
 
+/* Read the mirror's colour target back as RGBA8 for someone else to display.
+ * This is the hand-over point for a host that owns the swapchain itself: the
+ * runtime renders offscreen (proven) and the host shows what it produced.
+ * Costs a GPU readback, so call it at the display rate, not per draw. */
+bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
+
 void shutdown();
 
 /* Vulkan -> WebGPU value conversion for the handful of values the mirror

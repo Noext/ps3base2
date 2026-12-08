@@ -111,4 +111,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-08 | Verifier la survie avec le protocole | vivant a 5, 10, 15, 20, 25, 30, 35 s (312 -> 916 Mo), toujours vivant apres 3 captures (563 Mo) | **garde** : l'app reste vivante |
 | 2026-12-08 | Verdict des 3 captures | fond de la page XAML (bleu) : le runtime ne presente rien, faute de surface | prochaine etape : coquille proprietaire de la surface + transfert des pixels |
 | 2026-12-08 | Terminer un processus par l'API | `DELETE /api/taskmanager/process?pid=` + CSRF -> 200 ; pid dans `/api/resourcemanager/processes` | garde : sans cela aucune relance n'est possible |
+| 2026-12-08 | Lire la cible du miroir en RGBA8 | `read_frame()` : `CopyTextureToBuffer` + `MapAsync` (sans `MapAsync`, `Buffer is not mapped` et abandon) | mesure sous Wine : `readback 1280x720`, 100 % magenta en mode test |
+| 2026-12-08 | Afficher ces pixels dans le panneau | la coquille possede la surface (`CopyDst` sur la swapchain), `QueueWriteTexture` + `CopyTextureToTexture` | **l'image du runtime est a l'ecran** (capture 0008), app vivante 18 s, 467-504 Mo ; reste : parallelogramme (bytesPerRow) et texte XAML par-dessus |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

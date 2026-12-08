@@ -1418,6 +1418,36 @@ transfert des pixels.
 laissee vivante empeche toute relance (`launch=400`, `E_ABORT`), et il n'y a aucun moyen de la fermer
 depuis le poste.
 
+### 5.40 L'image du runtime arrive a l'ecran (mesure 2026-12-08)
+
+Le montage retenu, apres l'abandon de `wgpuSurfaceConfigure` cote runtime :
+
+- la **coquille** possede la surface (elle seule sait configurer un `SwapChainPanel` sans
+  abandonner) ;
+- le **runtime** rend hors ecran et expose `ps3base_uwp_read_frame(dst, taille, &w, &h)`, qui lit
+  sa cible de rendu en RGBA8 (`wgpuCommandEncoderCopyTextureToBuffer` + `wgpuBufferMapAsync`) ;
+- la coquille copie ces pixels dans une texture (`wgpuQueueWriteTexture`) puis dans l'image du
+  swapchain (`copyTextureToTexture`) et presente.
+
+Mesure : l'ecran n'est plus le fond bleu de XAML. Les trois captures du protocole (28 896 octets
+chacune) montrent une **image produite par le runtime** (`captures/0008-...png`), avec le processus
+vivant a 3, 6, 9, 12, 15 et 18 s (467 -> 504 Mo) et la ligne `present: runtime frames will be shown`.
+
+Ce que la capture dit aussi, et qui reste a corriger :
+
+- l'image est **deformee en parallelogramme** — signature d'un decalage de ligne (le
+  `bytesPerRow` de la copie ne correspond pas a la largeur attendue par la texture) ;
+- le texte de la page XAML reste visible **par-dessus** : le `SwapChainPanel` est sous la grille de
+  texte, pas devant.
+
+Deux pieges appris ici, tous deux dus a un abandon Rust qui tue le processus sans un mot :
+
+1. `wgpuBufferGetConstMappedRange` sans `wgpuBufferMapAsync` prealable -> `Buffer is not mapped` ;
+   il faut demander la copie (`WGPUBufferMapCallbackInfo`, mode `AllowSpontaneous`) et pomper
+   `wgpuDevicePoll` jusqu'au callback ;
+2. presenter depuis un thread alors que le peripherique de la coquille n'existe pas (parce qu'on
+   avait desactive sa creation) -> `panicked: invalid device`. Un peripherique, un proprietaire.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
