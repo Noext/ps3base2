@@ -136,6 +136,12 @@ struct Queued {
     uint16_t mask = 0;
     uint32_t pressure = 0;
     uint32_t hold = 0, gap = 0;
+    /* A command is either a button (mask set, ORed into the byte) or an axis
+     * (mask 0, the byte is SET to axis_value). The file form is the same as
+     * GOWA_AUTOPAD's: lx+/lx-/ly+/ly-/rx+/rx-/ry+/ry-. Without this, the only
+     * way to turn or walk was GOWA_AUTOPAD, which is fixed at launch -- so a
+     * pad.cmd could press START and RIGHT but never steer the character. */
+    uint16_t axis_value = 0;
 };
 std::deque<Queued>& cmd_queue() { static std::deque<Queued> q; return q; }
 uint32_t& cmd_cooldown() { static uint32_t c = 0; return c; }
@@ -237,7 +243,8 @@ void load_command_queue() {
         }
         if (parts.empty()) continue;
         Queued q;
-        if (!button_of(parts[0], q.offset, q.mask, q.pressure)) continue;
+        if (!button_of(parts[0], q.offset, q.mask, q.pressure) &&
+            !axis_of(parts[0], q.offset, q.axis_value)) continue;
         q.hold = parts.size() > 1 ? static_cast<uint32_t>(std::atof(parts[1].c_str()) * 60 / 1000) : 4;
         q.gap  = parts.size() > 2 ? static_cast<uint32_t>(std::atof(parts[2].c_str()) * 60 / 1000) : 60;
         if (!q.hold) q.hold = 1;
@@ -340,8 +347,15 @@ void fill(uint32_t out) {
 #endif
         if (held_left) {
             const Queued& q = cmd_queue().front();
-            b[q.offset] |= q.mask;
-            if (q.pressure) b[q.pressure] = 0xFF;
+            if (!q.mask) {
+                /* Axis command: set the byte, do not OR it. The pad's neutral
+                 * value is not zero on either axis, so ORing would leave the
+                 * stick stuck toward its previous extreme. */
+                b[q.offset] = q.axis_value;
+            } else {
+                b[q.offset] |= q.mask;
+                if (q.pressure) b[q.pressure] = 0xFF;
+            }
             held_left--;
             if (!held_left) {
                 cmd_cooldown() = q.gap;
