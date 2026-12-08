@@ -92,14 +92,15 @@ bool canary_intact(const Buf& b) {
 }  // namespace
 
 int main() {
-    /* The handlers write through vm::g_base, so point it at a plain host
-     * buffer. The guest has no code running here, only the handler, so a
-     * calloc'd region is a complete substitute for vm::init().
-     *
-     * Scratch buffers are taken from the top of it, well clear of the
-     * addresses the handler writes. */
-    static uint8_t backing[1u << 20];
-    vm::g_base = backing;
+    /* The handlers range-guard their writes with vm::range_mapped, and
+     * range_mapped consults g_pagemap, not g_base: a buffer that is only
+     * written through g_base is unmapped as far as the guard can tell, so the
+     * handler refuses it and the test fails on a check the guard was right to
+     * make. vm::init + vm::map commit the range AND mark its pages mapped --
+     * the same path the loader uses for the title's segments, and the same one
+     * lwmutex_hle.cpp uses for the same reason. */
+    if (!vm::init()) { std::fputs("FAIL: vm::init\n", stderr); return 1; }
+    if (!vm::map(0x1000, 0x100000)) { std::fputs("FAIL: vm::map\n", stderr); return 1; }
     uint8_t* base = vm::g_base;
     check(base != nullptr, "guest memory reserved");
     uint32_t next = 0x1000;
