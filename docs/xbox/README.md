@@ -492,6 +492,53 @@ d'activation). `cppwinrt -component -lib App` produit la projection mais pas ce 
 trouver le bon jeu d'options (ou la bonne invocation) — c'est la derniere piece avant de pouvoir
 compiler et lancer l'application.
 
+### 5.10 Une application UWP compilee et installee depuis Linux (mesure 2026-12-08)
+
+L'application existe et va jusqu'a la console. La chaine complete, telle qu'elle a ete
+executee (bac a sable Debian, aucun Windows) :
+
+```sh
+# 1. IDL -> winmd (midlrt du SDK, sous Wine, avec le cl.exe de 14 Ko qui recopie l'IDL)
+wine midlrt.exe /winrt /nologo /nomidl /winmd Grove.winmd \
+     /metadata_dir Z:\\...\\ref\\netstandard2.0 \
+     <un /reference par .winmd du dossier> /I Z:\\...\\sdk\\include\\winrt \
+     /cpp_cmd Z:\\...\\cl.exe Grove.idl
+
+# 2. winmd -> projection + colle du composant (cppwinrt.exe sous Wine)
+wine cppwinrt.exe -input Grove.winmd -component Z:\\...\\i9 -name Grove \
+     -output g9 -pch . <un -reference par .winmd>      # -> App.g.h, module.g.cpp, winrt/*
+
+# 3. clang-cl + lld-link
+clang --driver-mode=cl --target=x86_64-pc-windows-msvc -mcx16 /std:c++20 /EHsc \
+      /imsvc<crt/include> /imsvc<sdk/include/{ucrt,shared,um,cppwinrt}> /c main.cpp
+lld-link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /APPCONTAINER /MACHINE:X64 \
+         /OUT:Grove.exe main.obj our_app.obj module.obj windowsapp.lib ucrt.lib ...
+```
+
+Resultat mesure : `Grove.exe` de **119 808 octets**, PE32+ x64, sous-systeme GUI, bit
+**APPCONTAINER** pose, dont les seules dependances sont des `api-ms-win-*` (aucun
+`vcruntime140.dll` : pas besoin de redistribuable). Empaquete (sans Windows : `makemsix` +
+`osslsigncode`), il **s'installe sur la Series X** : `state` -> `Success`.
+
+Ce que la console repond au lancement, et c'est un progres mesurable :
+
+| avant (exe Win32 dans un paquet UWP) | maintenant (vraie application UWP) |
+|---|---|
+| `400 Failed to launch the application.` `-2147219190` | `400` **`0x8027025B`** `E_APPLICATION_ACTIVATION_EXEC_FAILURE` : « the app didn't start » |
+
+Autrement dit : le modele d'application **reconnait** une application UWP et **lance le
+processus**, qui meurt aussitot. Sous Wine, le meme binaire demarre et s'arrete sur
+`RoGetActivationFactory(L"Windows.UI.Xaml.Application")` -> `0x80040154` (Wine n'a pas XAML), ce
+qui montre au moins que le binaire se charge et s'execute.
+
+Pistes, dans l'ordre : (1) l'application XAML doit fournir un `IXamlMetadataProvider` (le
+`XamlTypeInfo` que le compilateur XAML genere) meme sans page ; (2) journaliser dans le dossier
+local de l'application **avant** `Application::Start` pour voir jusqu'ou elle va ; (3) verifier
+les dependances de framework du manifeste (`Microsoft.VCLibs` n'est pas necessaire ici).
+
+Piege au passage : `/api/app/packagemanager/state` peut repondre **204** juste apres le 202 (la
+consigne de deploiement n'existe pas encore). Un 204 n'est pas un echec : attendre et redemander.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
