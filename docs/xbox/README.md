@@ -74,6 +74,9 @@ charge de travail C++ n'a pas ete cochee.
 
 ### 2.3 Le compte et la console (ce que seul le proprietaire peut faire)
 
+*Console deja activee en mode developpeur* : sauter les etapes 1 a 4, passer par *Xbox Dev Mode*
+-> **Switch and restart**, puis reprendre a l'etape 5.
+
 1. **Compte Partner Center** de developpeur d'application (gratuit) : <https://partner.microsoft.com>.
    *Si vous en avez deja un*, ne le recreez pas : verifiez-le (2.3.1). Un compte incomplet se
    reconnait a une chose precise, et les liens d'activation ne marchent alors pas.
@@ -82,12 +85,23 @@ charge de travail C++ n'a pas ete cochee.
 4. Relancer *Xbox Dev Mode* -> **Switch and restart** : la console demarre en mode developpeur.
    En mode developpeur, les jeux du commerce ne demarrent plus (retour par *Dev Home* ->
    *Leave Dev Mode*).
-5. Sur la console, *Dev Home* -> **Remote Access Settings** -> activer **Xbox Device Portal**,
-   fixer un nom d'utilisateur et un mot de passe, noter l'adresse affichee.
-6. Placer la console et la machine de compilation sur le meme reseau.
+5. Sur la console, **Dev Home** -> onglet **Home** -> sous **Remote Access**, **Remote Access
+   Settings** -> cocher **Enable Xbox Device Portal** -> sous **Authentication**, **Set username
+   and password**, puis **Save**. Noter ensuite l'**URL** affichee sous **Remote Access** dans
+   l'onglet Home : c'est `https://<ip>:11443` (port 11443 documente cote GDK et Edge ; le
+   certificat est auto-signe, d'ou l'avertissement du navigateur).
+6. Placer la console et la machine de compilation sur le meme reseau, et s'assurer que le port
+   **11443** est joignable depuis le poste.
 
-Sources : [activation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation),
-[Device Portal](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox).
+Retour au mode commercial : **Dev Home** -> sous **Quick Actions**, **Leave Dev Mode**.
+
+Sources : [activation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation)
+(nom de l'application, *Switch and restart*, *Leave Dev Mode*),
+[Device Portal](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox)
+(libelles du portail et de l'authentification),
+[ports GDK](https://learn.microsoft.com/en-us/gaming/gdk/docs/gdk-dev/console-dev/dev-kits/settings/configure-dev-network?view=gdk-2604)
+(11443) et [debogage Edge sur Xbox](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/remote-debugging-xbox)
+(`https://<System IP>:11443`).
 
 ### 2.3.1 Verifier un compte Partner Center existant (avant d'en creer un)
 
