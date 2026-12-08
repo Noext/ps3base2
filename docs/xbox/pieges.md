@@ -225,3 +225,12 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - A faire : DLL de compilation native dans le prefixe (d3dcompiler ou dxcompiler), ou HLSL sans
   tableaux de ressources. **Ne pas** conclure que le miroir est faux.
 
+
+### Miroir wgpu en D3D12 : fournir DXC, et retirer PointSize
+- `WGPU_DX12_COMPILER=dxc` + `dxcompiler.dll`/`dxil.dll` (NuGet `Microsoft.Direct3D.DXC`) a cote
+  de l'executable : le FXC de Wine refuse les tableaux de ressources (E5017), DXC non.
+- `HLSL: Custom("Unsupported builtin PointSize")` : naga refuse le builtin ; la cible wgpu du
+  decompilateur de vertex n'emet plus `gl_PointSize`.
+- Apres ces deux corrections : 0 pipeline refuse, mais blocage du jeu vers 17 s pendant les
+  premiers tirages du miroir (a instruire).
+

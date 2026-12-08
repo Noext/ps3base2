@@ -362,6 +362,34 @@ limite. Pistes pour valider sous Wine : fournir un `d3dcompiler_47.dll` natif ou
 Etat resume : **0 tirage rejoue, 954 pipelines ecartes** — la geometrie n'est pas encore
 visible cote D3D12, et ce n'est pas un defaut du port.
 
+### 5.7 Le miroir dessine -- et D3D12 demande DXC (mesure 2026-12-08, suite)
+
+Deux faits mesures, dans cet ordre.
+
+**1. Le miroir rend une image correcte sur le backend Vulkan de wgpu.** Avec
+`PS3BASE_WGPU=1 PS3BASE_WGPU_BACKEND=vulkan PS3BASE_WGPU_DUMP=100 PS3BASE_WGPU_DIR=...`, les
+pipelines se creent, les tirages sont rejoues, et les captures
+(`capture_ppm` du backend) montrent le logo Rockstar du demarrage. Les 26 accroches, le
+decompilateur wgpu et le compilateur de shaders sont donc bons ; c'est la preuve que la couche
+miroir fonctionne.
+
+**2. Le chemin D3D12 demande DXC, pas FXC.** Le refus `E5017 ... resource array` du FXC de Wine
+disparait quand on fournit `dxcompiler.dll` + `dxil.dll` et qu'on pose
+`WGPU_DX12_COMPILER=dxc` (variable de wgpu-native v29 ; les DLL viennent du paquet NuGet
+`Microsoft.Direct3D.DXC`, placees a cote de l'executable). Le refus suivant etait alors dans
+naga :
+
+```
+Internal error in ShaderStages(VERTEX) shader: HLSL: Custom("Unsupported builtin PointSize")
+```
+
+Corrige cote decompilateur : la cible wgpu n'emet plus `gl_PointSize` (comme la cible WGSL le
+faisait deja), ce qui est sans effet sur le chemin Vulkan.
+
+**Etat suivant le correctif** : plus aucun pipeline refuse (0 rejet), mais le jeu se bloque vers
+17 s, pendant que le miroir traite ses premiers tirages (le chien de garde du runtime ecrit son
+`status:`). C'est le prochain point a instruire.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

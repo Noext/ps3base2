@@ -87,8 +87,13 @@ public:
         src << "layout(location = 1) out vec4 out_col0;\nlayout(location = 2) out vec4 out_col1;\nlayout(location = 3) out vec4 out_fog;\n";
         for (uint32_t i = 0; i < 8; i++) src << "layout(location = " << (4 + i) << ") out vec4 out_tex" << i << ";\n";
         src << "layout(location = 12) out vec4 out_tex8;\nlayout(location = 13) out vec4 out_tex9;\nlayout(location = 14) out vec4 out_bfc0;\nlayout(location = 15) out vec4 out_bfc1;\n";
-        /* WGSL has no point_size builtin, so the block is omitted in that mode. */
-        if (wgsl_target()) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
+        /* WGSL has no point_size builtin, so the block is omitted in that mode.
+         * The wgpu/SPIR-V target omits it too, for a different reason that was
+         * measured: naga's HLSL writer (the D3D12 path) rejects the builtin with
+         * `HLSL: Custom("Unsupported builtin PointSize")` and the whole pipeline
+         * is refused. A point draw would then have an undefined size; no draw in
+         * this title asks for one, and the Vulkan path is untouched. */
+        if (wgsl_target() || wgpu_target_) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
         else src << "out gl_PerVertex { invariant vec4 gl_Position; float gl_PointSize; };\n";
         src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? c[i] : vec4(0.0); }\n";
         src << "bvec4 cctest(vec4 v, int cond) {\n"
@@ -115,7 +120,7 @@ public:
         }
         src << "    out_tex8 = (omask & 4096u) != 0u ? o[15] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    out_tex9 = (omask & 8192u) != 0u ? o[6] : vec4(0.0, 0.0, 0.0, 1.0);\n";
-        if (!wgsl_target())
+        if (!wgsl_target() && !wgpu_target_)
             src << "    gl_PointSize = (omask & 32u) != 0u ? o[6].x : uintBitsToFloat(flags.z);\n";
         src << "    vec4 p = o[0];\n";
         src << "    vec2 xy = (vp_scale.xy * p.xy + (vp_offset.xy - surface.xy * 0.5) * p.w) * surface.zw * 2.0;\n";
