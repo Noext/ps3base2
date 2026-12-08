@@ -524,14 +524,28 @@ avec 0 % de CPU).
 C'est la partie que Win32 ne donne pas. Trois elements, et rien d'autre ne depend de la
 console :
 
-1. **La fenetre** : `CoreWindow` (`Windows.UI.Core`), pas de HWND. Le presenter doit en
-   obtenir un et creer sa chaine de permutation D3D12 avec
-   `IDXGIFactory2::CreateSwapChainForCoreWindow`.
-2. **Les entrees** : `Windows.Gaming.Input.Gamepad` (manette), plus `KeyDown`/`PointerMoved`
-   de `CoreWindow` pour clavier et souris.
+1. **La fenetre** : un `SwapChainPanel` XAML, et non `CoreWindow`. Mesure du 2026-12-08 :
+   `webgpu.h` ne connait pas `CoreWindow`, mais l'extension `wgpu.h` de la release
+   wgpu-native v29.0.1.1 declare **`WGPUSurfaceSourceSwapChainPanel`**
+   (`WGPUSType_SurfaceSourceSwapChainPanel = 0x00030009`, champ `panelNative`, un pointeur
+   `ISwapChainPanelNative`), et la DLL l'implemente (`CreateSwapChainForComposition` et
+   `ISwapChainPanelNative::SetSwapChainResizeBuffers` figurent dans ses symboles). Le
+   `SwapChainPanel` est une API UWP, disponible sur Xbox : la presentation ne demande donc
+   **aucun patch de wgpu**.
+2. **Les entrees** : `Windows.Gaming.Input.Gamepad` (manette, y compris sur Xbox), plus les
+   evenements du panneau (ou `CoreWindow`) pour clavier et souris.
 3. **Les fichiers** : plus de `/dev_bdvd` ; les donnees sont dans le paquet
    (`Windows.ApplicationModel.Package.Current.InstalledLocation`) ou dans
    `ApplicationData.Current.LocalFolder`.
+
+Le squelette correspondant vit dans `runtime/src/platform/uwp.cpp` (`runtime/uwp.h` +
+`runtime/uwp_host.h`), garde par
+`PS3BASE_UWP` : il **n'a pas ete compile ici** (ni MSVC ni en-tetes WinRT dans ce bac a sable),
+et c'est ecrit dans son en-tete. La premiere compilation sur un Windows corrigera les details
+d'API ; le contrat, lui, est celui decrit ci-dessus. Reste a brancher dans le presenter :
+quand `PS3BASE_UWP` est defini, la surface wgpu se cree avec
+`WGPUSurfaceSourceSwapChainPanel` (`panelNative = ps3base::uwp::swapchain_panel_native()`) au
+lieu de `WGPUSurfaceSourceWindowsHWND`, et la boucle appele `ps3base::uwp::pump_messages()`.
 
 SDL3 ne peut pas servir ici : son support WinRT/UWP a ete supprime en 2024
 ([PR #10731](https://github.com/libsdl-org/SDL/pull/10731)). La couche fenetre/entrees du
