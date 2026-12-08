@@ -484,6 +484,7 @@ void fifo_thread() {
     static const uint64_t idle_us = std::getenv("GOWA_FIFO_IDLE_US") ? std::strtoull(std::getenv("GOWA_FIFO_IDLE_US"), nullptr, 0) : 1000;
     uint64_t idle_since = 0, idle_ticks = 0, sleeps = 0, window_start = host::qpc();
     uint64_t window_tsc = __rdtsc(), exec_tsc = 0, methods = 0;
+    uint64_t store_last = 0;
     uint64_t kind_tsc[5] = {}, kind_n[5] = {};
     auto idle_wait = [&](uint32_t spins) {
         if (!idle_since) idle_since = host::qpc();
@@ -521,6 +522,12 @@ void fifo_thread() {
                 kind_tsc[k] = kind_n[k] = 0;
             }
             LOG_INFO("rsx", "fifo 5s packets:%s", split.c_str());
+            if (const char* sp = std::getenv("GOWA_STORE_PROBE"); sp && *sp && std::string(sp) != "0") {
+                const uint64_t calls = rsv::store_calls();
+                LOG_INFO("rsx", "store 5s: %llu calls total, %.0fk/s in this window",
+                         static_cast<unsigned long long>(calls), double(calls - store_last) * double(host::qpf()) / span / 1000.0);
+                store_last = calls;
+            }
             window_start = now;
             window_tsc = tsc;
             idle_ticks = sleeps = g_sema_ticks = g_sema_waits = exec_tsc = methods = 0;
@@ -782,10 +789,37 @@ void vblank_thread() {
         if (hz >= 20.0 && hz <= 240.0) return static_cast<uint64_t>(1e9 / hz);
         return static_cast<uint64_t>(16683333);
     }();
+    /* --- Sonde de cadence (GOWA_CADENCE_PROBE=1) -------------------------
+     * Mesure demandee : la cible de cadence du titre est un global (0xB89288),
+     * le drapeau PAL un octet (0xA4E89B) et le mode video un int (0xC24CC8).
+     * On les relit une fois par seconde, avec l'horloge du run et le nombre de
+     * flips, pour savoir si et quand le titre bascule de 30 a 25 images/s.
+     * Desactivee par defaut : sans la variable, rien ne change. */
+    const bool cadence_probe = [] {
+        const char* e = std::getenv("GOWA_CADENCE_PROBE");
+        return e && *e && std::string(e) != "0";
+    }();
+    const auto probe_t0 = std::chrono::steady_clock::now();
+    auto probe_next = probe_t0;
+    uint64_t probe_last_flips = 0;
     auto next = std::chrono::steady_clock::now();
     while (g_rsx.running) {
         next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        if (cadence_probe) {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= probe_next) {
+                probe_next += std::chrono::seconds(1);
+                const uint64_t flips = std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed);
+                const double t = std::chrono::duration<double>(now - probe_t0).count();
+                const unsigned flag = vm::range_mapped(0xA4E89B, 4) ? vm::ptr(0xA4E89B)[0] : 0xFFFFFFFFu;
+                const unsigned target = vm::range_mapped(0xB89288, 4) ? vm::read32(0xB89288) : 0xFFFFFFFFu;
+                const unsigned mode = vm::range_mapped(0xC24CC8, 4) ? vm::read32(0xC24CC8) : 0xFFFFFFFFu;
+                LOG_INFO("cadprobe", "t=%.2f target=%u (raw 0x%08x) pal=%u mode=%u flips=%llu dflips=%llu", t, target, target, flag,
+                         mode, static_cast<unsigned long long>(flips), static_cast<unsigned long long>(flips - probe_last_flips));
+                probe_last_flips = flips;
+            }
+        }
         uint32_t h = head_addr(1);
         vm::write64(h + 0x30, vm::read64(h + 0x30) + 1);
         uint64_t tb = ppu::timebase();

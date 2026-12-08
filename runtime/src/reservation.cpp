@@ -28,6 +28,25 @@
 
 namespace rsv {
 
+/* GOWA_STORE_PROBE=1: count store_range calls, so the cost attributed to this
+ * function can be divided by a measured call count instead of extrapolated from
+ * stack samples. The doc comment inside store_range says 8 to 27 million calls
+ * per second "measured on the in-game run"; this makes that number a reading
+ * rather than a recollection.
+ *
+ * One relaxed fetch_add per store. On x86 that is a lock xadd, roughly 10-20
+ * cycles, so at 20 million stores/s it costs 7 to 13 % of a 3 GHz core. The
+ * count is therefore a slight under-measurement of the work the probe itself
+ * adds on top -- which is the direction that matters: a real store count cannot
+ * be higher than what this reports, and the cost per call computed from it
+ * (CPU time / calls) is an upper bound on the true cost. */
+const bool g_store_probe = [] {
+    const char* e = std::getenv("GOWA_STORE_PROBE");
+    return e && *e && std::string(e) != "0";
+}();
+std::atomic<uint64_t> g_store_calls{0};
+uint64_t store_calls() { return g_store_calls.load(std::memory_order_relaxed); }
+
 std::atomic<uint32_t> g_watch_line{0xFFFFFFFFu};
 std::atomic<uint32_t> g_watch_word{0};
 std::atomic<uint32_t> g_watch_sleepers{0};
@@ -277,6 +296,7 @@ void store_locked(uint32_t addr, const void* data, uint32_t size) {
 
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     if (!size) return;
+    if (g_store_probe) g_store_calls.fetch_add(1, std::memory_order_relaxed);
     /* The single-line, single-group case, which is what almost every guest
      * store is: measured on the in-game run, 8 to 27 million store_range calls
      * per second, and 63% of the main PPU thread's stack samples land here.
