@@ -997,7 +997,18 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
         LOG_WARN("import", "unimplemented %s::%s (0x%08x) r3=0x%llx r4=0x%llx", imp.module, *imp.name ? imp.name : "?", imp.nid,
                  static_cast<unsigned long long>(ctx.gpr[3]), static_cast<unsigned long long>(ctx.gpr[4]));
     }
-    ctx.gpr[3] = 0;
+    /* Decision D-002: never a fake success. Returning CELL_OK here told every caller
+     * its object had been created when nothing ran -- a mutex existed, a heap was
+     * mapped, a thread started -- and the failure surfaced minutes later, far from
+     * the cause. The predecessor project lost days to exactly this through
+     * sys_ppu_thread_once (docs/decisions.md:23). An unimplemented import returns an
+     * explicit error, and the log above names it.
+     *
+     * ENOSYS, the same code the syscall dispatch below returns for a number it does
+     * not implement (:1085). Two paths of one dispatcher disagreeing about what "not
+     * implemented" answers is how a caller ends up believing half a lie: the syscall
+     * side was already honest, the import side was not. */
+    ctx.gpr[3] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(0x8001003Fu)));
 }
 
 void syscall(Context& ctx, uint8_t* base) {
