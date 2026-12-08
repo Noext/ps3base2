@@ -300,6 +300,42 @@ augmente. Une sortie avant la fin est un echec, et le journal dit ou.
 Ce que Wine ne prouve pas : ni la cadence, ni la memoire, ni la disponibilite du GPU de la
 console. Il prouve que le chemin Windows s'execute et dessine.
 
+
+### 6.2 Ce que le premier lancement Windows montre (mesure 2026-12-08)
+
+Commande, telle qu'elle a ete executee dans un bac a sable Harbor (Debian 13, Wine 10, RX 6600) :
+
+```sh
+export WINEPREFIX=$HOME/.wine-gta WINEDEBUG=-all DISPLAY=:0
+cd <runtime>/build-win
+PS3BASE_DISC_DIR='Z:/workspace/disc' PS3BASE_LOG=info \
+GOWA_AUTOPAD='cross@20:1.0,cross@23:1.0,cross@26:1.0' \
+  wine ps3base.exe --no-launcher
+```
+
+`Z:` est la racine Unix vue par Wine ; un chemin POSIX passe a un binaire Windows ne resout
+pas. `GOWA_AUTOPAD` (dans `hle/cellPad.cpp`, donc independant de la plateforme) est ce qui
+pilote le jeu sans manette : c'est lui qui traverse les menus jusqu'a la partie.
+
+Ce qu'on doit voir dans le journal :
+
+```
+vfs: disc Z:/workspace/disc (BLES02219 01.00)
+gpu: Vulkan presenter on AMD Radeon RX 6600 (RADV NAVI23), swapchain 1219x686
+main: GOWA-pc: 9 images, 22703 functions, 361 imports, 781 exports
+rsx: flip 901 (buffer 0) worst 24.4 ms, >50ms 0, >100ms 0
+```
+
+Mesure : **~35 a 45 images/s** (901 flips en 26 s ; plus de 4000 en 87 s), sans erreur du
+runtime. Le binaire Windows du port execute donc le jeu sur la carte, sous Wine.
+
+**Ce que ce run ne prouve pas encore** : l'image presentee. Les trames ecrites par
+`PS3BASE_DUMP_FRAMES` sont noires, et le binaire **Linux** du meme jeu, lance dans le meme bac
+a sable avec la meme recette, l'est aussi (jusqu'a 110 s, avec et sans
+`GOWA_HEADLESS_SURFACE=1`). C'est l'artefact deja consigne dans le journal de performance du
+port, pas une regression Windows. La preuve visuelle demande une surface ou une capture qui
+n'existe pas encore ici ; elle est l'objet de l'etape suivante, pas de la compilation.
+
 ## 7. Etape 4 -- la couche UWP
 
 C'est la partie que Win32 ne donne pas. Trois elements, et rien d'autre ne depend de la

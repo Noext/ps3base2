@@ -26,6 +26,14 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
   `kernel32.lib`.
 - Solution : lier `synchronization` (fait dans la cible `PS3BASE_PLATFORM_ONLY`).
 
+### Un build Windows complet est tres lent alors que la machine annonce 4 cœurs
+- Symptome : 20 a 40 minutes pour une vingtaine de fichiers du lift.
+- Cause : l'hote est partage (charge 17-21 sur 4 cœurs mesures) ; chaque `cc1plus` n'obtient
+  qu'un quart de cœur.
+- Solutions, dans cet ordre : `-DPS3BASE_GENERATED_OPT=-O0` pour obtenir un premier binaire
+  fonctionnel (mesure : 5 s par fichier du lift a pleine vitesse, 12 s en `-O1`, ~2 s de plus
+  par fichier et par point d'optimisation), `-DCMAKE_BUILD_TYPE=Release` (pas d'informations
+  de debogage), et reserver `sandbox_measure_claim` aux mesures de cadence, pas aux builds.
 ### `err:module:import_dll Library libwinpthread-1.dll ... not found`, statut `c0000135`
 - Symptome : le `.exe` ne demarre pas sous Wine, sans aucune sortie du programme.
 - Cause : mingw lie dynamiquement sa bibliotheque C++ par defaut ; un prefix Wine nu n'a pas
@@ -112,3 +120,42 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 ### SDL3 ne compile pas en UWP
 - Cause : le backend WinRT/UWP a ete supprime de SDL3 en 2024 (PR #10731).
 - Solution : couche fenetre/entrees UWP dediee (`CoreWindow`, `Windows.Gaming.Input`).
+
+### `multiple definition of "TLS init function for …"`
+- Symptome : au lien, une fonction d'initialisation TLS par unite de compilation pour la meme
+  variable `inline thread_local`.
+- Cause : COFF ne fusionne pas les initialisations TLS d'une variable `inline thread_local` a
+  constructeur non trivial, contrairement a ELF (COMDAT).
+- Solution : sous Windows, une **fonction** locale au fil (`t_stage_ref()`) au lieu de la
+  variable ; l'acces s'integre au site d'appel. Voir `runtime/include/runtime/pgwrite.h`.
+
+### `multiple definition of std::ostream::operator<<(int)`
+- Cause : `gowa_stubs.cpp` declarait des talons pour `_ZNSolsEi`/`_ZNSolsEj`. Avec une
+  libstdc++ **partagee**, le symbole de l'executable masque celui de la bibliotheque et le
+  doublon est invisible ; en liaison statique il explose.
+- Solution : supprimer ces talons. On ne stubbe jamais un operateur de la bibliotheque
+  standard : s'il manque, c'est la bibliotheque qui manque a l'edition de liens.
+
+### `undefined reference to anim::hooks(unsigned long long&)` (et 25 autres)
+- Cause : les reecritures SPU de God of War sont absentes de ce disque, donc leurs fichiers ne
+  sont pas compiles ; `gowa_stubs.cpp` les remplace, mais ses noms casses sont ceux de LP64
+  (`unsigned long&`). Sous Windows x64, `long` fait 32 bits et `uint64_t&` se casse en `Ry`.
+- Solution : une seconde serie de talons, noms **releves par `nm -u`** sur les objets qui les
+  referencent, jamais recopies de memoire.
+
+### `undefined reference to image::landmarks / function_spans / inline_hook_sites`
+- Cause : le lift du jeu precede ces tables optionnelles ; sous ELF la declaration faible vaut
+  zero, sous PE/COFF c'est une reference forte non resolue.
+- Solution : CMake cherche les symboles dans `table.cpp` et, s'ils manquent, compile
+  `runtime/src/image_fallback.cpp` (tables vides, compteurs a zero).
+
+### `undefined reference to MFStartup`, `D3DCompile`, `DwmEnableBlurBehindWindow`
+- Cause : bibliotheques Windows non listees (Media Foundation pour cellVdec, D3DCompiler pour
+  le lanceur, DWM pour ses effets).
+- Solution : `mfplat mfreadwrite mfuuid ksuser d3dcompiler dwmapi` en plus de
+  `dbghelp winmm synchronization` (cible Windows de `CMakeLists.txt`).
+
+### `cannot convert std::wstring to LPCWSTR` dans le lanceur
+- Cause : `CreateWindowW(..., window_title_w(), ...)` ; la conversion implicite n'existe pas.
+- Solution : `.c_str()`. Le fichier n'avait jamais ete compile sous Windows.
+

@@ -106,10 +106,19 @@ extern "C" int gowa_stub_42() __asm__("_ZN9screamjob6imagesERm");
 extern "C" int gowa_stub_42() { return 0; }
 extern "C" int gowa_stub_43() __asm__("_ZN9screamjob8run_hookERN3spu7ContextERNS0_4HostE");
 extern "C" int gowa_stub_43() { return 0; }
-extern "C" int gowa_stub_44() __asm__("_ZNSolsEi");
-extern "C" int gowa_stub_44() { return 0; }
-extern "C" int gowa_stub_45() __asm__("_ZNSolsEj");
-extern "C" int gowa_stub_45() { return 0; }
+/* gowa_stub_44/45 ("_ZNSolsEi"/"_ZNSolsEj", std::ostream::operator<< for int and
+ * unsigned) USED TO BE HERE and must not come back.
+ *
+ * They define symbols that belong to libstdc++. With a shared libstdc++ the
+ * executable's definition silently takes precedence (interposition), so the
+ * collision was invisible for as long as every build linked dynamically. The
+ * first static Windows link says what it is:
+ *
+ *   multiple definition of `std::ostream::operator<<(int)'
+ *   libstdc++.a(ostream-inst.o) ... first defined by gowa_stubs.cpp.obj
+ *
+ * A stub for a standard-library operator is never the right answer: if a link
+ * wants it, the library it comes from is missing from the link line. */
 
 /* edge::gpu::g_active is NOT stubbed here, and must not be added back.
  *
@@ -179,3 +188,46 @@ extern "C" int gowa_stub_45() { return 0; }
  * It does link one; jobsys/ is compiled in for every title. If edge_consumer.cpp
  * is ever excluded from a build, the fix belongs in CMakeLists.txt, not in a
  * duplicate definition here. */
+
+/* Windows x64: `long` is 32 bits, so `uint64_t&` mangles to Ry there and to Rm
+ * on LP64. Every stub above carries the LP64 mangling, which is why the first
+ * Windows link of the full runtime reported them undefined: the real definitions
+ * are the GoWA SPU rewrites, which this title does not have, so the file that
+ * would define them is not compiled. The mangled names below are copied from
+ * `x86_64-w64-mingw32-nm -u` on the objects that reference them -- not typed
+ * from memory. They duplicate the LP64 stubs' ROLE, not their symbols. */
+#if defined(_WIN32)
+extern "C" int gowa_w_anim_hooks() __asm__("_ZN4anim5hooksERy");
+extern "C" int gowa_w_anim_hooks() { return 0; }
+extern "C" int gowa_w_cloth_adapters() __asm__("_ZN5cloth8adaptersERy");
+extern "C" int gowa_w_cloth_adapters() { return 0; }
+extern "C" int gowa_w_edge_adapters() __asm__("_ZN4edge8adaptersERy");
+extern "C" int gowa_w_edge_adapters() { return 0; }
+extern "C" int gowa_w_edgejob_hooks() __asm__("_ZN7edgejob5hooksERy");
+extern "C" int gowa_w_edgejob_hooks() { return 0; }
+extern "C" int gowa_w_meshhier_hooks() __asm__("_ZN8meshhier5hooksERy");
+extern "C" int gowa_w_meshhier_hooks() { return 0; }
+extern "C" int gowa_w_meshprep_adapters() __asm__("_ZN8meshprep8adaptersERy");
+extern "C" int gowa_w_meshprep_adapters() { return 0; }
+extern "C" int gowa_w_mpjob_hooks() __asm__("_ZN5mpjob5hooksEiRy");
+extern "C" int gowa_w_mpjob_hooks() { return 0; }
+extern "C" int gowa_w_ovl_count() __asm__("_ZN4edge3ovl5countENS0_7CounterEy");
+extern "C" int gowa_w_ovl_count() { return 0; }
+extern "C" int gowa_w_ovl_entry_name() __asm__("_ZN4edge3ovl10entry_nameEy");
+extern "C" int gowa_w_ovl_entry_name() { return 0; }
+extern "C" int gowa_w_ovl_entry() __asm__("_ZN4edge3ovl5entryEy");
+extern "C" int gowa_w_ovl_entry() { return 0; }
+extern "C" int gowa_w_pm_hooks() __asm__("_ZN2pm5hooksERy");
+extern "C" int gowa_w_pm_hooks() { return 0; }
+extern "C" int gowa_w_renjob_adapters() __asm__("_ZN6renjob8adaptersERy");
+extern "C" int gowa_w_renjob_adapters() { return 0; }
+extern "C" int gowa_w_scream_adapters() __asm__("_ZN6scream8adaptersERy");
+extern "C" int gowa_w_scream_adapters() { return 0; }
+extern "C" int gowa_w_screamjob_images() __asm__("_ZN9screamjob6imagesERy");
+extern "C" int gowa_w_screamjob_images() { return 0; }
+extern "C" int gowa_w_shadows_adapters() __asm__("_ZN7shadows8adaptersERy");
+extern "C" int gowa_w_shadows_adapters() { return 0; }
+extern "C" int gowa_w_tasks_images() __asm__("_ZN5tasks6imagesERy");
+extern "C" int gowa_w_tasks_images() { return 0; }
+#endif
+

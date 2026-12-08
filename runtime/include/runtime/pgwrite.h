@@ -76,8 +76,26 @@ namespace detail {
 
 /* A source overlapping the destination must be read before it is written, and
  * guest stores can race those reads, so it is copied out first. thread_local so
- * two guest threads cannot share the buffer. */
+ * two guest threads cannot share the buffer.
+ *
+ * MEASURED, Windows: an INLINE thread_local with a non-trivial constructor makes
+ * mingw emit one TLS init function per translation unit, and the linker rejects
+ * every duplicate:
+ *   multiple definition of "TLS init function for pgw::detail::t_stage"
+ * ELF merges them in COMDAT, COFF does not. A FUNCTION-local thread_local has a
+ * single initialisation point behind the thread-safe-static guard, so the symbol
+ * disappears; the accessor inlines at the call site, which is why it costs
+ * nothing on the hot path. POSIX keeps the plain variable. */
+#if defined(_WIN32)
+inline std::vector<uint8_t>& t_stage_ref() {
+    thread_local std::vector<uint8_t> v;
+    return v;
+}
+#define PS3BASE_T_STAGE ::pgw::detail::t_stage_ref()
+#else
 inline thread_local std::vector<uint8_t> t_stage;
+#define PS3BASE_T_STAGE ::pgw::detail::t_stage
+#endif
 
 inline bool in_guest(const void* p, uint32_t size) {
     const uintptr_t b = reinterpret_cast<uintptr_t>(vm::g_base);
@@ -136,8 +154,8 @@ inline void write(uint32_t addr, const void* src, uint32_t size) {
     const uint8_t* p = static_cast<const uint8_t*>(src);
     if (detail::in_guest(src, size) &&
         detail::overlaps(addr, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(src) - reinterpret_cast<uintptr_t>(vm::g_base)), size)) {
-        detail::t_stage.assign(p, p + size);
-        p = detail::t_stage.data();
+        PS3BASE_T_STAGE.assign(p, p + size);
+        p = PS3BASE_T_STAGE.data();
         g_staged.fetch_add(1, std::memory_order_relaxed);
     }
     detail::trace_write(addr, size, "pgw::write");
@@ -180,8 +198,8 @@ inline void copy(uint32_t dst, uint32_t src, uint32_t size) {
     g_bytes.fetch_add(size, std::memory_order_relaxed);
     const uint8_t* p = vm::ptr(src);
     if (detail::overlaps(dst, src, size)) {
-        detail::t_stage.assign(p, p + size);
-        p = detail::t_stage.data();
+        PS3BASE_T_STAGE.assign(p, p + size);
+        p = PS3BASE_T_STAGE.data();
         g_staged.fetch_add(1, std::memory_order_relaxed);
     }
     rsv::store_range(dst, p, size);

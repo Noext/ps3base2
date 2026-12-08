@@ -71,6 +71,88 @@ bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 int g_slot = -1;
 ULONGLONG g_next_scan = 0;
+
+/* Scripted pad, Windows side.
+ *
+ * PS3BASE_VPAD_SCRIPT exists on POSIX through SDL's virtual joystick, which is
+ * what a container without /dev/uinput needs. Windows has no such device and no
+ * SDL here, so the same script syntax is applied DIRECTLY to the pad bytes at
+ * the end of poll_pad. It is the only way to drive a Windows build on a machine
+ * with no controller -- and therefore the only way to reach a menu under Wine.
+ *
+ * Format, unchanged: "name@at:hold,..." in seconds, e.g.
+ *   PS3BASE_VPAD_SCRIPT="start@20:0.3,cross@24:0.3"
+ * The clock starts at the first poll, like the POSIX version. */
+struct ScriptPress {
+    int button = -1;
+    double at = 0, hold = 0;
+};
+std::vector<ScriptPress> g_script;
+bool g_script_loaded = false;
+ULONGLONG g_script_t0 = 0;
+
+void load_script() {
+    g_script_loaded = true;
+    const char* env = std::getenv("PS3BASE_VPAD_SCRIPT");
+    if (!env) return;
+    struct B { const char* n; int button; };
+    static const B names[] = {
+        {"cross", 0}, {"circle", 1}, {"square", 2}, {"triangle", 3},
+        {"start", 4}, {"select", 5}, {"up", 6}, {"down", 7}, {"left", 8}, {"right", 9},
+        {"l1", 10}, {"r1", 11}, {"l2", 12}, {"r2", 13}, {"l3", 14}, {"r3", 15},
+    };
+    std::string s = env;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t end = s.find(',', pos);
+        if (end == std::string::npos) end = s.size();
+        const std::string item = s.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = item.find('@');
+        if (at == std::string::npos) continue;
+        const std::string name = item.substr(0, at);
+        const std::string when = item.substr(at + 1);
+        const size_t colon = when.find(':');
+        int button = -1;
+        for (const B& b : names) if (name == b.n) button = b.button;
+        if (button < 0) { LOG_WARN("input", "vpad script: unknown control '%s'", name.c_str()); continue; }
+        ScriptPress p;
+        p.button = button;
+        p.at = std::atof(when.substr(0, colon).c_str());
+        p.hold = colon == std::string::npos ? 0.25 : std::atof(when.substr(colon + 1).c_str());
+        g_script.push_back(p);
+        LOG_INFO("input", "vpad script: %s at %.2fs for %.2fs", name.c_str(), p.at, p.hold);
+    }
+}
+
+void apply_script(uint16_t* b) {
+    if (!g_script_loaded) load_script();
+    if (g_script.empty()) return;
+    if (!g_script_t0) g_script_t0 = GetTickCount64();
+    const double t = double(GetTickCount64() - g_script_t0) / 1000.0;
+    for (const ScriptPress& p : g_script) {
+        if (t < p.at || t >= p.at + p.hold) continue;
+        switch (p.button) {
+        case 0: press(b, 3, 0x40, 14); break;   /* cross */
+        case 1: press(b, 3, 0x20, 13); break;   /* circle */
+        case 2: press(b, 3, 0x80, 15); break;   /* square */
+        case 3: press(b, 3, 0x10, 12); break;   /* triangle */
+        case 4: press(b, 2, 0x08, 0); break;    /* start */
+        case 5: press(b, 2, 0x01, 0); break;    /* select */
+        case 6: press(b, 2, 0x10, 10); break;   /* up */
+        case 7: press(b, 2, 0x40, 11); break;   /* down */
+        case 8: press(b, 2, 0x80, 9); break;    /* left */
+        case 9: press(b, 2, 0x20, 8); break;    /* right */
+        case 10: press(b, 3, 0x04, 16); break;  /* l1 */
+        case 11: press(b, 3, 0x08, 17); break;  /* r1 */
+        case 12: b[3] |= 0x01; b[18] = 255; break;  /* l2 */
+        case 13: b[3] |= 0x02; b[19] = 255; break;  /* r2 */
+        case 14: press(b, 2, 0x02, 0); break;   /* l3 */
+        case 15: press(b, 2, 0x04, 0); break;   /* r3 */
+        default: break;
+        }
+    }
+}
 #endif
 
 }
@@ -120,6 +202,7 @@ void poll_pad(uint16_t* b) {
             stick(st.Gamepad.sThumbLX, st.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, b[6], b[7]);
         }
     }
+    apply_script(b);
     if (!focused()) return;
     if (key(VK_BACK)) press(b, 2, 0x01, 0);
     if (key(VK_RETURN)) press(b, 2, 0x08, 0);

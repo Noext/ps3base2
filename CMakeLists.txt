@@ -270,6 +270,20 @@ endforeach()
 # too -- its static initialisers would otherwise run against nothing at startup
 # and fault before main().
 list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/jobsys/jobs_modules.cpp")
+# The generated table predates some optional tables (landmarks, function spans,
+# inline hook sites). ELF resolved those weak references to null; PE/COFF cannot
+# (see image.h), so the runtime supplies empty ones when the lift has none. The
+# detection is a text search of the generated table, so a fresh lift that carries
+# them gets its own definitions and this fallback is not compiled at all.
+file(READ "${PS3BASE_GENERATED_DIR}/table.cpp" PS3BASE_TABLE_TEXT)
+foreach(opt_sym landmarks function_spans inline_hook_sites)
+    string(FIND "${PS3BASE_TABLE_TEXT}" "${opt_sym}" _opt_pos)
+    if(_opt_pos EQUAL -1)
+        list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp")
+        message(STATUS "table.cpp has no ${opt_sym}: empty table supplied by the runtime")
+        break()
+    endif()
+endforeach()
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/window_title.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/rdcapture.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES ${GOWA_SPU_GEN_SOURCES})
@@ -286,7 +300,13 @@ add_library(ps3base_volk OBJECT third_party/volk/volk.c)
 target_include_directories(ps3base_volk PUBLIC third_party/volk third_party/Vulkan-Headers/include)
 if(WIN32)
     target_compile_definitions(ps3base_volk PUBLIC VK_USE_PLATFORM_WIN32_KHR VK_NO_PROTOTYPES)
-    set(PS3BASE_SYS_LIBS dbghelp winmm)
+    # The full Windows build needs more than the platform gate: the crash
+    # reporter (dbghelp), timers (winmm), WaitOnAddress (synchronization), the
+    # shader compiler (d3dcompiler), the launcher's DWM calls (dwmapi), cellVdec's
+    # Media Foundation decoder (mfplat mfreadwrite mfuuid), the audio GUIDs
+    # (ksuser) and the COM entry points those use (ole32 oleaut32).
+    set(PS3BASE_SYS_LIBS dbghelp winmm synchronization d3dcompiler dwmapi mfplat
+        mfreadwrite mfuuid ksuser ole32 oleaut32)
 else()
     target_compile_definitions(ps3base_volk PUBLIC VK_NO_PROTOTYPES)
     find_package(SDL3 REQUIRED CONFIG)
