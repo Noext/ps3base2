@@ -629,6 +629,30 @@ Les trois techniques de diagnostic, dans l'ordre ou elles ont servi :
 Note : le journal ecrit via `%LOCALAPPDATA%` ne produit rien dans le conteneur applicatif, et il le
 fait **silencieusement** — d'ou l'interet du point 3.
 
+### 5.14 La coquille XAML demarre, avec son `SwapChainPanel` (mesure 2026-12-08)
+
+Le correctif MTA (5.13) applique a la coquille **XAML**, celle qui compte pour le rendu : elle
+demarre et construit le panneau qui portera la surface wgpu.
+
+```
+install=202
+launch=200
+proc: Grove.exe (5308) vivant
+log LocalState:
+  OnLaunched entered
+  SwapChainPanel constructed
+  window activated with the panel as content
+```
+
+C'est la surface dont wgpu-native a besoin (`WGPUSurfaceSourceSwapChainPanel`, qui prend l'
+`ISwapChainPanelNative` du panneau) : le chemin vers l'image du jeu est ouvert, il reste a le
+brancher.
+
+Piege au passage : aucun **arret** d'application n'a ete trouve par l'API de ce portail
+(`DELETE /api/taskmanager/app?package=<nom de famille>` -> 400, `POST /api/resourcemanager/app` ->
+404, avec le nom de famille comme avec le nom complet). Une application lancee se ferme a la
+manette ; ce n'est pas bloquant, mais c'est a savoir avant de laisser tourner un essai.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
