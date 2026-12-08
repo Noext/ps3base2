@@ -330,6 +330,38 @@ Points mesures au passage :
 - le lien statique de la bibliotheque Rust ajoute ~15 Mo au binaire et plusieurs minutes de lien
   avec mingw (a prevoir dans les delais).
 
+### 5.6 Le miroir tourne, et bute sur le compilateur de shaders de Wine (mesure 2026-12-08)
+
+Les 26 accroches du renderer ont ete portees (patch de `explore/rR2` applique : `rsx_renderer.cpp`,
+`fp_decompiler`, `vp_decompiler`, `texture_decode`, plus `shader_compiler.{h,cpp}` qui compile le
+GLSL en SPIR-V 1.5). Le binaire Windows se lie et, sous Wine :
+
+```
+wgpu: device ready beside the Vulkan renderer
+wgpu: clear 1 mask 0xf1 color 0.00 0.00 0.00 0.00 depth 1.00 (draws 0)
+wgpu: mirror tex unit 0: 307200 bytes 640x480
+```
+
+Le miroir execute donc les clears et televerse les textures. Mais **tous les pipelines sont
+refuses** :
+
+```
+wgpu: pipeline rejected: Validation Error
+  In wgpuDeviceCreateRenderPipeline
+    Internal error in ShaderStages(FRAGMENT) shader: FXC D3DCompile error (Not implemented.
+    (0x80004001)): <anonymous>:9:14: E5017: Aborting due to not yet implemented feature:
+    Shader model 5.1+ resource array.
+```
+
+Diagnostic : wgpu compile le HLSL produit par naga avec **FXC** (`d3dcompiler_47.dll`), et sous
+Wine ce DLL est l'implementation partielle de Wine, qui refuse les tableaux de ressources. Sur
+Windows et sur la console, le meme chemin passe par DXIL/DXC (shader model 6) et n'a pas cette
+limite. Pistes pour valider sous Wine : fournir un `d3dcompiler_47.dll` natif ou un
+`dxcompiler.dll` dans le prefixe, ou produire du HLSL sans tableaux de ressources.
+
+Etat resume : **0 tirage rejoue, 954 pipelines ecartes** — la geometrie n'est pas encore
+visible cote D3D12, et ce n'est pas un defaut du port.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

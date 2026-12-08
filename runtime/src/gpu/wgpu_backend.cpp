@@ -1,3 +1,9 @@
+/* Compiled only when the wgpu-native release drop is present (PS3BASE_HAVE_WGPU).
+ * The file lives in runtime/src/gpu, which CMake globs, so the guard is what
+ * keeps a tree without the drop from trying to include <webgpu/webgpu.h>; the
+ * calls still resolve, through wgpu_backend_stub.cpp. */
+#if defined(PS3BASE_HAVE_WGPU)
+
 /* The WebGPU device that runs BESIDE the Vulkan renderer.
  *
  * The header says why it exists and what it consumes. This file is the device
@@ -2087,3 +2093,5 @@ Stats stats() {
 
 }  // namespace wgpu
 }  // namespace gpu
+
+#endif  // PS3BASE_HAVE_WGPU

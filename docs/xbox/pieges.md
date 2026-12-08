@@ -217,3 +217,11 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Consequence : le chemin D3D12 se developpe et se valide sous Wine ; la console utilisera de
   toute facon le vrai pilote D3D12.
 
+
+### Miroir wgpu : `pipeline rejected ... E5017: Shader model 5.1+ resource array`
+- Cause : sous Wine, wgpu compile le HLSL avec le `d3dcompiler_47.dll` **de Wine**, partiel, qui
+  refuse les tableaux de ressources ; le meme code passe par DXC sur Windows.
+- Constat : les clears et les televersements de texture du miroir fonctionnent, les pipelines non.
+- A faire : DLL de compilation native dans le prefixe (d3dcompiler ou dxcompiler), ou HLSL sans
+  tableaux de ressources. **Ne pas** conclure que le miroir est faux.
+

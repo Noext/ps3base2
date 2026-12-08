@@ -357,14 +357,11 @@ set(WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-nati
 add_library(ps3base_runtime OBJECT ${GOWA_RUNTIME_SOURCES})
 
 if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
-    target_sources(ps3base_runtime PRIVATE
-        "${CMAKE_SOURCE_DIR}/runtime/src/gpu/wgpu_backend.cpp"
-        "${CMAKE_SOURCE_DIR}/runtime/src/gpu/wgpu_map.cpp")
     target_include_directories(ps3base_runtime PRIVATE "${WGPU_DIR}/include")
     target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_HAVE_WGPU=1)
     message(STATUS "WebGPU backend: wgpu-native at ${WGPU_DIR}")
 else()
-    message(STATUS "WebGPU backend disabled: ${WGPU_DIR}/include/webgpu/webgpu.h missing")
+    message(STATUS "WebGPU backend disabled: ${WGPU_DIR}/include/webgpu/webgpu.h missing (stub)")
 endif()
 file(GLOB GOWA_EDGE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/*.cpp")
 file(GLOB GOWA_RENJOB_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/renjob/*.cpp")
