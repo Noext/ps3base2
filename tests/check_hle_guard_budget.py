@@ -32,7 +32,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #
 # If you change the scope, change these numbers in the same commit and say why.
 MAX_READS = 26
-MAX_WRITES = 55
+# 2026-12-08: 55 -> 24. Not a fix in the runtime -- a fix in the DETECTOR.
+# check-hle-guards.py now follows `lhs = rhs` inside a handler, so a write
+# through a pointer derived from a guarded one (cellVdecGetPicItem's `item =
+# d->mem_addr + ...`, guarded by range_mapped(d->mem_addr, ...)) is no longer
+# reported. 29 of the 53 hits were that one pattern. The remaining 24 were
+# reviewed by hand: see docs/perf/0234-audit-gardes-hle.md.
+MAX_WRITES = 24
 
 
 def count(tool):

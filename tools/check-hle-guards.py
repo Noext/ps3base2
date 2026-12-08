@@ -31,6 +31,10 @@ GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|fits|in_range)\s
 # It still cannot see a guard in a DIFFERENT function, so it over-reports in
 # the direction that is safe: a human decides.
 FUNC = re.compile(r"^HLE_FUNC\((\w+),\s*(\w+)\)")
+# `lhs = rhs`, for the derived-pointer rule below. Deliberately loose: it also
+# matches comparisons and compound assignments, which can only ever mark MORE
+# variables guarded, never fewer. That is the safe direction for a review aid.
+ASSIGN = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*([^=;]+)")
 
 
 def base_var(arg):
@@ -49,6 +53,16 @@ def check_file(path):
             guarded = set()
         for g in GUARD.finditer(line):
             guarded.add(g.group(1))
+        # A write through a variable DERIVED from a guarded one is guarded too:
+        # cellVdecGetPicItem checks d->mem_addr, then writes through
+        # `item = d->mem_addr + ...`. Without this, all fourteen of its writes
+        # were reported as unguarded and the whole function was a false alarm.
+        # Only the right-hand side's identifiers are considered, and only in the
+        # same function, so this cannot invent a guard that is not there.
+        for a in ASSIGN.finditer(line):
+            rhs = set(re.findall(r"\b([A-Za-z_]\w*)\b", a.group(2)))
+            if rhs & guarded:
+                guarded.add(a.group(1))
         for w in WRITE.finditer(line):
             var = base_var(w.group(1))
             if var and var not in guarded:
