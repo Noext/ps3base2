@@ -466,6 +466,32 @@ d'activation que le modele d'application appelle pour la classe nommee dans `Ent
 n'existe pas). Deux voies : faire tourner `cppwinrt.exe` (application .NET, a essayer avec
 `dotnet`), ou recopier la forme exacte depuis un modele de projet.
 
+### 5.9 IDL -> winmd -> projections, sur Linux (mesure 2026-12-08)
+
+Une application UWP a besoin d'une classe nommee par `EntryPoint`. Sans MSBuild ni Visual Studio, la
+chaine se reconstitue piece par piece, et **elle avance** :
+
+| etape | outil | etat mesure |
+|---|---|---|
+| SDK + CRT | `xwin splat` | 631 Mo, en-tetes et bibliotheques |
+| compiler du C++/WinRT | `clang --driver-mode=cl --target=x86_64-pc-windows-msvc` | compile `SwapChainPanel`, `Gamepad`, `Application` |
+| IDL -> `.winmd` | `midlrt.exe` du SDK, **sous Wine** | `App.winmd` 3 072 o + `App.h` 16 176 o |
+| `.winmd` -> projections | `cppwinrt.exe`, **sous Wine** (PE natif i386, ni dotnet ni mono) | `winrt/impl/App.0.h` avec `winrt::App::App` et `IApp` |
+
+Deux details qui coutent une heure chacun :
+
+- `midlrt` **lance un preprocesseur C** meme quand on lui dit `/nocpp`, et il ne peut pas executer
+  un script Linux depuis Wine (`MIDL1004`). La solution retenue : un `cl.exe` de 14 Ko compile avec
+  mingw qui **recopie son dernier argument sur la sortie standard** (l'IDL n'a pas de macro).
+- les arguments qui comptent : `/winrt /nomidl /winmd App.winmd /metadata_dir <dossier winmd>`,
+  `/reference` pour **chaque** `.winmd` de contrat (sinon `unresolved type declaration`),
+  `/I <sdk>/include/winrt` pour `winrtbase.idl`, `/cpp_cmd Z:\\...\\cl.exe`.
+
+Ce qui reste ouvert : la **colle du composant** (`module.g.cpp`, l'export de la fabrique
+d'activation). `cppwinrt -component -lib App` produit la projection mais pas ce fichier : il faut
+trouver le bon jeu d'options (ou la bonne invocation) — c'est la derniere piece avant de pouvoir
+compiler et lancer l'application.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
