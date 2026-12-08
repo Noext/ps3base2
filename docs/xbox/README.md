@@ -681,6 +681,73 @@ Note : `/api/resourcemanager/screenshot` repond **404** sur cette console, donc 
 devra venir d'une capture faite autrement (ou d'une mesure de couleurs lue par l'application
 elle-meme).
 
+### 5.16 wgpu REND sur la console : surface, device, 60 images (mesure 2026-12-08)
+
+La chaine de rendu complete fonctionne sur la Series X. Journal de l'application, tel qu'il est
+revenu du `LocalState` :
+
+```
+window activated with the labelled grid
+dll probe: wgpu_native.dll -> 0
+gpu: ISwapChainPanelNative acquired
+gpu: surface created from the panel
+gpu: adapter acquired
+gpu: device and queue acquired
+gpu: surface configured 1280x720
+gpu: render thread created
+gpu: render thread started
+gpu: 60 frames presented
+```
+
+### La DLL qu'il faut, et pourquoi
+
+La DLL livree avec le binaire Win32 (build **MinGW**) ne se charge pas dans un conteneur
+applicatif : `LoadLibrary` rendait **126** (`ERROR_MOD_NOT_FOUND`) a cause d'`
+api-ms-win-crt-private-l1-1-0.dll` et de `opengl32`/`gdi32`/`setupapi`/`USERENV`. La DLL
+reconstruite pour UWP n'importe plus que `kernel32, ntdll, api-ms-win-core-synch-l1-2-0, user32,
+oleaut32, setupapi` — et elle se charge (`-> 0`).
+
+```sh
+git clone --depth 1 --branch v29.0.1.1 https://github.com/gfx-rs/wgpu-native.git
+cd wgpu-native && git submodule update --init --recursive   # ffi/webgpu-headers est indispensable
+rustup target add x86_64-pc-windows-msvc
+export LIB="/workspace/xwin/crt/lib/x86_64;/workspace/xwin/sdk/lib/ucrt/x86_64;/workspace/xwin/sdk/lib/um/x86_64"
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
+# bindgen lance clang en mode GNU : -isystem, pas -imsvc
+export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc="--target=x86_64-pc-windows-msvc \
+  -isystem /workspace/xwin/crt/include -isystem /workspace/xwin/sdk/include/ucrt \
+  -isystem /workspace/xwin/sdk/include/shared -isystem /workspace/xwin/sdk/include/um"
+export RUSTFLAGS="-C target-feature=+crt-static"   # sinon VCRUNTIME140.dll, absent de la console
+cargo build --release --target x86_64-pc-windows-msvc --no-default-features --features dx12,wgsl --lib
+```
+
+Puis une bibliotheque d'import pour l'edition de liens, a partir des exports de la DLL :
+
+```sh
+llvm-readobj --coff-exports wgpu_native.dll   # ou un parseur, cf. journal
+llvm-dlltool-19 -m i386:x86-64 -d wgpu_native.def -l wgpu_native.lib
+```
+
+### Le code, cote application
+
+```cpp
+ISwapChainPanelNative* native_panel = nullptr;
+winrt::get_unknown(panel)->QueryInterface(__uuidof(ISwapChainPanelNative),
+                                          reinterpret_cast<void**>(&native_panel));
+WGPUSurfaceSourceSwapChainPanel src{};
+src.chain.sType = static_cast<WGPUSType>(WGPUSType_SurfaceSourceSwapChainPanel);
+src.panelNative = native_panel;
+WGPUSurfaceDescriptor surfDesc{};
+surfDesc.nextInChain = &src.chain;
+surface = wgpuInstanceCreateSurface(instance, &surfDesc);
+```
+
+Trois details qui coutent sinon une compilation : `sType` doit etre converti en `WGPUSType`
+(`WGPUSType_SurfaceSourceSwapChainPanel` est un `WGPUNativeSType`), l'enum de succes s'appelle
+`WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal`, et la demande d'adaptateur/peripherique doit
+utiliser `WGPUCallbackMode_AllowProcessEvents` avec une boucle de `wgpuInstanceProcessEvents`
+(`wgpuInstanceWaitAny` n'est pas implemente).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
