@@ -87,7 +87,15 @@ Reg::Reg(const char* module, const char* name, Fn fn) {
 
 Fn find(const char* module, const char* name) {
     auto it = registry().find(std::string(module) + "::" + name);
-    return it == registry().end() ? nullptr : it->second;
+    if (it == registry().end()) return nullptr;
+    /* PS3BASE_HLE_RESOLVE: name every handler this title actually imports. An
+     * import that never resolves here cannot be called at all, so this line is
+     * the difference between "that stub is latent" and "that stub is dead for
+     * this title". Resolution happens once per import, when a module loads, so
+     * the cost is irrelevant. */
+    static const bool trace = std::getenv("PS3BASE_HLE_RESOLVE") != nullptr;
+    if (trace) LOG_INFO("hle", "resolved %s::%s", module, name);
+    return it->second;
 }
 
 namespace {
@@ -140,6 +148,19 @@ void build_dispatch() {
                 r.table[(a - r.lo) / 4] = image::functions[i].fn;
                 break;
             }
+        }
+    }
+    /* PS3BASE_IMPORT_LIST: what this title DECLARES, independent of what it
+     * calls. A symbol absent from this list cannot be reached at all, so it is
+     * the static half of the question the per-call probe (PS3BASE_HLE_RESOLVE)
+     * answers for the dynamic half: declared and never called is dead code for
+     * this title, undeclared is unreachable however often it is called. */
+    if (std::getenv("PS3BASE_IMPORT_LIST")) {
+        for (uint32_t i = 0; i < image::import_count; i++) {
+            const image::ImportEntry& imp = image::imports[i];
+            LOG_INFO("import", "declared %s::%s nid 0x%08x",
+                     imp.module ? imp.module : "?",
+                     (imp.name && *imp.name) ? imp.name : "?", imp.nid);
         }
     }
 }
