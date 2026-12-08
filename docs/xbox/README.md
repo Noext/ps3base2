@@ -977,6 +977,35 @@ et rend l'image entiere. Source : [WDP media capture API]
 - l'ecran de Dev Home **montre les comptes du proprietaire** : une telle capture ne va pas dans un
   depot. Capturer l'application, pas l'accueil.
 
+### 5.25 Le jeu TOURNE sur la console : 1021 images, aucun crash (mesure 2026-12-08)
+
+Avec les deux grosses archives en place (`PS3Data.obb` 708 640 703 o et `PS3DataMain.obb`
+1 479 813 213 o), le jeu ne se contente plus de demarrer : il **tourne**. Extrait du journal, 30 s
+apres le lancement :
+
+```
+I rsx: flip 1021 (buffer 0) worst 42.4 ms, >50ms 0, >100ms 0
+I rsx: fifo 5s: busy 28.7%, idle 71.3%, methods 25.5% (39k/s)
+I rsx: fifo 5s packets: flip 25.4%, bulk 14k/s
+I cellAudio: audio stats: 938 blocks, 134 late wakeups, 0 device underruns
+I memory: sys_memory_allocate(0x100000) -> 0x42f00000 (used now 49 MiB)
+```
+
+**1021 flips en 30 s, soit ~34 images/s**, aucune ligne `crash`, audio sans sous-alimentation.
+Le rendu, lui, reste « headless » : `gpu: Vulkan loader not available, running headless`. Ce que
+montre l'ecran est donc le clear orange de wgpu (capture `captures/0006-console-jeu-en-cours.png`),
+avec le libelle de la coquille — l'image du jeu n'est pas encore branchee dedans.
+
+### Deposer les donnees : le portail accepte les gros fichiers
+
+Mesure utile : `POST /api/filesystem/apps/file` accepte un fichier de **1 479 813 213 octets**
+(reponse 200, 64 s depuis le reseau local). Deux details qui font gagner du temps :
+
+- le transfert peut partir **directement de la machine qui heberge les donnees** (le bac a sable
+  Harbor joint la console), au lieu de passer par le poste de developpement ;
+- l'API **ne cree pas les dossiers** : c'est l'application qui cree `disc/PS3_GAME/USRDIR` a son
+  demarrage, sinon l'envoi repond `500` (`File move failed`).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
