@@ -647,6 +647,11 @@ cmake --build build-mc -j 4 --target ps3base
 # [100%] Built target ps3base   ->  build-mc/ps3base.exe, 126 302 007 octets
 ```
 
+**Et il demarre.** Apres avoir pose l'ELF d'origine a l'endroit que le chargeur attend
+(`bin/mc/mc.elf`, sans quoi le journal dit `loader: cannot read ./bin/mc/mc.elf` et le jeu
+s'arrete), le binaire Windows de Minecraft monte son disque (`BLES01976 01.00`), cree sa chaine
+Vulkan sur RADV, atteint **flip 1 a 11 s** puis initialise `cellAudio` a 63 s. L'ecran de jeu
+n'a pas ete capture (le rendu etait sur la carte, sans Xvfb), mais le jeu tourne.
 Sans une ligne de code propre a Minecraft, le meme arbre produit donc **le binaire Windows d'un
 deuxieme jeu**. Restent dependants du jeu : son lift, son `xbox.env`, et son execution (l'ecran
 de depart de Minecraft n'a pas ete verifie ici).

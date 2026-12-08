@@ -196,3 +196,15 @@ Alimente au fil de l'eau ; chaque ligne a ete vue, pas supposee.
 - Ce n'est donc ni la sonde ni wgpu : la **couche** D3D12-sur-Vulkan echoue sur cet hote.
   Valider D3D12 sur Windows ou sur la console, et garder Wine pour Vulkan.
 
+
+### `wine: could not load kernel32.dll, status c0000135`
+- Cause : prefixe Wine **a moitie cree** (un premier lancement interrompu).
+- Solution : recreer le prefixe proprement (`WINEPREFIX=... wineboot -u`, laisser finir) ou
+  reutiliser un prefixe sain. Mesure : un prefixe neuf cree par un run tue en cours de route
+  donne exactement cette erreur au lancement suivant.
+
+### `loader: cannot read ./bin/<jeu>/<image>.elf`
+- Cause : le runtime a besoin de l'**ELF d'origine** (l'image PS3), pas seulement du lift.
+- Solution : le poser a l'emplacement attendu (`bin/<jeu>/<image>.elf`), comme `bin/gta/EBOOT.elf`
+  pour GTA et `bin/mc/mc.elf` pour Minecraft.
+
