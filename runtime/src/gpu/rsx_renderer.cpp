@@ -3044,8 +3044,11 @@ bool draw() {
                     const uint32_t tea = lv2::rsx_address(t.offset, (t.format & 3) - 1);
                     const uint32_t w0 = (tea && readable(tea, 8)) ? vm::read32(tea) : 0;
                     const uint32_t w1 = (tea && readable(tea, 8)) ? vm::read32(tea + 4) : 0;
-                    LOG_INFO("rsx", "draw tex unit %u off 0x%x fmt 0x%x ea 0x%08x words %08x %08x imv %d prim %u",
-                             u, t.offset, t.format, tea, w0, w1, imv_draw ? 1 : 0, g_prim);
+                    const uint32_t cto = R(SURFACE_COLOR_AOFFSET);
+                    const uint32_t cea = lv2::rsx_address(cto, (R(SURFACE_FORMAT) & 3) - 1);
+                    const uint32_t cw0 = (cea && readable(cea, 8)) ? vm::read32(cea) : 0;
+                    LOG_INFO("rsx", "draw tex unit %u off 0x%x fmt 0x%x ea 0x%08x words %08x %08x imv %d prim %u | ctarget off 0x%x ea 0x%08x w0 %08x",
+                             u, t.offset, t.format, tea, w0, w1, imv_draw ? 1 : 0, g_prim, cto, cea, cw0);
                 }
             }
         }

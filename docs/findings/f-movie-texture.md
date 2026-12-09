@@ -184,3 +184,28 @@ Piste la plus courte pour la suite : comparer, image par image, la surface que l
 declare comme cible de rendu (`SURFACE_COLOR_TARGET`/`SURFACE_COLOR_AOFFSET`) pendant le
 film avec l'adresse de la texture qu'il echantillonne. Si elles different, le jeu renomme
 une surface que nous ne suivons pas (alias de surface), et c'est cette traduction qui manque.
+
+## 12. La cible de rendu du quad de film ne se resout pas (mesure)
+
+Sonde etendue : meme tirage, `SURFACE_COLOR_AOFFSET` et son adresse resolue :
+
+    draw tex unit 0 off 0x800000  ea 0xc0800000 words 0 0 imv 1 prim 8 | ctarget off 0x0       ea 0x00000000
+    draw tex unit 0 off 0x1e80000 ea 0xc1e80000 words 0 0 imv 0 prim 6 | ctarget off 0x800000  ea 0x00000000
+    draw tex unit 0 off 0xf80000  ea 0xc0f80000 words 0 0 imv 0 prim 6 | ctarget off 0x1e80000 ea 0x00000000
+
+Deux faits :
+
+1. `ctarget off` suit exactement la texture du tirage precedent (`0x1e80000` puis `0x800000`) :
+   le jeu dessine bien dans la surface qu'il vient d'echantillonner, en alternance
+   (`0x800000` -> `0x1e80000` -> `0xf80000`) ;
+2. mais `rsx_address(offset, ...)` rend **0** pour chacune de ces cibles, donc mon calcul
+   d'adresse de cible ne suit pas la facon dont ce titre declare ses surfaces (offset seul,
+   sans le DMA de contexte).
+
+Ce n'est donc pas une preuve que la cible est absente : c'est une limite de la sonde. La
+mesure qui suit doit imprimer la surface **reellement choisie** par `color_targets()`
+(son offset et son adresse de base), pas une reconstruction a partir du registre d'offset.
+
+Si la cible du quad `imv 1 prim 8` est `0xc0800000` lui-meme, alors le film est produit en
+dessinant dans la texture qu'il echantillonne (retroaction), et le contenu nul signifie que
+ces tirages-la sont sautes — ce qui recouperait les 1304 sauts restants.
