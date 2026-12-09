@@ -39,7 +39,29 @@ SPU_INLINE v128 load_ls(const Context& c, uint32_t addr) {
     return r;
 }
 
-SPU_INLINE void store_ls(Context& c, uint32_t addr, const v128& v) {
+/* PS3BASE_SPU_LS_WATCH=<hex-addr>: log every store whose 16-byte block touches
+ * that address, with the writing pc. The store ops pass their pc argument
+ * through: c.pc cannot be trusted in generated blocks, which only refresh it
+ * at branches and at block exit, while the interpreter sets it before
+ * dispatch, so the same value is correct in both. Read-only: the value
+ * written is printed, never altered. */
+SPU_INLINE void store_ls(Context& c, uint32_t addr, const v128& v, uint32_t pc) {
+    {
+        static const uint32_t watch = []() -> uint32_t {
+            const char* e = std::getenv("PS3BASE_SPU_LS_WATCH");
+            return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0xFFFFFFFFu;
+        }();
+        if (watch != 0xFFFFFFFFu) {
+            const uint32_t a = addr & LS_MASK;
+            if (watch >= a && watch < a + 16) {
+                uint32_t w[4];
+                std::memcpy(w, &v.vi, sizeof w);
+                fprintf(stderr, "LSWATCH pc 0x%05x store 0x%05x val %08x %08x %08x %08x\n", pc, a,
+                        __builtin_bswap32(w[0]), __builtin_bswap32(w[1]), __builtin_bswap32(w[2]), __builtin_bswap32(w[3]));
+                fflush(stderr);
+            }
+        }
+    }
     _mm_storeu_si128(reinterpret_cast<__m128i*>(c.ls + (addr & LS_MASK)), ppu::bswap128(v.vi));
     if (c.line_epoch) c.line_epoch[(addr & LS_MASK) >> 7].store(c.epoch->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
@@ -154,10 +176,10 @@ SPU_INLINE bool op_lqd(Context& c, Host&, uint32_t w, uint32_t) { G(RT(w)) = loa
 SPU_INLINE bool op_lqx(Context& c, Host&, uint32_t w, uint32_t) { G(RT(w)) = load_ls(c, pref(G(RA(w))) + pref(G(RB(w)))); return true; }
 SPU_INLINE bool op_lqa(Context& c, Host&, uint32_t w, uint32_t) { G(RT(w)) = load_ls(c, static_cast<uint32_t>(S16(w) << 2)); return true; }
 SPU_INLINE bool op_lqr(Context& c, Host&, uint32_t w, uint32_t pc) { G(RT(w)) = load_ls(c, pc + (S16(w) << 2)); return true; }
-SPU_INLINE bool op_stqd(Context& c, Host&, uint32_t w, uint32_t) { store_ls(c, pref(G(RA(w))) + (I10(w) << 4), G(RT(w))); return true; }
-SPU_INLINE bool op_stqx(Context& c, Host&, uint32_t w, uint32_t) { store_ls(c, pref(G(RA(w))) + pref(G(RB(w))), G(RT(w))); return true; }
-SPU_INLINE bool op_stqa(Context& c, Host&, uint32_t w, uint32_t) { store_ls(c, static_cast<uint32_t>(S16(w) << 2), G(RT(w))); return true; }
-SPU_INLINE bool op_stqr(Context& c, Host&, uint32_t w, uint32_t pc) { store_ls(c, pc + (S16(w) << 2), G(RT(w))); return true; }
+SPU_INLINE bool op_stqd(Context& c, Host&, uint32_t w, uint32_t pc) { store_ls(c, pref(G(RA(w))) + (I10(w) << 4), G(RT(w)), pc); return true; }
+SPU_INLINE bool op_stqx(Context& c, Host&, uint32_t w, uint32_t pc) { store_ls(c, pref(G(RA(w))) + pref(G(RB(w))), G(RT(w)), pc); return true; }
+SPU_INLINE bool op_stqa(Context& c, Host&, uint32_t w, uint32_t pc) { store_ls(c, static_cast<uint32_t>(S16(w) << 2), G(RT(w)), pc); return true; }
+SPU_INLINE bool op_stqr(Context& c, Host&, uint32_t w, uint32_t pc) { store_ls(c, pc + (S16(w) << 2), G(RT(w)), pc); return true; }
 
 SPU_INLINE bool op_br(Context& c, Host&, uint32_t w, uint32_t pc) { c.pc = (pc + (S16(w) << 2)) & PC_MASK; return true; }
 SPU_INLINE bool op_bra(Context& c, Host&, uint32_t w, uint32_t) { c.pc = static_cast<uint32_t>(S16(w) << 2) & PC_MASK; return true; }
