@@ -5,7 +5,12 @@
 
 #include <cstdlib>
 #include <cstring>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 namespace gpu {
 
@@ -36,8 +41,18 @@ uint64_t g_serial = ~0ull;
  * reports failure honestly and has no hidden arena. */
 bool create_host() {
     g_slot = HOST_SLOT;
+    /* The host fallback is the same on both hosts: one anonymous mapping, so the
+     * slots stay page-aligned and a bad offset faults instead of corrupting. The
+     * Windows build used VirtualAlloc unconditionally and the file stopped
+     * compiling on Linux -- which is how a Windows-only edit silently broke the
+     * port this tree is developed on. */
+#if defined(_WIN32)
     g_ptr = static_cast<uint8_t*>(
         VirtualAlloc(nullptr, HOST_SLOT * RING_SLOTS, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+#else
+    void* m = mmap(nullptr, HOST_SLOT * RING_SLOTS, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    g_ptr = (m == MAP_FAILED) ? nullptr : static_cast<uint8_t*>(m);
+#endif
     if (!g_ptr) {
         LOG_WARN("gpu", "ring: host allocation failed (%llu MiB)",
                  static_cast<unsigned long long>((HOST_SLOT * RING_SLOTS) >> 20));

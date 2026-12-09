@@ -310,10 +310,6 @@ void install_vk_nops() {
     *reinterpret_cast<void**>(&vkRegisterDisplayEventEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceSurfaceCapabilities2EXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetMemoryHostPointerPropertiesEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkAcquireFullScreenExclusiveModeEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetPhysicalDeviceSurfacePresentModes2EXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkReleaseFullScreenExclusiveModeEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetDeviceGroupSurfacePresentModes2EXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkSetHdrMetadataEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCreateHeadlessSurfaceEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCopyImageToImageEXT) = reinterpret_cast<void*>(&ps3base_vk_nop);
@@ -433,18 +429,12 @@ void install_vk_nops() {
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceExternalFencePropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetFenceFdKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkImportFenceFdKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetFenceWin32HandleKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkImportFenceWin32HandleKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceExternalBufferPropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetMemoryFdKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetMemoryFdPropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetMemoryWin32HandleKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetMemoryWin32HandlePropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceExternalSemaphorePropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetSemaphoreFdKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkImportSemaphoreFdKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetSemaphoreWin32HandleKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkImportSemaphoreWin32HandleKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCmdSetFragmentShadingRateKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceFragmentShadingRatesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetDisplayModeProperties2KHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
@@ -541,8 +531,6 @@ void install_vk_nops() {
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceVideoFormatPropertiesKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetVideoSessionMemoryRequirementsKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkUpdateVideoSessionParametersKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkCreateWin32SurfaceKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetPhysicalDeviceWin32PresentationSupportKHR) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCmdCuLaunchKernelNVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCreateCuFunctionNVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCreateCuModuleNVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
@@ -551,8 +539,6 @@ void install_vk_nops() {
     *reinterpret_cast<void**>(&vkGetImageViewHandleNVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetImageViewHandle64NVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetImageViewAddressNVX) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkAcquireWinrtDisplayNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetWinrtDisplayNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCmdSetViewportWScalingNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceCooperativeMatrixPropertiesNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
@@ -579,7 +565,6 @@ void install_vk_nops() {
     *reinterpret_cast<void**>(&vkGetPipelineIndirectMemoryRequirementsNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetPhysicalDeviceExternalImageFormatPropertiesNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetMemoryRemoteAddressNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
-    *reinterpret_cast<void**>(&vkGetMemoryWin32HandleNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkCmdSetFragmentShadingRateEnumNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkGetLatencyTimingsNV) = reinterpret_cast<void*>(&ps3base_vk_nop);
     *reinterpret_cast<void**>(&vkLatencySleepNV) = reinterpret_cast<void*>(&ps3base_vk_nop);

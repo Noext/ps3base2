@@ -28,6 +28,7 @@
  *    warns. This is the single place the two backends differ in shape.
  */
 #include "runtime/log.h"
+#include "runtime/host.h"
 #include "gpu/wgpu_backend.h"
 #include "gpu/presenter.h"
 
@@ -2394,7 +2395,9 @@ void start_capture_thread();
 
 static void capture_thread_main() {
     while (!g_cap_stop.load()) {
-        if (!g_cap_want.exchange(false)) { Sleep(2); continue; }
+        /* host::sleep_ms, not Sleep: this file is built for both hosts and the
+         * Windows call left the Linux build uncompilable. */
+        if (!g_cap_want.exchange(false)) { host::sleep_ms(2); continue; }
         if (!g.ready || !g.color) continue;
         std::vector<uint8_t> px;
         uint32_t w = 0, h = 0;

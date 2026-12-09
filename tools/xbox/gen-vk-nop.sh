@@ -30,7 +30,7 @@ OUT=${2:?output}
     echo ''
     echo 'void install_vk_nops() {'
     grep -oE 'extern PFN_(vk[A-Za-z0-9_]+) (vk[A-Za-z0-9_]+);' "$IN" |
-        grep -viE '(android|xlib|xcb|wayland|metal|directfb|ggp|qnx|fuchsia|ohos|mvk|vivante|randroutput|amdx|huawei|qcom|intel|mesa|surfaceNN|ViSurface)' |
+        grep -viE '(android|win32|winrt|fullscreenexclusive|surfacepresentmodes2|xlib|xcb|wayland|metal|directfb|ggp|qnx|fuchsia|ohos|mvk|vivante|randroutput|amdx|huawei|qcom|intel|mesa|surfaceNN|ViSurface)' |
         sed -E 's/.* (vk[A-Za-z0-9_]+);/    *reinterpret_cast<void**>(\&\1) = reinterpret_cast<void*>(\&ps3base_vk_nop);/'
     echo '}'
 } > "$OUT"
