@@ -3288,6 +3288,41 @@ du GPU, et les echecs d'allocation ressemblent a des bugs de rendu. Le symptome 
 Mesure avant/apres a refaire une fois l'application passee en type **Jeu** : la creation de texture
 doit depasser largement 490 Mio et le logo doit remplir la trame.
 
+### 5.92 L'image du jeu arrive sur la console (mesure 2026-12-09, version 0.2.8.0)
+
+Apres avoir borne le cache de textures (deux passes d'eviction, la seconde sans condition de
+trame) et remplace une texture refusee par une texture de secours 1x1, **l'ecran de la console
+affiche enfin le contenu du jeu** : l'ecran legal Rockstar avec la carte de Los Santos en fond.
+
+| | avant (0.2.6) | apres (0.2.8) |
+|---|---|---|
+| pixels non noirs par trame | **335 / 921 600** | **467 690 / 921 600** |
+| tirages abandonnes | 611 | **0** |
+| erreurs wgpu | « Not enough memory left » | **0** |
+| textures refusees | oui | **0** |
+
+Le type d'application **n'a pas eu besoin d'etre change** : la console annonce toujours 512 Mio de
+GPU dedie. La correction est cote code, pas cote budget accorde.
+
+#### Ce qui reste, mesure et non maquille
+
+L'image affichee est **agrandie d'environ 1,5x et recadree** : le texte legal est coupe sur le bord
+droit (« …game manual an », « Code of Condu »). Or l'etat RSX montre que le jeu rend bien en
+1280x720 :
+
+```
+cellVideoOutGetDeviceInfo -> 4 modes, first 1920x1080
+cellVideoOutConfigure: res 0x2 format 0 aspect 0 pitch 5120     (5120 = 1280 x 4 octets)
+rsx: draw #0 ... 1280x720 scissor 0,0-1280,720 vs 640.000 -360.000 0.500 off 640.000 360.000 0.500
+```
+
+Le mode video n'est donc pas la cause (l'hypothese 1080p est refutee deux fois : etat par tirage
+identique a Wine, et pitch 5120 = 1280 pixels). Le recadrage vient de la **transformation des
+sommets dans le miroir**, pas de la copie ni du mode.
+
+Reste ouvert : ce recadrage, et le **grand triangle noir** present dans le coin haut-gauche (le
+meme que sous Wine, donc un defaut partage et non specifique a la console).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

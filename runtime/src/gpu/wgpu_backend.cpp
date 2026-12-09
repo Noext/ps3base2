@@ -1665,6 +1665,18 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
             g_texture_count.fetch_sub(1);
             e = cache.erase(e);
         }
+        /* Still over budget means ONE FRAME's working set does not fit -- the case
+         * that broke the console (774 textures, 490 MiB, then texture creation
+         * refused). The budget must hold anyway: evict the oldest entries even if
+         * this frame used them. The cost is a re-upload next frame (quality and
+         * time), never a refused allocation and never a skipped draw. */
+        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
+            drop_views_of(e->second.tex);
+            wgpuTextureRelease(e->second.tex);
+            cached_bytes -= e->second.bytes;
+            g_texture_count.fetch_sub(1);
+            e = cache.erase(e);
+        }
         static std::atomic<int> warned{0};
         if (warned.fetch_add(1) < 3)
             LOG_INFO("wgpu", "texture cache over budget: %llu MiB kept, budget %llu MiB, %zu entries",
