@@ -135,4 +135,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Controler a 41 s | `Grove.exe` vivant, 716 Mo ; `mirror draw` x5 dans `gowa.log` | la chaine est complete ; reste le **contenu** du miroir |
 | 2026-12-09 | Comprendre le noir du miroir | console : `mirror draw` x5 mais cible noire ; Wine NO_VK : 0 tirage, `texture null, host pixels 0` | cause : `memory_texture()` construit une `VkImage` ; sans Vulkan (la console n'en a pas) `host_pixels` reste vide -> le miroir n'a rien a lier |
 | 2026-12-09 | Prochain travail | decoder dans `host_pixels` sans `VkImage` ; verifier hors console (`PS3BASE_NO_VK=1` + `READBACK=60`, PPM non noir) | a implementer |
+| 2026-12-09 | Textures du miroir sans Vulkan | `memory_texture()` saute la `VkImage` quand `!vk().device` ; l'objet existe, le decodeur le remplit | console : `mirror tex unit N: ...` x4 (avant 0), `SKIPPED` reste 6, `mirror draw` x3, cible **toujours noire** |
+| 2026-12-09 | Prochain pas | compter les echecs de pipeline et de bind group du miroir ; forcer un tirage plein ecran et lire le PPM | a faire |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

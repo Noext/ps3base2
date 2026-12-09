@@ -1836,6 +1836,15 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         n->pool_key = std::make_tuple(uint32_t(ii.imageType), uint32_t(ii.flags), uint32_t(ii.format), ii.extent.width, ii.extent.height, ii.extent.depth, ii.mipLevels, ii.arrayLayers);
+        /* NO VULKAN DEVICE = THE CONSOLE. gta-sa has no Vulkan there, only
+         * D3D12 through wgpu, and the wgpu mirror needs the DECODED pixels.
+         * Allocating a VkImage on a device-less runtime made memory_texture
+         * return null, so the mirror had no texture at all and painted
+         * black. Keep the object, drop the image. */
+        if (!vk().device) {
+            tex = n.get();
+            g_textures[key] = std::move(n);
+        } else {
         auto pit = g_image_pool.find(n->pool_key);
         if (pit != g_image_pool.end() && !pit->second.empty()) {
             n->image = pit->second.back().image;
@@ -1850,6 +1859,7 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
         n->view = make_view(n->image, l.format, l.view_type, VK_IMAGE_ASPECT_COLOR_BIT, l.mapping, l.levels, l.layers);
         tex = n.get();
         g_textures[key] = std::move(n);
+        }
     }
     uint64_t serial = frame_serial();
     tex->last_used = serial;

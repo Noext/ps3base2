@@ -1767,6 +1767,32 @@ C'est aussi une lecon generale pour le guide : **un chemin de rendu qui suppose 
 servir de miroir sur Xbox**. Le miroir doit etre alimente par le decodeur, pas par les objets GPU d'un
 autre API.
 
+### 5.51 Les textures du miroir existent sans Vulkan (mesure 2026-12-09)
+
+La correction annoncee en 5.50 est faite et **mesuree sur la console** : dans `memory_texture()`, la
+creation de la `VkImage` est sautee quand il n'y a pas de peripherique Vulkan — l'objet `Texture`
+existe quand meme, le decodeur le remplit, et le miroir a enfin de quoi lier.
+
+| mesure | avant (0.1.9.8) | apres (0.2.0.0) |
+|---|---|---|
+| `mirror tex unit N SKIPPED` | 6 | 6 (d'autres unites) |
+| `mirror tex unit N: <octets> WxH` | **0** | **4** |
+| `mirror draw` | 5 | 3 |
+| cible du miroir | noir | **noir** |
+
+Ce qui est **acquis** : le decodeur alimente le miroir sans Vulkan, ce qui etait la condition de
+principe pour la console (elle n'a que D3D12). Ce qui **reste** : les trois tirages ne peignent rien
+de visible. Les suspects, dans l'ordre, sont dans le code du miroir et se verifient hors console :
+
+1. la creation du **pipeline** wgpu (un shader SPIR-V refuse laisse les tirages sans effet) ;
+2. les **donnees de sommets/indices** transmises au miroir (ring buffer, cf. `ring buffer exhausted`
+   observe sous Wine) ;
+3. le **viewport / rect** du tirage, qui peut placer la geometrie hors de la cible.
+
+La premiere chose a faire au prochain tour n'est pas de recompiler : c'est de **compter** les echecs
+de creation de pipeline et de bind group dans le journal du miroir, puis de lire le PPM sous Wine
+quand un tirage plein ecran est force.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
