@@ -2497,6 +2497,40 @@ A/B a deux executions qui vaut mieux que dix lectures de code. Et l'emplacement 
 NaN
 qui n'existe pas.
 
+### 5.74 Les messages wgpu sont une chaine : n'en coupez que le debut et vous perdez la cause (mesure 2026-12-09)
+
+Pendant deux tours, toutes les erreurs de validation de wgpu se sont affichees sous la forme
+`wgpu: ERROR: Validation Error`, sans plus. La cause etait coupee : le journal tronquait le
+message a 400 caracteres, et wgpu met la cause **apres** la premiere ligne.
+
+Le meme message, non tronque, dit exactement quoi faire :
+
+```
+wgpu: ERROR: Validation Error
+
+Caused by:
+  In wgpuDeviceCreateRenderPipeline
+    Error matching ShaderStages(VERTEX) shader requirements against the pipeline
+      Location[3] Float32x4 interpolated as Some(Perspective) with sampling Some(Center) is not provided by the previous stage outputs
+        Input is not provided by the earlier stage in the pipeline
+```
+
+La correction est de deux lignes : 1600 caracteres au lieu de 400, et `fflush` apres ecriture
+(sans lui, un plantage juste apres perd le message). A mettre en place **avant** de chercher,
+parce qu'un message tronque fait conclure a l'absence d'erreur.
+
+Ce que ce message a permis de deduire, et c'est le resultat du tour : quand un nuanceur consomme
+une localisation que le schema ne fournit pas, wgpu **refuse le pipeline et le dit**. Le vrai
+pipeline, lui, ne produit aucune erreur — donc le nuanceur et le schema s'accordent bien sur les
+localisations 0, 3 et 8. Associe aux mesures de 5.73 (donnees correctes cote processeur, tampons
+lies, constante magenta dans le tampon sans effet), cela deplace le defaut vers la facon dont
+wgpu-native alimente les **slots de tampon de sommets** au-dela du slot 0 sur D3D12.
+
+Essai suivant, ecrit : un pipeline dont le **seul** slot declare est le 3 (position tiree de `v3`).
+S'il fonctionne alors que le slot 0 fonctionne aussi, le defaut est l'ordre des slots ; s'il ne
+fonctionne pas, aucune localisation au-dela de 0 n'est alimentee et la parade est de tout ramener
+au slot 0 avec un tampon entrelace.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

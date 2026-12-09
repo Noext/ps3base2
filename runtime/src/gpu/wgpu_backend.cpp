@@ -154,7 +154,11 @@ StatsStore s;
 
 void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
     auto* d = static_cast<Device*>(u1);
-    const int len = int(msg.length < 400 ? msg.length : 400);
+    /* The whole chain, not the first line: wgpu reports "Validation Error" and
+     * puts the cause after it, so a 400-character cut showed a bare
+     * "Validation Error" with nothing to act on -- measured, twice, while chasing
+     * why a vertex attribute arrived as zero. */
+    const int len = int(msg.length < 1600 ? msg.length : 1600);
     if (!d->first_error[0]) std::snprintf(d->first_error, sizeof d->first_error, "%.*s", len, msg.data ? msg.data : "");
     d->errors++;
     if (s.first_error.empty()) {
@@ -162,7 +166,10 @@ void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, vo
     }
     /* Every error, up to a few, so a chain is not hidden by its first link. */
     static int shown = 0;
-    if (shown++ < 6) std::fprintf(stderr, "wgpu: ERROR: %.*s\n", len, msg.data ? msg.data : "");
+    if (shown++ < 4) {
+        std::fprintf(stderr, "wgpu: ERROR: %.*s\n", len, msg.data ? msg.data : "");
+        std::fflush(stderr);
+    }
     (void)type;
 }
 
@@ -421,7 +428,67 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
 
     WGPUShaderModule vs = nullptr, fs = nullptr;
     auto vit = g.vs_modules.find(in.vp_hash);
-    if (vit != g.vs_modules.end()) {
+    /* PS3BASE_WGPU_WGSL_VS=1: replace the vertex module with a hand-written WGSL
+     * shader that declares the SAME locations (0, 3, 8) and exports the same
+     * interpolators. Measured context: the CPU data, the buffers, the bindings
+     * and the layout are all correct (inputs 0x109, locs 0:0 3:3 8:8), yet the
+     * SPIR-V-based shader receives location 0 and zero for 3 and 8. If this
+     * shader DOES receive them, the fault is in the SPIR-V translation of the
+     * module, not in the pipeline. */
+    static const bool wgsl_vs = std::getenv("PS3BASE_WGPU_WGSL_VS") != nullptr;
+    if (wgsl_vs) {
+        static WGPUShaderModule module = nullptr;
+        if (!module) {
+            static const char* kVS =
+                "struct VOut {"
+                "  @builtin(position) pos: vec4f,"
+                "  @location(1) col0: vec4f,"
+                "  @location(2) col1: vec4f,"
+                "  @location(3) fog: vec4f,"
+                "  @location(4) tex0: vec4f,"
+                "  @location(5) tex1: vec4f,"
+                "  @location(6) tex2: vec4f,"
+                "  @location(7) tex3: vec4f,"
+                "  @location(8) tex4: vec4f,"
+                "  @location(9) tex5: vec4f,"
+                "  @location(10) tex6: vec4f,"
+                "  @location(11) tex7: vec4f,"
+                "  @location(12) tex8: vec4f,"
+                "  @location(13) tex9: vec4f,"
+                "  @location(14) bfc0: vec4f,"
+                "  @location(15) bfc1: vec4f,"
+                "};"
+                /* Every output the decompiled fragment shader reads, or wgpu
+                 * rejects the pipeline before it can draw anything. */
+                "@vertex fn main(@location(0) v0: vec4f, @location(3) v3: vec4f, @location(8) v8: vec4f) -> VOut {"
+                "  var o: VOut;"
+                "  o.pos = vec4f(v0.x / 640.0 - 1.0, 1.0 - v0.y / 360.0, 0.0, 1.0);"
+                "  o.col0 = v3;"
+                "  o.col1 = vec4f(0.0);"
+                "  o.fog = vec4f(1.0);"
+                "  o.tex0 = v8;"
+                "  o.tex1 = vec4f(0.0);"
+                "  o.tex2 = vec4f(0.0);"
+                "  o.tex3 = vec4f(0.0);"
+                "  o.tex4 = vec4f(0.0);"
+                "  o.tex5 = vec4f(0.0);"
+                "  o.tex6 = vec4f(0.0);"
+                "  o.tex7 = vec4f(0.0);"
+                "  o.tex8 = vec4f(0.0);"
+                "  o.tex9 = vec4f(0.0);"
+                "  o.bfc0 = vec4f(0.0);"
+                "  o.bfc1 = vec4f(0.0);"
+                "  return o;"
+                "}";
+            WGPUShaderSourceWGSL wg = WGPU_SHADER_SOURCE_WGSL_INIT;
+            wg.code = {kVS, strlen(kVS)};
+            WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+            sd.nextInChain = &wg.chain;
+            module = wgpuDeviceCreateShaderModule(g.device, &sd);
+            wgpuDevicePoll(g.device, true, nullptr);
+        }
+        vs = module;
+    } else if (vit != g.vs_modules.end()) {
         vs = vit->second;
     } else {
         const int before = g.errors;
