@@ -168,6 +168,24 @@ Device g;
 void* g_host_panel = nullptr;
 StatsStore s;
 
+void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView msg, void*, void*) {
+    const int len = int(msg.length < 1500 ? msg.length : 1500);
+    std::fprintf(stderr, "wgpu: DEVICE LOST callback: reason %d, message %.*s\n", int(reason), len,
+                 msg.data ? msg.data : "");
+    std::fflush(stderr);
+    /* Defined by the DRED patch inside wgpu-native: prints GetDeviceRemovedReason
+     * and the DRED breadcrumbs. Looked up at run time, so a wgpu_native.dll without
+     * the patch still works (the line above is then the only trace). */
+    static void (*report)(void) = nullptr;
+    static bool looked = false;
+    if (!looked) {
+        looked = true;
+        HMODULE m = GetModuleHandleW(L"wgpu_native.dll");
+        if (m) report = reinterpret_cast<void (*)(void)>(GetProcAddress(m, "wgpu_dred_report_lost"));
+    }
+    if (report) report();
+}
+
 void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
     auto* d = static_cast<Device*>(u1);
     /* The whole chain, not the first line: wgpu reports "Validation Error" and
@@ -1824,7 +1842,22 @@ void start_watchdog() {
     }).detach();
 }
 
+/* wgpu's own journal, on stderr: the D3D12 backend logs "CALL failed: HRESULT" at
+ * error level right before it maps the failure (into_device_result maps everything
+ * that is not E_OUTOFMEMORY to DeviceError::Lost, which is how a healthy device can
+ * be declared lost). Measured need: every D3D12 query said S_OK up to the crash, so
+ * the only place the real failure appears is this journal. */
+void log_to_stderr(WGPULogLevel level, WGPUStringView message, void*) {
+    const int len = int(message.length < 1800 ? message.length : 1800);
+    std::fprintf(stderr, "wgpu-log[%d]: %.*s\n", int(level), len, message.data ? message.data : "");
+    std::fflush(stderr);
+}
+
 bool init(uint32_t width, uint32_t height) {
+    /* REMOVED after a measured regression: with this callback installed the process
+     * died WITHOUT the Rust panic message that every earlier build produced, which
+     * points at the callback itself rather than at the GPU. The rest of the
+     * instrumentation (DRED, probes) is untouched. */
     if (g.ready) return true;
     if (!enabled()) return false;
 
@@ -1951,6 +1984,16 @@ bool init(uint32_t width, uint32_t height) {
     ec.callback = on_uncaptured;
     ec.userdata1 = &g;
     dd.uncapturedErrorCallbackInfo = ec;
+    /* The DEVICE-LOST callback, so that a lost device is something we are TOLD
+     * about instead of a panic out of wgpuQueueSubmit. Measured on the console:
+     * wgpu-core refuses the submit on its own side, so neither the submission hook
+     * nor the poll hook inside the D3D12 backend ever saw the loss -- only this
+     * callback can hand it over, at the moment it happens, together with the reason
+     * D3D12 gives (printed by wgpu_dred_report_lost, resolved from the same DLL). */
+    WGPUDeviceLostCallbackInfo dl = WGPU_DEVICE_LOST_CALLBACK_INFO_INIT;
+    dl.mode = WGPUCallbackMode_AllowSpontaneous;
+    dl.callback = on_device_lost;
+    dd.deviceLostCallbackInfo = dl;
     WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
     dci.mode = WGPUCallbackMode_AllowProcessEvents;
     dci.callback = on_device;

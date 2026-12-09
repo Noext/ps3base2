@@ -3454,6 +3454,44 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.98 Garder le type « Game » d'une installation a l'autre (limites memoire)
+
+Sur Xbox en mode dev, une application UWP est traitee soit comme **App**, soit comme **Game**, et
+cela change TOUT ce que le jeu peut obtenir :
+
+| type | memoire disponible | consequences mesurees |
+|---|---|---|
+| App | 1 Go (limite de commit observee : 3,32 Go pour l'appareil) | refus d'allocation GPU, tirages
+|     |     | abandonnes, arret brutal et muet |
+| Game | 5 Go (limite de commit observee : 8,09 Go) | les memes textures passent |
+
+#### Le piege qui a coute une soiree de mesures
+
+Le type **n'est pas conserve** par les reinstallaitions faites a la main : il est attache au paquet
+installe, et une reinstallation le ramene a « App ». Plusieurs essais ont donc ete mesures dans le
+mauvais regime sans que personne ne s'en apercoive, et les arrets observes ont ete imputes a tort au
+moteur graphique.
+
+**Toujours verifier le type effectif, jamais le supposer.** La mesure est immediate et sans console :
+
+```sh
+curl -sk 'https://<console>:11443/api/resourcemanager/systemperf' | python3 -c \
+"import sys,json;d=json.load(sys.stdin);print(round(d['CommitLimit']*4096/2**30,2),'Go')"
+# ~3,3 Go -> type App     ~8,1 Go -> type Game
+```
+
+#### Ce qui fait qu'une installation arrive directement en Game
+
+Activer le reglage du systeme `DefaultUWPContentTypeToGame` : a partir de la, **toute nouvelle
+installation** est enregistree comme jeu, sans geste manuel. C'est la solution durable.
+
+Sinon, en attendant, le geste manuel sur la console : Dev Home -> **Games & apps** -> la fiche de
+l'application -> bouton **Affichage** -> **App details** -> regler le type sur **Game**.
+
+#### Regle d'essai
+
+Apres CHAQUE installation : relire le `CommitLimit` et le noter dans le compte rendu. Une mesure
+faite en type App ne dit rien du rendu.
 ### 5.97 « Parent device is lost » : demander la raison a D3D12 (outil DRED)
 
 Symptome mesure sur une Series X : l'application meurt au premier rendu du monde avec, dans
