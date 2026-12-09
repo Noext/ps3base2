@@ -3380,6 +3380,31 @@ calculees depuis le centre du pixel de destination
 mise a l'echelle de layout (200 % pour XAML). Elle produit exactement les memes symptomes qu'un
 viewport faux -- agrandissement et ancrage en haut-gauche -- et se corrige en une ligne.
 
+### 5.94 Ce qui reste avant l'entree en jeu : la manette (constat 2026-12-09)
+
+L'image est conforme (5.93), mais le jeu ne bougera pas tout seul : encore faut-il que la manette
+arrive. Constat, a traiter au prochain tour.
+
+Le runtime lit la manette dans `runtime/src/host_input.cpp` (branche Windows) par **XInput**
+(`XInputGetState`, charge dynamiquement, boutons traduits en octets `cellPadGetData`). Or
+**XInput n'existe pas dans une application UWP** : la DLL chargee dans le conteneur applicatif
+n'aura pas `g_xinput`, et `poll_pad` restera muet -- sans erreur, ce qui est le pire des cas.
+
+La manette, elle, est bien lue par la **coquille** (`Windows.Gaming.Input.Gamepad`, unite dans
+`our_app.cpp`, `pad_thread`), mais sa sortie n'allait que vers le `TextBlock` de debug -- retire
+quand l'ecran a ete rendu au jeu. Il faut donc la **pont** :
+
+1. exporter du DLL une fonction `ps3base_uwp_set_pad(const uint16_t* words)` qui copie les quatre
+   mots du format `cellPadGetData` dans un bloc lu par `poll_pad` ;
+2. appeler cette fonction depuis `pad_thread` (une fois par sondage) avec l'etat du Gamepad ;
+3. dans `poll_pad` (branche Windows), si le pont a publie des donnees, les renvoyer telles quelles
+   au lieu d'interroger XInput.
+
+**A verifier sur la console avant de coder** : le journal de la coquille disait
+`pad: aucun evenement GamepadAdded`. Si la manette n'est pas annoncee dans l'application, la
+correction est ailleurs (capacite ou mode de jeu) et non dans le pont. Mesure d'abord, comme
+toujours.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
