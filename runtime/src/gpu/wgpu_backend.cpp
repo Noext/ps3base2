@@ -142,6 +142,12 @@ struct Device {
      * exists to be measured, and hiding the allocation cost would hide the
      * number this measurement is about. */
     std::vector<WGPUBuffer> frame_buffers;
+    /* Bind groups live as long as the buffers of the frame they belong to: the
+     * commands that reference them are submitted together. They were NEVER
+     * released -- measured: after about a minute, wgpuDeviceCreateBindGroup
+     * failed with "Not enough memory left", the device was lost and the process
+     * panicked in wgpuQueueSubmit. */
+    std::vector<WGPUBindGroup> frame_bind_groups;
     int errors = 0;
     char first_error[512] = {0};
 };
@@ -274,6 +280,8 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
 }
 
 void release_frame_buffers() {
+    for (WGPUBindGroup bg : g.frame_bind_groups) wgpuBindGroupRelease(bg);
+    g.frame_bind_groups.clear();
     for (WGPUBuffer b : g.frame_buffers) wgpuBufferRelease(b);
     g.frame_buffers.clear();
 }
@@ -2049,6 +2057,7 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
+        if (group) g.frame_bind_groups.push_back(group);
         wgpuDevicePoll(g.device, true, nullptr);
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
          * and the wait that follows is what makes it fire. */

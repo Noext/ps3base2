@@ -2654,6 +2654,43 @@ la meme methode : forcer la couleur de sortie et regarder quelle geometrie couvr
 Les trois nombres ci-dessus (pixels, moyenne, flips) suffisent a refaire la mesure et a dire si une
 regression est apparue.
 
+### 5.78 Les bind groups n'etaient jamais liberes : panne apres une minute (mesure 2026-12-09)
+
+Une session longue a produit une panne nouvelle, et parlante :
+
+```
+wgpu: bind group rejected: Validation Error
+  In wgpuDeviceCreateBindGroup
+    Not enough memory left.
+... In wgpuCommandEncoderFinish: Parent device is lost
+thread '<unnamed>' panicked at src/lib.rs:605:5: Error in wgpuQueueSubmit
+```
+
+La cause : le miroir cree **un bind group par tirage** et n'en liberait aucun. Le grep est sans
+ambiguite : un `wgpuDeviceCreateBindGroup`, zero `wgpuBindGroupRelease`. Apres environ une minute
+et quelques milliers de tirages, l'allocation echoue, le device est perdu, et le processus meurt
+sur un `panic` de wgpu (pas un plantage du jeu).
+
+La correction suit le modele deja en place pour les tampons : une liste `frame_bind_groups`, une
+poussee par creation, et la liberation dans `release_frame_buffers()` -- donc juste apres la
+soumission de la trame qui les reference, qui est la duree de vie correcte.
+
+Mesure avant / apres, meme scenario :
+
+| | duree | tirages | fin |
+|---|---|---|---|
+| avant | 62 s | ~12 000 | `Not enough memory left`, device perdu, panic |
+| apres | **199,6 s (la duree demandee)** | **219 800** | aucune erreur memoire, aucun plantage |
+
+**Lecon** : une ressource creee par tirage doit avoir une duree de vie ecrite noir sur blanc dans
+le code, et un compteur dans le journal. Un `grep -c 'CreateX' '-'c 'ReleaseX'` sur un backend
+trouve ce genre de fuite en dix secondes -- c'est le premier controle a faire avant de declarer
+un backend stable.
+
+**Note sur le minutage des scripts d'entree** : le menu principal n'apparait qu'apres ~50 s
+(film, ecran de titre, fondu). Un script qui presse a 16, 30 et 42 s ne fait rien, et laisse
+croire que le jeu ne reagit pas. Mesurer l'instant ou l'ecran attendu apparait, puis presser.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
