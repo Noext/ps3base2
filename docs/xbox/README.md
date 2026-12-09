@@ -2170,6 +2170,33 @@ fonction. Pour la nommer sans deviner, deux moyens :
 La premiere est un `LOG_INFO` d'une ligne dans le code recompilé — la meme methode que la sonde `lr`,
 et c'est ce qu'il faut faire au prochain tour.
 
+### 5.64 Sonde de l'appel indirect : posee, muette (mesure 2026-12-10)
+
+La sonde annoncee en 5.63 a ete posee dans le code recompilé, a l'endroit exact de l'appel indirect :
+
+```cpp
+// out-gta/ppu/gta_028.cpp, ligne de `ctx.lr = 0x2e0ab0; ppu::call_indirect(...)`
+{ static std::atomic<uint32_t> nctr{0};
+  if ((nctr.fetch_add(1) % 500) == 0)
+      fprintf(stderr, "ctr probe: indirect -> 0x%08x\n", uint32_t(ctx.ctr)); }
+```
+
+Deux versions installees et lancees (0.2.1.4 avec `printf`, 0.2.1.5 avec `fprintf(stderr, ...)`), et
+**aucune ligne `ctr probe`** dans `stderr.log` ni dans `gowa.log`.
+
+Deux hypotheses, a trancher au prochain tour avant de recompiler quoi que ce soit :
+
+1. **le chemin n'est pas atteint sur la console** — le `lr 0x2e0ae8` releve au tour 70 venait d'un
+   releve de `sys_timer_usleep` : il prouve que l'appel a `0x2e0ae8` a eu lieu une fois, pas que la
+   boucle repasse par `0x2e0ab0` pendant les 40 s observees ;
+2. **la sortie standard de ce chemin n'est pas capturee** — le runtime redirige son `stderr` a son
+   propre demarrage ; un `fprintf` depuis le code recompilé devrait y arriver, mais c'est a verifier
+   en ecrivant dans un fichier explicite (`PS3BASE_LOG_FILE`) plutot que sur `stderr`.
+
+**Le prochain pas le plus sur** : ecrire la sonde dans le **fichier de journal** du runtime (la
+fonction de log y est deja), pas sur `stderr`. Une sonde muette n'apprend rien, et deux versions ont
+deja ete depensees dessus.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
