@@ -257,7 +257,28 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         (void)once;
     }
     guest::open_start_gate(guest::current());
-    host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
+    /* Requested versus ACTUAL sleep. The guest paces itself with 30 us sleeps in
+     * poll loops; if the host turns 30 us into 1 ms the guest runs twenty times
+     * slower and nothing else in the port is to blame. Measured: the mirror holds
+     * 60 images per second in the menu and 4 in the loaded phase, with submit at
+     * 0.4 ms and 0.03 ms per draw, so the time was going somewhere else. */
+    {
+        static std::atomic<uint64_t> calls{0}, req{0}, act{0};
+        const auto s0 = std::chrono::steady_clock::now();
+        host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
+        const auto s1 = std::chrono::steady_clock::now();
+        const uint64_t got = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count());
+        const uint64_t n = calls.fetch_add(1) + 1;
+        req.fetch_add(us);
+        act.fetch_add(got);
+        if ((n % 20000) == 0) {
+            const double r = double(req.load()), a = double(act.load());
+            LOG_INFO("usleepprof", "%llu calls: requested %.1f ms, actual %.1f ms, average %.1f us asked / %.1f us taken",
+                     (unsigned long long)n, r / 1000.0, a / 1000.0, r / double(n), a / double(n));
+            req = 0;
+            act = 0;
+        }
+    }
     return CELL_OK;
 }
 

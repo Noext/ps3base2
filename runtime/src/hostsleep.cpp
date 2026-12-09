@@ -53,8 +53,25 @@ void sleep_us(uint64_t us) {
         std::this_thread::sleep_for(std::chrono::microseconds(us));
         return;
     }
+    /* A per-thread ABSOLUTE deadline, like the POSIX branch below. A high
+     * resolution timer wakes a little late; sleeping `us` again on every call
+     * adds that lateness every time, so a loop of 30 us sleeps drifts away from
+     * the pace the game asked for. Sleeping until a deadline absorbs a late
+     * wake-up on the next call instead of accumulating it. The requested
+     * duration is never SHORTENED: the deadline can only be reached later than
+     * asked, never earlier. */
+    static thread_local int64_t deadline_ns = 0;
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t us_ns = static_cast<int64_t>(us) * 1000;
+    if (deadline_ns == 0 || now_ns - deadline_ns > us_ns + 2000000) deadline_ns = now_ns;
+    deadline_ns += us_ns;
+    const int64_t wait_ns = deadline_ns - now_ns;
+    if (wait_ns <= 0) return;
+    /* The timer wants a relative interval in 100 ns units; using the time left
+     * to the deadline keeps the absolute semantics. */
     LARGE_INTEGER due;
-    due.QuadPart = -static_cast<LONGLONG>(us * 10);
+    due.QuadPart = -static_cast<LONGLONG>(wait_ns / 100);
     SetWaitableTimerEx(t, &due, 0, nullptr, nullptr, nullptr, 0);
     WaitForSingleObject(t, INFINITE);
 #else

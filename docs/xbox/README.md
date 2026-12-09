@@ -2934,6 +2934,52 @@ une comparaison stricte, il faudra le meme compteur de surfaces des deux cotes.
 casses, pas du portage -- un script d'entree inerte, une garde de fenetre, un gamepad virtuel muet.
 Une mesure de vitesse sans entree fonctionnelle ne mesure que le menu.
 
+### 5.84 Les sommeils du jeu : mesure du depassement, et correction qui ne raccourcit rien (2026-12-09)
+
+**La regle de Maxime, qui prime sur l'optimisation** : on ne raccourcit jamais un sommeil du jeu.
+Si la plateforme arrondit un `usleep(30 us)` a 1 ms, la correction legitime est de **faire respecter
+la duree demandee**, pas de dormir moins.
+
+#### Mesure, meme scene (menu, 3 surfaces des deux cotes), avant correction
+
+| | demandee en moyenne | rendue en moyenne | ecart |
+|---|---|---|---|
+| Windows sous Wine | 29,4 us | **33,5 us** | +14 % |
+| Linux natif | 8,8 us | **7,8 us** | -11 % |
+
+Conclusion : **les sommeils ne sont pas la cause du facteur 10** entre les deux hotes. Une
+hypothese de moins, et elle est ecrite pour que personne ne la reprenne.
+
+#### Mais Wine n'est pas Windows
+
+Wine rend un `nanosleep` avec la precision de Linux ; ce n'est **pas** le comportement de Windows,
+ou `Sleep` a une granularite de ~1 ms (15,6 ms sans `timeBeginPeriod`). Sur la console, un
+`usleep(30 us)` peut donc devenir ~1 ms -- 30 fois plus long -- sans que Wine ne le montre jamais.
+Un portage qui ne se fie qu'a Wine sur les minuteries se trompe.
+
+#### Correction : echeance absolue par thread, jamais plus courte
+
+La branche Windows de `sleep_us` dormait `us` a chaque appel avec un minuteur haute resolution
+(`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`), mais **relatif** : chaque reveil un peu tardif ajoutait
+son retard au suivant, et une boucle de 30 us derive loin du rythme demande. Elle tient desormais
+une **echeance absolue par thread**, comme la branche POSIX : un reveil tardif est absorbe par
+l'appel suivant, jamais cumule. La duree demandee n'est pas raccourcie -- l'echeance ne peut etre
+atteinte que plus tard, jamais plus tot -- et le *rythme* reste celui que le jeu a demande.
+
+Mesure apres la correction, meme scene sous Wine : demandee 9,4 us, rendue 8,2 us. Identique a
+Linux (8,8 / 7,8) : le comportement des deux hotes converge.
+
+**Ce qui reste a prouver** : le gain reel de cette correction ne peut se mesurer que sur une
+plateforme dont l'horloge est grossiere -- la console. Sous Wine, la mesure ci-dessus ne peut pas
+le montrer, et il serait malhonnete de l'affirmer.
+
+#### Un piege de mesure a noter
+
+Un echantillonneur `/proc/<pid>/task/*/stat` a rendu « 0,0 s de CPU sur 12 s » pour un processus
+de 39 threads. Ce n'etait pas un blocage : le processus avait deja **quitte** (le travail lance en
+arriere-plan meurt avec le shell qui l'a lance). Verifier que la cible vit encore fait partie de la
+mesure ; un compteur qui ne bouge pas peut vouloir dire « plus de processus ».
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

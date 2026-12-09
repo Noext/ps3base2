@@ -2722,6 +2722,7 @@ void present_frame() {
         presents++;
     }
     end_pass();
+    const auto tp0 = std::chrono::steady_clock::now();
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
         wgpuCommandEncoderRelease(g.encoder);
@@ -2731,6 +2732,10 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    /* Split the frame: the CPU cost of a draw is 0,05 ms (drawprof), so if the
+     * frame is 250 ms the time is either here (finish + submit) or in the surface
+     * present below -- and those two have opposite fixes. */
+    const auto tp1 = std::chrono::steady_clock::now();
     /* The host asked for a frame: read one back HERE, on the thread that owns the
      * frame boundary, and publish it for ps3base_uwp_read_frame.
      *
@@ -2749,6 +2754,23 @@ void present_frame() {
      * the first frame failed: "ring buffer exhausted in one frame" 22 915 times)
      * and the previous frame's surfaces are never retired. */
     gpu::end_frame_host();
+    {
+        static double sub_ms = 0, surf_ms = 0;
+        static uint64_t n = 0;
+        static auto tlast = std::chrono::steady_clock::now();
+        const auto tnow = std::chrono::steady_clock::now();
+        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        sub_ms += ms(tp0, tp1);
+        surf_ms += ms(tp1, tnow);
+        n++;
+        if (ms(tlast, tnow) > 3000.0) {
+            std::fprintf(stderr, "wgpu: presentprof %llu frames: finish+submit %.1f ms, pre-end_frame %.1f ms per frame\n",
+                         (unsigned long long)n, sub_ms / double(n), surf_ms / double(n));
+            sub_ms = surf_ms = 0;
+            n = 0;
+            tlast = tnow;
+        }
+    }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
