@@ -551,6 +551,21 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the draw loop binds every one of them. */
     uint32_t highest = 0;
     for (uint32_t i = 0; i < 16; i++) if (k.inputs & (1u << i)) highest = i + 1;
+    /* PS3BASE_WGPU_DENSE_SLOTS=1: number the vertex BUFFER SLOTS densely (0,1,2)
+     * while keeping the shader's own locations (0,3,8). Measured: with slots
+     * 0,3,8 the shader receives location 0 and zero for 3 and 8 even though the
+     * layout declares them and wgpu raises no validation error -- which is what a
+     * backend that assigns input slots in ARRAY ORDER (not by index) would do:
+     * location 3 would read the block bound at slot 1, which is a hole and holds
+     * zeros. */
+    /* Always on: the previous sparse numbering was the bug measured in 5.75. The
+     * env still lets a run put it back, for comparison. */
+    static const bool dense_slots = !std::getenv("PS3BASE_WGPU_SPARSE_SLOTS");
+    std::vector<uint32_t> slot_of_buf, buf_of_slot(16, 0xFFFFFFFFu);
+    if (dense_slots) {
+        for (uint32_t i = 0; i < 16; i++) if (k.inputs & (1u << i)) { buf_of_slot[i] = uint32_t(slot_of_buf.size()); slot_of_buf.push_back(i); }
+        highest = uint32_t(slot_of_buf.size());
+    }
     std::vector<WGPUVertexBufferLayout> vbl(highest);
     std::vector<WGPUVertexAttribute> attribs(highest);
     /* PS3BASE_WGPU_PACK_LOCS=1: number the attributes densely (0,1,2,...) instead
@@ -562,6 +577,19 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     static const bool pack_locs = std::getenv("PS3BASE_WGPU_PACK_LOCS") != nullptr;
     uint32_t loc_counter = 0;
     for (uint32_t i = 0; i < highest; i++) {
+        if (dense_slots) {
+            const uint32_t real = slot_of_buf[i];
+            attribs[i] = WGPU_VERTEX_ATTRIBUTE_INIT;
+            attribs[i].format = WGPUVertexFormat_Float32x4;
+            attribs[i].offset = 0;
+            attribs[i].shaderLocation = real;
+            vbl[i] = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+            vbl[i].arrayStride = 16;
+            vbl[i].stepMode = WGPUVertexStepMode_Vertex;
+            vbl[i].attributeCount = 1;
+            vbl[i].attributes = &attribs[i];
+            continue;
+        }
         if (!(k.inputs & (1u << i))) {
             vbl[i] = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
             vbl[i].arrayStride = 0;
@@ -588,6 +616,22 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                          k.inputs, highest);
             for (uint32_t i = 0; i < highest; i++) std::fprintf(stderr, " %u:%d", i, int(attribs[i].shaderLocation));
             std::fprintf(stderr, "\n");
+        }
+    }
+    {
+        /* The correspondence the supervisor asked for, side A: one line per
+         * entry of the pipeline's `buffers` array. Side B is printed by draw().
+         * They must match one to one -- wgpu's setVertexBuffer index is the
+         * POSITION in this array, not the shader location and not the PS3
+         * attribute number. */
+        static std::atomic<uint32_t> nb{0};
+        if (nb.fetch_add(1) < 4) {
+            std::fprintf(stderr, "wgpu: pipebuf vp %016llx count %u\n", (unsigned long long)in.vp_hash, highest);
+            for (uint32_t i = 0; i < highest; i++)
+                std::fprintf(stderr, "wgpu:   buffers[%u] loc %u stride %llu offset %llu fmt %d attrs %zu\n",
+                             i, unsigned(attribs[i].shaderLocation), (unsigned long long)vbl[i].arrayStride,
+                             (unsigned long long)(vbl[i].attributeCount ? attribs[i].offset : 0),
+                             int(attribs[i].format), size_t(vbl[i].attributeCount));
         }
     }
     WGPUVertexState vstate = WGPU_VERTEX_STATE_INIT;
@@ -2175,8 +2219,15 @@ void draw(const DrawInputs& in) {
      * the slot itself is wired: measured, v0 reaches the shader (248 378 pixels)
      * while v3 and v8 read zero, with identical buffers built the same way. */
     static const int alias_slot = std::getenv("PS3BASE_WGPU_ALIAS_SLOT") ? std::atoi(std::getenv("PS3BASE_WGPU_ALIAS_SLOT")) : -1;
+    static const bool dense_draw = !std::getenv("PS3BASE_WGPU_SPARSE_SLOTS");
+    uint32_t dense_slot = 0;
     for (uint32_t i = 0; i < 16; i++) {
         if (i >= vhighest) break;
+        /* With dense slots, a HOLE occupies no buffer index at all: only the
+         * declared slots are bound, in ascending order, which is the order the
+         * pipeline numbers them. */
+        if (dense_draw && !(in.vertex_inputs & (1u << i))) continue;
+        const uint32_t bind_slot = dense_draw ? dense_slot++ : i;
         const uint64_t bytes = uint64_t(in.vertex_count) * 16;
         const float* src = in.vertex[i];
         if (i == 0 && alias_slot > 0 && alias_slot < 16 && in.vertex[alias_slot]) src = in.vertex[alias_slot];
@@ -2200,7 +2251,20 @@ void draw(const DrawInputs& in) {
         WGPUBuffer vb = src ? make_buffer(WGPUBufferUsage_Vertex, bytes, src)
                             : make_buffer(WGPUBufferUsage_Vertex, 16, zero_vertex);
         if (!vb) return;
-        wgpuRenderPassEncoderSetVertexBuffer(g.pass, i, vb, 0, src ? bytes : 16);
+        {
+            /* Side B: the index actually passed to wgpu, the buffer and its size. */
+            static std::atomic<uint32_t> ns{0};
+            /* Only the multi-slot draws matter here: the movie quad declares one
+             * buffer and would fill the log with slot 0 lines. The counter must
+             * only advance when the filter passes, or the movie's calls exhaust
+             * it before the scene starts (measured: an empty list). */
+            const uint32_t k = (vhighest > 1) ? ns.fetch_add(1) : 0xFFFFFFFFu;
+            if (k < 40)
+                std::fprintf(stderr, "wgpu:   setvb[%u] slot %u buf %p size %llu (attr %u)%s\n",
+                             k, bind_slot, (void*)vb, (unsigned long long)(src ? bytes : 16), i,
+                             bind_slot == i ? "" : "  <-- DENSE");
+        }
+        wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, 0, src ? bytes : 16);
         if (src) s.upload_bytes += bytes;
     }
     WGPUBuffer ib = make_buffer(WGPUBufferUsage_Index, uint64_t(in.index_count) * 4, in.indices);

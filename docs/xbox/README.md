@@ -2531,6 +2531,52 @@ S'il fonctionne alors que le slot 0 fonctionne aussi, le defaut est l'ordre des 
 fonctionne pas, aucune localisation au-dela de 0 n'est alimentee et la parade est de tout ramener
 au slot 0 avec un tampon entrelace.
 
+### 5.75 Le noir du miroir : l'indice de `setVertexBuffer` n'est pas la location (mesure 2026-12-09)
+
+**C'est la cause du cadre noir du miroir wgpu sur Xbox**, apres plusieurs tours d'elimination.
+
+Dans wgpu, l'indice passe a `wgpuRenderPassEncoderSetVertexBuffer(pass, index, ...)` est la
+**position dans le tableau `buffers` du `WGPUVertexState`**, pas la location du nuanceur, pas le
+numero d'attribut PS3. Le miroir construisait son schema de facon *dense* (indice 0 = attribut 0,
+indice 1 = attribut 3, indice 2 = attribut 8), mais le tirage liait les **slots 3 et 8**. Les
+indices 1 et 2 recevaient donc les tampons des trous (16 octets de zeros) : le nuanceur lisait
+l'attribut 0 correctement et 3 et 8 a zero, **sans aucune erreur de validation**.
+
+Ce que wgpu repond dans ce cas : rien. Il ne peut pas savoir qu'on voulait autre chose : le
+schema est valide, les tampons sont valides, seuls les contenus sont ceux d'un autre emplacement.
+
+La mesure qui tranche est de journaliser les **deux listes au meme tirage** et de les comparer
+une a une (`PS3BASE_WGPU_*` dans le backend, journal `pipebuf` et `setvb`) :
+
+```
+A  wgpu:   buffers[0] loc 0 stride 16 offset 0 fmt 31 attrs 1
+A  wgpu:   buffers[1] loc 3 stride 16 offset 0 fmt 31 attrs 1
+A  wgpu:   buffers[2] loc 8 stride 16 offset 0 fmt 31 attrs 1
+B  wgpu:   setvb[0] slot 0 buf ... size 64 (attr 0)
+B  wgpu:   setvb[1] slot 1 buf ... size 64 (attr 3)  <-- DENSE
+B  wgpu:   setvb[2] slot 2 buf ... size 64 (attr 8)  <-- DENSE
+```
+
+Avant correction, la liste B etait `slot 0`, `slot 3`, `slot 8` : des indices qui n'existent pas
+dans un tableau de trois entrees. Apres correction (densification cote schema **et** cote tirage,
+dans le meme ordre croissant des slots declares), l'image du miroir passe de **0 a 30 211 pixels**
+stables, avec le meme binaire et la meme simulation.
+
+#### Le cas de l'attribut constant (stride 0)
+
+Sur PS3 un attribut peut etre une constante (une seule valeur pour tous les sommets). Deux facons
+de l'exprimer cote wgpu : repliquer la valeur une fois par sommet avec `arrayStride 16` (ce que
+fait ce backend, le renderer replique deja), ou declarer `arrayStride 0` avec `stepMode vertex`,
+qui relit l'element 0 pour tous les sommets. La regle a ne pas oublier : la taille passee a
+`SetVertexBuffer` doit correspondre au tampon reel. Le code utilise `vertex_count * 16`; si un
+slot arrive un jour avec un seul element, c'est une lecture hors bornes -- exactement le genre de
+faute qui avait deja tue le thread RSX en 5.63.
+
+**Lecon** : quand un attribut arrive a zero sans erreur de validation, journaliser le tableau
+`buffers` du pipeline et les indices `setVertexBuffer` **au meme tirage** se fait en dix minutes et
+evite des tours entiers d'hypotheses. Une erreur absente n'est pas une absence d'erreur : c'est
+souvent une incoherence que wgpu ne peut pas voir.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
