@@ -513,6 +513,16 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         vbl[i].attributeCount = 1;
         vbl[i].attributes = &attribs[i];
     }
+    {
+        static std::atomic<uint32_t> np{0};
+        if (np.fetch_add(1) < 8) {
+            std::fprintf(stderr, "wgpu: pipeline new #%u vp %016llx fp %016llx inputs 0x%x highest %u locs",
+                         np.load(), (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                         k.inputs, highest);
+            for (uint32_t i = 0; i < highest; i++) std::fprintf(stderr, " %u:%d", i, int(attribs[i].shaderLocation));
+            std::fprintf(stderr, "\n");
+        }
+    }
     WGPUVertexState vstate = WGPU_VERTEX_STATE_INIT;
     vstate.module = vs;
     vstate.entryPoint = {"main", 4};
