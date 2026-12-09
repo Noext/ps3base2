@@ -258,3 +258,16 @@ aucune image incomplete n'est signale a l'appeleur. Pendant la fenetre
 milliers de tirages du niveau sont perdus silencieusement. Correctif a
 faire apres l'attente de flip (voir section 17) : soumettre la frame et
 recycler le ring au lieu de jeter le tirage.
+
+## 17. Correctif ring mesure (2026-12-10)
+
+`ring_alloc` soumet maintenant la frame en cours et recycle le slot au lieu
+de jeter le tirage (commit 2331cac9). Meme trajectoire d'appuis, run
+`/tmp/rc2-ring.log` : 0 `ring buffer exhausted`, 0 `ring recycle failed`
+(avant : 73621 epuisements sur la fenetre 172-207 s du run game). La fenetre
+180-200 s ne contient que 41 lignes (chargement audio termine, Memory
+stats) : le jeu attend la fin du chargement du niveau, il ne dessine pas.
+Les paquets de flip FIFO 0xE920/0xE924 (package 0x102) sont deja decodes
+vers `present()` ; aucun paquet de contexte inconnu dans le log. Les
+images de jeu presentees regulierement restent a confirmer apres la
+fenetre de chargement (fps a mesurer ensuite, sans dumps).
