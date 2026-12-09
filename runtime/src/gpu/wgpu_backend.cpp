@@ -44,6 +44,7 @@
 #include <webgpu/wgpu.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -3866,6 +3867,24 @@ void capture_frame_for_host() {
                 if (px[i] || px[i + 1] || px[i + 2]) nb++;
             }
             LOG_INFO("wgpu", "host frame %u: %llu/%zu nonblack", k, static_cast<unsigned long long>(nb), px.size() / 4);
+            if (w >= 16 && h >= 16) {
+                auto pxat = [&](uint32_t x, uint32_t y) {
+                    const size_t o = (size_t(y) * w + x) * 4;
+                    return (o + 3 < px.size()) ? std::array<int,4>{px[o],px[o+1],px[o+2],px[o+3]} : std::array<int,4>{-1,-1,-1,-1};
+                };
+                const auto c00 = pxat(0,0), cc = pxat(w/2,h/2), cbr = pxat(w-1,h-1), c01 = pxat(0,h-1), c10 = pxat(w-1,0);
+                LOG_INFO("wgpu", "host frame %u pixels: (0,0)=%d,%d,%d,%d centre=%d,%d,%d,%d (max,max)=%d,%d,%d,%d (0,max)=%d,%d,%d,%d (max,0)=%d,%d,%d,%d",
+                    k, c00[0],c00[1],c00[2],c00[3], cc[0],cc[1],cc[2],cc[3], cbr[0],cbr[1],cbr[2],cbr[3], c01[0],c01[1],c01[2],c01[3], c10[0],c10[1],c10[2],c10[3]);
+                uint64_t magenta = 0, black = 0, white = 0, other = 0;
+                for (size_t i = 0; i + 3 < px.size(); i += 4) {
+                    if (px[i]==255 && px[i+1]==0 && px[i+2]==255) magenta++;
+                    else if (!px[i] && !px[i+1] && !px[i+2]) black++;
+                    else if (px[i]==255 && px[i+1]==255 && px[i+2]==255) white++;
+                    else other++;
+                }
+                LOG_INFO("wgpu", "host frame %u colours: magenta %llu black %llu white %llu other %llu",
+                    k, (unsigned long long)magenta, (unsigned long long)black, (unsigned long long)white, (unsigned long long)other);
+            }
             if ((k % 300) == 0) {
                 char name[64];
                 std::snprintf(name, sizeof name, "host_frame_%06u.ppm", k);
