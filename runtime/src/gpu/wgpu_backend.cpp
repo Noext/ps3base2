@@ -2501,6 +2501,19 @@ bool bind_for(const DrawInputs& in) {
             WGPUBuffer b = nullptr;
             uint64_t boff = 0;
             constexpr uint64_t kWindow = 8160;   /* accepted uniform binding size */
+        /* COMPOSITE UNIFORM PROBE (log only). The compiled GLSL forces magenta
+         * only if fflags.w&1, and fflags.w comes from GOWA_FP_DEBUG in the
+         * renderer. Print the actual words copied for binding 3 for fp
+         * d962a5a2…, so a wrong slot/offset is attributed here, not guessed. */
+        if (bi == 3 && in.fp_hash == 0xd962a5a2efcab5cduLL) {
+            static std::atomic<uint32_t> nu{0};
+            const uint32_t occ = nu.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 20 && occ < 24 && in.uniform[3] && in.uniform_size[3] >= 48) {
+                const uint32_t* u = static_cast<const uint32_t*>(in.uniform[3]);
+                LOG_INFO("wgpu", "composite uniform occ %u: size %u words window %08x %08x %08x %08x | fog %08x %08x %08x %08x | flags %08x %08x %08x %08x",
+                         occ, in.uniform_size[3], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11]);
+            }
+        }
             if (!ring_upload(size, in.uniform[bi] ? in.uniform[bi] : zeros, b, boff, bgc ? kWindow : 0)) return false;
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
