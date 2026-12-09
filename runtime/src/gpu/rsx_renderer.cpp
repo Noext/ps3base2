@@ -3317,11 +3317,14 @@ bool draw() {
      * and what this renderer resolved, for that exact program, so "the registers
      * are empty" and "the registers hold a texture we failed to resolve" are told
      * apart. Log only. */
-    if (fp->hash == 0xd962a5a2efcab5cduLL && frame_serial() > 20) {
-        static const auto probe_t0 = std::chrono::steady_clock::now();
-        const bool in_game = std::chrono::duration<double>(std::chrono::steady_clock::now() - probe_t0).count() > 40.0;
+    if (fp->hash == 0xd962a5a2efcab5cduLL) {
+        /* Skip the first 200 occurrences (boot/menu draws): the in-game quad at
+         * t=64s is hundreds of occurrences in, and every clock-based gate so far
+         * (frame_draw, frame_serial, steady_clock) was already past its
+         * threshold at boot. Counted on THIS program, nothing else can drift. */
         static std::atomic<uint32_t> nprobe{0};
-        if (in_game && nprobe.fetch_add(1, std::memory_order_relaxed) < 6) {
+        const uint32_t occ = nprobe.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 200 && occ < 206) {
             std::string regs;
             std::string resolved;
             for (uint32_t u = 0; u < 4; ++u) {
@@ -3586,10 +3589,9 @@ bool draw() {
      * Print all three at the draw, so the magenta is attributed to data, to the
      * immediate fallback, or to blend -- not guessed. */
     if (fp->hash == 0xd962a5a2efcab5cduLL) {
-        static const auto probe_t0 = std::chrono::steady_clock::now();
-        const bool in_game = std::chrono::duration<double>(std::chrono::steady_clock::now() - probe_t0).count() > 40.0;
         static std::atomic<uint32_t> ncomp{0};
-        if (in_game && ncomp.fetch_add(1, std::memory_order_relaxed) < 6) {
+        const uint32_t occ = ncomp.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 200 && occ < 206) {
             const uint32_t a = fp_ea + fp->start_slot * 16;
             uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
             if (readable(a, 16)) {
