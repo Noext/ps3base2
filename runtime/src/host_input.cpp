@@ -467,13 +467,69 @@ bool allow_unfocused() {
     return on;
 }
 
+/* No virtual pad available here (a container has neither /dev/input nor
+ * /dev/uinput), so apply the scripted presses to the pad BYTES, exactly as the
+ * Windows path does in apply_script(). Measured reason: with only the virtual
+ * path, PS3BASE_VPAD_SCRIPT was parsed and logged and changed nothing -- the
+ * Linux run stayed on the menu (3 surfaces, 4 textures) while the same script
+ * drove the Windows build through the menu and the loading phase (22, 58).
+ * Without this there is no Linux reference for the loaded phase at all. */
+void vscript_fill(uint16_t* b) {
+    if (!g_vscript_loaded) load_vscript();
+    if (g_vscript.empty()) return;
+    if (!g_vscript_started) { g_vscript_started = true; g_vscript_t0 = now_s(); }
+    const double t = now_s() - g_vscript_t0;
+    for (const VPress& pr : g_vscript) {
+        if (t < pr.at || t >= pr.at + pr.hold) continue;
+        if (pr.axis >= 0) {
+            switch (pr.axis) {
+            case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: b[3] |= 0x01; b[18] = 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: b[3] |= 0x02; b[19] = 255; break;
+            case SDL_GAMEPAD_AXIS_LEFTX: b[6] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_LEFTY: b[7] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHTX: b[4] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHTY: b[5] = pr.value < 0 ? 0 : 255; break;
+            default: break;
+            }
+            continue;
+        }
+        switch (pr.button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH: press(b, 3, 0x40, 14); break;
+        case SDL_GAMEPAD_BUTTON_EAST: press(b, 3, 0x20, 13); break;
+        case SDL_GAMEPAD_BUTTON_WEST: press(b, 3, 0x80, 15); break;
+        case SDL_GAMEPAD_BUTTON_NORTH: press(b, 3, 0x10, 12); break;
+        case SDL_GAMEPAD_BUTTON_BACK: press(b, 2, 0x01, 0); break;
+        case SDL_GAMEPAD_BUTTON_START: press(b, 2, 0x08, 0); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: press(b, 2, 0x10, 10); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: press(b, 2, 0x40, 11); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: press(b, 2, 0x80, 9); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: press(b, 2, 0x20, 8); break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: press(b, 3, 0x04, 16); break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: press(b, 3, 0x08, 17); break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK: press(b, 2, 0x02, 0); break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK: press(b, 2, 0x04, 0); break;
+        default: break;
+        }
+    }
+}
+
 void poll_pad(uint16_t* b) {
+    /* No window gate. Measured: on Linux the presenter owns the window, so
+     * gpu::native_window() is null here and this returned before doing anything.
+     * PS3BASE_VPAD_SCRIPT was parsed, the virtual gamepad was attached
+     * ("ps3base virtual pad (id 3)"), and not one press ever reached the game --
+     * the Linux run stayed on the menu at 60 images per second while the same
+     * script drove the Windows build into the loaded phase. Reading a pad does
+     * not need a window; only the keyboard does, and that part already checks
+     * focus. */
     void* w = gpu::native_window();
-    if (!w) return;
+    (void)w;
     /* Drive the scripted virtual pad before reading it: SDL applies virtual
      * button/axis writes on SDL_UpdateJoysticks, so the state has to be pushed
      * before SDL_GetGamepadButton in the same frame sees it. */
     virtual_pad_tick();
+    /* Fallback that makes the script usable where no virtual pad can exist. */
+    if (!g_vpad) vscript_fill(b);
     if (SDL_Gamepad* p = pad()) {
         auto btn = [&](SDL_GamepadButton x) { return SDL_GetGamepadButton(p, x); };
         if (btn(SDL_GAMEPAD_BUTTON_BACK)) press(b, 2, 0x01, 0);

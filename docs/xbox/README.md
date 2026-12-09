@@ -2864,6 +2864,34 @@ Deux voies pour combler le manque, par ordre de cout :
 2. lancer un gestionnaire de fenetres dans le conteneur (`openbox` ou equivalent) pour que la
    fenetre SDL recoive le focus, puis piloter au clavier.
 
+#### Rectification du meme jour : la vraie cause de l'entree muette sous Linux
+
+L'explication ecrite plus haut (`/dev/uinput` absent) etait **fausse**. Les journaux le disent :
+
+```
+input: virtual gamepad attached: ps3base virtual pad (id 3)
+```
+
+Le gamepad virtuel SDL s'attache sans `/dev/uinput`. La vraie cause est une garde en tete de
+`poll_pad` : `void* w = gpu::native_window(); if (!w) return;`. Sous Linux, la fenetre appartient
+au presentateur Vulkan, donc `native_window()` est nul, et **toute l'entree etait sondee nulle
+part** : le script etait analyse, le pad attache, et aucune touche n'arrivait au jeu.
+
+Deux corrections, mesurees :
+
+| correction | mesure |
+|---|---|
+| suppression de la garde de fenetre (lire un pad n'a pas besoin de fenetre ; seul le clavier, deja garde par le focus) | 8 pressions appliquees dans le journal, contre **0** avant |
+| `vscript_fill()` : application directe aux octets du pad quand aucun gamepad virtuel n'existe | filet de securite, meme sémantique que le chemin Windows |
+
+Le jeu reste neanmoins au menu (3 surfaces, 4 textures) : l'entree arrive desormais au pad, mais ce
+scenario ne fait pas avancer le jeu. C'est le prochain point a mesurer, et il n'a plus rien a voir
+avec la plateforme : il faut comparer ce que le jeu attend (un appui plus long ? un autre bouton ?
+un deuxieme tick ?) entre les deux hotes.
+
+**Lecon, encore la meme** : une hypothese non verifiee coute un tour. Le journal disait `virtual
+gamepad attached` depuis le debut ; il suffisait de le lire avant d'accuser le noyau.
+
 En attendant, la regle de 5.81 reste : **ne pas comparer deux executions dont les compteurs de
 surfaces et de textures different**. C'est le controle a faire avant toute conclusion de vitesse.
 
