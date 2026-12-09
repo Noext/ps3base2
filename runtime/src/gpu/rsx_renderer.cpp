@@ -3324,7 +3324,7 @@ bool draw() {
          * threshold at boot. Counted on THIS program, nothing else can drift. */
         static std::atomic<uint32_t> nprobe{0};
         const uint32_t occ = nprobe.fetch_add(1, std::memory_order_relaxed);
-        if (occ >= 200 && occ < 206) {
+        if (occ >= 5000 && occ < 5006) {
             std::string regs;
             std::string resolved;
             for (uint32_t u = 0; u < 4; ++u) {
@@ -3591,7 +3591,7 @@ bool draw() {
     if (fp->hash == 0xd962a5a2efcab5cduLL) {
         static std::atomic<uint32_t> ncomp{0};
         const uint32_t occ = ncomp.fetch_add(1, std::memory_order_relaxed);
-        if (occ >= 200 && occ < 206) {
+        if (occ >= 5000 && occ < 5006) {
             const uint32_t a = fp_ea + fp->start_slot * 16;
             uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
             if (readable(a, 16)) {
