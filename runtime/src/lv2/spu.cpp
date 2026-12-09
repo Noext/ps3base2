@@ -25,6 +25,21 @@ std::mutex g_lock;
 std::map<uint32_t, std::shared_ptr<spu::Group>> g_groups;
 uint32_t g_next_group = 0;
 
+/* One SPU is one local store, and sys_spu_thread_initialize takes the PHYSICAL
+ * SPU number as its third argument. Two groups could therefore both be given
+ * SPU 0, which no console would allow: the second call has to come back
+ * CELL_EBUSY so that libsre asks for another SPU, exactly as it does on
+ * hardware. Accepting it made every slot-keyed thing ambiguous -- the
+ * 0xF0000000 window in SpuThread::translate() resolves through
+ * group->by_slot(slot), so a DMA aimed at one kernel local store could land in
+ * another kernel that happens to share the number. Measured on Ratchet &
+ * Clank 2: the MainSpurs group (5 kernels, slots 0..4) and the GhettoSpurs
+ * group (1 kernel, slot 0) overlapped, and 200 ms later the Ghetto kernel
+ * executed words that were not the ones it had started with. */
+std::mutex g_spu_slot_lock;
+uint32_t g_spu_slot[256] = {0};  /* 0 = free, else the id of the thread on it */
+uint32_t g_spu_slot_count = 0;
+
 constexpr uint64_t SPU_GROUP_RUN_KEY = 0xFFFFFFFF53505500ull;
 
 std::shared_ptr<spu::Group> find_group(uint32_t id) {
@@ -184,6 +199,15 @@ LV2_SYSCALL(171, sys_spu_thread_group_destroy) {
         if (g->state > 1) return CELL_EBUSY;
     }
     std::lock_guard lk(g_lock);
+    {
+        std::lock_guard slot_lk(g_spu_slot_lock);
+        for (auto& t : g->threads) {
+            if (t && t->slot < 256 && g_spu_slot[t->slot] == t->id) {
+                g_spu_slot[t->slot] = 0;
+                if (g_spu_slot_count) g_spu_slot_count--;
+            }
+        }
+    }
     g_groups.erase(g->id);
     return CELL_OK;
 }
@@ -223,12 +247,25 @@ LV2_SYSCALL(172, sys_spu_thread_initialize) {
     for (int i = 0; i < 4; i++) t->args[i] = vm::read64(arg + i * 8);
     t->slot = slot;
     t->group = g.get();
+    {
+        std::lock_guard slot_lk(g_spu_slot_lock);
+        if (g_spu_slot[slot]) {
+            LOG_WARN("spu", "thread '%s' asks for SPU %u, taken by 0x%x: CELL_EBUSY",
+                     t->name.c_str(), slot, g_spu_slot[slot]);
+            return CELL_EBUSY;
+        }
+    }
     std::lock_guard lk(g->m);
     if (g->state != 0) return CELL_EBUSY;
     if (g->by_slot(slot)) return CELL_EBUSY;
     if (g->init >= g->num) return CELL_EBUSY;
     t->order = g->init;
     t->id = (g->init << 24) | (g->id & 0xFFFFFF);
+    {
+        std::lock_guard slot_lk(g_spu_slot_lock);
+        g_spu_slot[slot] = t->id;
+        g_spu_slot_count++;
+    }
     g->threads[g->init] = t;
     if (++g->init == g->num) g->state = 1;
     vm::write32(out, t->id);
