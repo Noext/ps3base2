@@ -1095,7 +1095,16 @@ functions: A 27079, B 27079
 SAME FUNCTIONS: 27079, every body md5 equal
 ```
 
-The critical path, compiled alone on the same machine, back to back:
+The full build (`tools/lift.sh` then `tools/build.sh`, cmake+ninja, target
+`ps3base`, empty build dir each time, ccache off):
+
+```
+python grouping  197 lift files  build 392 s  401 ninja steps  ps3base linked  (load 12.6)
+1 MB cap         303 lift files  build 369 s  507 ninja steps  ps3base linked  (load 17.9)
+```
+
+6 min 32 s -> 6 min 09 s, -5.9%, the second pass under a heavier load. The critical
+path, compiled alone on the same machine, back to back:
 
 ```
 python grouping  rc2_001.cpp 2534832 B (one 1.92 MB function + 31 others)  245.9 s
