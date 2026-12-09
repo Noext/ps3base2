@@ -252,6 +252,28 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
      * refuse it here and let the caller skip the draw instead. */
     { static std::atomic<uint32_t> n{0}; if ((n.fetch_add(1) % 50) == 0) LOG_INFO("wgpu", "shader module: words %p count %zu", (const void*)words, count); }
     if (!words || !count) { LOG_WARN("wgpu", "empty shader module refused"); return nullptr; }
+    /* PS3BASE_WGPU_DUMP_SPV=1 writes each shader once as shader_<hash>.spv. WHY: the
+     * console stalls on a fullscreen quad with a normal viewport, scissor and index
+     * count, so what remains is the SHADER -- a loop whose condition can differ once
+     * naga translates SPIR-V to DXIL. The file can be disassembled with spirv-dis and
+     * compared with the same run on Vulkan, which reaches the world. */
+    {
+        /* Unconditional (bounded to 64 small files) because a variable cannot be set
+         * in a packaged app from here: the console is the only machine that can show
+         * this failure, so the evidence has to be produced without any switch. */
+        static std::atomic<uint32_t> n{0};
+        if (n.fetch_add(1, std::memory_order_relaxed) < 64) {
+            uint64_t h = 1469598103934665603ull;
+            for (size_t i = 0; i < count; ++i) { h ^= words[i]; h *= 1099511628211ull; }
+            char name[64];
+            std::snprintf(name, sizeof name, "shader_%016llx.spv", (unsigned long long)h);
+            if (FILE* f = std::fopen(name, "wb")) {
+                std::fwrite(words, sizeof(uint32_t), count, f);
+                std::fclose(f);
+                LOG_INFO("wgpu", "shader dumped: %s (%zu words)", name, count);
+            }
+        }
+    }
     WGPUShaderSourceSPIRV spirv = WGPU_SHADER_SOURCE_SPIRV_INIT;
     spirv.codeSize = uint32_t(count);
     spirv.code = words;
@@ -551,7 +573,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
             sd.nextInChain = &wg.chain;
             module = wgpuDeviceCreateShaderModule(g.device, &sd);
-            wgpuDevicePoll(g.device, true, nullptr);
+            wgpuDevicePoll(g.device, false, nullptr);
         }
         vs = module;
     } else if (vit != g.vs_modules.end()) {
@@ -559,7 +581,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     } else {
         const int before = g.errors;
         vs = module_from_spirv(in.vs_spirv, in.vs_words);
-        wgpuDevicePoll(g.device, true, nullptr);
+        wgpuDevicePoll(g.device, false, nullptr);
         if (!vs || g.errors != before) {
             s.skipped++;
             return nullptr;
@@ -602,7 +624,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         } else {
             const int before = g.errors;
             fs = module_from_spirv(in.fs_spirv, in.fs_words);
-            wgpuDevicePoll(g.device, true, nullptr);
+            wgpuDevicePoll(g.device, false, nullptr);
             if (!fs || g.errors != before) {
                 s.skipped++;
                 return nullptr;
@@ -771,7 +793,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     rp.fragment = &fstate;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, true, nullptr);
+    wgpuDevicePoll(g.device, false, nullptr);
     /* The console reported "0 pipelines" while still drawing thousands of times,
      * which cannot both be true: log the first creations so the run says whether
      * D3D12 refuses them, and with which message. */
@@ -1415,6 +1437,11 @@ std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes
 struct DrawRec {
     uint32_t prim = 0, indices = 0, instances = 0, vertices = 0, texmask = 0, largest = 0;
     uint64_t vp = 0, fp = 0, bytes = 0, frame = 0;
+    /* Viewport and scissor belong here: a fullscreen quad with an absurd viewport is
+     * THE classic way to make a GPU rasterise for ever and hit the driver timeout,
+     * and the stall measured on the console is exactly a fullscreen quad. */
+    float vp_rect[4] = {0, 0, 0, 0};
+    int32_t sc[4] = {0, 0, 0, 0};
 };
 DrawRec g_ring[20];
 std::atomic<uint32_t> g_ring_n{0};
@@ -1431,10 +1458,12 @@ void ring_dump(const char* why) {
     for (uint32_t k = 0; k < count; ++k) {
         const uint32_t i = (n - 1 - k) % 20u;   /* newest first */
         const DrawRec& r = g_ring[i];
-        LOG_WARN("wgpu", "  #-%u frame %llu prim %u, %u indices, %u instances, %u vertices, texmask 0x%x, %llu tex bytes (largest %u), vp %llx fp %llx",
+        LOG_WARN("wgpu", "  #-%u frame %llu prim %u, %u indices, %u instances, %u vertices, texmask 0x%x, %llu tex bytes (largest %u), vp %llx fp %llx, viewport %.1f,%.1f %.1fx%.1f, scissor %d,%d %dx%d",
                  k, (unsigned long long)r.frame, r.prim, r.indices, r.instances, r.vertices,
                  r.texmask, (unsigned long long)r.bytes, r.largest,
-                 (unsigned long long)r.vp, (unsigned long long)r.fp);
+                 (unsigned long long)r.vp, (unsigned long long)r.fp,
+                 r.vp_rect[0], r.vp_rect[1], r.vp_rect[2], r.vp_rect[3],
+                 r.sc[0], r.sc[1], r.sc[2], r.sc[3]);
     }
     std::fflush(nullptr);
 }
@@ -2105,7 +2134,7 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
     rp.depthStencil = &pds;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, true, nullptr);
+    wgpuDevicePoll(g.device, false, nullptr);
     if (p && g.errors == before) {
         cache[in.vp_hash] = p;
         return p;
@@ -2408,7 +2437,7 @@ WGPURenderPipeline simple_pipeline() {
     pds.depthCompare = WGPUCompareFunction_Always;
     rp.depthStencil = &pds;
     cached = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, true, nullptr);
+    wgpuDevicePoll(g.device, false, nullptr);
     return cached;
 }
 
@@ -2450,7 +2479,7 @@ void self_test() {
     rp.fragment = &fs;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, true, nullptr);
+    wgpuDevicePoll(g.device, false, nullptr);
     if (!p || g.errors != before) { std::fprintf(stderr, "wgpu: self-test pipeline refused: %s\n", g.first_error); return; }
 
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -2472,7 +2501,7 @@ void self_test() {
     wgpuCommandEncoderRelease(enc);
     wgpuQueueSubmit(g.queue, 1, &cb);
     wgpuCommandBufferRelease(cb);
-    wgpuDevicePoll(g.device, true, nullptr);
+    wgpuDevicePoll(g.device, false, nullptr);
     std::fprintf(stderr, "wgpu: self-test drew a GREEN full-screen triangle (by design) (errors %d)\n", g.errors);
     /* Read the target back with a copy of its own, on a fresh encoder: this runs
      * before any renderer code and is the only way to tell a broken readback from
@@ -2554,6 +2583,10 @@ void draw(const DrawInputs& in) {
         r.vp = in.vp_hash;
         r.fp = in.fp_hash;
         r.frame = g_frame_no.load();
+        for (int i = 0; i < 4; ++i) {
+            r.vp_rect[i] = in.viewport[i];
+            r.sc[i] = in.scissor[i];
+        }
         for (uint32_t u = 0; u < 16; ++u) {
             if (!(in.texture_mask & (1u << u))) continue;
             const auto& t = in.texture[u];
@@ -2597,6 +2630,11 @@ void draw(const DrawInputs& in) {
      * images per second in the loaded phase while issuing ~1 000 draws per
      * second, so the cost is per DRAW -- and guessing which of pipeline lookup,
      * bind group creation, uploads and the draw call owns it wasted a round. */
+    /* A blocking poll is where the whole application can disappear: if the GPU is
+     * already stuck, wgpuDevicePoll(device, true) NEVER returns, so the RSX thread
+     * stops emitting while every other host call still looks healthy -- measured
+     * exactly like that on the console (last submit at 97.9 s, process alive and
+     * silent for 20 s, then "Parent device is lost"). Observation must never wait. */
     const auto t0 = std::chrono::steady_clock::now();
     WGPURenderPipeline p = pipeline_for(in);
     if (!p) return;
@@ -2897,7 +2935,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     /* Same reason as poll_until: WaitAny does not work in this wgpu-native, so
      * the map completion is awaited by driving ProcessEvents. */
     poll_until(ok);
-    if (ok) wgpuDevicePoll(g.device, true, nullptr);
+    if (ok) wgpuDevicePoll(g.device, false, nullptr);
     if (!ok) { std::fprintf(stderr, "wgpu: readback: map failed\n"); wgpuBufferRelease(rb); return false; }
     const uint8_t* p = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(rb, 0, pitch * height));
     if (!p) { std::fprintf(stderr, "wgpu: readback: no mapped range\n");
