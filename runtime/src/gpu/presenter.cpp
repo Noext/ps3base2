@@ -962,6 +962,11 @@ const VkCtx& vk() { return g.ctx; }
 
 uint64_t frame_serial() { return g_frame_serial; }
 
+void end_frame_host() {
+    gpu::rsx::frame_complete(false);
+    g_frame_serial++;
+}
+
 VkCommandBuffer frame_cmd() {
     begin_frame();
     return g.cmd;

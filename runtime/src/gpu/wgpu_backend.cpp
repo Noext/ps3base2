@@ -29,6 +29,7 @@
  */
 #include "runtime/log.h"
 #include "gpu/wgpu_backend.h"
+#include "gpu/presenter.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -65,6 +66,11 @@ namespace gpu {
 namespace wgpu {
 
 void start_capture_thread();  /* forward: used by init() */
+
+/* Set by the host when it wants pixels, cleared when a capture has been
+ * published. Declared up here because present_frame() reads it and is defined
+ * long before the capture code. */
+std::atomic<bool> g_frame_want{false};
 
 namespace {
 
@@ -1607,8 +1613,14 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
 /* Fill and bind group 0 for one draw. Split out of draw() so the PROBE_VS path
  * can use exactly the same bindings; the probe previously returned before this,
  * so its real vertex shader read no uniforms and collapsed to nothing. */
-void bind_for(const DrawInputs& in) {
-    if (!g.pass) return;
+/* Returns whether a bind group was actually set. It used to return void, and draw()
+ * went on to record a draw whether or not the group existed: wgpu-native then
+ * PANICS on submit ("The current set RenderPipeline ... expects a BindGroup to be
+ * set at index 0"), which aborts the whole process -- measured on the console as
+ * the app disappearing after ~9 s with no crash report in our log. A draw that
+ * cannot be bound is skipped, not fatal. */
+bool bind_for(const DrawInputs& in) {
+    if (!g.pass) return false;
     /* One bind group per draw. EVERY binding of the layout is filled: WebGPU
      * rejects a group that leaves a declared binding empty, which is what made
      * the first version invalid ("BindGroup with ... is invalid") and aborted the
@@ -1788,7 +1800,7 @@ void bind_for(const DrawInputs& in) {
             if (bad) {
                 static std::atomic<uint32_t> nb{0};
                 if (nb.fetch_add(1) < 5) LOG_WARN("wgpu", "bind group with a null entry; draw skipped");
-                return;
+                return false;
             }
         }
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
@@ -1815,10 +1827,12 @@ void bind_for(const DrawInputs& in) {
             static int logged = 0;
             if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
             s.skipped++;
-            return;
+            return false;
         }
-        if (group) wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, 0, nullptr);
+        if (!group) return false;
+        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, 0, nullptr);
     }
+    return true;
 }
 WGPURenderPipeline simple_pipeline() {
     static WGPURenderPipeline cached = nullptr;
@@ -2064,7 +2078,7 @@ void draw(const DrawInputs& in) {
     if (!ib) return;
     wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, 0, uint64_t(in.index_count) * 4);
 
-    bind_for(in);
+    if (!bind_for(in)) return;
 
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
@@ -2286,6 +2300,24 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    /* The host asked for a frame: read one back HERE, on the thread that owns the
+     * frame boundary, and publish it for ps3base_uwp_read_frame.
+     *
+     * Why on request and not on every flip: on the console gpu::rsx::present()
+     * returns true (the wgpu device is up), so presenter::flip() -- the other
+     * caller of capture_frame_for_host() -- ran exactly once, before the first
+     * draw, and the panel then showed that one black frame for the whole run
+     * (measured: one "frame published", 10 020 "dx: presented" of the same
+     * picture). Capturing on every flip would put a 3.7 MB readback on the thread
+     * that also feeds the game, and the host only ever wants the newest frame, so
+     * the read happens when a read has been requested. */
+    if (g_frame_want.exchange(false, std::memory_order_relaxed)) capture_frame_for_host();
+    /* The frame is finished and submitted: this is the boundary a console never
+     * reached, because the Vulkan present is where the runtime normally ends a
+     * frame. Without it the decoder's ring never rotates (every allocation after
+     * the first frame failed: "ring buffer exhausted in one frame" 22 915 times)
+     * and the previous frame's surfaces are never retired. */
+    gpu::end_frame_host();
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
@@ -2403,6 +2435,32 @@ void capture_frame_for_host() {
     std::vector<uint8_t> px;
     uint32_t w = 0, h = 0;
     if (!read_frame(px, w, h) || !w || !h) return;
+    /* Measurement: is the frame handed to the host BLACK? On the console the
+     * panel was black and every layer could be blamed -- the mirror's target,
+     * the readback, the shell's copy or the DXGI present. Counting the nonblack
+     * pixels of the published buffer splits the chain in two: everything up to
+     * this line, or everything after it. The PPM is the same evidence in a form
+     * that can be looked at on the host. */
+    {
+        static std::atomic<uint32_t> np{0};
+        const uint32_t k = np.fetch_add(1, std::memory_order_relaxed);
+        if ((k % 30) == 0) {
+            uint64_t nb = 0;
+            for (size_t i = 0; i + 3 < px.size(); i += 4) {
+                if (px[i] || px[i + 1] || px[i + 2]) nb++;
+            }
+            LOG_INFO("wgpu", "host frame %u: %llu/%zu nonblack", k, static_cast<unsigned long long>(nb), px.size() / 4);
+            if ((k % 300) == 0) {
+                char name[64];
+                std::snprintf(name, sizeof name, "host_frame_%06u.ppm", k);
+                if (FILE* f = std::fopen(name, "wb")) {
+                    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+                    for (size_t i = 0; i + 3 < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f);
+                    std::fclose(f);
+                }
+            }
+        }
+    }
     std::lock_guard<std::mutex> lk(g_frame_mu);
     g_frame_buf.swap(px);
     g_frame_w = w;
@@ -2414,6 +2472,8 @@ void capture_frame_for_host() {
         LOG_INFO("wgpu", "%s", pm);
     }
 }
+
+void request_frame() { g_frame_want.store(true, std::memory_order_relaxed); }
 
 bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
     std::lock_guard<std::mutex> lk(g_frame_mu);

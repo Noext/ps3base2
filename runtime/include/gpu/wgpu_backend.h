@@ -43,6 +43,12 @@ namespace wgpu {
  * before. */
 bool enabled();
 
+/* The host wants the next finished frame: the capture happens on the frame
+ * boundary (present_frame), not on the host thread, because the host cannot read
+ * this device from its own thread and a readback on every flip would slow the
+ * thread that feeds the game. */
+void request_frame();
+
 /* True once the wgpu device exists. The rsx decoder keeps running when only
  * this is true: on a host without Vulkan the wgpu backend is the only renderer,
  * so gating the whole method stream on the Vulkan presenter left it with no

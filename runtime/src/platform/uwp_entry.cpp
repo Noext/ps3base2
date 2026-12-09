@@ -24,7 +24,7 @@ int ps3base_main(int argc, char** argv);
 
 namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
 namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); void run_self_test(); }
-namespace gpu::wgpu { bool latest_frame(std::vector<unsigned char>& rgba, unsigned& w, unsigned& h); void capture_frame_for_host(); }
+namespace gpu::wgpu { bool latest_frame(std::vector<unsigned char>& rgba, unsigned& w, unsigned& h); void capture_frame_for_host(); void request_frame(); }
 
 namespace {
 void (*g_log)(const char*) = nullptr;
@@ -137,6 +137,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
  * wgpu build), so the picture travels as pixels. Returns 1 on success. */
 extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, int dst_bytes, int* out_w, int* out_h) {
     if (!dst || dst_bytes <= 0) return 0;
+    /* Ask for a capture before reading: the host polls faster than the game
+     * flips, and a published frame is never overwritten until a newer one is
+     * asked for and captured. */
+    gpu::wgpu::request_frame();
     std::vector<unsigned char> px;
     unsigned w = 0, h = 0;
     if (!gpu::wgpu::latest_frame(px, w, h) || w == 0 || h == 0) return 0;
