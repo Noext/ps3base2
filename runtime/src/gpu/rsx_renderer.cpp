@@ -3588,7 +3588,14 @@ bool draw() {
         if (ncomp.fetch_add(1, std::memory_order_relaxed) < 6) {
             const uint32_t a = fp_ea + fp->start_slot * 16;
             uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
-            if (readable(a, 16)) { const uint32_t* q = reinterpret_cast<const uint32_t*>(vm::ptr(a)); w0 = q[0]; w1 = q[1]; w2 = q[2]; w3 = q[3]; }
+            if (readable(a, 16)) {
+                /* Same 16-bit rotation the decompiler's reader applies
+                 * (fragment_program): the guest words are half-swapped, and the
+                 * raw host words decoded as "register r50, mask 0" in 0.8.30.0. */
+                const uint32_t* q = reinterpret_cast<const uint32_t*>(vm::ptr(a));
+                w0 = (q[0] << 16) | (q[0] >> 16); w1 = (q[1] << 16) | (q[1] >> 16);
+                w2 = (q[2] << 16) | (q[2] >> 16); w3 = (q[3] << 16) | (q[3] >> 16);
+            }
             const uint32_t op = ((w0 >> 24) & 0x3F) | (((w2 >> 31) & 1) << 6);
             const uint32_t srcword = w1;
             const uint32_t stype = srcword & 3;
@@ -3618,7 +3625,8 @@ bool draw() {
                 }
                 LOG_INFO("rsx", "composite vert %u:%s", v, av.c_str());
             }
-            LOG_INFO("rsx", "composite state omask 0x%x depth_test %u func 0x%x mask %u | COLOR_MASK 0x%x BLEND_ENABLE 0x%x BLEND_ENABLE_MRT 0x%x BLEND_SFACTOR 0x%x BLEND_DFACTOR 0x%x BLEND_EQUATION 0x%x color_write_mask0 0x%x",
+            LOG_INFO("rsx", "composite state fs.flags0 0x%x ALPHA_TEST_ENABLE 0x%x SHADER_PACKER 0x%x SURFACE_FORMAT 0x%x omask 0x%x depth_test %u func 0x%x mask %u | COLOR_MASK 0x%x BLEND_ENABLE 0x%x BLEND_ENABLE_MRT 0x%x BLEND_SFACTOR 0x%x BLEND_DFACTOR 0x%x BLEND_EQUATION 0x%x color_write_mask0 0x%x",
+                     0u, R(ALPHA_TEST_ENABLE), R(SHADER_PACKER), R(SURFACE_FORMAT) & 0x1F,
                      R(OUTPUT_MASK), R(DEPTH_TEST_ENABLE), R(DEPTH_FUNC), R(DEPTH_MASK),
                      R(COLOR_MASK), R(BLEND_ENABLE), R(BLEND_ENABLE_MRT), R(BLEND_SFACTOR), R(BLEND_DFACTOR), R(BLEND_EQUATION),
                      color_write_mask(0));
