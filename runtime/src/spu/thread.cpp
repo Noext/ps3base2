@@ -756,6 +756,25 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
         if (ltr) LOG_INFO("spulist", "ACK tag %u stalled=%d list 0x%05x remaining 0x%x", tagid, had ? 1 : 0, cursor.list, cursor.remaining);
         if (!had) return;
         lk.unlock();
+        /* PS3BASE_SPU_LIST_ELEMS: read-only. Print what the resumed walk will
+         * decode first, from the cursor as stored. This is the line that
+         * separates "the guest wrote a bad element" from "the walker resumed
+         * at the wrong place": the element bytes here are the walker's, at
+         * ack time, after the guest had its chance to fill them. */
+        if (std::getenv("PS3BASE_SPU_LIST_ELEMS") && had) {
+            char buf[640];
+            int n = std::snprintf(buf, sizeof buf, "RESUME thread 0x%x '%s' tag %u cmd 0x%02x lsa 0x%05x list 0x%05x rem 0x%x ackpc 0x%05x :",
+                                  id, name.c_str(), tagid, cmd, cursor.lsa, cursor.list, cursor.remaining, ctx.pc);
+            uint32_t at = cursor.list & 0x3FFF8u, rem = cursor.remaining;
+            for (int k = 0; k < 4 && rem >= 8; k++, at += 8, rem -= 8) {
+                uint32_t w0 = 0, w1 = 0;
+                std::memcpy(&w0, ls + at, 4);
+                std::memcpy(&w1, ls + at + 4, 4);
+                if (n < (int)sizeof buf - 44)
+                    n += std::snprintf(buf + n, sizeof buf - n, " [%08x]=%08x/%08x", at, __builtin_bswap32(w0), __builtin_bswap32(w1));
+            }
+            LOG_INFO("spulistelems", "%s", buf);
+        }
         const bool done = run_list(tagid, cmd, cursor.lsa, cursor.list, cursor.remaining);
         if (done) {
             std::lock_guard lk2(m);
@@ -1615,7 +1634,15 @@ bool SpuThread::run_list(uint32_t tag, uint32_t cmd, uint32_t lsa, uint32_t list
              * lives and how much of the list is left. Re-read at ack time. */
             spu::ListCursor resume;
             resume.lsa = cur;
-            resume.list = uint32_t(list + (elem_index + 1) * 8);
+            /* 'list' has already advanced past the notified element, and RPCS3
+             * resumes exactly there (item_ptr++ before the stall test,
+             * args.eal = item_ptr - ls at SPUThread.cpp:3475). Adding
+             * (elem_index + 1) * 8 skipped every element between the next one
+             * and that offset: on R&C 2's GhettoSpurs kernel the walk resumed
+             * two elements past a 2-element list, inside a 16-byte block the
+             * kernel maintains at LS 0x1550, and interpreted its second half
+             * as a DMA element (ea 0xffffff15, size 7) at every ack. */
+            resume.list = list;
             resume.remaining = size;   /* bytes of list still to consume */
             lists.stall(tag, cmd, resume);
             this->tag.fence |= 1u << tag;
@@ -1661,6 +1688,28 @@ void SpuThread::process_mfc(uint32_t cmd) {
         break;
     case 0x24: case 0x25: case 0x26: case 0x34: case 0x35: case 0x36:
     case 0x44: case 0x45: case 0x46:
+
+        /* PS3BASE_SPU_LIST_ELEMS: read-only diagnostic. Print the command as
+         * the walker will see it: lsa/ea/size from the MFC registers, then the
+         * first elements laid out in local storage right now. A list built
+         * element by element across stalls (the SPURS frame allocator) has its
+         * later elements written between the stall and the ack, so a launch
+         * shot alone cannot tell what a resume reads -- hence the resume log
+         * in the WrListStallAck handler below. No behaviour change. */
+        if (std::getenv("PS3BASE_SPU_LIST_ELEMS")) {
+            char buf[640];
+            int n = std::snprintf(buf, sizeof buf, "LAUNCH thread 0x%x '%s' tag %u cmd 0x%02x lsa 0x%05x ea 0x%05x size 0x%04x pc 0x%05x :",
+                                  id, name.c_str(), tag, cmd, lsa, ea, size, ctx.pc);
+            uint32_t at = ea & 0x3FFF8u, rem = size;
+            for (int k = 0; k < 4 && rem >= 8; k++, at += 8, rem -= 8) {
+                uint32_t w0 = 0, w1 = 0;
+                std::memcpy(&w0, ls + at, 4);
+                std::memcpy(&w1, ls + at + 4, 4);
+                if (n < (int)sizeof buf - 44)
+                    n += std::snprintf(buf + n, sizeof buf - n, " [%08x]=%08x/%08x", at, __builtin_bswap32(w0), __builtin_bswap32(w1));
+            }
+            LOG_INFO("spulistelems", "%s", buf);
+        }
         run_list(tag, cmd, lsa, ea, size);
         break;
     case 0xD0: {
