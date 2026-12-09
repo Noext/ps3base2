@@ -178,8 +178,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     /* the magenta self-test is over: the game draws now */
-    SetEnvironmentVariableW(L"PS3BASE_DRAW_LOG", L"1");
-    _putenv_s("PS3BASE_DRAW_LOG", "1");
+    /* per-draw logging is OFF: measured on the console, a run with it on
+     * produced 119 000 log lines in 35 s and only ONE frame flip and THREE
+     * mirror draws -- the logging itself was throttling the guest. */
     SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");
     _putenv_s("PS3BASE_SKIP_LOG", "1");
     if (!GetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", nullptr, 0)) {

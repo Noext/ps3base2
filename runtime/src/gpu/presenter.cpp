@@ -950,7 +950,9 @@ void shutdown() {
 }
 
 void set_display_buffer(uint32_t id, uint32_t offset, uint32_t pitch, uint32_t width, uint32_t height) {
-    if (id >= 8) return;
+    /* id >= 8 guards ONLY the dump (it indexes g.buffers[id]). Returning here killed
+     * the host hand-over after eight flips: measured as ONE published frame in 50 s
+     * and a frozen picture on the TV. */
     std::lock_guard lk(g.m);
     g.buffers[id] = {offset, pitch, width, height};
     LOG_INFO("gpu", "display buffer %u: offset 0x%x pitch %u %ux%u", id, offset, pitch, width, height);
@@ -1159,7 +1161,7 @@ void present_image(VkImage img, VkImageLayout& layout, uint32_t w, uint32_t h) {
 }
 
 void flip(uint32_t id) {
-    if (id >= 8) return;
+    /* NOT an early return: see the note above. Only the dump is guarded. */
     /* The frame dump works whether or not there is a GPU: it reads guest memory
      * directly. Headless runs are exactly where it is needed. */
     {
@@ -1168,7 +1170,7 @@ void flip(uint32_t id) {
                                       : 0;
         static std::atomic<uint64_t> n{0};
         const uint64_t k = n.fetch_add(1, std::memory_order_relaxed);
-        if (every > 0 && (k % static_cast<uint64_t>(every)) == 0) {
+        if (every > 0 && id < 8 && (k % static_cast<uint64_t>(every)) == 0) {
             std::lock_guard lk(g.m);
             dump_frame_png(g.buffers[id], k);
         }

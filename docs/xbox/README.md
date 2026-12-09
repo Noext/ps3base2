@@ -1964,6 +1964,42 @@ C'est la bonne facon d'attaquer : **une seule ligne de journal bien placee** vau
 hypotheses. Les trois essais ci-dessus ont coute trois versions sans rien changer, faute d'avoir
 mesure l'etat du drapeau avant de le corriger.
 
+### 5.57 Le blocage n'est pas l'affichage : le jeu ne rend plus du tout (mesure 2026-12-10)
+
+Apres avoir elimine le ring, les bind groups, le presentateur et la journalisation par tirage, la
+mesure est sans ambiguite — et elle deplace le probleme :
+
+| mesure (90-120 s de fonctionnement) | valeur |
+|---|---|
+| `frame: flip` | **1** (a 0,33 s, `nonblack 0/921600`, soit 0 %) |
+| `mirror draw` | **0 a 3** selon la version |
+| `frame published` | **1** |
+| lignes de journal | 1 661 (sans la journalisation par tirage) |
+
+Le guest **flippe une seule fois et ne dessine presque pas**. Ce n'est donc pas un probleme de
+coquille, de swapchain ni de copie : c'est le **jeu qui ne rend pas** sur la console. Pendant ce
+temps il travaille — le journal montre le chargement qui continue (`PS3DataMain.obb` ouvert en
+boucle, `sys_memory_allocate` a 23-24 s) et un `StreamThread` bloque dans le syscall 141 avec 14 720
+appels.
+
+Trois pistes ecartees par la mesure, dans l'ordre ou elles ont ete essayees :
+
+1. la journalisation par tirage (119 000 lignes en 35 s) — desactivee : le journal tombe a 1 661
+   lignes, **toujours 1 flip** ;
+2. le `present` du miroir (`present_frame` jamais appele) — sans effet ;
+3. le retour anticipe `if (id >= 8) return;` dans `flip()` — retire, sans effet.
+
+**Le point de comparaison le plus utile** : lors d'essais precedents (tour ~30), la console a tourne a
+~41 img/s. Quelque chose a donc **regresse** depuis, et la liste des changements est connue :
+plomberie du panneau (`set_panel`), initialisation wgpu depuis le thread du jeu, capture d'image dans
+`flip`, et les variables d'environnement ajoutees dans l'entree UWP. La prochaine session doit
+**bisecter** ces changements plutot que d'en ajouter : repartir de la version qui rendait, puis
+reintroduire une modification a la fois, en verifiant `frame: flip` a chaque pas.
+
+C'est aussi une lecon de methode pour le guide : quand une regression est entouree de changements
+connus, **la bissection est plus rapide que le diagnostic**, et le compteur a suivre doit etre affiche
+en une ligne (`frame: flip N`).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

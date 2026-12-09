@@ -148,4 +148,7 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-10 | Prochaine mesure | capter a 30/45/60 s et comparer a 19 756 octets (noir uniforme) | a faire |
 | 2026-12-10 | Prouver que l'image est figee | `frame published #1` a 0,36 s, rien apres 50 s ; captures a 30/45/60/75 s toutes a 19 756 octets | **une seule image publiee** : la TV montre une image figee du demarrage ; trois correctifs essayes sans effet |
 | 2026-12-10 | Prochaine mesure | journaliser `g_enabled` aux cinq premiers `flip` + le code de retour de `read_frame` | a faire (une ligne bien placee, pas trois hypotheses) |
+| 2026-12-10 | Mesure longue (90-120 s) | captures a 60/90/120 s toutes a 19 756 octets ; journal : `frame: flip` **1** (0 % non noir), `mirror draw` 0-3, `frame published` 1 | le guest **ne rend presque pas** : ce n'est pas l'affichage ; le chargement continue (OBB en boucle, `StreamThread` bloque dans le syscall 141) |
+| 2026-12-10 | Journalisation par tirage desactivee | `PS3BASE_DRAW_LOG` retire de l'entree UWP | journal 119 000 -> 1 661 lignes, **toujours 1 flip** : ce n'etait pas la cause |
+| 2026-12-10 | Prochain pas | bissecter les changements recents (la console tournait a ~41 img/s au tour ~30) | une modification a la fois, `frame: flip` comme compteur |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

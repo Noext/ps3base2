@@ -4023,6 +4023,9 @@ bool draw() {
             if (log_m) {
                 const uint32_t n = md.fetch_add(1, std::memory_order_relaxed);
                 if ((n % 200) == 0) LOG_INFO("rsx", "mirror draw #%u", n);
+                /* capture from the draw path: the guest flips only ONCE in a run
+                 * ("rsx: flip 1"), so the host hand-over must not depend on flips. */
+                if ((n % 60) == 0) gpu::wgpu::capture_frame_for_host();
             }
         }
         wgpu::draw(win);
