@@ -643,7 +643,21 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      */
     k.inputs = in.vertex_inputs;
     auto it = g.pipelines.find(k);
-    if (it != g.pipelines.end()) return it->second;
+    if (it != g.pipelines.end()) {
+        /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
+         * never runs, so the previous probe placed after it never fired. Print
+         * the cached pipeline actually returned for fp d962a5a2… */
+        if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+            static std::atomic<uint32_t> nc{0};
+            const uint32_t occ = nc.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 20 && occ < 24) {
+                const char* triv = std::getenv("PS3BASE_WGPU_TRIVIAL_FS");
+                LOG_INFO("wgpu", "composite pipeline cache occ %u: pipeline %p, TRIVIAL_FS env %s",
+                         occ, (void*)it->second, triv ? triv : "(unset)");
+            }
+        }
+        return it->second;
+    }
 
     WGPUShaderModule vs = nullptr, fs = nullptr;
     auto vit = g.vs_modules.find(in.vp_hash);
