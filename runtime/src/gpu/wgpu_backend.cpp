@@ -3306,6 +3306,25 @@ void draw(const DrawInputs& in) {
                      v4(3,0).c_str(), v4(3,1).c_str(), v4(3,2).c_str(), v4(3,3).c_str());
         }
     }
+    /* FULLSCREEN GEOMETRY PROBE (log only). The composite probe above reads
+     * small menu quads at its occurrence gate. For 4-vertex draws in play,
+     * bound slot-0 positions: a fullscreen quad here is the candidate that
+     * can repaint the whole target. Sampled on draw occurrence. */
+    if (in.vertex_count == 4 && in.index_count >= 6 && in.vertex[0]) {
+        static std::atomic<uint64_t> ngeo{0};
+        const uint64_t occ = ngeo.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && (occ % 2000) == 0) {
+            float mnx=1e30f,mny=1e30f,mxx=-1e30f,mxy=-1e30f;
+            for (uint32_t v=0; v<4; ++v) {
+                const float x=in.vertex[0][v*4+0], y=in.vertex[0][v*4+1];
+                if (x<mnx) mnx=x; if (x>mxx) mxx=x; if (y<mny) mny=y; if (y>mxy) mxy=y;
+            }
+            LOG_INFO("wgpu", "quad geom occ %llu vp %llx fp %llx bbox %.1f,%.1f .. %.1f,%.1f inputs 0x%x texmask 0x%x blend %u/%u/%u wm 0x%x",
+                     (unsigned long long)occ, (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                     double(mnx), double(mny), double(mxx), double(mxy), in.vertex_inputs, in.texture_mask,
+                     in.blend_enable, in.sfactor, in.dfactor, in.write_mask);
+        }
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
