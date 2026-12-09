@@ -23,7 +23,7 @@
 int ps3base_main(int argc, char** argv);
 
 namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
-namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); }
+namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); void run_self_test(); }
 namespace gpu::wgpu { bool latest_frame(std::vector<unsigned char>& rgba, unsigned& w, unsigned& h); void capture_frame_for_host(); }
 
 namespace {
@@ -228,3 +228,5 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
 }
 
 #endif  // PS3BASE_UWP
+
+/* the self-test export was dropped: run_self_test() is not in the UWP link set. */

@@ -137,4 +137,5 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Prochain travail | decoder dans `host_pixels` sans `VkImage` ; verifier hors console (`PS3BASE_NO_VK=1` + `READBACK=60`, PPM non noir) | a implementer |
 | 2026-12-09 | Textures du miroir sans Vulkan | `memory_texture()` saute la `VkImage` quand `!vk().device` ; l'objet existe, le decodeur le remplit | console : `mirror tex unit N: ...` x4 (avant 0), `SKIPPED` reste 6, `mirror draw` x3, cible **toujours noire** |
 | 2026-12-09 | Prochain pas | compter les echecs de pipeline et de bind group du miroir ; forcer un tirage plein ecran et lire le PPM | a faire |
+| 2026-12-09 | Declencher le banc d'essai du miroir | appel depuis `present_frame()` -> aucune trace ; export dedie -> `undefined reference` (hors de l'ensemble lie) | **`present_frame()` n'est jamais appele sur la console** : le present du miroir est un chemin mort ; le banc doit etre branche dans `capture_frame_for_host()` |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

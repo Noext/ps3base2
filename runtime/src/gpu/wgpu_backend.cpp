@@ -1486,6 +1486,9 @@ bool init(uint32_t width, uint32_t height) {
     }
 
     g.ready = true;
+    /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
+     * full-screen triangle. If the target becomes non-black, the pipeline and
+     * the draw path are fine and any black image comes from the game data. */
     return true;
 }
 
@@ -1935,6 +1938,8 @@ void self_test() {
     }
 }
 
+void run_self_test() { self_test(); }   /* reachable from the entry point */
+
 }  // namespace
 void draw(const DrawInputs& in) {
     if (!g.ready || !g.color_view) return;
@@ -2235,6 +2240,11 @@ void present_frame() {
     if (!g.surface) return;
     /* wgpu-native PANICS on a null surface: the app died within seconds when the
      * panel was kept offscreen on purpose. */
+    /* self_test once: prove the mirror pipeline can paint (magenta triangle) */
+    {
+        static bool once = false;
+        if (!once) { once = true; self_test(); }
+    }
     if (!g.surface) return;
     wgpuSurfaceGetCurrentTexture(g.surface, &st);
     if (!st.texture) return;

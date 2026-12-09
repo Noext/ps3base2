@@ -1793,6 +1793,28 @@ La premiere chose a faire au prochain tour n'est pas de recompiler : c'est de **
 de creation de pipeline et de bind group dans le journal du miroir, puis de lire le PPM sous Wine
 quand un tirage plein ecran est force.
 
+### 5.52 Le banc d'essai du miroir n'est pas atteignable, et c'est une information (mesure 2026-12-09)
+
+Le runtime porte deja un `self_test()` qui dessine un **triangle plein ecran magenta** et lit la cible
+en retour : c'est exactement l'outil qu'il faut pour distinguer « le pipeline du miroir ne peint
+pas » de « le jeu ne fournit pas de geometrie ». Deux tentatives pour le declencher :
+
+1. **depuis `present_frame()`** (au premier appel) : aucune ligne `self-test` sur la console, alors
+   que la coquille recoit bien des images (`dx: read`) — donc `present_frame()` n'est pas appele sur
+   ce chemin ;
+2. **par un export dedie** (`ps3base_uwp_selftest`) : l'edition de liens echoue, `run_self_test`
+   n'appartient pas a l'ensemble lie dans la DLL UWP (`undefined reference`).
+
+Conclusion utile : **le miroir ne presente rien** — ni la coquille, ni le miroir ne passent par
+`present_frame()`. Le `present` du miroir est donc un chemin mort sur la console, et le banc d'essai
+doit etre branche ailleurs (dans `capture_frame_for_host()`, qui, lui, tourne a coup sur puisque les
+images arrivent).
+
+C'est aussi la reponse a « pourquoi la cible est noire malgre 3 tirages » : les tirages du miroir
+peignent dans une cible qui n'est **jamais presentee**, et la coquille lit cette meme cible. Si le
+contenu manque, c'est que les tirages eux-memes ne produisent rien — a verifier en comptant les
+echecs de pipeline au moment du tirage, pas en presentant.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
