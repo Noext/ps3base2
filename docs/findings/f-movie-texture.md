@@ -246,3 +246,15 @@ toutes les surfaces de rendu restent noires (dumps `surface_local_*` a mean 0)
 sections 5-13). La geometrie du quad est valide (sommets plein ecran mesures,
 section 14 closee). On suit le jeu apres les films (titre -> menu -> en jeu)
 et on reviendra au Bink ensuite.
+
+## 16. Ring epuise = tirages jetés en silence (defaut de fidelite, mesure 2026-12-10)
+
+`ring_alloc` (`runtime/src/gpu/ring.cpp`) echoue sans attendre quand un slot
+de frame (256 Mio) est plein, et chaque appelant rend la main par
+`return skip(__LINE__)` (lignes 3157, 3268, 3299, 3409 du renderer) ou
+`return nullptr/false` (textures, indices, uniforms) : le tirage est jete,
+aucune image incomplete n'est signale a l'appeleur. Pendant la fenetre
+172-207 s du run `/tmp/rc2-game.log`, 73621 epuisements et 0 flip : des
+milliers de tirages du niveau sont perdus silencieusement. Correctif a
+faire apres l'attente de flip (voir section 17) : soumettre la frame et
+recycler le ring au lieu de jeter le tirage.
