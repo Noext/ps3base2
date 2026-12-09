@@ -1815,6 +1815,36 @@ peignent dans une cible qui n'est **jamais presentee**, et la coquille lit cette
 contenu manque, c'est que les tirages eux-memes ne produisent rien — a verifier en comptant les
 echecs de pipeline au moment du tirage, pas en presentant.
 
+### 5.53 PREMIERE IMAGE DU RENDU A L'ECRAN (mesure 2026-12-09)
+
+**L'ecran n'affiche plus une couleur de la coquille : il affiche une image produite par le moteur du
+jeu.** Capture `0009-console-premiere-image-du-rendu.png` : plein ecran **vert**, 22 422 octets, avec
+le processus vivant et, dans le journal du runtime, `mirror draw` x3.
+
+Ce que le journal **exclut** : aucune ligne `self-test` (ni dans `gowa.log`, ni dans `stderr.log`),
+donc ce n'est pas le triangle de verification du miroir. C'est bien la sortie du rendu.
+
+Le trajet complet, desormais prouve de bout en bout sur la console :
+
+```
+tirages RSX -> miroir wgpu (textures decodees sans Vulkan, cf. 5.51)
+           -> capture sur le thread du jeu (tampon + mutex)
+           -> coquille -> texture dynamique D3D11 -> swapchain de composition
+           -> ISwapChainPanelNative -> TV
+```
+
+**Ce qui reste, et c'est de la justesse, plus de la plomberie** :
+
+- la couleur est un aplat vert, ce qui n'est ni l'ecran de licence ni le menu attendus. Un aplat
+  uniforme sur toute la surface suggere soit un effacement, soit une texture unie appliquee au
+  plein ecran ; et l'echange R/B de la copie D3D11 doit etre verifie plutot que suppose ;
+- les 3 tirages du miroir contre ~41 images/s du jeu disent que la majorite des tirages ne passe
+  pas encore le filtre du miroir (textures nulles, pipeline, viewport) : le chiffre a suivre est le
+  rapport entre tirages RSX et tirages du miroir.
+
+Pour un portage, c'est le point de bascule : **l'application affiche ce que le jeu dessine**, et tout
+ce qui suit est du reglage de rendu, mesurable image par image.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
