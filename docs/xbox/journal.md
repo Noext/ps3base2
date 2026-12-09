@@ -142,4 +142,5 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Verdict | la chaine complete est prouvee : tirages RSX -> miroir -> capture -> D3D11 -> panneau -> TV | reste : justesse (aplat vert, echange R/B a verifier) et taux (3 tirages du miroir contre ~41 img/s) |
 | 2026-12-09 | Banc d'essai du miroir | appele depuis `capture_frame_for_host()` ; lecture de la cible apres un triangle plein ecran | **`self-test readback nonblack 921600/921600`** : le pipeline et le tirage couvrent 100 % de la cible ; le miroir n'est pas en cause |
 | 2026-12-09 | Couleur a trancher | console verte, banc magenta : deux hypotheses (jeu vert, ou canaux inverses) | mesure suivante : PPM du banc d'essai contre capture console, comparaison pixel a pixel |
+| 2026-12-10 | **CORRECTION** | banc d'essai sous `PS3BASE_WGPU_SELFTEST` puis captures a 30 et 42 s | **19 756 octets, noir** : le plein ecran vert de 0.2.0.2 etait le **banc d'essai** (qui peint vert), pas le jeu. Annonce de 5.53 retiree |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

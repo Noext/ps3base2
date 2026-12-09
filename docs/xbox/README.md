@@ -1874,6 +1874,36 @@ disent vert, c'est le rendu du jeu.
 C'est la bonne facon de travailler a partir d'ici : **une image de reference par etape**, du runtime
 jusqu'a l'ecran, et une comparaison a chaque saut.
 
+### 5.53 CORRIGE -- le plein ecran vert etait le banc d'essai, pas le jeu (mesure 2026-12-10)
+
+**Je me suis trompe, et la correction est plus instructive que l'erreur.** J'ai annonce en 5.53 une
+« premiere image du rendu » a partir d'un plein ecran vert. C'etait faux : le banc d'essai du miroir
+(`self_test()`) peint **vert par conception** (`vec4f(0.0, 1.0, 0.0, 1.0)`), et son message
+pretendait « magenta » — un commentaire menteur que personne ne relit.
+
+La verification qui tranche, et qui aurait du etre faite **avant** d'annoncer quoi que ce soit :
+desactiver le banc d'essai et regarder de nouveau. Mesure (0.2.0.3, banc d'essai sous
+`PS3BASE_WGPU_SELFTEST`) : captures a 30 s et 42 s = **19 756 octets, noir**, exactement comme avant.
+
+Donc, etat reel :
+
+| maillon | etat |
+|---|---|
+| pipeline du miroir + tirage plein ecran | **prouve** (`self-test readback nonblack 921600/921600`) |
+| chaine image -> TV | **prouve** (le vert du banc d'essai est arrive a l'ecran) |
+| image **du jeu** a l'ecran | **toujours pas** : la cible du miroir reste noire |
+
+Deux lecons a garder :
+
+1. **un banc d'essai doit etre identifiable** — couleur improbable *et* trace dans le journal qu'on
+   lit vraiment. Ici le vert du banc ressemblait a une image de jeu, et le message disait « magenta »,
+   donc aucune des deux sources ne permettait de trancher ;
+2. **desactiver le banc est la premiere verification** avant d'attribuer une image au jeu. Une
+   couleur qui apparait quand on ajoute un test, et qui disparait quand on l'enleve, etait le test.
+
+La capture `0009-console-premiere-image-du-rendu.png` est renommee pour dire ce qu'elle montre
+vraiment : le triangle du banc d'essai, vert.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
