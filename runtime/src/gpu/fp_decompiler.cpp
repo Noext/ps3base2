@@ -529,6 +529,15 @@ private:
         }
         s << "    if ((fflags.w & 1u) != 0u) out_color0 = vec4(1.0, 0.0, 1.0, 1.0);\n";
         s << "    if ((fflags.w & 2u) != 0u) out_color0 = vec4(c0.rgb, 1.0);\n";
+        /* GOWA_FP_DEBUG=4/8/16: show ONE input of the program instead of its
+         * result. Measured context: with the mirror, the geometry covers 52% of
+         * the target (magenta forced at the output) while the computed colour is
+         * black (c0.rgb forced at the output), so exactly one of the program's
+         * inputs is arriving as zero. These three tell which, by looking at the
+         * picture instead of reading registers. */
+        s << "    if ((fflags.w & 4u) != 0u) out_color0 = vec4(in_col0.rgb, 1.0);\n";
+        s << "    if ((fflags.w & 8u) != 0u) out_color0 = vec4(in_tex0.xy, 0.0, 1.0);\n";
+        s << "    if ((fflags.w & 16u) != 0u) out_color0 = vec4(fc[0].rgb, 1.0);\n";
         /* PS3BASE_FS_DEBUG: replace the final colour with one chosen input, to
          * tell a correct input apart from a wrong one by looking at the screen.
          * Read once; the caller filters by shader hash. */

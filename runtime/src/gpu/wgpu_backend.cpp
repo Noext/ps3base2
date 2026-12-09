@@ -442,7 +442,17 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         static WGPUShaderModule tfm = nullptr;
         if (!tfm) {
             static const char* kWGSL =
-                "@group(0) @binding(32) var t0: texture_2d<f32>;"                "@group(0) @binding(96) var s0: sampler;"                "@fragment fn main(@builtin(position) p: vec4f) -> @location(0) vec4f {"                "  var uv = p.xy / vec2f(1280.0, 720.0);"                "  return vec4f(textureSample(t0, s0, uv).rgb, 1.0);"                "}";
+                "@group(0) @binding(32) var t0: texture_2d<f32>;"
+                "@group(0) @binding(96) var s0: sampler;"
+                /* A CONSTANT colour, not the sampled texture: the point of this
+                 * benchmark is to answer "did the geometry cover any pixel", and a
+                 * sampled texture answers a different question. Measured: with the
+                 * texture version the movie drew 153 600 pixels while the scene
+                 * drew none, and a black scene texture would have read the same as
+                 * an off-screen scene. */
+                "@fragment fn main(@builtin(position) p: vec4f) -> @location(0) vec4f {"
+                "  return vec4f(1.0, 0.0, 1.0, 1.0);"
+                "}";
                 /* The sampler and texture are separate bindings, so they are
                  * declared here exactly as the RSX shaders use them. */
             WGPUShaderSourceWGSL wg = WGPU_SHADER_SOURCE_WGSL_INIT;
@@ -759,8 +769,16 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim) {
     WGPUTexture t = wgpuDeviceCreateTexture(g.device, &td);
     if (!t) return nullptr;
     /* Magenta, not transparent black: a black dummy is indistinguishable from a
-     * correctly bound texture whose content happens to be black. */
-    const uint8_t white[4] = {0, 0, 0, 0};
+     * correctly bound texture whose content happens to be black.
+     *
+     * It WAS transparent black while this comment claimed otherwise, so the
+     * "replace every unit with the dummy" measurement could not tell a missing
+     * texture from a black one, and every draw with an unbound unit painted
+     * black through the alpha channel. Measured: with the constant magenta
+     * fragment shader the scene covers 485 179 of 921 600 pixels, while the
+     * game's own fragment shader paints nothing -- the geometry is on screen and
+     * the colour is what goes missing. */
+    const uint8_t magenta[4] = {255, 0, 255, 255};
     WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     dst.texture = t;
     dst.aspect = WGPUTextureAspect_All;
@@ -768,7 +786,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim) {
     layout.bytesPerRow = 4;
     layout.rowsPerImage = 1;
     WGPUExtent3D size = {1, 1, 1};
-    wgpuQueueWriteTexture(g.queue, &dst, white, 4, &layout, &size);
+    wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size);
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = WGPUTextureFormat_RGBA8Unorm;
     vd.dimension = dim;

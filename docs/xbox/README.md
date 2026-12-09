@@ -2380,6 +2380,41 @@ dans le backend wgpu (donnees de sommets ou sortie du nuanceur), et c'est la pro
 la meme sonde. Une journee de bissection peut se terminer sur "les entrees sont identiques, le
 defaut est ailleurs" -- et c'est une reponse.
 
+### 5.71 Le noir du miroir wgpu : la geometrie est bonne, les interpolations sont nulles (mesure 2026-12-09)
+
+Suite du differentiel de 5.70. Le miroir enregistre des milliers de tirages, sans erreur de
+validation, viewport correct, pipelines crees, et la cible reste noire. La chaine d'elimination,
+une mesure par essai :
+
+| essai | ce que cela teste | resultat |
+|---|---|---|
+| `PS3BASE_WGPU_DEPTH_ALWAYS=1` | le test de profondeur rejette-t-il tout ? | noir |
+| `PS3BASE_WGPU_CULL_NONE=1` | le retournement Y inverse-t-il l'orientation ? | noir |
+| `PS3BASE_WGPU_DUMMY_UNITS=0xFFFF` | les textures de la scene sont-elles noires ? | noir |
+| fragment de debogage **magenta** (`PS3BASE_WGPU_TRIVIAL_FS`) | la geometrie couvre-t-elle des pixels ? | **485 179 / 921 600 (52 %)** |
+| `GOWA_FP_DEBUG=1` (sortie magenta **du nuanceur du jeu**) | le nuanceur du jeu tourne-t-il ? | **485 179** |
+| `GOWA_FP_DEBUG=2` (sortie `c0.rgb`, alpha force a 1) | la couleur calculee est-elle noire ? | **0** |
+| `GOWA_FP_DEBUG=4/8/16` (couleur de sommet, coordonnee de texture, constante) | laquelle des entrees est nulle ? | **0, 0, 0** |
+
+Conclusion mesuree : la geometrie est a l'ecran (52 % de la cible), le nuanceur de fragment
+s'execute et ecrit, mais **toutes ses entrees interpollees valent zero** -- couleur de sommet,
+coordonnee de texture et constante litterale comprises. Le defaut est donc dans le transport des
+interpolations entre l'etage vertex et l'etage fragment cote wgpu, pas dans les donnees du jeu
+(5.70) ni dans la geometrie.
+
+Deux pieges de mesure corrobores au passage :
+
+1. la texture substitut 1x1 s'appelait `white` et valait `{0,0,0,0}` : transparente noire, alors
+   que son commentaire annoncait du magenta. Tout tirage dont une unite n'est pas liee peignait
+   donc du noir, et l'essai "toutes les unites en substitut" ne distinguait rien. Corrige.
+2. le fragment de debogage qui echantillonnait la texture repondait "la geometrie couvre-t-elle
+   quelque chose ?" avec la couleur de la texture : une texture noire et une scene hors ecran
+   donnent le meme zero. Un fragment a **couleur constante** est la seule forme utilisable.
+
+**Lecon** : pour un ecran noir, forcer la sortie du nuanceur par etages (constant, puis chaque
+entree) repond a la question en trois essais au lieu de vingt hypotheses. `GOWA_FP_DEBUG` et
+`PS3BASE_WGPU_TRIVIAL_FS` existaient deja ; il manquait les modes qui montrent les entrees.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

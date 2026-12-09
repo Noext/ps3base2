@@ -731,9 +731,29 @@ bool async_compile() {
  * shader_cache/ otherwise produced no wgpu module at all and the mirror
  * skipped every draw that used it.
  */
+/* PS3BASE_SHADER_DUMP=<dir>: write the two GLSL variants of the same program side by
+ * side (Vulkan target and wgpu target). Why: the Linux+Vulkan build renders the
+ * scene and the wgpu mirror of the SAME draws paints nothing, with identical draw
+ * inputs, correct viewport, no validation error and no depth/cull/texture cause --
+ * so the remaining difference is the shader source itself, and it has to be read,
+ * not guessed. */
+void dump_shader_source(const char* dir, ShaderStage stage, uint64_t hash, const char* tag, const std::string& src) {
+    char path[512];
+    std::snprintf(path, sizeof path, "%s/%s_%016llx_%s.glsl", dir, stage == ShaderStage::Vertex ? "vp" : "fp",
+                  static_cast<unsigned long long>(hash), tag);
+    if (FILE* f = std::fopen(path, "w")) {
+        std::fwrite(src.data(), 1, src.size(), f);
+        std::fclose(f);
+    }
+}
+
 template <typename Entry>
 void wgpu_variant(ShaderStage stage, const std::string& glsl, Entry& e) {
     if (!wgpu::enabled() || !e.ok) return;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);
+    }
     std::vector<uint32_t> w;
     std::string wlog;
     if (compile_glsl_wgpu(stage, glsl, w, wlog)) {
@@ -746,6 +766,10 @@ void wgpu_variant(ShaderStage stage, const std::string& glsl, Entry& e) {
 void finish_vp(VpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
     std::string log;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
+    }
     e.ok = compile_glsl(ShaderStage::Vertex, glsl, spirv, log);
     if (e.ok) {
         e.module = make_module(spirv);
@@ -758,6 +782,10 @@ void finish_vp(VpEntry& e, const std::string& glsl) {
 
 void finish_fp(FpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
+    }
     std::string log;
     e.ok = compile_glsl(ShaderStage::Fragment, glsl, spirv, log);
     if (e.ok) {
@@ -4060,13 +4088,15 @@ bool draw() {
             if (k < 6 || (k % 500) == 0) {
                 const float* v0 = win.vertex[0];
                 const float* u0 = static_cast<const float*>(win.uniform[0]);
-                LOG_INFO("mirrorprobe", "#%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f | tgt %ux%u texmask 0x%x",
+                uint32_t datamask = 0;
+                for (uint32_t bi = 0; bi < 16; bi++) if (win.vertex[bi]) datamask |= 1u << bi;
+                LOG_INFO("mirrorprobe", "#%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f | tgt %ux%u texmask 0x%x | declared 0x%x data 0x%x",
                          k, win.vertex_count, win.index_count,
                          v0 ? v0[0] : 0.0f, v0 ? v0[1] : 0.0f, v0 ? v0[2] : 0.0f, v0 ? v0[3] : 0.0f,
                          v0 ? v0[4] : 0.0f, v0 ? v0[5] : 0.0f, v0 ? v0[6] : 0.0f, v0 ? v0[7] : 0.0f,
                          u0 ? u0[0] : 0.0f, u0 ? u0[1] : 0.0f, u0 ? u0[2] : 0.0f, u0 ? u0[3] : 0.0f,
                          u0 ? u0[4] : 0.0f, u0 ? u0[5] : 0.0f, u0 ? u0[6] : 0.0f, u0 ? u0[7] : 0.0f,
-                         win.target_width, win.target_height, win.texture_mask);
+                         win.target_width, win.target_height, win.texture_mask, win.vertex_inputs, datamask);
             }
         }
         wgpu::draw(win);    }
