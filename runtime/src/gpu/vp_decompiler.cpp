@@ -118,7 +118,20 @@ public:
          * outputs are wired and it is the RSX output registers (omask/o[]) that
          * are zero. */
         if (const char* vd = std::getenv("GOWA_VP_DEBUG")) {
-            if (std::atoi(vd) & 1) src << "    out_col0 = vec4(0.0, 1.0, 1.0, 1.0);\n    out_tex0 = vec4(0.5, 0.5, 0.0, 1.0);\n";
+            const int mode = std::atoi(vd);
+            if (mode & 1) src << "    out_col0 = vec4(0.0, 1.0, 1.0, 1.0);\n    out_tex0 = vec4(0.5, 0.5, 0.0, 1.0);\n";
+            /* Place the quad from ONE attribute, so the picture says whether that
+             * attribute reached the vertex stage at all: real values cover the
+             * screen, a zero attribute collapses everything to a single point. */
+            /* Route one input through the COLOUR, which gl_Position never
+             * overwrites (an earlier version of this probe placed the override
+             * before gl_Position was assigned and measured nothing at all).
+             * Read it back with GOWA_FP_DEBUG=4: v0 is known to reach the shader
+             * because the geometry is placed by it, so v0 and v3 through the
+             * same path is a controlled comparison. */
+            if (mode & 2) src << "    out_col0 = vec4(fract(v0.xy), 0.0, 1.0);\n";
+            if (mode & 4) src << "    out_col0 = vec4(v3.rgb, 1.0);\n";
+            if (mode & 8) src << "    out_col0 = vec4(v8.xy, 0.0, 1.0);\n";
         }
         src << "    out_col1 = (omask & 2u) != 0u ? o[2] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    bool two_side = (flags.y & 1u) != 0u;\n";

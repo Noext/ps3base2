@@ -486,6 +486,14 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     for (uint32_t i = 0; i < 16; i++) if (k.inputs & (1u << i)) highest = i + 1;
     std::vector<WGPUVertexBufferLayout> vbl(highest);
     std::vector<WGPUVertexAttribute> attribs(highest);
+    /* PS3BASE_WGPU_PACK_LOCS=1: number the attributes densely (0,1,2,...) instead
+     * of by slot (0,3,8,...). The RSX shaders declare sparse locations, and
+     * measured behaviour is that the shader receives location 0 (the position)
+     * and zero for 3 and 8 with correct data and correct bindings -- which is
+     * what a translation that renumbers locations densely would look like from
+     * here. */
+    static const bool pack_locs = std::getenv("PS3BASE_WGPU_PACK_LOCS") != nullptr;
+    uint32_t loc_counter = 0;
     for (uint32_t i = 0; i < highest; i++) {
         if (!(k.inputs & (1u << i))) {
             vbl[i] = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
@@ -498,7 +506,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         attribs[i] = WGPU_VERTEX_ATTRIBUTE_INIT;
         attribs[i].format = WGPUVertexFormat_Float32x4;
         attribs[i].offset = 0;
-        attribs[i].shaderLocation = i;
+        attribs[i].shaderLocation = pack_locs ? loc_counter++ : i;
         vbl[i] = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
         vbl[i].arrayStride = 16;
         vbl[i].stepMode = WGPUVertexStepMode_Vertex;
@@ -2084,14 +2092,39 @@ void draw(const DrawInputs& in) {
     uint32_t vhighest = 0;
     for (uint32_t i = 0; i < 16; i++) if (in.vertex_inputs & (1u << i)) vhighest = i + 1;
     static float zero_vertex[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    /* PS3BASE_WGPU_ALIAS_SLOT=<n>: bind slot n's data where slot 0 goes. With
+     * GOWA_VP_DEBUG=2 (the vertex program routes v0 into the colour) this says
+     * whether a slot's bytes survive the upload at all, separately from whether
+     * the slot itself is wired: measured, v0 reaches the shader (248 378 pixels)
+     * while v3 and v8 read zero, with identical buffers built the same way. */
+    static const int alias_slot = std::getenv("PS3BASE_WGPU_ALIAS_SLOT") ? std::atoi(std::getenv("PS3BASE_WGPU_ALIAS_SLOT")) : -1;
     for (uint32_t i = 0; i < 16; i++) {
         if (i >= vhighest) break;
         const uint64_t bytes = uint64_t(in.vertex_count) * 16;
-        WGPUBuffer vb = in.vertex[i] ? make_buffer(WGPUBufferUsage_Vertex, bytes, in.vertex[i])
-                                     : make_buffer(WGPUBufferUsage_Vertex, 16, zero_vertex);
+        const float* src = in.vertex[i];
+        if (i == 0 && alias_slot > 0 && alias_slot < 16 && in.vertex[alias_slot]) src = in.vertex[alias_slot];
+        /* PS3BASE_WGPU_CONST_ATTR=<slot>: upload a MAGENTA constant for that slot
+         * instead of its data, then read it back with GOWA_VP_DEBUG=4 (the
+         * vertex program routes v3 into the colour). Magenta on screen means the
+         * slot's binding works and the bytes were lost on the way; black means
+         * the slot is not wired at all. */
+        static const int const_attr = std::getenv("PS3BASE_WGPU_CONST_ATTR") ? std::atoi(std::getenv("PS3BASE_WGPU_CONST_ATTR")) : -1;
+        std::vector<float> const_fill;
+        if (const_attr >= 0 && uint32_t(const_attr) == i && src) {
+            const_fill.assign(size_t(in.vertex_count) * 4, 0.0f);
+            for (uint32_t v = 0; v < in.vertex_count; v++) {
+                const_fill[v * 4 + 0] = 1.0f;
+                const_fill[v * 4 + 1] = 0.0f;
+                const_fill[v * 4 + 2] = 1.0f;
+                const_fill[v * 4 + 3] = 1.0f;
+            }
+            src = const_fill.data();
+        }
+        WGPUBuffer vb = src ? make_buffer(WGPUBufferUsage_Vertex, bytes, src)
+                            : make_buffer(WGPUBufferUsage_Vertex, 16, zero_vertex);
         if (!vb) return;
-        wgpuRenderPassEncoderSetVertexBuffer(g.pass, i, vb, 0, in.vertex[i] ? bytes : 16);
-        if (in.vertex[i]) s.upload_bytes += bytes;
+        wgpuRenderPassEncoderSetVertexBuffer(g.pass, i, vb, 0, src ? bytes : 16);
+        if (src) s.upload_bytes += bytes;
     }
     WGPUBuffer ib = make_buffer(WGPUBufferUsage_Index, uint64_t(in.index_count) * 4, in.indices);
     if (!ib) return;
@@ -2106,13 +2139,18 @@ void draw(const DrawInputs& in) {
     {
         static std::atomic<uint32_t> n{0};
         const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
-        if (k < 8) {
+        if (k < 8 || (k % 500) == 0) {
             const uint32_t* fl = static_cast<const uint32_t*>(in.uniform[1]);
-            std::fprintf(stderr, "wgpu: drawprobe #%u omask 0x%x two_side %u psize 0x%x branch 0x%x vp %.1f %.1f %.1f %.1f sc %d %d %d %d tgt %ux%u nv %u idx %u\n",
-                         k, fl ? fl[12] : 0u, fl ? fl[13] : 0u, fl ? fl[14] : 0u, fl ? fl[15] : 0u,
-                         double(in.viewport[0]), double(in.viewport[1]), double(in.viewport[2]), double(in.viewport[3]),
-                         in.scissor[0], in.scissor[1], in.scissor[2], in.scissor[3],
-                         in.target_width, in.target_height, in.vertex_count, in.index_count);
+            const float* a3 = in.vertex[3];
+            const float* a8 = in.vertex[8];
+            std::fprintf(stderr, "wgpu: drawprobe #%u vp %016llx fp %016llx omask 0x%x usz %u/%u/%u/%u texmask 0x%x v3 %.3f %.3f %.3f %.3f v8 %.3f %.3f %.3f %.3f in 0x%x\n",
+                         k, static_cast<unsigned long long>(in.vp_hash), static_cast<unsigned long long>(in.fp_hash),
+                         fl ? fl[12] : 0u,
+                         in.uniform_size[0], in.uniform_size[1], in.uniform_size[2], in.uniform_size[3],
+                         in.texture_mask,
+                         a3 ? a3[0] : 0.0f, a3 ? a3[1] : 0.0f, a3 ? a3[2] : 0.0f, a3 ? a3[3] : 0.0f,
+                         a8 ? a8[0] : 0.0f, a8 ? a8[1] : 0.0f, a8 ? a8[2] : 0.0f, a8 ? a8[3] : 0.0f,
+                         in.vertex_inputs);
         }
     }
     if (!bind_for(in)) return;

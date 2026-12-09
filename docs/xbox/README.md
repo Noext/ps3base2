@@ -2448,6 +2448,55 @@ prochains essais sont donc :
 couleur est un etat normal pour un programme qui ombre par texture ; c'est la confrontation du
 registre au *contenu attendu du nuanceur* qui evite de corriger une absence qui n'en est pas une.
 
+### 5.73 Un attribut sur trois arrive au nuanceur : localiser par A/B (mesure 2026-12-09)
+
+Le nuanceur de fragment du jeu calcule du noir. La question est de savoir *quelle* entree est
+perdue. La reponse s'obtient en poussant chaque attribut dans la **couleur** -- et surtout pas
+dans `gl_Position`, qui est assigne plus loin dans le nuanceur et ecrase la sonde (premier essai
+perdu a cause de cela ; deuxieme essai correct ci-dessous).
+
+Le vertex program de la scene est limpide a lire :
+
+```glsl
+o[1] = v3;          // couleur de sommet
+o[7].xy = v8.xy;    // coordonnee de texture
+```
+
+Mesures, dans la meme simulation, avec `GOWA_VP_DEBUG` (route un attribut vers la couleur) et
+`GOWA_FP_DEBUG=4` (le fragment affiche son `in_col0`) :
+
+| attribut pousse dans la couleur | pixels non noirs | lecture |
+|---|---|---|
+| `fract(v0.xy)` (position) | **248 378** | l'attribut 0 arrive |
+| `v3.rgb` (couleur) | **0** | l'attribut 3 n'arrive pas |
+| `v8.xy` (texture) | **0** | l'attribut 8 n'arrive pas |
+
+Et les donnees cote processeur sont bonnes : `v3 0.196 0.196 0.196 1.000 | v8 0.187 0.203 0.000 1.000`
+au meme tirage, `omask 0x4025` (couleur **et** coordonnee armees), tampons crees neufs a chaque
+tirage, aucun refus d'allocation, aucun message de validation.
+
+Ce qui a ete essaye pour expliquer l'ecart, sans succes :
+
+1. remplir le tampon du slot 3 avec une **constante magenta** au moment de l'envoi
+   (`PS3BASE_WGPU_CONST_ATTR=3`) : toujours zero ;
+2. declarer les attributs en localisations **denses** 0,1,2 au lieu de 0,3,8
+   (`PS3BASE_WGPU_PACK_LOCS=1`) : toujours zero.
+
+Deux pistes restent, et elles sont ecrites pour la suite :
+
+* le pipeline reellement utilise n'est peut-etre pas celui construit avec `inputs=0x109` :
+  la cle du cache est comparee par `memcmp` sur une structure a remplissage, et deux cles
+  logiquement egales peuvent ne pas l'etre. Journaliser `k.inputs` et le pointeur de pipeline
+  **au moment du tirage** trancherait ;
+* l'entree SPIR-V de wgpu-native peut ne conserver que la localisation 0. Un nuanceur WGSL
+  ecrit a la main, avec les localisations 0, 3 et 8 et un schema qui les alimente, separe
+  "le module" de "le schema".
+
+**Lecon** : pour un attribut qui arrive nul, pousser sa valeur dans la couleur de sortie est un
+A/B a deux executions qui vaut mieux que dix lectures de code. Et l'emplacement de la sonde
+NaN
+qui n'existe pas.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
