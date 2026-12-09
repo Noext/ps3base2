@@ -66,3 +66,43 @@ Ce qui reste, seul candidat : les PUT des SPU n'ecrivent pas dans la plage que l
 lit. Mesure suivante, en journal texte et non en trace binaire : imprimer l'adresse d'une
 texture liee (0xc0800000, 0xc0f80000, 0xc1e80000 vus dans les evenements `TEX`) et les 20
 cibles de PUT SPU les plus frequentes de la meme fenetre, puis comparer.
+
+## 5. Ou vont les PUT des SPU, et ou lit la texture (mesure directe)
+
+Trace binaire illisible de facon fiable (les champs ne collent pas au struct `Rec`), donc
+sonde texte ajoutee dans le runtime : `PS3BASE_DMA_PUT_LOG=1` compte les PUT SPU par page
+de 64 Kio et imprime le haut du classement chaque seconde (`spuput`).
+
+Meme run, film en cours (t = 23 a 31 s) :
+
+    PUT 1880 pages: 05f60000 x940  05f70000 x564  0100b0000 x188  05f80000 x188
+                    0c4100000 x4 0c4110000 x4 0c4120000 x4 0c4130000 x4
+    PUT 1880 pages: 05f60000 x940  05f70000 x564  0100b0000 x188  05f80000 x188
+                    0c4180000 x4 0c4190000 x4 0c41a0000 x4 0c41b0000 x4
+
+Deux choses, nettes :
+
+1. le gros du trafic SPU va en **memoire principale** (`0x05f60000`, `0x05f70000`,
+   `0x05f80000`, plus `0x100b0000` qui est le port audio) ;
+2. une petite balayage regulier dans `0xc41xxxxx` (4 PUT par page de 64 Kio, la page
+   avancant de 64 Kio par seconde), soit du **VRAM** — mais pas la ou la texture lit.
+
+Et la texture du film, elle, est declaree **locale** :
+
+    texloc: off 0x800000 fmt 0x0001a529 raw 1 decoded 0 (0=local,1=main) our_loc 0
+            -> ea video+off=0xc0800000 (ea_used 0xc0800000) io_to_ea=0x50900000
+
+donc la texture lit `0xc0800000` en VRAM, et **aucun** PUT SPU n'ecrit dans cette page.
+Le contenu decode reste en memoire principale.
+
+## 6. Ce que cela designe
+
+Le transfert memoire principale -> VRAM n'a pas lieu : `nv3089 blits 0.0`, `copies 0.0`,
+`uploads 0.0`, et aucune ligne `rsxcopy` pendant le film. Sur la vraie console, ce
+transfert est soit un blit RSX (`cellGcmSetTransferImage`), soit une texture declaree en
+memoire principale. Ici, ni l'un ni l'autre n'est emis.
+
+Mesure suivante, ciblee : dans `draw()`, pour les quads immediats du film, imprimer
+l'unite de texture echantillonnee, sa base EA et la valeur des deux premiers mots de
+cette memoire. Cela dira si le quad lit la texture VRAM vide (transfert manquant) ou une
+autre surface (et laquelle).

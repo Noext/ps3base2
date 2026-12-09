@@ -8,6 +8,7 @@
 #include "runtime/loader.h"
 #include "runtime/log.h"
 #include "spu/aot.h"
+#include "spu/thread.h"
 #include "runtime/stacks.h"
 #include "runtime/sysutil_events.h"
 #include "hle/common.h"
@@ -521,6 +522,9 @@ int main(int argc, char** argv) {
          * run: a title that aborts never reaches the end of main(), and the whole
          * point of the counter is to be readable in a run that dies. */
         if (tick % 30 == 0 && tick) LOG_INFO("main", "%s", pgw::stats().c_str());
+        /* Self-guarded by PS3BASE_DMA_PUT_LOG: it must print even when the
+         * status dump is off, which is the normal run. */
+        spu::dma_put_dump();
         if (status && tick % 3 == 2) {
             spu::status_dump();
             guest::status_dump();
