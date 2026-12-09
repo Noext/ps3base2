@@ -2333,6 +2333,53 @@ n'est pas un defaut d'affichage, c'est un jeu qui ne dessine plus -- ce qui rest
 **Lecon** : pour un ecran noir, une seule question d'abord : les pixels remis a l'hote sont-ils
 noirs ? Tant qu'elle n'est pas tranchee, quatre pistes se disputent le meme symptome.
 
+### 5.70 Le differentiel Linux / Windows comme methode (mesure 2026-12-09)
+
+Quand une version Windows (ou console) n'avance pas alors que la version Linux du meme port le
+fait, la tentation est de chercher a l'aveugle dans la couche plateforme. Une mesure bat cette
+tentation : construire **la meme source pour les deux hotes**, lancer les deux avec **la meme
+sonde**, et comparer les journaux. La premiere difference est la cause ; l'absence de difference
+est aussi une information, et elle deplace le probleme.
+
+Le prealable a coute quatre corrections, et c'est la lecon la plus utile : **une branche Windows
+peut casser silencieusement la reference Linux**, puisque rien ne la reconstruit.
+
+| defaut | symptome a la compilation | correction |
+|---|---|---|
+| `gpu/ring.cpp` : `<windows.h>` + `VirtualAlloc` sans garde | `fatal error: windows.h` | `mmap` sous POSIX |
+| `gpu/vk_nop.cpp` : no-ops d'extensions Win32 (fullscreen-exclusive, winrt, *win32handle) | `was not declared in this scope` | filtre du generateur etendu, fichier regenere |
+| `gpu/wgpu_backend.cpp` : `Sleep(2)` | `Sleep was not declared` | `host::sleep_ms(2)` |
+| `gpu/wgpu_backend_stub.cpp` : API incomplete | `undefined reference to gpu::wgpu::device_ready()` | tous les points d'entree repondent "non" |
+
+Puis la mesure, sur le meme binaire de reference (`build-linux`, Vulkan) et le meme build Windows
+sous Wine, avec `PS3BASE_MIRROR_PROBE=1` (les entrees de tirage, journalisees des deux cotes) :
+
+```
+LINUX  mirrorprobe: vk #500  nv 4 idx 4 vtx 0.000 0.000 1.000 1.000 | 1280.000 0.000 1.000 1.000 | u0 0.002 -0.000 ...
+WINE   mirrorprobe: vk #500  nv 4 idx 4 vtx 0.000 0.000 1.000 1.000 | 1280.000 0.000 1.000 1.000 | u0 0.002 -0.000 ...
+```
+
+**Resultat** : les entrees sont identiques -- le jeu fait le meme travail dans les deux
+environnements. La difference n'est donc pas la plateforme mais le **rendu** :
+
+| | Linux + Vulkan | Windows/Wine + miroir wgpu |
+|---|---|---|
+| tirages | 15 052 en 60 s | 11 554 en 60 s |
+| images par seconde | ~50 | ~44 |
+| surface de rendu | **908 000 / 921 600 non noirs** | **0 / 921 600** |
+| viewport / scissor | 0,0,1280,720 | 0,0,1280,720 (mesure) |
+| pipelines | crees | crees, 0 erreur de validation |
+| banc d'essai du miroir | -- | 921 600/921 600 (le chemin pipeline+capture marche) |
+| profondeur toujours acceptee | -- | toujours noir |
+
+Ce que cela elimine, mesure par mesure : ce n'est ni le jeu, ni l'ordonnancement, ni le viewport,
+ni la creation de pipeline, ni la capture, ni le test de profondeur. Reste le **dessin lui-meme**
+dans le backend wgpu (donnees de sommets ou sortie du nuanceur), et c'est la prochaine piste.
+
+**Lecon** : avant de bissecter une couche plateforme, faire tourner la reference et l'accuse avec
+la meme sonde. Une journee de bissection peut se terminer sur "les entrees sont identiques, le
+defaut est ailleurs" -- et c'est une reponse.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

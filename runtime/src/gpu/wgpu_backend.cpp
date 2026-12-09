@@ -2079,8 +2079,23 @@ void draw(const DrawInputs& in) {
     if (!ib) return;
     wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, 0, uint64_t(in.index_count) * 4);
 
+    /* Probe of the per-draw state the mirror itself applies. Measured context: the
+     * Linux+Vulkan path renders the SAME draws into a 98.8% non-black surface,
+     * while this backend records thousands of draws into a fully black target with
+     * no validation error. A draw that reaches the pass but lands outside its
+     * viewport or its scissor writes nothing and reports nothing, so the numbers
+     * are the only way to tell 'clipped away' from 'wrong colour'. */
+    {
+        static std::atomic<uint32_t> n{0};
+        const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
+        if (k < 8) {
+            std::fprintf(stderr, "wgpu: drawprobe #%u vp %.1f %.1f %.1f %.1f sc %d %d %d %d tgt %ux%u nv %u idx %u\n",
+                         k, double(in.viewport[0]), double(in.viewport[1]), double(in.viewport[2]), double(in.viewport[3]),
+                         in.scissor[0], in.scissor[1], in.scissor[2], in.scissor[3],
+                         in.target_width, in.target_height, in.vertex_count, in.index_count);
+        }
+    }
     if (!bind_for(in)) return;
-
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
      * has to set them per draw. None of the three was set before: the viewport

@@ -18,11 +18,23 @@ namespace gpu {
 namespace wgpu {
 
 bool enabled() { return false; }
+bool device_ready() { return false; }
+void set_panel(void*) {}
 bool init(uint32_t, uint32_t) { return false; }
 void shutdown() {}
 void draw(const DrawInputs&) {}
 void clear(uint32_t, const float[4], float, uint32_t) {}
 bool capture_ppm(const std::string&, uint32_t, uint32_t) { return false; }
+/* The rest of the header has to resolve too. Without the WebGPU backend there is
+ * no surface, no frame and no readback, but a caller asking is not an error --
+ * measured: a configure with WGPU_DIR pointing at nothing stopped at link time
+ * on gpu::wgpu::device_ready(), so the "no wgpu" configuration did not work at
+ * all. */
+void request_frame() {}
+void present_frame() {}
+bool read_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
+void capture_frame_for_host() {}
+bool latest_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 
 uint32_t format_for(int) { return 0; }
 uint32_t compare_for(int) { return 0; }

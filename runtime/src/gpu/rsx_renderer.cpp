@@ -3845,6 +3845,22 @@ bool draw() {
      * difference unattributable, so nothing is re-derived. */
     { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
       if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase pre-mirror"); }
+    /* Differential probe, Vulkan side: the same numbers the mirror probe logs, read
+     * from the variables the Vulkan path draws with. Both builds reach this line, so
+     * the two runs can be compared without guessing which side is wrong. */
+    if (std::getenv("PS3BASE_MIRROR_PROBE")) {
+        static std::atomic<uint32_t> mpv{0};
+        const uint32_t k = mpv.fetch_add(1, std::memory_order_relaxed);
+        if (k < 6 || (k % 500) == 0) {
+            const float* v0 = vdata[0];
+            LOG_INFO("mirrorprobe", "vk #%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
+                     k, vcount, index_count,
+                     v0 ? v0[0] : 0.0f, v0 ? v0[1] : 0.0f, v0 ? v0[2] : 0.0f, v0 ? v0[3] : 0.0f,
+                     v0 ? v0[4] : 0.0f, v0 ? v0[5] : 0.0f, v0 ? v0[6] : 0.0f, v0 ? v0[7] : 0.0f,
+                     g_vp_constants[0], g_vp_constants[1], g_vp_constants[2], g_vp_constants[3],
+                     g_vp_constants[4], g_vp_constants[5], g_vp_constants[6], g_vp_constants[7]);
+        }
+    }
     if (wgpu::enabled()) {
         {
             static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
@@ -4032,8 +4048,28 @@ bool draw() {
                 if ((n % 60) == 0) gpu::wgpu::capture_frame_for_host();
             }
         }
-        wgpu::draw(win);
-    }
+        /* Differential probe of the mirror's inputs. The Linux+Vulkan build renders
+         * these same decoded draws into a 98.8% non-black surface; the wgpu mirror
+         * records them into a black target with a correct viewport, no validation
+         * error and no depth rejection. What is left is the DATA: the vertices and
+         * the transform constants. Logging them here (a place BOTH builds reach)
+         * makes the two runs comparable line by line. */
+        if (std::getenv("PS3BASE_MIRROR_PROBE")) {
+            static std::atomic<uint32_t> mp{0};
+            const uint32_t k = mp.fetch_add(1, std::memory_order_relaxed);
+            if (k < 6 || (k % 500) == 0) {
+                const float* v0 = win.vertex[0];
+                const float* u0 = static_cast<const float*>(win.uniform[0]);
+                LOG_INFO("mirrorprobe", "#%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f | tgt %ux%u texmask 0x%x",
+                         k, win.vertex_count, win.index_count,
+                         v0 ? v0[0] : 0.0f, v0 ? v0[1] : 0.0f, v0 ? v0[2] : 0.0f, v0 ? v0[3] : 0.0f,
+                         v0 ? v0[4] : 0.0f, v0 ? v0[5] : 0.0f, v0 ? v0[6] : 0.0f, v0 ? v0[7] : 0.0f,
+                         u0 ? u0[0] : 0.0f, u0 ? u0[1] : 0.0f, u0 ? u0[2] : 0.0f, u0 ? u0[3] : 0.0f,
+                         u0 ? u0[4] : 0.0f, u0 ? u0[5] : 0.0f, u0 ? u0[6] : 0.0f, u0 ? u0[7] : 0.0f,
+                         win.target_width, win.target_height, win.texture_mask);
+            }
+        }
+        wgpu::draw(win);    }
     if (query) {
         vkCmdEndQuery(cmd, g_qpool, qidx);
         g_counter_queries.push_back(qidx);
