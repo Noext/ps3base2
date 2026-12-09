@@ -2620,6 +2620,40 @@ Details d'implementation qui comptent pour un autre jeu :
 substituer l'entree suspecte par une valeur impossible a confondre. Et verifier qu'une option
 diagnostique s'applique vraiment : un drapeau mal analyse transforme une mesure en opinion.
 
+### 5.77 Jalon 3 : le jeu tourne sous Wine et rend ses ecrans (mesure 2026-12-09)
+
+Le binaire Windows, construit depuis Linux et lance sous Wine avec le miroir wgpu (D3D12 -> vkd3d),
+affiche successivement :
+
+| ecran | pixels non noirs | moyenne |
+|---|---|---|
+| ecran de titre (texte legal, PRESS X TO CONTINUE) | 467 940 | 20 |
+| menu principal (Start Game / Select) | 505 582 | 39 |
+| chargement de partie (logo + personnage) | 537 113 | 110 |
+
+Cadence mesuree : **1 981 flips en 66,5 s, soit ~30 images par seconde**, pire trame 861 ms, aucun
+plantage sur toute la session.
+
+Les entrees sont envoyees par un script, parce qu'un binaire Windows sous Wine sans fenetre ni
+manette ne recoit rien :
+
+```
+PS3BASE_VPAD_SCRIPT='cross@18:0.4,cross@26:0.4,start@34:0.4' ... wine build-win/ps3base.exe
+```
+
+Le format est `nom@seconde:duree` ; les noms sont ceux du pad (`cross`, `circle`, `square`,
+`triangle`, `start`, `select`, `up`..., `l1`..`r3`). C'est ce qui permet d'atteindre un menu en
+automatique, et donc de refaire la mesure sans personne devant l'ecran.
+
+**Un defaut reste visible** : un grand triangle noir couvre un coin de l'ecran de menu et de
+l'ecran de chargement. Il est stable, il ne vient pas des textures (les decoder n'a rien change sur
+sa forme) et il ressemble a un triangle dont un sommet est aberrant -- prochain point a mesurer, par
+la meme methode : forcer la couleur de sortie et regarder quelle geometrie couvre ce coin.
+
+**Lecon** : un jalon se prouve avec des chiffres et des ecrans, pas avec une absence de plantage.
+Les trois nombres ci-dessus (pixels, moyenne, flips) suffisent a refaire la mesure et a dire si une
+regression est apparue.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
