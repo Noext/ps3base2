@@ -2884,6 +2884,8 @@ Deux corrections, mesurees :
 | suppression de la garde de fenetre (lire un pad n'a pas besoin de fenetre ; seul le clavier, deja garde par le focus) | 8 pressions appliquees dans le journal, contre **0** avant |
 | `vscript_fill()` : application directe aux octets du pad quand aucun gamepad virtuel n'existe | filet de securite, meme sémantique que le chemin Windows |
 
+Le meme scenario avance sous Wine et pas sous Linux : c'est une **divergence de comportement du jeu**, pas de plateforme, et elle est le prochain point a mesurer -- comparer ce que le jeu lit du pad entre les deux hotes (bouton, duree, port du pad) plutot que de re-tester des variantes du script.
+
 Le jeu reste neanmoins au menu (3 surfaces, 4 textures) : l'entree arrive desormais au pad, mais ce
 scenario ne fait pas avancer le jeu. C'est le prochain point a mesurer, et il n'a plus rien a voir
 avec la plateforme : il faut comparer ce que le jeu attend (un appui plus long ? un autre bouton ?
