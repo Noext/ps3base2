@@ -1707,6 +1707,42 @@ Deux traces valent mieux que dix recompilations : `dx: loop started` a coute une
 elimine d'un coup toutes les hypotheses « la boucle ne tourne pas ». Ajouter **une trace avant et
 une apres** chaque appel susceptible de bloquer, avant d'ecrire la moindre correction.
 
+### 5.49 La chaine d'affichage est complete et vivante (mesure 2026-12-09)
+
+Le blocage n'etait ni wgpu, ni DXGI, ni le panneau : c'etait **une porte logique de ma coquille**.
+Dans la boucle de presentation, `have_frame = true` etait ecrit **apres** le bloc qui presente le
+magenta de secours — et ce bloc fait `continue`. L'affectation n'etait donc jamais atteinte : la
+boucle presentait du magenta **pour toujours**, alors que les images du runtime arrivaient.
+Symptome exact : ecran magenta, aucune ligne `dx: read`/`dx: presented`, aucune erreur. La lecon est
+la meme que 5.48 : une trace avant et apres chaque appel, et **relire l'ordre** des `continue`.
+
+Apres correction (0.1.9.8), la mesure est nette :
+
+```
+dx: read       x17
+dx: presented  x 8
+```
+
+et les trois captures cessent d'etre magenta : **19 756 octets, noir uni**. Ce noir est une
+information, pas un echec — c'est la **vraie image du runtime**, dont la cible est encore vide.
+Controle a 41 s : `Grove.exe` vivant, 716 Mo, et le miroir a bien atteint ses tirages
+(`mirror draw` x5 dans `gowa.log`).
+
+**Etat de la chaine, de bout en bout** :
+
+| maillon | etat |
+|---|---|
+| coquille -> panneau (DXGI de composition) | **prouve** (magenta plein ecran, 5.47) |
+| runtime -> coquille (capture sur le thread du jeu, tampon + mutex) | **prouve** (`dx: read`) |
+| coquille -> ecran, en continu | **prouve** (`dx: presented` x8, app vivante 41 s) |
+| contenu du miroir | **vide** : le miroir tire (`mirror draw`), mais sa cible reste noire |
+
+Le prochain travail n'est donc plus du portage Xbox : c'est le rendu du miroir, et il se fait
+**hors console**, sous Wine, ou la lecture de la cible fonctionne et s'ecrit en PPM
+(`PS3BASE_WGPU_READBACK`). Les suspects connus y sont deja visibles : `mirror tex unit N SKIPPED
+(texture null)` — les unites de texture sont nulles parce que `bind_texture` s'appuie sur des objets
+Vulkan qui n'existent pas en mode headless.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

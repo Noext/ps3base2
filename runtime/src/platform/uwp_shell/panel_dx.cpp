@@ -142,7 +142,10 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
     if (FAILED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back))) return 3;
     g_ctx->CopyResource(back.Get(), g_staging.Get());
     DXGI_PRESENT_PARAMETERS pp{};
-    return FAILED(g_swap->Present1(1, 0, &pp)) ? 4 : 0;
+    /* sync interval 0: Present1(1, ...) waits for a vblank that a composition
+     * swapchain on a panel does not always deliver -- measured: three frames
+     * presented, then the loop stopped without a single log line. */
+    return FAILED(g_swap->Present1(0, 0, &pp)) ? 4 : 0;
 }
 /* The present loop: ask the runtime for a finished frame, copy it into the
  * swapchain, present. One thread, no wgpu, no shader. */
@@ -156,6 +159,7 @@ DWORD WINAPI present_loop(LPVOID param) {
         VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buf) return 0;
     grove_log_appdata("dx: loop started");
+    static bool have_frame = false;
     int shown = 0;
     int reads = 0;
     for (;;) {
@@ -168,10 +172,14 @@ DWORD WINAPI present_loop(LPVOID param) {
                 grove_log_appdata(fm);
             }
             Sleep(16); continue; }
+        /* the read succeeded: stop presenting the magenta placeholder.
+         * Measured: setting this AFTER the gate made the gate permanent,
+         * because the gate continues before reaching the assignment -- the
+         * screen stayed magenta forever while real frames were arriving. */
+        have_frame = true;
         /* magenta until a real frame has been read back: a colour the UI never
          * uses, so a capture showing it proves the swapchain->panel path, and a
          * black screen then means the runtime's target itself is black. */
-        static bool have_frame = false;
         if (!have_frame) {
             static unsigned char* magenta = nullptr;
             if (!magenta) {
@@ -190,10 +198,13 @@ DWORD WINAPI present_loop(LPVOID param) {
                 continue;
             }
         }
-        have_frame = true;
         if (++reads == 1) grove_log_appdata("dx: first frame read ok");
+        if (reads % 60 == 0) {
+            char rm[64]; snprintf(rm, sizeof rm, "dx: read %d", reads); grove_log_appdata(rm);
+        }
         const int rc = grove_dx_present(buf, w, h);
-        if (rc == 0 && shown++ == 2) grove_log_appdata("dx: runtime frames on screen");
+        if (rc == 0 && shown++ == 0) grove_log_appdata("dx: first present returned");
+        if (rc == 0 && shown == 3) grove_log_appdata("dx: three frames presented");
         if (rc == 0 && shown % 120 == 0) {
             char pm[96];
             snprintf(pm, sizeof pm, "dx: presented %d frames %dx%d", shown, w, h);
@@ -210,7 +221,12 @@ DWORD WINAPI present_loop(LPVOID param) {
 }
 }  // namespace
 
+static DWORD WINAPI watchdog(LPVOID) {
+    for (;;) { Sleep(2000); grove_log_appdata("dx: watchdog alive"); }
+}
+
 extern "C" int grove_dx_present_loop(void* read_frame) {
+    CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr);
     CreateThread(nullptr, 0, present_loop, read_frame, 0, nullptr);
     return 0;
 }

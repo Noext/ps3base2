@@ -64,6 +64,8 @@ void* native_window();
 namespace gpu {
 namespace wgpu {
 
+void start_capture_thread();  /* forward: used by init() */
+
 namespace {
 
 struct StatsStore {
@@ -2281,7 +2283,42 @@ uint32_t g_frame_w = 0, g_frame_h = 0;
 std::atomic<uint32_t> g_frame_seq{0};
 }
 
+/* The capture runs on its OWN thread. Reasons, both measured:
+ *  - polling the device with a blocking wait from the HOST thread hung it forever
+ *    (nothing pending -> WaitAny never returns), and the shell showed magenta until
+ *    the app was killed;
+ *  - polling without waiting never completes the map, so no frame ever arrives.
+ * On a dedicated thread the wait is harmless: the game thread only asks for a frame,
+ * and the host only copies the last one published. */
+static std::thread g_cap_thread;
+static std::atomic<bool> g_cap_want{false};
+static std::atomic<bool> g_cap_stop{false};
+
+void start_capture_thread();
+
+static void capture_thread_main() {
+    while (!g_cap_stop.load()) {
+        if (!g_cap_want.exchange(false)) { Sleep(2); continue; }
+        if (!g.ready || !g.color) continue;
+        std::vector<uint8_t> px;
+        uint32_t w = 0, h = 0;
+        if (!read_frame(px, w, h) || !w || !h) continue;
+        std::lock_guard<std::mutex> lk(g_frame_mu);
+        g_frame_buf.swap(px);
+        g_frame_w = w;
+        g_frame_h = h;
+        g_frame_seq.fetch_add(1);
+    }
+}
+
+void start_capture_thread() {
+    if (g_cap_thread.joinable()) return;
+    g_cap_stop.store(false);
+    g_cap_thread = std::thread(capture_thread_main);
+}
+
 void capture_frame_for_host() {
+    if (g_cap_thread.joinable()) { g_cap_want.store(true); return; }
     if (!g.ready || !g.color) return;
     std::vector<uint8_t> px;
     uint32_t w = 0, h = 0;
@@ -2343,7 +2380,10 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     };
     mci.userdata1 = &map_cb;
     wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, size, mci);
-    for (int i = 0; i < 1000 && !map_cb.done; i++) wgpuDevicePoll(g.device, true, nullptr);
+    /* bounded poll: wgpuDevicePoll(wait=true) is a blocking WaitAny that never
+     * returns when nothing is pending -- measured: the host thread hung on the
+     * first read. Poll without waiting, a bounded number of times. */
+    for (int i = 0; i < 2000 && !map_cb.done; i++) wgpuDevicePoll(g.device, false, nullptr);
     if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
     const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
     if (!mapped) { wgpuBufferRelease(buf); return false; }

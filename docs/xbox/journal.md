@@ -131,4 +131,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Reste a trancher | ecran toujours magenta alors que `PRESENT_TEST` est absent du journal ; DLL de meme taille qu'avant | verifier l'empreinte de la DLL sur la console, puis la cible du miroir |
 | 2026-12-09 | Localiser le blocage | traces dans la boucle : `dx: loop started` puis rien, ni succes ni echec de lecture en 18 s | la boucle est **bloquee dans le premier `ps3base_uwp_read_frame`** ; suspect : `wgpuDevicePoll(wait=true)` bloquant cote runtime, mutex tenu |
 | 2026-12-09 | Correctif a tester hors console | `DevicePoll(wait=false)` borne, ou capture sur un thread dedie du runtime + sequence atomique + double tampon | a implementer sous Wine d'abord (la lecture y fonctionne) |
+| 2026-12-09 | Corriger la porte magenta | `have_frame = true` etait place apres un bloc qui fait `continue` : jamais atteint, magenta permanent | 0.1.9.8 : `dx: read` x17, `dx: presented` x8, captures **noires** (vraie image du runtime, cible vide) |
+| 2026-12-09 | Controler a 41 s | `Grove.exe` vivant, 716 Mo ; `mirror draw` x5 dans `gowa.log` | la chaine est complete ; reste le **contenu** du miroir |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |
