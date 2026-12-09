@@ -3405,6 +3405,55 @@ quand l'ecran a ete rendu au jeu. Il faut donc la **pont** :
 correction est ailleurs (capacite ou mode de jeu) et non dans le pont. Mesure d'abord, comme
 toujours.
 
+### 5.95 Le passage en jeu fait perdre le peripherique D3D12 (mesure 2026-12-09, 0.3.2.0)
+
+Menu atteint et **navigable a la manette** (valide par Maxime a la TV), « Start Game » lance le
+chargement, le chargement est **rapide**, puis l'application **meurt au passage en jeu**.
+
+#### Ce que dit le journal, sans relance
+
+`LocalState\stderr.log` (le seul endroit ou wgpu parle) :
+
+```
+thread '<unnamed>' (584) panicked at src/lib.rs:605:5:
+Error in wgpuQueueSubmit: Validation Error
+
+Caused by:
+  Parent device is lost
+```
+
+Le thread 584 est le **thread RSX**. Une panique Rust dans wgpu-native **aborte** le processus :
+rien ne peut l'intercepter cote C++, d'ou la disparition seche (0 processus Grove apres coup).
+
+Contexte immediat, lu dans `gowa.log` :
+
+| instant | evenement |
+|---|---|
+| 194,5 s | dernier point de rendu : menu, 3 surfaces, 33 583 tirages |
+| 221,9 s | **nouvelles cibles 128x128** creees par le jeu (color format 44, depth format 129) : debut du passage en jeu |
+| 230,8 s | derniere ligne : stats audio (626 blocs), puis plus rien |
+
+Aucune ligne `wgpu: ERROR`, aucun `texture refused`, aucun `out of memory` dans `gowa.log` :
+l'erreur n'apparait que dans `stderr.log`, ce qui est un piege a retenir -- **un journal de
+runtime vide en erreur ne prouve pas l'absence d'erreur**.
+
+#### Ecart avec Wine, mesure
+
+Sous Wine, la **meme** etape (chargement jusqu'en jeu) aboutit : la phase chargee est atteinte
+(32 surfaces, 284 textures, 41,5 img/s cote Linux, ~4 img/s cote Wine). La perte du peripherique
+est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
+
+#### Pistes, dans l'ordre
+
+1. **memoire GPU** : 478,8 Mio de textures au moment du menu, plus les nouvelles cibles du monde ;
+   la console en type Game annonce 8,69 Go de commit mais la memoire *dediee GPU* rapportee reste
+   536,9 Mio. Abaisser le budget de textures (192 -> 96 Mio) est le premier essai a faire ;
+2. **TDR / blocage GPU** : une perte de peripherique peut venir d'un submit trop long ; verifier
+   le temps par trame au moment du passage (le journal donne 451,8 ms sur une trame a 213 s) ;
+3. rendre le miroir **defensif** : ne plus soumettre quand une perte est detectable, pour
+   transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
+   signale la perte qu'en paniquant.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
