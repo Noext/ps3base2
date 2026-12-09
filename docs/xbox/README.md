@@ -2197,6 +2197,142 @@ Deux hypotheses, a trancher au prochain tour avant de recompiler quoi que ce soi
 fonction de log y est deja), pas sur `stderr`. Une sonde muette n'apprend rien, et deux versions ont
 deja ete depensees dessus.
 
+### 5.65 Le compteur qui mentait : « flip = 1 » n'etait pas le jeu (mesure 2026-12-09)
+
+Le tour precedent concluait « le jeu ne rend plus du tout » a partir de `frame: flip 1`. Le journal
+complet de la meme version dit le contraire :
+
+```
+I   0.394303 frame: flip 0 1280x720 nonblack 0/921600 (0.00%)
+I   3.421246 rsx: flip 61 (buffer 0) worst 1015.3 ms, >50ms 2, >100ms 2
+I   9.429785 rsx: flip 241 (buffer 0) worst 39.1 ms, >50ms 0, >100ms 0
+I  15.453967 rsx: flip 421 (buffer 0) worst 48.4 ms, >50ms 0, >100ms 0
+```
+
+`rsx: flip` compte les images du **guest** ; `frame: flip` compte les images **remises a l'hote**.
+Le jeu a donc rendu 421 images en 15,45 s (~27 img/s) et s'est arrete net entre 15,45 et 17,45 s.
+
+Deuxieme correction du meme releve : la boucle de `StreamThread` (`lr 0x2e0ae8`) est visible des
+**3,25 s**, pendant que le jeu rend a 30 img/s. Elle est chronique, pas la cause du blocage : la piste
+des sections 5.60 a 5.64 perd son statut de coupable principal.
+
+**Lecon** : avant de conclure d'un compteur, verifier de quoi il compte. Un compteur de l'hote et un
+compteur du guest peuvent differer d'un facteur 400 sans que rien ne soit faux ailleurs.
+
+### 5.66 Identifier le thread qui meurt, et le module du crash (mesure 2026-12-09)
+
+Le journal porte, par ligne, l'identifiant du thread hote. Les compter suffit a trouver le mort :
+
+| tid hote | lignes | de | a | canaux |
+|---|---|---|---|---|
+| **6508** | 220 | 0,34 s | **17,22 s** | `rsx` 92, `status` 37, `wgpu` 19 |
+| 2664 | 554 | 0,52 s | 275,92 s | `lv2` |
+| 7048 | 538 | 2,23 s | 276,13 s | `lv2`, `cellAudio` |
+
+Un seul cesse d'ecrire : celui qui a demarre par `null RSX FIFO thread started`. Le rapport de crash
+disait pourtant `thread host 0x0` (`guest::current()` est nul sur un thread natif) et `at ... (?)`
+pour l'instruction fautive. Deux ajouts dans `crash.cpp` ont rendu le reste exploitable :
+
+1. `current_thread_name()` au lieu de la chaine `"host"` : le thread s'appelle `RSX FIFO` ;
+2. `module_of(addr)` par le **PEB** (`GetModuleHandleEx` + `GetModuleFileNameW`), parce que
+   `SymInitialize(..., TRUE)` n'enregistre que les modules charges a l'instant de l'appel : une DLL
+   chargee paresseusement repond `?` pour toujours.
+
+Resultat, avec la pile complete et l'instruction fautive :
+
+```
+crash: exception 0xc0000005 at ... [ps3base.exe+0x8fb80] fault 0x... thread RSX FIFO 0x36c
+  #0 ps3base.exe+0x8fb80   #1 +0x92833   #2 +0x67a11   #3 +0x69fa1   #4 +0x162a09
+```
+
+`gdb -batch -ex "info symbol 0x14008fb80"` nomme `gpu::wgpu::bind_for(DrawInputs const&)`, puis le
+desassemblage montre la boucle : `movzbl 0x0(%r13,%rcx,1)` avec `add $0x61,%rcx` et
+`imul $0x100000001b3` -- un **hachage FNV echantillonne tous les 97 octets**.
+
+**Lecon** : sur un binaire sans symboles (la console), le nom du module et l'offset valent la pile
+entiere. `addr2line` rend `??` faute de DWARF, mais `gdb -ex "info symbol"` sur un build local de la
+meme source nomme la fonction, et le desassemblage nomme l'operation.
+
+### 5.67 Le hachage lisait hors du tampon decode (mesure 2026-12-09)
+
+`upload_texture()` hachait `width * height * bytes_per_texel` octets a partir du tampon decode, sans
+borne. Pour un format **en blocs** (BC1/BC3 : 8 ou 16 octets par bloc de 4x4 texels) ce produit vaut
+**16 fois** la taille reelle. La borne ajoutee le dit elle-meme quand elle mord :
+
+```
+W wgpu: unit 0: format 133 1024x1024 declares 8388608 bytes but the decode wrote 699056; reads clamped
+W wgpu: unit 0: format 137 1024x512  declares 8388608 bytes but the decode wrote 699040; reads clamped
+```
+
+699 056 octets = la somme des niveaux d'une BC1 1024x1024 (524 288 + 131 072 + ...), pas 8 Mio.
+Le hachage sortait donc du tampon et tombait sur des pages non validees du guest : acces violant,
+thread de rendu mort, jeu en attente pour toujours.
+
+Mesures apres la borne (lectures limitees a `Texture::bytes`, la longueur que le decode a vraiment
+ecrite) : sous Wine **0 crash, 2641 images en 58,5 s** ; sur la console **0 crash, 1441+ images**.
+
+**Lecon** : la taille declaree d'une texture n'est pas la taille de son tampon. Des qu'un format est
+en blocs, tout `largeur x hauteur x octets_par_texel` est faux d'un facteur 16 -- et un hachage
+echantillonne suffit a le prouver en sortant du tampon.
+
+### 5.68 La frontiere de trame et la capture a la demande (mesure 2026-12-09)
+
+Deux pieges distincts, mesures l'un apres l'autre, dans le meme essai de chaine d'affichage.
+
+**1. Le ring ne tournait pas.** `ring_alloc()` change de place quand `frame_serial()` change, et ce
+serial n'avance que dans `end_frame()` -- le present **Vulkan**. Une console ne l'atteint jamais :
+`ring buffer exhausted in one frame` **22 915 fois** en un essai, tirages sautes, cible noire.
+`gpu::end_frame_host()` fait la frontiere (serial + `rsx::frame_complete(false)`) depuis
+`present_frame()` ; mesure : **0 epuisement**.
+
+**2. La coquille ne recevait qu'une image.** `gpu::rsx::present()` rend vrai des que le peripherique
+wgpu existe, donc `gpu::flip()` -- l'autre appelant de `capture_frame_for_host()` -- ne tournait
+qu'une fois, avant le premier tirage. Le journal de la coquille le dit sans ambiguite :
+
+```
+dx: read 10020   dx: presented 10020 frames 1280x720
+```
+
+10 020 lectures de **la meme image noire**. La capture se fait desormais sur demande de l'hote :
+`ps3base_uwp_read_frame` pose un drapeau, `present_frame()` lit une image et la publie quand il est
+pose. Mesure : **1 621 images publiees en 59 s** ; cout : 26,6 img/s au lieu de ~40 (une lecture de
+3,7 Mo par trame publiee).
+
+**3. wgpu tuait le processus.** Un tirage enregistre sans groupe de liaison fait paniquer Rust au
+submit (`expects a BindGroup to be set at index 0`) et le processus disparait **sans rapport de crash**
+dans notre journal : `bind_for()` rendait `void`, `draw()` continuait. Il rend maintenant un booleen,
+et un tirage qui ne peut pas etre lie est saute. `stderr.log` repasse a vide.
+
+**Lecon** : un present qui « reussit » et un chemin de trame sont deux choses differentes. Le
+compteur a suivre est celui des images **remises a l'hote** (`frame published`), pas celui des
+presentations.
+
+### 5.69 Noir a la source : compter les pixels remis a l'hote (mesure 2026-12-09)
+
+Quand la TV est noire, quatre etages peuvent etre coupables : la cible du miroir, la lecture, la
+copie de la coquille, le present DXGI. Une seule mesure separe la chaine en deux -- compter les
+pixels non noirs du tampon juste avant de le remettre a l'hote :
+
+```
+host frame 1470: 0/921600 nonblack
+host frame 1620: 0/921600 nonblack
+```
+
+Le noir est **en amont** de la coquille. Le meme build sous Wine, avec `PS3BASE_WGPU_DUMP`, donne :
+
+| instant | pixels non noirs | phase |
+|---|---|---|
+| 6,5 s / 11,5 s / 16,5 s | 37 242 / 36 737 / 36 398 | film d'introduction |
+| 19,7 s et au-dela | **0** | apres le film |
+
+Le miroir *peut* donc peindre (le banc d'essai l'a deja prouve : 921 600/921 600), et le noir qui
+commence exactement a la fin du film se retrouve dans les deux environnements : apres le film, le
+guest ne tire presque plus (**0,15 tirage par trame** sur console contre ~18 sous Wine). Le noir
+n'est pas un defaut d'affichage, c'est un jeu qui ne dessine plus -- ce qui reste a instruire.
+
+**Lecon** : pour un ecran noir, une seule question d'abord : les pixels remis a l'hote sont-ils
+noirs ? Tant qu'elle n'est pas tranchee, quatre pistes se disputent le meme symptome.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
