@@ -2142,6 +2142,34 @@ Ce que cela change pour le diagnostic :
 verifier dans le runtime pourquoi elle echoue (le journal du runtime devrait contenir l'erreur
 correspondante — chercher, autour du meme instant, un `ENOENT`, un `EAGAIN` ou un refus de syscall).
 
+### 5.63 La boucle de nouvelle tentative appelle une METHODE VIRTUELLE (mesure 2026-12-10)
+
+Lecture de `f_002e0a3c` (`out-gta/ppu/gta_028.cpp`, corps a partir de `L_2e0a3c`) : la boucle fait,
+dans cet ordre,
+
+```
+0x2e0ab0  appel INDIRECT (vtable : [objet+16] -> +0 -> +8 -> +4)   <-- l'operation tentee
+0x2e0abc  f_0001af10                                              <-- trampoline de syscall
+0x2e0ac4  f_002bc0f8                                              <-- etat / compteur
+0x2e0ac8  if (cr4/0) goto L_2e0aec      // reussi -> on sort de la boucle
+0x2e0ae8  f_0001a6f4((5 - attempt) * 1000 us)   // echoue -> on dort et on reessaie
+```
+
+C'est donc : **appeler une methode virtuelle jusqu'a ce qu'elle reussisse**, avec une temporisation
+croissante. Le `StreamThread` de la console est dans ce schema ; le jeu n'atteint pas le rendu parce
+que cette methode n'aboutit pas.
+
+Ce que cela implique pour la suite : l'operation est **dans le jeu**, derriere un pointeur de
+fonction. Pour la nommer sans deviner, deux moyens :
+
+1. journaliser l'adresse de la cible de l'appel indirect (`ctx.ctr` a 0x2e0ab0) : elle donne
+   directement la fonction du jeu appelee en boucle ;
+2. comparer le retour de `f_0001af10` (trampoline de syscall) entre Wine et la console : sous Wine la
+   boucle aboutit, donc le syscall y renvoie autre chose.
+
+La premiere est un `LOG_INFO` d'une ligne dans le code recompilé — la meme methode que la sonde `lr`,
+et c'est ce qu'il faut faire au prochain tour.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
