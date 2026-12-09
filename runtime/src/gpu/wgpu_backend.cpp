@@ -2680,7 +2680,7 @@ bool bind_for(const DrawInputs& in) {
             static WGPUTextureView const d2 = dummy_view(WGPUTextureViewDimension_2D);
             static WGPUTextureView const d1 = dummy_view(WGPUTextureViewDimension_1D);
             const uint64_t occ = nfin2.fetch_add(1, std::memory_order_relaxed);
-            const bool want = occ >= 200000 && ((occ % 50000) == 0);
+            const bool want = occ >= 5000 && ((occ % 1000) == 0);
             if (want) {
                 std::string line;
                 for (const auto& e : be) {
