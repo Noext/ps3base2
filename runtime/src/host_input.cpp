@@ -340,7 +340,22 @@ void virtual_pad_button(int sdl_button, bool down) {
     if (!g_vpad || sdl_button < 0 || sdl_button >= SDL_GAMEPAD_BUTTON_COUNT) return;
     SDL_SetJoystickVirtualButton(g_vpad, sdl_button, down);
     SDL_UpdateJoysticks();
-    if (input_log()) LOG_INFO("input", "vpad button %d %s t=%.3f", sdl_button, down ? "down" : "up", now_s());
+    /* SDL_UpdateJoysticks updates JOYSTICK devices; the GAMEPAD view that
+     * poll_pad reads (SDL_GetGamepadButton) is refreshed by pumping events.
+     * Measured: without this, SDL_GetGamepadButton returns false right after a
+     * successful SDL_SetJoystickVirtualButton, so no press ever reaches the game
+     * on the POSIX side -- while Windows, which writes the pad bytes directly,
+     * works. */
+    SDL_PumpEvents();
+    SDL_UpdateGamepads();
+    if (input_log()) {
+        /* Read it straight back: the press is applied and visible in the log, yet
+         * the guest read no non-zero byte, so the question is whether the WRITE
+         * takes effect on the joystick or is lost before the gamepad read. */
+        SDL_Gamepad* gp = pad();
+        const bool seen = gp && SDL_GetGamepadButton(gp, SDL_GamepadButton(sdl_button));
+        LOG_INFO("input", "vpad button %d %s t=%.3f -> gamepad reads %d", sdl_button, down ? "down" : "up", now_s(), seen ? 1 : 0);
+    }
 }
 
 /* Scripted pad input, through the virtual pad rather than through fill().
@@ -528,8 +543,13 @@ void poll_pad(uint16_t* b) {
      * button/axis writes on SDL_UpdateJoysticks, so the state has to be pushed
      * before SDL_GetGamepadButton in the same frame sees it. */
     virtual_pad_tick();
-    /* Fallback that makes the script usable where no virtual pad can exist. */
-    if (!g_vpad) vscript_fill(b);
+    /* The scripted presses are applied DIRECTLY to the pad bytes, always -- not
+     * only when no virtual pad exists. Measured: on this host
+     * SDL_SetJoystickVirtualButton + SDL_UpdateJoysticks + SDL_PumpEvents still
+     * leaves SDL_GetGamepadButton returning false for the button just written, so
+     * the virtual-pad route delivers nothing to the guest. The direct route is
+     * what the Windows side has always used, and it is the one that works. */
+    vscript_fill(b);
     if (SDL_Gamepad* p = pad()) {
         auto btn = [&](SDL_GamepadButton x) { return SDL_GetGamepadButton(p, x); };
         if (btn(SDL_GAMEPAD_BUTTON_BACK)) press(b, 2, 0x01, 0);

@@ -306,6 +306,14 @@ void fill(uint32_t out) {
     b[20] = b[21] = b[22] = 0x200;
     b[23] = 0x200;
     host::poll_pad(b);
+    /* Does the GAME actually receive a press? Measured need: the same scripted
+     * pad drives Windows through the menu and leaves Linux on the menu, with the
+     * press confirmed applied on both sides ("vpad button ... down"). This says
+     * whether the non-zero bytes reach the guest read at all. */
+    if (std::getenv("PS3BASE_INPUT_LOG") && (b[2] || b[3])) {
+        static uint64_t n = 0;
+        if (n++ < 24) LOG_INFO("input", "cellPadGetData sees b2 0x%04x b3 0x%04x (pad read #%llu)", b[2], b[3], (unsigned long long)n);
+    }
     /* Queued commands: the whole menu sequence is written at once and played
      * back with fixed gaps, so external latency cannot shift a press onto the
      * wrong screen. */

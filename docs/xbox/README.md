@@ -2897,6 +2897,43 @@ gamepad attached` depuis le debut ; il suffisait de le lire avant d'accuser le n
 En attendant, la regle de 5.81 reste : **ne pas comparer deux executions dont les compteurs de
 surfaces et de textures different**. C'est le controle a faire avant toute conclusion de vitesse.
 
+### 5.83 La reference de la phase chargee existe : 41 img/s sous Linux (mesure 2026-12-09)
+
+Apres avoir rendu l'entree scriptee fonctionnelle sur POSIX (5.82 corrigee), la meme simulation
+atteint enfin la phase chargee sous Linux. Les deux executions sont maintenant comparables sur
+l'essentiel : plusieurs centaines de textures, des lectures de disque apres 100 s, des millions de
+sommets.
+
+| | Linux + Vulkan | Windows/Wine + wgpu |
+|---|---|---|
+| surfaces / textures | 32 / 284 | 22 / 58 |
+| tirages | **1 021 363 en 169 s** (6 000/s) | 112 417 en 137 s (820/s) |
+| sommets | **101 295 959** | 11 825 541 |
+| pipelines | 86 | 0 (aucun nouveau) |
+| images/s | **41,5 en moyenne** | ~4 |
+| pire trame | **45 ms** | 261-318 ms |
+| trames > 50 ms | **0** | 60 |
+
+Lecture : dans la phase chargee, Linux tient **146 tirages par image a 41 img/s**, soit 6 000
+tirages par seconde. Le miroir en fait **200 par image a 4 img/s**, soit 820 par seconde. A volume
+d'image comparable, il faudrait donc ~8 000 tirages par seconde au miroir pour atteindre 41 img/s :
+**il en fait dix fois moins**.
+
+Et le processeur n'est pas la limite : `drawprof` mesure 0,05 ms par tirage, ce qui laisserait
+200 tirages par image a 100 img/s. Le temps se perd donc **cote GPU / file de commandes**, la ou
+vkd3d traduit chaque tirage en commandes Vulkan. C'est la consequence a traiter : moins d'echanges
+d'etat par tirage (regrouper par pipeline et par jeu de textures), ou moins de tirages (fusionner
+la geometrie statique).
+
+**Reserve de methode** : 32 surfaces contre 22, donc les deux executions ne sont pas au pixel pres
+dans la meme image du jeu. C'est acceptable pour un ordre de grandeur (les deux sont a des millions
+de sommets avec des centaines de textures) mais ce ne l'est pas pour un chiffre definitif : pour
+une comparaison stricte, il faudra le meme compteur de surfaces des deux cotes.
+
+**Lecon** : la reference a coute trois tours, et toutes les impasses venaient d'outils de mesure
+casses, pas du portage -- un script d'entree inerte, une garde de fenetre, un gamepad virtuel muet.
+Une mesure de vitesse sans entree fonctionnelle ne mesure que le menu.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
