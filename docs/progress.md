@@ -1029,3 +1029,43 @@ table: that binary's lift has no switch at all, and it crashed first at 220 s on
 the old LLE fibre fault, so it never reached the dispatch. The attribution rests
 on the lift-level measurements above. See docs/findings/f-rdr-dispatch-table.md.
 
+
+## Milestone: the PPU lift in Rust, 22x, and the output is identical
+
+**Criterion:** every file the lift writes has the same md5 as the Python's, on
+three games, in a quarter of the time or better.
+
+The Python lift is one process, image by image and function by function: 100.16 s
+on Ratchet & Clank 2 on a 16-core machine, 118.32 s on Minecraft, 27.76 s on GTA
+San Andreas. `static_seeds` is 1% of it; cProfile puts 49% in `discover`
+(175,811 function explorations) and 40% in `Emitter.function` (4.1M
+instructions translated).
+
+`recomp/lift-rs` replaces both tools, keeps their command lines and files, and
+parallelises the explorations, the island scan, the covered-set union and the
+emission of every body (src/par.rs). The island fixed point stays sequential by
+construction; what changed is that a round no longer walks 1.9M instructions to
+find what became stale.
+
+```
+$ cd /workspace && LIFT=ps3base2/recomp/lift-rs/target/release/lift-rs
+$ python3 bench.py rc2 ps3base2/recomp/images-rc2.json
+TOTAL 100.16s
+$ python3 bench.py rc2-rs ps3base2/recomp/images-rc2.json $LIFT
+TOTAL 4.51s
+$ python3 cmpdirs.py run/rc2 run/rc2-rs
+IDENTICAL: 209 files, every md5 equal
+
+$ python3 cmpdirs.py run/mc run/mc-rsA
+IDENTICAL: 111 files, every md5 equal
+$ python3 cmpdirs.py run/gta run/gta-rsA
+IDENTICAL: 94 files, every md5 equal
+$ python3 cmpdirs.py run/rc2-rsA run/rc2-rsB     # parallel, twice
+IDENTICAL: 209 files, every md5 equal
+```
+
+Two Python behaviours had to be reproduced rather than repaired, and one cost a
+debugging session each: `islands()` never flushes the run it has open when the
+scan ends (flushing it added 345 functions to Minecraft), and `Image.word` is
+given negative offsets that Python resolves from the end of the slice. Details
+and the measurements: docs/lift-rs.md.
