@@ -3068,6 +3068,43 @@ Deux voies restent, dans cet ordre :
 L'option 1 est aussi la reponse au probleme de vitesse : 36 000 creations d'objet par trame
 n'est pas un chemin soutenable, quelle que soit la plateforme.
 
+### 5.87 Le blocage est corrige : la liberation manquait dans `present_frame` (mesure 2026-12-09)
+
+La cause du blocage de 5.86 n'etait pas une conception a revoir mais un appel manquant.
+`release_frame_buffers()` libere les tampons, l'anneau retire et les bind groups de la trame. Il
+etait appele au redimensionnement, a la lecture de trame et a l'arret -- **jamais lors d'une
+presentation normale**. Les bind groups ne pouvaient donc que s'accumuler.
+
+Correction : un appel a la fin de `present_frame()`, apres la soumission (un tampon de commandes
+soumis garde sa propre reference, donc liberer a cet instant est sur).
+
+| | avant | apres |
+|---|---|---|
+| bind groups vivants | **13 330 -> 36 413** (croissance sans fin) | **34-35** (stable) |
+| duree de session | blocage a 77,4 s | **150 s completes**, puis 235 s en session longue |
+| images/s | -- | **8 401 flips a 149,5 s (~56 img/s)**, pire trame 21,5 ms, 0 trame > 50 ms |
+| erreurs wgpu | -- | **0** |
+
+En session longue (235 s), la phase chargee est atteinte : 32 surfaces, 651 textures, 449 132
+tirages, 45 millions de sommets, 0 erreur. La cadence y est de ~7,5 img/s (pire trame 745 ms)
+contre 41,5 img/s sous Linux : l'ecart reste a traiter, mais le jeu ne meurt plus.
+
+#### Ce que cette correction apprend
+
+Une ressource creee par tirage n'est liberee que si **un chemin d'execution regulier** l'appelle.
+Les trois sites existants (redimensionnement, lecture de trame, arret) suffisaient a faire passer
+les essais courts et a laisser la fuite grandir sur une session longue. Le controle qui l'aurait
+trouve en une minute est celui de 5.78 : compter les creations et les liberations, et regarder
+**dans quelles fonctions** la liberation est appelee.
+
+#### Nouveau point ouvert : le cache de textures ne se vide pas
+
+Le journal des ressources montre 1 867 textures vivantes en fin de session (1770 -> 1867). Chacune
+est une texture RGBA televersee et gardee pour la duree du processus. Sur une console a 10 Go de
+memoire partagee, c'est le prochain risque : il faut une borne (LRU, ou liberation en fin de
+trame pour les textures d'une seule trame). A mesurer avant de corriger, comme le reste :
+consigner la taille et le nombre, puis decider.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

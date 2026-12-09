@@ -2791,6 +2791,14 @@ void present_frame() {
             tlast = tnow;
         }
     }
+    /* The frame's GPU objects are released HERE, at the frame boundary. They were
+     * released only on a resize, a readback and shutdown -- never on a normal
+     * present -- so the pending bind groups grew without bound: 13 330 -> 36 413 in
+     * the log, and when creation finally blocked on GPU memory no present could
+     * happen any more, so nothing was ever released. That is the deadlock measured
+     * at 77 s with the process at 0 % CPU. The encoder above has been submitted, so
+     * releasing now is safe: a submitted command buffer keeps its own reference. */
+    release_frame_buffers();
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
