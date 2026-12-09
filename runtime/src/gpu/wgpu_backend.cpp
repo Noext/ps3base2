@@ -159,6 +159,8 @@ struct Device {
     uint64_t ring_size = 0, ring_used = 0;
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
     int errors = 0;
+    /* Set once the GPU device is gone: submitting again would abort the process. */
+    bool lost = false;
     char first_error[512] = {0};
 };
 
@@ -185,6 +187,22 @@ void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, vo
     if (shown++ < 4) {
         std::fprintf(stderr, "wgpu: ERROR: %.*s\n", len, msg.data ? msg.data : "");
         std::fflush(stderr);
+    }
+    /* A LOST DEVICE must stop the mirror before it submits again: wgpu-native
+     * panics the whole process on the next wgpuQueueSubmit ("Error in
+     * wgpuQueueSubmit: Validation Error / Caused by: Parent device is lost",
+     * measured on the console at the moment the game entered its world). A panic in
+     * Rust aborts, so the only defence on this side is to stop submitting: the
+     * picture freezes instead of the application disappearing. */
+    if (msg.data && len > 0) {
+        std::string_view text(msg.data, size_t(len));
+        if (text.find("device is lost") != std::string_view::npos ||
+            text.find("Device lost") != std::string_view::npos ||
+            text.find("device was lost") != std::string_view::npos) {
+            d->lost = true;
+            std::fprintf(stderr, "wgpu: DEVICE LOST -- the mirror stops submitting (frozen image, process kept)\n");
+            std::fflush(stderr);
+        }
     }
     (void)type;
 }
@@ -332,6 +350,11 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
     return true;
 }
 
+/* Trimmed at the frame boundary only: see the note in upload_texture. Evicting the
+ * least recently used entries here is safe because the frame that used them has
+ * been submitted and keeps its own references. */
+void trim_texture_cache();
+
 void release_frame_buffers() {
     for (WGPUBuffer r : g.ring_retired) wgpuBufferRelease(r);
     g.ring_retired.clear();
@@ -341,6 +364,7 @@ void release_frame_buffers() {
     g.frame_bind_groups.clear();
     for (WGPUBuffer b : g.frame_buffers) wgpuBufferRelease(b);
     g.frame_buffers.clear();
+    trim_texture_cache();
 }
 
 void end_pass();
@@ -1433,28 +1457,53 @@ void drop_views_of(WGPUTexture t) {
         }
     }
 }
+
+/* The texture cache, at file scope so the frame boundary can trim it. */
+struct TexEntry {
+    WGPUTexture tex = nullptr;
+    uint64_t bytes = 0;
+    uint64_t last_frame = 0;
+};
+std::map<std::pair<const void*, uint64_t>, TexEntry> g_tex_cache;
+uint64_t g_tex_cache_bytes = 0;
+const uint64_t g_tex_budget = [] {
+    const char* e = std::getenv("PS3BASE_WGPU_TEX_BUDGET_MB");
+    const uint64_t mb = e ? uint64_t(std::atoll(e)) : 1536ull;
+    return mb * 1024ull * 1024ull;
+}();
+
+/* Evict the least recently used entries down to the budget. Called ONLY at the
+ * frame boundary: doing it while a frame is being recorded released a
+ * TextureView the frame own bind groups still referenced, and wgpu-core aborted
+ * the process -- "TextureView[Id(4,2)] is no longer alive", measured on the
+ * console 27 s in, at the Rockstar logo. Here everything recorded is submitted.
+ */
+void trim_texture_cache() {
+    /* Keep the RECENT working set: only entries a few frames old may go. Measured
+     * the hard way -- trimming every entry over budget left the mirror with 4 live
+     * textures, re-uploading the same images every frame, and the picture went
+     * black after 20 s while the game kept drawing. Memory limits must cost time,
+     * not the picture. */
+    const uint64_t now = g_frame_no.load();
+    const uint64_t keep_since = now > 3 ? now - 3 : 0;
+    for (auto e = g_tex_cache.begin(); e != g_tex_cache.end() && g_tex_cache_bytes > g_tex_budget;) {
+        if (e->second.last_frame >= keep_since) { ++e; continue; }
+        drop_views_of(e->second.tex);
+        wgpuTextureRelease(e->second.tex);
+        g_tex_cache_bytes -= e->second.bytes;
+        g_texture_count.fetch_sub(1);
+        e = g_tex_cache.erase(e);
+    }
+    g_texture_cache_bytes.store(g_tex_cache_bytes);
+}
+
 uint64_t texture_cache_size() { return g_texture_count.load(); }
 uint64_t view_cache_size() { return g_view_count.load(); }
 
 WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUTextureDimension dim) {
     if (!t.pixels || !t.width || !t.height) return nullptr;
-    /* Bounded cache. Measured before this: 1 867 live textures at the end of a
-     * 235 s session, never released -- on a console with 10 GB of shared memory
-     * that is a leak that ends the session, not a slow path. Entries carry their
-     * size and the last frame that used them, so the oldest ones can go. */
-    struct Entry {
-        WGPUTexture tex = nullptr;
-        uint64_t bytes = 0;
-        uint64_t last_frame = 0;
-    };
-    static std::map<std::pair<const void*, uint64_t>, Entry> cache;
-    static uint64_t cached_bytes = 0;
-    static const uint64_t budget = [] {
-        const char* e = std::getenv("PS3BASE_WGPU_TEX_BUDGET_MB");
-        const uint64_t mb = e ? uint64_t(std::atoll(e)) : 1536ull;
-        return mb * 1024ull * 1024ull;
-    }();
-    g_texture_cache_bytes.store(cached_bytes);
+    /* The cache lives at file scope now, so the frame boundary can trim it; see
+     * trim_texture_cache(). */
     const uint32_t bpt = t.bytes_per_texel ? t.bytes_per_texel : 4u;
     const size_t src_bytes = size_t(t.width) * t.height * bpt;
 
@@ -1486,8 +1535,8 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     /* The mip count is part of the key: the same bytes with a different chain
      * produce a different texture object, and reusing the level-0-only one for a
      * draw that samples the chain is a silent wrong answer. */
-    auto it = cache.find(key);
-    if (it != cache.end()) {
+    auto it = g_tex_cache.find(key);
+    if (it != g_tex_cache.end()) {
         it->second.last_frame = g_frame_no.load();
         return it->second.tex;
     }
@@ -1654,43 +1703,22 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     }
     s.upload_bytes += rgba.size();
     s.textures++;
-    /* Evict what this frame does not use, oldest first, before inserting. */
-    if (cached_bytes + rgba.size() > budget) {
-        const uint64_t now_frame = g_frame_no.load();
-        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
-            if (e->second.last_frame >= now_frame) { ++e; continue; }
-            drop_views_of(e->second.tex);
-            wgpuTextureRelease(e->second.tex);
-            cached_bytes -= e->second.bytes;
-            g_texture_count.fetch_sub(1);
-            e = cache.erase(e);
-        }
-        /* Still over budget means ONE FRAME's working set does not fit -- the case
-         * that broke the console (774 textures, 490 MiB, then texture creation
-         * refused). The budget must hold anyway: evict the oldest entries even if
-         * this frame used them. The cost is a re-upload next frame (quality and
-         * time), never a refused allocation and never a skipped draw. */
-        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
-            drop_views_of(e->second.tex);
-            wgpuTextureRelease(e->second.tex);
-            cached_bytes -= e->second.bytes;
-            g_texture_count.fetch_sub(1);
-            e = cache.erase(e);
-        }
-        static std::atomic<int> warned{0};
-        if (warned.fetch_add(1) < 3)
-            LOG_INFO("wgpu", "texture cache over budget: %llu MiB kept, budget %llu MiB, %zu entries",
-                     (unsigned long long)(cached_bytes / (1024 * 1024)), (unsigned long long)(budget / (1024 * 1024)), cache.size());
-    }
+    /* NO EVICTION HERE. Evicting while a frame is being recorded released a
+     * TextureView that the frame's own bind groups still referenced, and wgpu-core
+     * aborted the process: "assertion left == right failed: TextureView[Id(4,2)] is
+     * no longer alive" (measured on the console, 27 s in, at the Rockstar logo).
+     * The cache is trimmed at the FRAME BOUNDARY instead, in release_frame_buffers(),
+     * where everything recorded so far has been submitted. Inserting over budget is
+     * allowed: the trim at the next frame boundary keeps the total bounded. */
     {
         const auto tu1 = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(tu1 - tu0).count();
         g_tex_upload_ms.fetch_add(uint64_t(ms * 1000.0));
         g_tex_upload_n.fetch_add(1);
     }
-    cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
-    cached_bytes += rgba.size();
-    g_texture_cache_bytes.store(cached_bytes);
+    g_tex_cache[key] = TexEntry{tex, uint64_t(rgba.size()), g_frame_no.load()};
+    g_tex_cache_bytes += rgba.size();
+    g_texture_cache_bytes.store(g_tex_cache_bytes);
     g_texture_count.fetch_add(1);
     (void)unit;
     return tex;
@@ -2837,7 +2865,12 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * rendering into it) keeps one code path for both: the same texture a capture
  * reads is the one a monitor sees. */
 void present_frame() {
-    if (!g.ready) return;
+    /* A lost device must not be submitted to: wgpu-native PANICS inside
+     * wgpuQueueSubmit ("Parent device is lost") and a Rust panic aborts the
+     * process -- measured on the console when the game entered its world. Keeping
+     * the last picture on screen is a failure the owner can see and report; a
+     * vanished application tells nobody anything. */
+    if (!g.ready || g.lost) return;
     /* PS3BASE_WGPU_STATS=<n>: report what the mirror has accumulated every n
      * presents. Added to answer one question by measurement: the mirror draws
      * and then the run stops, so the exit-time summary never prints. If a
@@ -2856,6 +2889,7 @@ void present_frame() {
         presents++;
     }
     end_pass();
+    if (g.lost) return;
     const auto tp0 = std::chrono::steady_clock::now();
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);

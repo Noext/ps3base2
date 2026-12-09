@@ -124,6 +124,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * textures and 531 MiB uploaded, and every draw after that was skipped, so
      * the panel showed black while the Vulkan renderer kept working. The cache
      * budget is the knob that bounds it. */
+    /* Measured on the console: the dedicated GPU memory reported to a Dev Mode app
+     * is 512 MiB, and the device was LOST at the moment the game entered its world
+     * (new 128x128 targets, textures streaming) with 478 MiB of textures already
+     * cached. Keep far more room for the world's own targets. */
+    /* (le chemin du script pilote par le portail est pose dans ps3base_uwp_main,
+     * qui recoit le dossier inscriptible) */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
@@ -193,6 +199,27 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * textures and 531 MiB uploaded, and every draw after that was skipped, so
      * the panel showed black while the Vulkan renderer kept working. The cache
      * budget is the knob that bounds it. */
+    /* Measured on the console: the dedicated GPU memory reported to a Dev Mode app
+     * is 512 MiB, and the device was LOST at the moment the game entered its world
+     * (new 128x128 targets, textures streaming) with 478 MiB of textures already
+     * cached. Keep far more room for the world's own targets. */
+    /* Drivable from the portal: a vpad.txt in LocalState is re-read whenever it
+     * changes and replayed from that moment, so the menu can be walked into the
+     * world without a person at the pad, and the real pad keeps working. */
+    if (writable_dir) {
+        /* No <windows.h> in this translation unit on purpose (it is the portable
+         * part of the entry), so the path is built with the C library. The console
+         * path is ASCII (Q:\Users\UserMgr0\AppData\Local\Packages\...), and the
+         * byte-wise copy below says so instead of pretending to handle UTF-8. */
+        wchar_t vpad[1024];
+        swprintf(vpad, 1024, L"%s\\vpad.txt", writable_dir);
+        char narrow[2048];
+        size_t k = 0;
+        for (; vpad[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(vpad[k]);
+        narrow[k] = 0;
+        SetEnvironmentVariableW(L"PS3BASE_VPAD_FILE", vpad);
+        _putenv_s("PS3BASE_VPAD_FILE", narrow);
+    }
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");

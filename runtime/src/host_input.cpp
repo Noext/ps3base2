@@ -91,8 +91,72 @@ std::vector<ScriptPress> g_script;
 bool g_script_loaded = false;
 ULONGLONG g_script_t0 = 0;
 
+/* PS3BASE_VPAD_FILE=<path>: the SAME script syntax, but read from a file that is
+ * re-read whenever it changes, and replayed from the moment it changed. WHY: on a
+ * console the only way to drive the game without a person at the pad is to drop
+ * that file through the Device Portal, and a script read once at start-up cannot
+ * follow a menu into the world. The real pad keeps working throughout -- the
+ * script ADDS presses, it never replaces the pad. */
+bool reload_script_file() {
+    const char* path = std::getenv("PS3BASE_VPAD_FILE");
+    if (!path || !*path) return false;
+    static uint64_t last_size = 0;
+    static uint64_t last_time = 0;
+    struct Stat { uint64_t size, time; };
+    Stat st{0, 0};
+    {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return false;
+        st.size = (uint64_t(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        st.time = (uint64_t(fad.ftLastWriteTime.dwHighDateTime) << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    }
+    if (st.size == last_size && st.time == last_time) return false;
+    last_size = st.size;
+    last_time = st.time;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return false;
+    std::string text;
+    char buf[512];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    g_script.clear();
+    g_script_t0 = 0;   /* the times in the file are relative to THIS change */
+    g_script_loaded = true;
+    size_t pos = 0;
+    struct B { const char* n; int button; };
+    static const B names[] = {
+        {"cross", 0}, {"circle", 1}, {"square", 2}, {"triangle", 3},
+        {"start", 4}, {"select", 5}, {"up", 6}, {"down", 7}, {"left", 8}, {"right", 9},
+        {"l1", 10}, {"r1", 11}, {"l2", 12}, {"r2", 13}, {"l3", 14}, {"r3", 15},
+    };
+    while (pos < text.size()) {
+        size_t end = text.find(',', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string item = text.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = item.find('@');
+        if (at == std::string::npos) continue;
+        const std::string name = item.substr(0, at);
+        const std::string when = item.substr(at + 1);
+        const size_t colon = when.find(':');
+        int button = -1;
+        for (const B& b : names) if (name == b.n) button = b.button;
+        if (button < 0) { LOG_WARN("input", "vpad file: unknown control '%s'", name.c_str()); continue; }
+        ScriptPress sp;
+        sp.button = button;
+        sp.at = std::atof(when.substr(0, colon).c_str());
+        sp.hold = colon == std::string::npos ? 0.25 : std::atof(when.substr(colon + 1).c_str());
+        g_script.push_back(sp);
+        LOG_INFO("input", "vpad file: %s at %.2fs for %.2fs", name.c_str(), sp.at, sp.hold);
+    }
+    LOG_INFO("input", "vpad file reloaded: %zu presses", g_script.size());
+    return true;
+}
+
 void load_script() {
     g_script_loaded = true;
+    if (std::getenv("PS3BASE_VPAD_FILE")) return;   /* the file drives it */
     const char* env = std::getenv("PS3BASE_VPAD_SCRIPT");
     if (!env) return;
     struct B { const char* n; int button; };
@@ -127,6 +191,16 @@ void load_script() {
 
 void apply_script(uint16_t* b) {
     if (!g_script_loaded) load_script();
+    /* Cheap: one file attribute query, about four times a second is plenty for a
+     * person dropping a file through the portal. */
+    {
+        static uint64_t next_check = 0;
+        const uint64_t now = GetTickCount64();
+        if (now >= next_check) {
+            next_check = now + 250;
+            reload_script_file();
+        }
+    }
     if (g_script.empty()) return;
     if (!g_script_t0) g_script_t0 = GetTickCount64();
     const double t = double(GetTickCount64() - g_script_t0) / 1000.0;
