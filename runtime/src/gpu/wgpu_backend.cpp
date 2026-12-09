@@ -3283,6 +3283,29 @@ void draw(const DrawInputs& in) {
         }
         return;
     }
+    /* COMPOSITE VERTEX PROBE (log only). The renderer-side sonde spent its
+     * budget on menu quads (small, alpha 0/0.129). This reads the large
+     * fullscreen composite draw in play: first 4 vertices of slots 0 and 3
+     * as handed to the mirror, the declared inputs mask and the count. */
+    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint64_t> ncv{0};
+        const uint64_t occ = ncv.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5009) {
+            auto v4 = [&](uint32_t slot, uint32_t v) {
+                if (!in.vertex[slot] || v >= in.vertex_count) return std::string(" none");
+                char b[96];
+                std::snprintf(b, sizeof b, " %.3f %.3f %.3f %.3f",
+                                double(in.vertex[slot][v*4+0]), double(in.vertex[slot][v*4+1]),
+                                double(in.vertex[slot][v*4+2]), double(in.vertex[slot][v*4+3]));
+                return std::string(b);
+            };
+            LOG_INFO("wgpu", "composite draw occ %llu inputs 0x%x verts %u idx %u base %d blend %u/%u/%u eq %u wm 0x%x | s0:%s%s%s%s | s3:%s%s%s%s",
+                     (unsigned long long)occ, in.vertex_inputs, in.vertex_count, in.index_count, in.base_vertex,
+                     in.blend_enable, in.sfactor, in.dfactor, in.equation, in.write_mask,
+                     v4(0,0).c_str(), v4(0,1).c_str(), v4(0,2).c_str(), v4(0,3).c_str(),
+                     v4(3,0).c_str(), v4(3,1).c_str(), v4(3,2).c_str(), v4(3,3).c_str());
+        }
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
