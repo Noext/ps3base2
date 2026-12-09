@@ -43,3 +43,24 @@ pendant 22 s, aucune charge de travail n'est distribuée, et le jeu attend son o
 noyau qui attend un événement ne se réveille pas quand l'événement arrive (mailbox, `ch 0`,
 `ch 1`, ou le canal de signalement utilisé par SPURS), et le prouver par le compteur `insns`
 qui doit enfin monter.
+
+## Mesure 3 — le thread principal n'est pas bloqué, il cadence
+
+Le même vidage donne l'état de chaque thread PPU (`status: ppu ... blocked in <syscall> ...`).
+
+    status: ppu 0x1000000 'main_thread' blocked in 141 (r3 0x2710 r31 0x7c0dd0) syscalls +1234
+    status:    top syscalls 141x827
+    status:     <- ... clock_nanosleep+0x2a <- host::sleep_us(...)
+    status: ppu 0x100000c 'brbDriver'  blocked in 141 syscalls +7622 (7616x)
+
+Le thread principal fait donc **827 `sys_timer_sleep` en 9 s** : il est dans sa boucle de
+cadence, il dort entre deux images, et il **ne présente aucune image** (`flip 0.0%`). Les
+autres threads sont en attente normale : `MainSpursSpursHdlr0/1` (130/178), `_gcm_intr_thread`
+(130), les `fios` (113), `brbDriver` (141 en boucle lui aussi).
+
+Deux threads `GameContent` démarrent à 1,07 s et sortent immédiatement avec 0x0 — à vérifier,
+c'est peut-être la tâche de chargement dont la boucle attend le résultat.
+
+Le diagnostic change de nature : le moteur n'est pas bloqué dans un verrou, il tourne sa boucle
+sans rien dessiner. Le prochain pas est ce que la boucle attend avant de présenter (charge,
+`cellGcm*`, état de boot).
