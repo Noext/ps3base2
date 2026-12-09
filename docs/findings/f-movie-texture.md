@@ -150,3 +150,37 @@ rien ne la remplit. Le mur n'est pas le transfert, c'est le decodage lui-meme.
 Mesure suivante : instrumenter le decodeur Bink du jeu (code PPU lifte) — compter les
 appels a la fonction de decodage d'image et leur valeur de retour, pour distinguer "le
 decodeur n'est jamais appele" de "il est appele et echoue".
+
+## 10. Le lecteur Bink lit tout le film (mesure)
+
+`PS3BASE_FS_LOG=1` sur un run complet, lectures de `mpeg67.bik` :
+
+    95 lectures, de off 0x0 (44 o) a off 0xb80000 + 86624 o
+    octets couverts au maximum : 0xb95260 = 11,6 Mo sur 12,1 Mo du fichier
+    debit : 31 lectures la premiere seconde (en-tete + table), puis 4 a 9 par seconde,
+            soit environ 0,9 Mo/s, regulierement, jusqu'a la fin du film
+
+Le thread `Bink IO` consomme donc le fichier entier a debit constant. La lecture ne bloque
+pas et ne s'arrete pas : ce n'est pas la le mur.
+
+## 11. Etat exact du mur, apres toutes ces mesures
+
+| etape | etat mesure |
+|---|---|
+| lecture du `.bik` | **fait** : 11,6 Mo / 12,1 Mo, debit regulier |
+| authentification EDAT du lecteur | **fait** : `license 2 -> 0 (RIF key supplied)`, 0 echec |
+| travail SPU | **fait** : Ghetto 1,3e9 instructions, 1 880 PUT/s |
+| ecriture de la texture du film | **jamais** : aucun agent n'ecrit `0xc0800000` (l'epoch de veille ne bouge pas) |
+| transfert memoire -> VRAM | **jamais** : aucun registre nv3089 de transfert reecrit |
+| tirage du quad | **fait** : `imv 1 prim 8`, unite 0 a `0xc0800000` |
+
+Ce qui manque tient donc en une phrase : l'image decodee reste en memoire principale et
+**rien ne la copie dans la texture locale** que le quad echantillonne. Sur la console, cette
+copie est faite par le jeu (blit RSX) ou evitee (texture declaree en memoire principale).
+Le jeu ne fait ni l'un ni l'autre ici — et comme aucune autre voie n'ecrit cette page,
+le defaut est en amont, dans le choix de la surface que le jeu fait a l'execution.
+
+Piste la plus courte pour la suite : comparer, image par image, la surface que le jeu
+declare comme cible de rendu (`SURFACE_COLOR_TARGET`/`SURFACE_COLOR_AOFFSET`) pendant le
+film avec l'adresse de la texture qu'il echantillonne. Si elles different, le jeu renomme
+une surface que nous ne suivons pas (alias de surface), et c'est cette traduction qui manque.
