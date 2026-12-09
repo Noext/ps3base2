@@ -2107,8 +2107,10 @@ void draw(const DrawInputs& in) {
         static std::atomic<uint32_t> n{0};
         const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
         if (k < 8) {
-            std::fprintf(stderr, "wgpu: drawprobe #%u vp %.1f %.1f %.1f %.1f sc %d %d %d %d tgt %ux%u nv %u idx %u\n",
-                         k, double(in.viewport[0]), double(in.viewport[1]), double(in.viewport[2]), double(in.viewport[3]),
+            const uint32_t* fl = static_cast<const uint32_t*>(in.uniform[1]);
+            std::fprintf(stderr, "wgpu: drawprobe #%u omask 0x%x two_side %u psize 0x%x branch 0x%x vp %.1f %.1f %.1f %.1f sc %d %d %d %d tgt %ux%u nv %u idx %u\n",
+                         k, fl ? fl[12] : 0u, fl ? fl[13] : 0u, fl ? fl[14] : 0u, fl ? fl[15] : 0u,
+                         double(in.viewport[0]), double(in.viewport[1]), double(in.viewport[2]), double(in.viewport[3]),
                          in.scissor[0], in.scissor[1], in.scissor[2], in.scissor[3],
                          in.target_width, in.target_height, in.vertex_count, in.index_count);
         }

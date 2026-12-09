@@ -110,6 +110,16 @@ public:
         src << body.str();
         src << "    uint omask = flags.x;\n";
         src << "    out_col0 = (omask & 1u) != 0u ? o[1] : vec4(0.0, 0.0, 0.0, 1.0);\n";
+        /* GOWA_VP_DEBUG=1: write a CONSTANT into the interpolators this shader
+         * exports. Paired with GOWA_FP_DEBUG=4 (the fragment shows its in_col0),
+         * it answers one question the measurements left open: does the fragment
+         * stage receive the vertex stage's outputs at all? If the constant never
+         * appears, the link between the stages is broken; if it appears, the
+         * outputs are wired and it is the RSX output registers (omask/o[]) that
+         * are zero. */
+        if (const char* vd = std::getenv("GOWA_VP_DEBUG")) {
+            if (std::atoi(vd) & 1) src << "    out_col0 = vec4(0.0, 1.0, 1.0, 1.0);\n    out_tex0 = vec4(0.5, 0.5, 0.0, 1.0);\n";
+        }
         src << "    out_col1 = (omask & 2u) != 0u ? o[2] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    bool two_side = (flags.y & 1u) != 0u;\n";
         src << "    out_bfc0 = two_side && (omask & 4u) != 0u ? o[3] : out_col0;\n";

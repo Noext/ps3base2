@@ -2415,6 +2415,39 @@ Deux pieges de mesure corrobores au passage :
 entree) repond a la question en trois essais au lieu de vingt hypotheses. `GOWA_FP_DEBUG` et
 `PS3BASE_WGPU_TRIVIAL_FS` existaient deja ; il manquait les modes qui montrent les entrees.
 
+### 5.72 Le lien entre etages est bon ; l'etage vertex sort des registres nuls (mesure 2026-12-09)
+
+Deux essais croises repondent a la question laissee ouverte par 5.71.
+
+**1. Le transport vertex -> fragment fonctionne.** `GOWA_VP_DEBUG=1` force le vertex program
+a ecrire une couleur constante dans `out_col0` ; `GOWA_FP_DEBUG=4` fait afficher `in_col0` par
+le fragment. La constante apparait : **485 179 / 921 600 pixels**. Les interpolations passent
+donc bien d'un etage a l'autre.
+
+**2. Le registre de sortie est nul, et c'est legitime.** Le registre mesure au tirage :
+
+```
+wgpu: drawprobe #0 omask 0x4000 two_side 0 branch 0x0 vp 0.0 0.0 1280.0 720.0 sc 0 0 1280 720 ...
+```
+
+`OUTPUT_MASK = 0x4000` met **uniquement le bit 14** (coordonnee de texture, `out_tex0 = o[7]`).
+Il n'y a donc pas de couleur de sommet a lire -- le fragment tire sa couleur de la texture, ce
+qui est le comportement attendu de ce programme. Le mode 4 (couleur de sommet) etait noir parce
+que la couleur n'existe pas dans ce tirage, pas parce qu'elle etait perdue.
+
+Ce qui reste nul et n'est pas explique : `in_tex0.xy` (mode 8) et `fc[0].rgb` (mode 16). Les deux
+prochains essais sont donc :
+
+1. faire afficher au fragment la **texture echantillonnee** elle-meme (`texture(tex0,
+   in_tex0.xy)`) : si elle sort noire avec des substituts magenta, c'est la liaison des
+   textures ; si elle sort magenta, c'est la constante qui annule le produit ;
+2. journaliser `uniform_size[2]` (les litteraux `fc`) au tirage : un programme qui declare
+   `vec4 fc[1]` et recoit 0 octet calcule zero partout.
+
+**Lecon** : un registre a zero n'est pas forcement une panne. `OUTPUT_MASK` a zero sur le bit de
+couleur est un etat normal pour un programme qui ombre par texture ; c'est la confrontation du
+registre au *contenu attendu du nuanceur* qui evite de corriger une absence qui n'en est pas une.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
