@@ -106,3 +106,47 @@ Mesure suivante, ciblee : dans `draw()`, pour les quads immediats du film, impri
 l'unite de texture echantillonnee, sa base EA et la valeur des deux premiers mots de
 cette memoire. Cela dira si le quad lit la texture VRAM vide (transfert manquant) ou une
 autre surface (et laquelle).
+
+## 7. La texture du film est bien lue, et elle est vide (mesure a l'endroit du tirage)
+
+Sonde `PS3BASE_DRAW_TEX=1` : a chaque tirage, l'unite echantillonnee, son adresse,
+et les deux premiers mots de cette memoire. Pendant le film :
+
+    draw tex unit 0 off 0x800000  fmt 0x1a529 ea 0xc0800000 words 00000000 00000000 imv 1 prim 8
+    draw tex unit 0 off 0x1e80000 fmt 0x1a529 ea 0xc1e80000 words 00000000 00000000 imv 0 prim 6
+    draw tex unit 0 off 0xf80000  fmt 0x1e529 ea 0xc0f80000 words 00000000 00000000 imv 0 prim 6
+
+Le quad du film (`imv 1 prim 8`) lit donc l'unite 0 a `0xc0800000`, et cette memoire est
+a zero. Aucune autre surface n'est echantillonnee pour lui.
+
+## 8. Le jeu n'emet aucun transfert nv3089 (mesure)
+
+Histogramme des methodes du moteur de copie sur toute la trace RSX :
+
+    0xc000  1070   0x3137af00        (NV3089_SET_OBJECT)
+    0xc180  1070   0x66604200        (NV3089_SET_CONTEXT_DMA_NOTIFIES)
+    0xc184     1   0xfeed0000        (SET_CONTEXT_DMA_IMAGE)
+    0xc198     1   0x313371c3        (SET_CONTEXT_SURFACE)
+    0xc2fc..0xc31c, 0xc400..0xc40c   une seule fois chacun, a l'initialisation
+
+Autrement dit : l'objet et le DMA de notifications sont ecrits a chaque image (1070 fois),
+mais **tous les registres qui decrivent un transfert** (operation, format, offset source,
+IMAGE_IN) ne sont ecrits qu'une fois, au demarrage. Aucun blit n'est demande pendant le
+film — ce qui recoupe `nv3089 blits 0.0`.
+
+## 9. Conclusion des mesures
+
+Les trois voies sont fermees, chacune par une mesure :
+
+| voie | mesure |
+|---|---|
+| SPU ecrit dans la texture | non : le gros du trafic va en memoire principale (`0x05f6..`) |
+| un blit memoire -> VRAM | non : aucun registre de transfert nv3089 reecrit |
+| le cache de texture masque l'ecriture | non : `PS3BASE_TEX_REUPLOAD_ALL` reste noir |
+
+Donc **aucune image de film n'existe** : la texture VRAM n'est jamais remplie parce que
+rien ne la remplit. Le mur n'est pas le transfert, c'est le decodage lui-meme.
+
+Mesure suivante : instrumenter le decodeur Bink du jeu (code PPU lifte) — compter les
+appels a la fonction de decodage d'image et leur valeur de retour, pour distinguer "le
+decodeur n'est jamais appele" de "il est appele et echoue".

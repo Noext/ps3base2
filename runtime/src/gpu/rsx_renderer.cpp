@@ -3030,6 +3030,25 @@ bool draw() {
     uint64_t bind_start = ticks();
     for (uint32_t u = 0; u < 16; u++) {
         if (!(fp->textures & (1u << u))) continue;
+        /* PS3BASE_DRAW_TEX: which texture the draw actually samples, at what EA,
+         * and what that memory holds right now. "The film never reaches its
+         * texture" needs the sampled address on the record, not an inference
+         * from the bind list. Read-only. */
+        {
+            static const bool tlog = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+            if (tlog) {
+                static std::atomic<uint64_t> tn{0};
+                const uint64_t k = tn.fetch_add(1);
+                if (k < 60 || (k % 500) == 0) {
+                    const TextureRegs t = texture_regs(u);
+                    const uint32_t tea = lv2::rsx_address(t.offset, (t.format & 3) - 1);
+                    const uint32_t w0 = (tea && readable(tea, 8)) ? vm::read32(tea) : 0;
+                    const uint32_t w1 = (tea && readable(tea, 8)) ? vm::read32(tea + 4) : 0;
+                    LOG_INFO("rsx", "draw tex unit %u off 0x%x fmt 0x%x ea 0x%08x words %08x %08x imv %d prim %u",
+                             u, t.offset, t.format, tea, w0, w1, imv_draw ? 1 : 0, g_prim);
+                }
+            }
+        }
         Binding b = bind_texture(u, (fp->dims >> (u * 2)) & 3, colors, depth);
         tex_scales[u] = b.scale;
         images[ni] = {b.sampler, b.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
