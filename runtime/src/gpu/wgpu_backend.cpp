@@ -2375,7 +2375,9 @@ void capture_frame_for_host() {
             if (std::getenv("PS3BASE_WGPU_SELFTEST")) self_test();
         }
     }
-    if (g_cap_thread.joinable()) { g_cap_want.store(true); return; }
+    /* the capture thread is NOT used: it published exactly one frame and then
+     * stalled (measured on the console: "frame published #1" and nothing more), so
+     * the game thread captures inline -- the path that works under Wine. */
     if (!g.ready || !g.color) return;
     std::vector<uint8_t> px;
     uint32_t w = 0, h = 0;
@@ -2384,7 +2386,12 @@ void capture_frame_for_host() {
     g_frame_buf.swap(px);
     g_frame_w = w;
     g_frame_h = h;
-    g_frame_seq.fetch_add(1);
+    const uint32_t sq = g_frame_seq.fetch_add(1) + 1;
+    if ((sq % 30) == 1) {
+        char pm[96];
+        std::snprintf(pm, sizeof pm, "frame published #%u %ux%u", sq, w, h);
+        LOG_INFO("wgpu", "%s", pm);
+    }
 }
 
 bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
@@ -2440,7 +2447,8 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     /* bounded poll: wgpuDevicePoll(wait=true) is a blocking WaitAny that never
      * returns when nothing is pending -- measured: the host thread hung on the
      * first read. Poll without waiting, a bounded number of times. */
-    for (int i = 0; i < 2000 && !map_cb.done; i++) wgpuDevicePoll(g.device, false, nullptr);
+    for (int i = 0; i < 50 && !map_cb.done; i++) { wgpuDevicePoll(g.device, false, nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1)); }   /* 2000 polls froze the game thread: one frame published in 35 s */
     if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
     const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
     if (!mapped) { wgpuBufferRelease(buf); return false; }

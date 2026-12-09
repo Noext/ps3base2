@@ -146,4 +146,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-10 | Reparer les bind groups au lieu de sauter les tirages | entrees nulles remplacees par les substituts (`binding >= 64` = sampler, sinon texture) | `bind group: 4 null entries repaired with dummies` ; les tirages du jeu s'executent enfin |
 | 2026-12-10 | Ring buffer 8 Mo -> 64 Mo par image | `HOST_SLOT = 64 MiB` | `ring buffer exhausted in one frame` passe de **23 657** a **0** ; cible toujours noire |
 | 2026-12-10 | Prochaine mesure | capter a 30/45/60 s et comparer a 19 756 octets (noir uniforme) | a faire |
+| 2026-12-10 | Prouver que l'image est figee | `frame published #1` a 0,36 s, rien apres 50 s ; captures a 30/45/60/75 s toutes a 19 756 octets | **une seule image publiee** : la TV montre une image figee du demarrage ; trois correctifs essayes sans effet |
+| 2026-12-10 | Prochaine mesure | journaliser `g_enabled` aux cinq premiers `flip` + le code de retour de `read_frame` | a faire (une ligne bien placee, pas trois hypotheses) |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

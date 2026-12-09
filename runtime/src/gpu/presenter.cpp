@@ -932,7 +932,12 @@ bool init() {
     }
     load_slot(0);
     g.ready = true;
-    g_enabled = true;
+    /* no device, no presenter: with the Vulkan no-ops installed the calls
+     * above "succeed" and this used to set g_enabled = true on the CONSOLE,
+     * which silently disabled the host hand-over (flip() only captures in the
+     * !g_enabled branch). Measured: exactly ONE frame published in 50 s. */
+    g_enabled = g.device != VK_NULL_HANDLE;
+    LOG_INFO("gpu", "presenter enabled=%d (device %p)", int(g_enabled), (void*)g.device);
     LOG_INFO("gpu", "Vulkan presenter on %s, swapchain %ux%u", props.deviceName, g.swap_extent.width, g.swap_extent.height);
     return true;
 }

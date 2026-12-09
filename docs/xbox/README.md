@@ -1935,6 +1935,35 @@ La prochaine mesure ne demande aucune recompilation : **capter plus tard** (30 s
 comparer la taille des captures a celle du noir uniforme (19 756 octets). Une taille differente = du
 contenu.
 
+### 5.56 Une seule image est publiee, et c'est le verrou (mesure 2026-12-10)
+
+La capture a 30, 45, 60 et 75 s donnait **toujours 19 756 octets** (noir uniforme) : le noir n'est
+pas un probleme de rendu, c'est une image **figee**. La mesure qui le prouve tient en une ligne de
+journal cote runtime :
+
+```
+wgpu: frame published #1 1280x720      <-- et rien d'autre, meme apres 50 s
+```
+
+Une seule image est publiee vers la coquille, a 0,36 s. Tout ce que la TV a montre ensuite est cette
+image-la. Les causes essayees, et ce qu'elles ont donne :
+
+| tentative | resultat |
+|---|---|
+| capture sur le thread du jeu (au lieu d'un thread dedie) | toujours 1 publication |
+| attente de `MapAsync` bornee a 50 polls + 1 ms (au lieu de 2000 polls serres) | toujours 1 publication |
+| `g_enabled = (g.device != VK_NULL_HANDLE)` dans l'initialisation du presentateur | toujours 1 publication |
+
+Autrement dit : `presenter::flip` n'entre qu'**une fois** dans la branche `!g_enabled`, celle qui
+appelle la capture. La prochaine mesure doit le dire sans detour : **journaliser `g_enabled` a chaque
+`flip`** (les cinq premiers appels) avec le numero d'image. Si le drapeau passe a vrai apres le
+premier, il faut trouver qui l'ecrit ; si la branche est bien prise mais que la capture ne publie
+pas, c'est `read_frame` qui echoue (et il faut journaliser son code de retour).
+
+C'est la bonne facon d'attaquer : **une seule ligne de journal bien placee** vaut mieux que trois
+hypotheses. Les trois essais ci-dessus ont coute trois versions sans rien changer, faute d'avoir
+mesure l'etat du drapeau avant de le corriger.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
