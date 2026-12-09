@@ -2843,6 +2843,30 @@ queue des temps de trame, et etat des threads compare a une reference qui marche
 « bloquee » de « trop lente ». Ici, la reference Linux a rendu la reponse en une execution : le jeu
 allait bien, le rendu non.
 
+### 5.82 La reference Linux de la phase chargee n'existe pas encore : deux impasses d'entree (mesure 2026-12-09)
+
+Pour comparer la phase chargee, il faut que le jeu y arrive sur Linux. Deux tentatives, deux
+mesures :
+
+| tentative | ce qui a ete observe | pourquoi |
+|---|---|---|
+| `PS3BASE_VPAD_SCRIPT` (gamepad virtuel SDL) | 4 presses analysees dans le journal, aucune prise en compte ; le jeu reste au menu (3 surfaces, 4 textures) | POSIX passe par un joystick virtuel SDL, qui demande `/dev/uinput` -- absent du conteneur |
+| touches X11 par `xdotool` (XTEST) | fenetre trouvee (id 10485806), touches envoyees, jeu toujours au menu | sans gestionnaire de fenetres, la fenetre SDL ne recoit pas le focus clavier |
+
+La version Windows n'a pas ce probleme parce qu'elle applique le script **directement aux octets
+du pad** a la fin du sondage (voir le commentaire de `load_script`), sans passer par un peripherique.
+
+Deux voies pour combler le manque, par ordre de cout :
+
+1. **appliquer le script directement aux octets du pad sur POSIX aussi**, comme le fait deja le
+   chemin Windows : c'est la meme lecture de `PS3BASE_VPAD_SCRIPT`, appliquee apres le sondage du
+   pad. Quelques dizaines de lignes, et cela sert a tous les jeux portes ;
+2. lancer un gestionnaire de fenetres dans le conteneur (`openbox` ou equivalent) pour que la
+   fenetre SDL recoive le focus, puis piloter au clavier.
+
+En attendant, la regle de 5.81 reste : **ne pas comparer deux executions dont les compteurs de
+surfaces et de textures different**. C'est le controle a faire avant toute conclusion de vitesse.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
