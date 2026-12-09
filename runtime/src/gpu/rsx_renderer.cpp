@@ -3310,6 +3310,32 @@ bool draw() {
         ni++;
     }
     g_stats.phase[7] += ticks() - bind_start;
+    /* WHY does the fullscreen composite program come with NO texture? Measured
+     * 0.8.28.0: skipping draws with an empty texture mask removes the magenta and
+     * restores the HUD colours, so that draw paints the frame -- yet fp->textures
+     * says it samples nothing. Print what the GAME left in the texture registers
+     * and what this renderer resolved, for that exact program, so "the registers
+     * are empty" and "the registers hold a texture we failed to resolve" are told
+     * apart. Log only. */
+    if (fp->hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> nprobe{0};
+        if (nprobe.fetch_add(1, std::memory_order_relaxed) < 6) {
+            std::string regs;
+            std::string resolved;
+            for (uint32_t u = 0; u < 4; ++u) {
+                const uint32_t b = 0x1A00 + u * 0x20;
+                char m[128];
+                std::snprintf(m, sizeof m, " u%u[off 0x%x fmt 0x%x addr 0x%x c0 0x%x]",
+                              u, R(b) & 0x7FFFFFFF, R(b + 4), R(b + 8), R(b + 0xC));
+                regs += m;
+                std::snprintf(m, sizeof m, " u%u:%s", u, texture_units[u] ? "texture" : "none");
+                resolved += m;
+            }
+            LOG_INFO("rsx", "composite probe fp d962a5a2: fp->textures 0x%x, dims 0x%x, colors %zu, depth %d, surface %ux%u |%s |%s",
+                     fp->textures, fp->dims, colors.size(), depth ? 1 : 0, w, h,
+                     regs.c_str(), resolved.c_str());
+        }
+    }
     static const VkSampler dummy_sampler = sampler(TextureRegs{}, 1, false);
     for (uint32_t t = 0; t < 4; t++) {
         images[ni] = {dummy_sampler, g_dummy[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
