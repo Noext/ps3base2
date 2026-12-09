@@ -2328,6 +2328,17 @@ void start_capture_thread() {
 }
 
 void capture_frame_for_host() {
+    /* self_test from capture: this path runs for sure on the console (the shell
+     * receives frames), while present_frame() is never called there. Painting a
+     * magenta full-screen triangle tells us whether the mirror pipeline works at
+     * all, independently of the game's geometry. */
+    {
+        static bool once = false;
+        if (!once) {
+            once = true;
+            self_test();
+        }
+    }
     if (g_cap_thread.joinable()) { g_cap_want.store(true); return; }
     if (!g.ready || !g.color) return;
     std::vector<uint8_t> px;
@@ -2419,6 +2430,14 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
     /* The target is BGRA8Unorm (the RSX surface format), so the channels come
      * back swapped relative to the RGB order a PPM stores. */
     const bool bgra = g.color_format == WGPUTextureFormat_BGRA8Unorm;
+    {
+        static bool once = false;
+        if (!once) {
+            once = true;
+            LOG_INFO("wgpu", "readback: target format %d (%s), handing RGBA to the host",
+                     int(g.color_format), bgra ? "BGRA8, swapping" : "RGBA8, as is");
+        }
+    }
     std::vector<uint8_t> rgb(size_t(w) * h * 3);
     for (size_t i = 0; i < size_t(w) * h; i++) {
         const uint8_t* px = &rgba[i * 4];

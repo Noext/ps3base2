@@ -1845,6 +1845,35 @@ tirages RSX -> miroir wgpu (textures decodees sans Vulkan, cf. 5.51)
 Pour un portage, c'est le point de bascule : **l'application affiche ce que le jeu dessine**, et tout
 ce qui suit est du reglage de rendu, mesurable image par image.
 
+### 5.54 Le miroir peint bien : le banc d'essai couvre 100 % de la cible (mesure 2026-12-09)
+
+En branchant le banc d'essai dans `capture_frame_for_host()` (le seul chemin qui tourne a coup sur),
+la mesure tombe, sous Wine :
+
+```
+wgpu: self-test readback nonblack 921600/921600
+```
+
+C'est-a-dire : le pipeline du miroir se cree, le tirage plein ecran s'execute et **couvre la totalite
+de la cible** (1280x720 = 921 600 pixels). Le rendu du miroir n'est donc **pas** en cause, et les
+« 3 tirages » observes sur la console ne sont pas un echec de pipeline : c'est le **nombre de tirages
+que le jeu demande** avant l'ecran de licence.
+
+Reste la couleur : la console affiche un **aplat vert**, alors que le banc d'essai peint un triangle
+magenta. Deux hypotheses, et une mesure pour trancher :
+
+1. l'image du jeu est reellement verte a ce stade (effacement, ou texture unie) ;
+2. l'ordre des canaux est faux quelque part sur le chemin, et le vert est un magenta
+   mal interprete.
+
+**La mesure a faire** : faire ecrire au banc d'essai son propre PPM (il lit deja la cible), puis
+comparer pixel par pixel le PPM (cote runtime) et la capture (cote console). Si le PPM dit magenta et
+la capture dit vert, c'est l'echange de canaux de la copie D3D11 qu'il faut corriger ; si les deux
+disent vert, c'est le rendu du jeu.
+
+C'est la bonne facon de travailler a partir d'ici : **une image de reference par etape**, du runtime
+jusqu'a l'ecran, et une comparaison a chaque saut.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
