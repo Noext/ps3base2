@@ -3576,6 +3576,54 @@ bool draw() {
             decode_vertices(d.type, d.size, d.src + size_t(v0) * d.stride, d.stride, nv, d.out + size_t(v0) * 4);
         }
     }
+    /* COMPOSITE QUAD PROBE (log only). fp d962a5a2efcab5cd is one slot, and
+     * skipping it removed a fullscreen opaque magenta in 0.8.28.0. A one-slot
+     * program that samples nothing can only tint through (1) the vertex colour
+     * it copies, (2) the immediate attribute SET_VERTEX_DATA4F the game set when
+     * that attribute has no array, or (3) a blend state wider than intended.
+     * Print all three at the draw, so the magenta is attributed to data, to the
+     * immediate fallback, or to blend -- not guessed. */
+    if (fp->hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> ncomp{0};
+        if (ncomp.fetch_add(1, std::memory_order_relaxed) < 6) {
+            const uint32_t a = fp_ea + fp->start_slot * 16;
+            uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+            if (readable(a, 16)) { const uint32_t* q = reinterpret_cast<const uint32_t*>(vm::ptr(a)); w0 = q[0]; w1 = q[1]; w2 = q[2]; w3 = q[3]; }
+            const uint32_t op = ((w0 >> 24) & 0x3F) | (((w2 >> 31) & 1) << 6);
+            const uint32_t srcword = w1;
+            const uint32_t stype = srcword & 3;
+            uint32_t attr = 0; std::string srcdesc;
+            if (stype == 1) { attr = (w0 >> 13) & 0xF; srcdesc = "input attr " + std::to_string(attr); }
+            else if (stype == 0) srcdesc = "register r" + std::to_string((srcword >> 2) & 0x3F);
+            else if (stype == 2) srcdesc = "literal";
+            else srcdesc = "zero";
+            const uint32_t dst = (w0 >> 1) & 0x3F;
+            const uint32_t dmask = (w0 >> 9) & 0xF;
+            LOG_INFO("rsx", "composite slot ea 0x%x start %u len %u words %08x %08x %08x %08x opcode 0x%x src %s dst r%u mask 0x%x bits(w1>>18) %u no_dest %u",
+                     a, fp->start_slot, 1u, w0, w1, w2, w3, op, srcdesc.c_str(), dst, dmask,
+                     (w1 >> 18) & 7, (w0 >> 30) & 1);
+            for (uint32_t v = 0; v < 4 && v < vcount; ++v) {
+                std::string av;
+                for (uint32_t i = 0; i < 16; ++i) {
+                    if (!vdata[i]) continue;
+                    const uint32_t f = R(VERTEX_ARRAY_FORMAT + i * 4);
+                    const uint32_t ty = f & 7, sz = (f >> 4) & 0xF, st = (f >> 8) & 0xFF;
+                    const float* d = vdata[i] + (vstrides[i] == 0 ? 0 : v * 4);
+                    char m[160];
+                    std::snprintf(m, sizeof m, " a%u[ty%u sz%u st%u imm%d %.3f %.3f %.3f %.3f]", i, ty, sz, st,
+                                  g_imm_set[i] ? 1 : 0,
+                                  (sz || g_imm_set[i]) ? d[0] : 0.0f, (sz || g_imm_set[i]) ? d[1] : 0.0f,
+                                  (sz || g_imm_set[i]) ? d[2] : 0.0f, (sz || g_imm_set[i]) ? d[3] : 0.0f);
+                    av += m;
+                }
+                LOG_INFO("rsx", "composite vert %u:%s", v, av.c_str());
+            }
+            LOG_INFO("rsx", "composite state omask 0x%x depth_test %u func 0x%x mask %u | COLOR_MASK 0x%x BLEND_ENABLE 0x%x BLEND_ENABLE_MRT 0x%x BLEND_SFACTOR 0x%x BLEND_DFACTOR 0x%x BLEND_EQUATION 0x%x color_write_mask0 0x%x",
+                     R(OUTPUT_MASK), R(DEPTH_TEST_ENABLE), R(DEPTH_FUNC), R(DEPTH_MASK),
+                     R(COLOR_MASK), R(BLEND_ENABLE), R(BLEND_ENABLE_MRT), R(BLEND_SFACTOR), R(BLEND_DFACTOR), R(BLEND_EQUATION),
+                     color_write_mask(0));
+        }
+    }
     {
         static const bool fill = std::getenv("PS3BASE_VTXFILL") != nullptr;
         static std::atomic<uint32_t> fn{0};
