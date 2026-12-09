@@ -3454,6 +3454,80 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.102 Le cout d'un tirage grandit avec les objets wgpu vivants : le mesurer par etapes (mesure 2026-12-09)
+
+**Symptome.** En jeu, la console tombe a ~0,1 image/s alors que le meme code sous Vulkan tourne a
+60 img/s. Le cout du miroir par tirage n'est pas constant : il passe de 570 us a 1488 us en 30 000
+tirages, et les `slowframe` montent de 3 s a 13 s. Un cout PAR TIRAGE qui grandit est un cout qui
+depend de l'etat accumule, pas de la trame.
+
+**Methode.** Quatre sondes emboitees, chacune n'ajoutant qu'un decoupage, jamais un changement de
+comportement. Chaque sonde est ecrite dans `gowa.log` (LOG_INFO), jamais sur `stderr` : sur console
+`stderr.log` reste a 0 octet.
+
+1. `counters: ... pre-t0 N us (resize M us over K)` : le segment de `draw()` qui precede le premier
+   point de mesure (balayage des textures, enregistrement dans l'anneau, `getenv`, et surtout le
+   redimensionnement de cible). Il etait invisible et valait jusqu'a 4,2 ms par tirage.
+2. `resize decomp:` flush / release / create / clear : `release` et `create` sortent a 10 ms et 25 ms
+   au total sur 89 redimensionnements -- innocents. Tout est dans `flush` et `clear`.
+3. `resize sub:` endpass / submit0 / relbuf / clearrec / clearsub : `endpass` 0 us, `submit0` 5 ms,
+   `clearrec` 12 ms, et **`relbuf` 7,2 s, `clearsub` 8,3 s** : liberer des objets et soumettre coute,
+   pas preparer.
+4. `resize sub2:` ring / bg / buf / clearsubmit / clearrelcb : la boucle qui libere les
+   **bind groups** prend 8,5 s a elle seule (95 ms par redimensionnement), le `QueueSubmit` du clear
+   8,3 s ; les buffers de ring et les autres buffers sont a 3 us et 23 us.
+
+**Ce que montre le comptage d'objets vivants** (`live objects:` toutes les 5 000 tirages) :
+
+```
+draws 20001  bindgroups  16  samplers 11  views 754   texcache 536 Mio
+draws 30001  bindgroups 466  samplers 25  views 1036  texcache 536 Mio
+draws 35001  bindgroups 641  samplers 25  views 1036  texcache 535 Mio
+```
+
+Les bind groups grimpent (16 -> 641) pendant que le nombre de textures, de vues et d'octets en
+cache reste plat. Le miroir cree **un bind group par tirage** et ne le reutilise jamais ;
+`release_frame_buffers()` les relache bien cote runtime (`frame_bg` retombe entre deux trames), mais
+une trame dure 7 a 12 s, donc wgpu-core en garde des centaines referencer par les commandes
+soumises jusqu'a ce que le GPU les termine -- et chaque `wgpuBindGroupRelease` puis chaque
+`wgpuQueueSubmit` doit reparcourir cet ensemble.
+
+**Contre-mesures qui innocentent les autres pistes** (meme banc, memes conditions) :
+
+- budget textures 192 Mio contre 512 Mio : cout par tirage 2321 us contre 2219 us a 36 000 tirages,
+  donc les textures ne sont pas la cause ;
+- `sampler_for()` passait d'un balayage lineaire de tous les jeux de registres a un memo direct +
+  une carte ordonnee (la forme que le chemin Vulkan utilise deja) : cout par tirage inchange ;
+- `drop_views_of()` balayait toute la carte des vues a chaque eviction, il ne parcourt plus que la
+  plage de la texture concernee : inchange ;
+- `PipeKey` zero-initialise : les pipelines cessent d'etre recrees (`created` = taille du cache), et
+  le debit ne bouge pas.
+
+**La lecon transposable.** Quand un cout par tirage grandit, ne pas chercher dans le chemin du
+tirage : compter les **objets vivants** (bind groups, buffers, encodeurs, vues) a intervalle fixe,
+puis decouper le segment fautif jusqu'a la boucle. Ici, trois sondes ont suffi a deplacer la
+question de « quel GPU rame » a « quel objet cree par tirage reste vivant ».
+
+**Essai refute (0.8.15.0, mesure 2026-12-09).** Reutiliser un bind group par jeu de
+textures/samplers avec des offsets uniformes dynamiques rend bien l'ensemble vivant plat (0 a 25
+bind groups au lieu de 641), mais fait passer `tail-after-index` de **0,52 ms a 10,1 ms par
+tirage** : sur ce backend, `SetBindGroup` avec offsets dynamiques coute vingt fois plus que de
+creer un bind group neuf. Le port garde donc un bind group par tirage (0.8.16.0) ; la machinerie
+de cache reste vide et documentee dans `wgpu_backend.cpp`.
+
+Deux details qui ont coute un aller-retour chacun : `WGPU_WHOLE_SIZE` sur une liaison uniforme
+donne la taille du buffer entier (64 Mio), au-dela de `maxUniformBufferBindingSize` -- le submit
+echoue alors avec `BindGroup ... is invalid`, et c'est `stderr.log` qui le dit, pas `gowa.log` ;
+et un `return` anticipe sur cache touche saute le bloc `counters`, donc les compteurs cessent
+d'apparaitre sans qu'aucune erreur ne soit signalee -- placer les compteurs avant tout retour
+anticipe.
+
+**Prochaine mesure.** Vulkan natif tient 60 img/s avec le meme code (un bind group par tirage) :
+la difference est donc dans `SetBindGroup` et l'allocation de descripteurs de **wgpu-hal dx12**.
+C'est la que la prochaine mesure doit aller, pas dans le runtime.
+
+---
+
 ### 5.101 Un `-O0` resté dans le cache se lit comme un probleme de GPU (mesure 2026-12-09)
 
 Symptome : sur la console, le jeu tourne, affiche son interface, joue son, mais a **0,3 image par

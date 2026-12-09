@@ -1,4 +1,5 @@
 #include "object.h"
+#include "waitstats.h"
 
 #include "runtime/syncwatch.h"
 
@@ -228,6 +229,7 @@ LV2_SYSCALL(106, sys_cond_destroy) {
 }
 
 LV2_SYSCALL(107, sys_cond_wait) {
+    waits::Timer _w(waits::COND_WAIT);
     auto c = get<Cond>(u32arg(ctx, 0));
     if (!c) return CELL_ESRCH;
     /* PS3BASE_COND_TRACE: name the cond, its mutex owner and the timeout. A

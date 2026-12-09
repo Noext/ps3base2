@@ -130,8 +130,18 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * cached. Keep far more room for the world's own targets. */
     /* (le chemin du script pilote par le portail est pose dans ps3base_uwp_main,
      * qui recoit le dossier inscriptible) */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
-    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
+    /* 512 MiB, not 192: the old value was chosen while the package ran as an APP
+     * (1 GB limit) and the game asks for about 478 MiB of textures in game. Now that
+     * the package runs as a GAME (CommitLimit 8.09 GB measured while running), the
+     * budget must stop being the thing that decides. Keep the LOWEST value that shows
+     * the world without refusals -- measure, do not guess. */
+    /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
+     * where the time went (draw / textures / hash / present / fence). The game clock
+     * is the authority on speed -- one game minute is one real second. */
+    SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
+    _putenv_s("GOWA_SLOW_FRAME_MS", "50");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
     _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
@@ -224,8 +234,18 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         SetEnvironmentVariableW(L"PS3BASE_VPAD_FILE", vpad);
         _putenv_s("PS3BASE_VPAD_FILE", narrow);
     }
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
-    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
+    /* 512 MiB, not 192: the old value was chosen while the package ran as an APP
+     * (1 GB limit) and the game asks for about 478 MiB of textures in game. Now that
+     * the package runs as a GAME (CommitLimit 8.09 GB measured while running), the
+     * budget must stop being the thing that decides. Keep the LOWEST value that shows
+     * the world without refusals -- measure, do not guess. */
+    /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
+     * where the time went (draw / textures / hash / present / fence). The game clock
+     * is the authority on speed -- one game minute is one real second. */
+    SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
+    _putenv_s("GOWA_SLOW_FRAME_MS", "50");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
     _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");

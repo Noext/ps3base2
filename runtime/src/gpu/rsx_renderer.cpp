@@ -3199,7 +3199,14 @@ bool g_mv_done = false;
 std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
 
+/* Where do the seconds go? slowframe counts ~7.9 ms per draw and the mirror's own
+ * marks explain at most 2 ms, so time the RENDERER side of a draw and the mirror call
+ * separately: "before" is everything this function does up to the call, "mirror" is
+ * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
+static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
+
 bool draw() {
+    const auto _rd_t0 = std::chrono::steady_clock::now();
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
      * other question answered first. */
@@ -4168,7 +4175,21 @@ bool draw() {
                          unsigned(R(SCISSOR_HORIZONTAL) >> 16), unsigned(R(SCISSOR_VERTICAL) >> 16));
             }
         }
-        wgpu::draw(win);    }
+        {
+            const auto _rd_t1 = std::chrono::steady_clock::now();
+            wgpu::draw(win);
+            const auto _rd_t2 = std::chrono::steady_clock::now();
+            auto us = [](auto a, auto b) { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count()); };
+            t_rdraw_before_us.fetch_add(us(_rd_t0, _rd_t1), std::memory_order_relaxed);
+            t_rdraw_mirror_us.fetch_add(us(_rd_t1, _rd_t2), std::memory_order_relaxed);
+            const uint64_t n = n_rdraw.fetch_add(1, std::memory_order_relaxed) + 1;
+            if ((n % 1200) == 0) {
+                LOG_INFO("drawprof2", "renderer draw: before mirror %llu us, mirror %llu us (per draw, %llu draws)",
+                         (unsigned long long)(t_rdraw_before_us.load() / n),
+                         (unsigned long long)(t_rdraw_mirror_us.load() / n),
+                         (unsigned long long)n);
+            }
+        }    }
     if (query) {
         vkCmdEndQuery(cmd, g_qpool, qidx);
         g_counter_queries.push_back(qidx);

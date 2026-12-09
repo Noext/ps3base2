@@ -72,6 +72,28 @@ void start_capture_thread();  /* forward: used by init() */
  * published. Declared up here because present_frame() reads it and is defined
  * long before the capture code. */
 std::atomic<bool> g_frame_want{false};
+/* How many pipelines are REALLY created, as opposed to looked up. Declared up here
+ * because pipeline_for() is defined before the periodic counters block. */
+std::atomic<uint64_t> g_pipe_created{0};
+/* Live wgpu object counts (created minus released, per-draw objects only). */
+std::atomic<uint64_t> n_obj_bindgroup{0}, n_obj_buffer{0}, n_obj_sampler{0}, n_obj_encoder{0};
+/* Machinery for a REFUTED experiment, kept empty in the reference path.
+ * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
+ * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
+ * this D3D12 backend, so the port keeps one group per draw. The next measurement
+ * targets that SetBindGroup cost in wgpu-hal dx12; this cache is where the reuse
+ * would come back from once it is fixed. */
+std::map<std::string, WGPUBindGroup> g_bg_cache;
+void clear_bind_cache(const char* why) {
+    if (g_bg_cache.empty()) return;
+    const size_t n = g_bg_cache.size();
+    for (auto& kv : g_bg_cache) { wgpuBindGroupRelease(kv.second); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
+    g_bg_cache.clear();
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bind group cache cleared (%zu groups) because %s", n, why);
+}
+/* relbuf subdivision accumulators (declared before release_frame_buffers). */
+std::atomic<uint64_t> t_rb_ring_us{0}, t_rb_bg_us{0}, t_rb_buf_us{0}, t_cs_submit_us{0}, t_cs_relcb_us{0};
 
 namespace {
 
@@ -313,6 +335,7 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
      * usual reason, so log it and refuse instead of dying. */
     const int before = g.errors;
     WGPUBuffer b = wgpuDeviceCreateBuffer(g.device, &d);
+    if (b) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
     if (!b) return nullptr;
     if (g.errors != before) {
         static std::atomic<uint32_t> bad{0};
@@ -331,9 +354,13 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
 
 /* Copy `size` bytes into this frame's ring and hand back the buffer and the
  * offset to bind. `data` may be null (only the space is reserved). */
-bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& offset) {
+bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& offset, uint64_t reserve = 0) {
     const uint64_t kAlign = 256;   /* uniform binding offsets must be 256-aligned */
-    const uint64_t aligned = (size + kAlign - 1) & ~(kAlign - 1);
+    /* reserve lets a caller claim a WINDOW larger than the bytes it writes: a
+     * dynamic-offset uniform binding declares a fixed size, so the ring must hold
+     * that many bytes from the slot offset even when this draw's block is smaller. */
+    const uint64_t span = reserve > size ? reserve : size;
+    const uint64_t aligned = (span + kAlign - 1) & ~(kAlign - 1);
     if (!g.ring || g.ring_used + aligned > g.ring_size) {
         /* The ring is the second big GPU allocation after the textures. The
          * console hands a Dev Mode app only 512 MiB of dedicated GPU memory
@@ -353,6 +380,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         d.mappedAtCreation = false;
         const int before = g.errors;
         WGPUBuffer nb = wgpuDeviceCreateBuffer(g.device, &d);
+        if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
@@ -360,6 +388,9 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }
         /* The previous ring is still referenced by commands already recorded in
          * this frame, so it is retired and released with the frame, not now. */
+        /* Cached bind groups name the previous ring buffer, which is retired and
+         * released with this frame: they must be rebuilt against the new one. */
+        clear_bind_cache("the uniform ring buffer was replaced");
         if (g.ring) g.ring_retired.push_back(g.ring);
         g.ring = nb;
         g.ring_size = want;
@@ -373,20 +404,43 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
 }
 
 void release_frame_buffers() {
-    for (WGPUBuffer r : g.ring_retired) wgpuBufferRelease(r);
+    const auto rb_begin = std::chrono::steady_clock::now();
+    for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
     /* The frame that used the ring has been submitted: start the next one. */
     g.ring_used = 0;
-    for (WGPUBindGroup bg : g.frame_bind_groups) wgpuBindGroupRelease(bg);
+    const auto rb_after_ring = std::chrono::steady_clock::now();
+    t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
+    for (WGPUBindGroup bg : g.frame_bind_groups) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
     g.frame_bind_groups.clear();
-    for (WGPUBuffer b : g.frame_buffers) wgpuBufferRelease(b);
+    const auto rb_after_bg = std::chrono::steady_clock::now();
+    t_rb_bg_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_bg - rb_after_ring).count()), std::memory_order_relaxed);
+    for (WGPUBuffer b : g.frame_buffers) { wgpuBufferRelease(b); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
     g.frame_buffers.clear();
+    const auto rb_end = std::chrono::steady_clock::now();
+    t_rb_buf_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_end - rb_after_bg).count()), std::memory_order_relaxed);
 }
 
 void end_pass();
 
+/* Resize decomposition (microseconds, accumulated): submit of the open encoder,
+ * release of the old targets, creation of the new ones, and the clear-pass submit.
+ * The resize total grows with loaded resources (~4.9 s per resize between 35k and
+ * 60k draws), so the cost must be named before behaviour changes. Measurement only.
+ * Declared before make_targets, which also accumulates into them. */
+std::atomic<uint64_t> t_rsz_flush_us{0}, t_rsz_release_us{0}, t_rsz_create_us{0}, t_rsz_clear_us{0}, t_rsz_other_us{0};
+/* Flush/clear subdivision: end_pass, empty submit, frame-buffer release, then for
+ * the clear pass: recording vs its QueueSubmit. Both segments grow with loaded
+ * resources, and QueueSubmit on this driver can wait on the commands ahead of it. */
+std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{0}, t_rsz_clearrec_us{0}, t_rsz_clearsub_us{0};
+/* The relbuf subdivision accumulators are declared near the top of the file. */
+
 void make_targets(uint32_t width, uint32_t height) {
     static int resizes = 0;
+    const auto make_all_begin = std::chrono::steady_clock::now();
+    auto seg_us = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
+        return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
+    };
     if (g.color && g.width == width && g.height == height) return;
     if (resizes++ < 6) std::fprintf(stderr, "wgpu: target resize %d -> %ux%u (had %ux%u) encoder %p\n",
                              resizes, width, height, g.width, g.height, (void*)g.encoder);
@@ -400,6 +454,7 @@ void make_targets(uint32_t width, uint32_t height) {
         g.encoder = nullptr;
         release_frame_buffers();
     }
+    const auto release_begin = std::chrono::steady_clock::now();
     if (g.color) {
         wgpuTextureViewRelease(g.color_view);
         wgpuTextureRelease(g.color);
@@ -412,6 +467,8 @@ void make_targets(uint32_t width, uint32_t height) {
         g.depth = nullptr;
         g.depth_view = nullptr;
     }
+    const auto create_begin = std::chrono::steady_clock::now();
+    t_rsz_release_us.fetch_add(seg_us(release_begin, create_begin), std::memory_order_relaxed);
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
     td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding;
     td.dimension = WGPUTextureDimension_2D;
@@ -431,6 +488,8 @@ void make_targets(uint32_t width, uint32_t height) {
     dz.sampleCount = 1;
     g.depth = wgpuDeviceCreateTexture(g.device, &dz);
     if (g.depth) g.depth_view = wgpuTextureCreateView(g.depth, nullptr);
+    const auto clear_begin = std::chrono::steady_clock::now();
+    t_rsz_create_us.fetch_add(seg_us(create_begin, clear_begin), std::memory_order_relaxed);
     g.width = width;
     g.height = height;
     /* Clear both attachments once. A newly created texture has undefined
@@ -465,8 +524,29 @@ void make_targets(uint32_t width, uint32_t height) {
         wgpuRenderPassEncoderRelease(p);
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
         wgpuCommandEncoderRelease(enc);
+        const auto before_clearsub = std::chrono::steady_clock::now();
+        const uint64_t clear_rec_us = seg_us(clear_begin, before_clearsub);
+        t_rsz_clearrec_us.fetch_add(clear_rec_us, std::memory_order_relaxed);
         wgpuQueueSubmit(g.queue, 1, &cb);
+        const auto after_clearsub = std::chrono::steady_clock::now();
+        t_cs_submit_us.fetch_add(seg_us(before_clearsub, after_clearsub), std::memory_order_relaxed);
         wgpuCommandBufferRelease(cb);
+        const auto make_end = std::chrono::steady_clock::now();
+        t_cs_relcb_us.fetch_add(seg_us(after_clearsub, make_end), std::memory_order_relaxed);
+        const uint64_t clear_total_us = seg_us(clear_begin, make_end);
+        t_rsz_clearsub_us.fetch_add(clear_total_us > clear_rec_us ? clear_total_us - clear_rec_us : 0, std::memory_order_relaxed);
+        t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
+    }
+    const auto make_end = std::chrono::steady_clock::now();
+    {
+        const uint64_t clear_us = seg_us(clear_begin, make_end);
+        const uint64_t inside = t_rsz_release_us.load(std::memory_order_relaxed) + t_rsz_create_us.load(std::memory_order_relaxed) + clear_us;
+        const uint64_t total_make = seg_us(make_all_begin, make_end);
+        (void)inside;
+        /* "other" = encoder close + release_frame_buffers at the top of
+         * make_targets, before release_begin. */
+        t_rsz_other_us.fetch_add(seg_us(make_all_begin, release_begin), std::memory_order_relaxed);
+        (void)total_make;
     }
 }
 
@@ -505,7 +585,12 @@ void end_pass() {
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
-    Device::PipeKey k;
+    /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
+     * struct, so padding bytes that were never written took part in every comparison.
+     * A stack slot reusing different bytes then makes a key that is byte-different for
+     * the same pipeline -- a lookup that misses, a pipeline built again, and a cost
+     * that grows with the frame. */
+    Device::PipeKey k{};
     k.vs = in.vp_hash;
     k.fs = in.fp_hash;
     k.color_format = in.color_format ? in.color_format : uint32_t(g.color_format);
@@ -823,6 +908,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     }
     if (p && g.errors == before) {
         g.pipelines[k] = p;
+        g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         s.pipelines++;
         static std::atomic<uint32_t> nok{0};
         if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
@@ -998,7 +1084,46 @@ namespace {
  * even if a shader samples a unit the renderer did not set. Created once: the
  * descriptors never change.
  */
-WGPUTextureView dummy_view(WGPUTextureViewDimension dim) {
+/* Pass identity of the draw in progress, so any fallback (stand-in, dummy view) can
+ * be ATTRIBUTED to the pass that asked for it instead of "some texture". */
+std::atomic<uint64_t> g_cur_vp{0}, g_cur_fp{0}, g_cur_frame{0};
+/* The four counters that decide WHERE a missing world comes from: draws reaching
+ * the mirror, textures and pipelines actually created, and the frame number. Printing
+ * them periodically is the only way to compare the console with Vulkan at the SAME
+ * point of the same script instead of at the same wall-clock second. */
+std::atomic<uint64_t> g_draw_count{0};
+/* Where does a frame go? 0.3 images/s for ~1070 draws per frame says one stage
+ * costs seconds; measuring the stages is the only way to name it instead of
+ * blaming whichever code was touched last. Microseconds, summed. */
+std::atomic<uint64_t> t_draw_us{0}, t_present_us{0}, t_fence_us{0}, t_read_us{0}, n_timed_frames{0};
+/* bind_for() is called AFTER drawprof's last mark, so it is the unmeasured part of a
+ * draw -- and it calls wgpuDevicePoll once per draw. Time both, separately. */
+std::atomic<uint64_t> t_bind_for_us{0}, t_poll_us{0};
+/* Pre-t0 cost in draw() and the optional target-resize slice within it. */
+std::atomic<uint64_t> t_pre_t0_us{0}, t_resize_us{0}, n_resize{0};
+struct StageTimer {
+    std::atomic<uint64_t>* acc; std::chrono::steady_clock::time_point t0;
+    explicit StageTimer(std::atomic<uint64_t>* a) : acc(a), t0(std::chrono::steady_clock::now()) {}
+    ~StageTimer() { acc->fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
+};
+
+WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
+    /* LOG ONLY. The magenta dummy exists on BOTH hosts -- the same code shows the
+     * world under Vulkan -- so the question is not "does the dummy exist" but "why
+     * does the WORLD pass fall back to it on the console". Say which pass asks, for
+     * which unit, so the two hosts can be compared line for line. */
+    {
+        static std::atomic<uint32_t> nd{0};
+        /* IN GAME ONLY (frame > 10): forty lines were entirely consumed by the startup
+         * pass at frame 0, which is exactly the pass that already works. */
+        const uint64_t fr = g_cur_frame.load(std::memory_order_relaxed);
+        if (fr > 10 && nd.fetch_add(1, std::memory_order_relaxed) < 40) {
+            LOG_INFO("wgpu", "dummy view: unit %d dim %d (frame %llu, vp %llx fp %llx)", unit, int(dim),
+                     (unsigned long long)g_cur_frame.load(std::memory_order_relaxed),
+                     (unsigned long long)g_cur_vp.load(std::memory_order_relaxed),
+                     (unsigned long long)g_cur_fp.load(std::memory_order_relaxed));
+        }
+    }
     static std::map<uint32_t, WGPUTextureView> cache;
     auto it = cache.find(uint32_t(dim));
     if (it != cache.end()) return it->second;
@@ -1232,20 +1357,55 @@ WGPUSampler sampler_for(const DrawInputs::Texture::RsxSampler& rs, uint32_t unit
         bool operator==(const Key& o) const {
             return address == o.address && control0 == o.control0 && filter == o.filter && levels == o.levels && shadow == o.shadow;
         }
+        bool operator<(const Key& o) const {
+            if (address != o.address) return address < o.address;
+            if (control0 != o.control0) return control0 < o.control0;
+            if (filter != o.filter) return filter < o.filter;
+            if (levels != o.levels) return levels < o.levels;
+            return shadow < o.shadow;
+        }
     };
-    static std::vector<std::pair<Key, WGPUSampler>> cache;
+    /* Hashed memo, not a linear vector scan. sampler_for runs once per textured
+     * unit, so a miss that walks every distinct register set turns the per-draw
+     * cost into a function of how many sampler states the game has loaded -- the
+     * exact growth with loaded resources this measurement is chasing. The Vulkan
+     * path already uses a 256-entry direct memo plus an FNV map; mirror that shape
+     * here so the mirror is not the only backend that degrades as resources load. */
+    struct Memo {
+        Key k;
+        WGPUSampler s = nullptr;
+        bool valid = false;
+    };
+    static Memo memo[256];
+    static std::map<Key, WGPUSampler> cache;
     const Key key{rs.address, rs.control0, rs.filter, rs.levels, rs.shadow};
-    for (const auto& kv : cache) {
-        if (kv.first == key) return kv.second;
+    uint32_t h = key.address * 0x9E3779B1u ^ key.control0 * 0x85EBCA77u ^ key.filter * 0xC2B2AE3Du;
+    h ^= key.levels * 0x165667B1u ^ (key.shadow ? 0x100u : 0u);
+    Memo& m = memo[(h ^ (h >> 16)) & 255u];
+    const auto pit = cache.find(key);
+    if (!m.valid) {
+        m.k = key;
+        m.s = pit != cache.end() ? pit->second : nullptr;
+        m.valid = true;
+    }
+    if (m.s && m.k == key) return m.s;
+    if (pit != cache.end()) {
+        m.k = key;
+        m.s = pit->second;
+        return m.s;
     }
     const SamplerDesc d = derive_sampler(rs);
     WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd);
+    if (s) n_obj_sampler.fetch_add(1, std::memory_order_relaxed);
     if (!s) {
         std::fprintf(stderr, "wgpu: sampler rejected for unit %u (addr 0x%x c0 0x%x filter 0x%x levels %u shadow %d)\n", unit, rs.address, rs.control0, rs.filter, rs.levels,
                      int(rs.shadow));
         s = dummy_sampler();
     }
-    cache.emplace_back(key, s);
+    cache.emplace(key, s);
+    m.k = key;
+    m.s = s;
+    m.valid = true;
     return s;
 }
 
@@ -1487,7 +1647,18 @@ void ring_dump(const char* why) {
 }
 /* One small opaque texture reused whenever memory runs out, so a refused
  * allocation costs picture quality and never a whole draw. */
-WGPUTexture fallback_texture() {
+WGPUTexture fallback_texture(const char* why) {
+    /* Every magenta return says WHY, once, with the pass and the frame: a uniform
+     * magenta world with the UI on top is either this stand-in or a broken pipeline,
+     * and guessing between them has already cost several runs. */
+    static std::atomic<uint32_t> n{0};
+    const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 12) {
+        LOG_WARN("wgpu", "MAGENTA stand-in #%u: %s (frame %llu, vp %llx fp %llx)",
+                 k, why, (unsigned long long)g_cur_frame.load(std::memory_order_relaxed),
+                 (unsigned long long)g_cur_vp.load(std::memory_order_relaxed),
+                 (unsigned long long)g_cur_fp.load(std::memory_order_relaxed));
+    }
     static WGPUTexture t = nullptr;
     if (t) return t;
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -1514,14 +1685,16 @@ std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
  * texture alive and the eviction frees nothing. */
 std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
 void drop_views_of(WGPUTexture t) {
-    for (auto it = g_views.begin(); it != g_views.end();) {
-        if (std::get<0>(it->first) == t) {
-            wgpuTextureViewRelease(it->second);
-            g_view_count.fetch_sub(1);
-            it = g_views.erase(it);
-        } else {
-            ++it;
-        }
+    /* Cached bind groups reference this texture's views, so they must go with it. */
+    clear_bind_cache("a texture was evicted");
+    /* The first key element is the texture, so only the range for t can match.
+     * The previous whole-map walk made each eviction cost grow with every loaded
+     * view, which is exactly the growth with resources it must not have. */
+    for (auto it = g_views.lower_bound(std::make_tuple(t, INT_MIN, 0u));
+         it != g_views.end() && std::get<0>(it->first) == t;) {
+        wgpuTextureViewRelease(it->second);
+        g_view_count.fetch_sub(1);
+        it = g_views.erase(it);
     }
 }
 uint64_t texture_cache_size() { return g_texture_count.load(); }
@@ -1606,6 +1779,23 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         /* Level 0 must be the first region and at offset 0; anything else means
          * the renderer is describing a chain this code cannot index. */
         if (t.mips[0].offset != 0 || t.mips[0].level != 0) levels = 1;
+    }
+    /* Which mip levels does a BLOCK texture really describe? Measured context: the
+     * world's colour-filter pass samples a BC1 1024x1024 whose declared size (8 MiB)
+     * does not match the 699 056 bytes the guest provided, and D3D12 shows a uniform
+     * colour where Vulkan shows the world. An empty or mis-sized higher level would
+     * produce exactly that, so say what the chain looks like. */
+    {
+        static std::atomic<uint32_t> nmip{0};
+        const int f0 = int(t.vk_format);
+        if ((f0 >= 131 && f0 <= 138) && nmip.fetch_add(1, std::memory_order_relaxed) < 10) {
+            LOG_INFO("wgpu", "block texture %ux%u fmt %d: mip_count %u, bytes %llu, levels used %u",
+                     t.width, t.height, f0, t.mip_count, (unsigned long long)t.bytes, levels);
+            for (uint32_t lv = 0; lv < std::min<uint32_t>(t.mip_count, 6u); ++lv) {
+                LOG_INFO("wgpu", "  mip %u: level %u, %ux%u, offset %llu", lv, t.mips[lv].level,
+                         t.mips[lv].width, t.mips[lv].height, (unsigned long long)t.mips[lv].offset);
+            }
+        }
     }
     std::vector<uint8_t> rgba;
     const size_t level0_bytes = size_t(t.width) * t.height * 4;
@@ -1717,10 +1907,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
          * picture -- that is how the console showed only a corner. Degrade instead:
          * hand back a small stand-in so the draw is still recorded, and let the
          * bounded cache below keep the real texture set small. */
-        static std::atomic<uint32_t> nfail{0};
-        if (nfail.fetch_add(1) < 5)
-            LOG_WARN("wgpu", "texture refused (%ux%u): drawing with the stand-in instead of skipping", t.width, t.height);
-        return fallback_texture();
+        return fallback_texture("device refused the texture (CreateTexture answered null)");
     }
     const bool one_d = dim == WGPUTextureDimension_1D;
     size_t level_off = 0;
@@ -2225,7 +2412,7 @@ bool bind_for(const DrawInputs& in) {
              * whole bind group invalid, and the failure names the group, not the
              * binding. */
             const WGPUTextureViewDimension dim = unit == 7 ? WGPUTextureViewDimension_1D : WGPUTextureViewDimension_2D;
-            WGPUTextureView view = dummy_view(dim);
+            WGPUTextureView view = dummy_view(dim, int(unit));
 
             /* PS3BASE_WGPU_DUMMY_UNITS=7: replace the listed units with the
              * 1x1 dummy. It tells which UNIT a residual colour comes from
@@ -2243,7 +2430,20 @@ bool bind_for(const DrawInputs& in) {
                 return m;
             }();
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
-                if (WGPUTexture t = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D)) {
+                WGPUTexture uploaded = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D);
+                if (!uploaded) {
+                    /* LOG ONLY: the binding stays exactly as before (the unit keeps
+                     * whatever the bind group already held). Binding a stand-in here
+                     * would CHANGE THE IMAGE, and then a probe run could not tell the
+                     * probe from the defect -- that is a separate experiment. */
+                    static std::atomic<uint32_t> nmiss{0};
+                    if (nmiss.fetch_add(1, std::memory_order_relaxed) < 12)
+                        LOG_WARN("wgpu", "unit %u: pixels present but no texture (frame %llu, vp %llx fp %llx) -- binding left untouched",
+                                 unit, (unsigned long long)g_cur_frame.load(std::memory_order_relaxed),
+                                 (unsigned long long)g_cur_vp.load(std::memory_order_relaxed),
+                                 (unsigned long long)g_cur_fp.load(std::memory_order_relaxed));
+                }
+                if (WGPUTexture t = uploaded) {
                     /* The view must be the dimension the layout declares for this
                      * binding, not the texture native one: a 2D view on the 1D slot
                      * makes the whole bind group invalid, and the message names the
@@ -2400,8 +2600,74 @@ bool bind_for(const DrawInputs& in) {
          * or the bind groups have to stop being created per draw (cached by their
          * uniform offset and texture set). Measured growth before the deadlock:
          * 13 330 -> 36 413 bind groups alive at once. */
+        /* FINAL decision, not the request: count how many of the sixteen fragment
+         * slots ended up with a REAL view and how many keep the magenta dummy, for
+         * the world's colour-filter pass. The earlier probe logged dummy_view()
+         * calls, which happen for every unit as the DEFAULT before the real one
+         * replaces it -- it measured the preparation, not the decision. */
+        {
+            static std::atomic<uint32_t> nfin{0};
+            static WGPUTextureView const d2 = dummy_view(WGPUTextureViewDimension_2D);
+            const uint64_t fr = g_cur_frame.load(std::memory_order_relaxed);
+            const uint64_t fp = g_cur_fp.load(std::memory_order_relaxed);
+            if (fr > 10 && fp == 0x88f36af86d95d527ull && nfin.fetch_add(1, std::memory_order_relaxed) < 12) {
+                uint32_t real = 0, dummies = 0;
+                for (const auto& e : be) {
+                    if (e.binding < 32 || e.binding >= 48) continue;
+                    if (e.textureView == d2) ++dummies;
+                    else if (e.textureView) ++real;
+                }
+                LOG_INFO("wgpu", "world pass bind: %u real, %u dummy of 16 slots (mask 0x%x, frame %llu)",
+                         real, dummies, in.texture_mask, (unsigned long long)fr);
+            }
+        }
+                {
+            static std::atomic<uint64_t> nsum{0};
+            const uint64_t n = nsum.fetch_add(1, std::memory_order_relaxed);
+            if ((n % 5000) == 0) {
+                const uint64_t nd = g_draw_count.load(std::memory_order_relaxed) ? g_draw_count.load(std::memory_order_relaxed) : 1;
+                LOG_INFO("wgpu", "counters: draws %llu textures %llu views %llu pipelines %zu (created %llu) frame %llu | per draw: bind_for %llu us (of which poll %llu us), pre-t0 %llu us (resize %llu us over %llu)",
+                         (unsigned long long)g_draw_count.load(std::memory_order_relaxed),
+                         (unsigned long long)g_texture_count.load(std::memory_order_relaxed),
+                         (unsigned long long)g_view_count.load(std::memory_order_relaxed),
+                         g.pipelines.size(),
+                         (unsigned long long)g_pipe_created.load(std::memory_order_relaxed),
+                         (unsigned long long)g_frame_no.load(std::memory_order_relaxed),
+                         (unsigned long long)(t_bind_for_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)(t_poll_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)(t_pre_t0_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)t_resize_us.load(std::memory_order_relaxed),
+                         (unsigned long long)n_resize.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "resize decomp: flush %llu us, release %llu us, create %llu us, clear %llu us, other %llu us (over %llu resizes)",
+                         (unsigned long long)t_rsz_flush_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_release_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_create_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_clear_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_other_us.load(std::memory_order_relaxed),
+                         (unsigned long long)n_resize.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
+                         (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
+                         (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
+                         (unsigned long long)n_obj_sampler.load(std::memory_order_relaxed),
+                         (unsigned long long)n_obj_encoder.load(std::memory_order_relaxed),
+                         g.frame_bind_groups.size(), g.frame_buffers.size(), g.ring_retired.size(), g_views.size(),
+                         (unsigned long long)g_texture_cache_bytes.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "resize sub2: ring %llu us, bg %llu us, buf %llu us, clearsubmit %llu us, clearrelcb %llu us",
+                         (unsigned long long)t_rb_ring_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rb_bg_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rb_buf_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_cs_submit_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_cs_relcb_us.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "resize sub: endpass %llu us, submit0 %llu us, relbuf %llu us, clearrec %llu us, clearsub %llu us",
+                         (unsigned long long)t_rsz_endpass_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_submit0_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_relbuf_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_clearrec_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_rsz_clearsub_us.load(std::memory_order_relaxed));
+            }
+        }
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
-        if (group) g.frame_bind_groups.push_back(group);
+        if (group) { g.frame_bind_groups.push_back(group); n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed); }
         /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
          * device to go idle, and doing that after EVERY bind group creation puts
          * a full GPU round trip inside the draw loop. Measured: the mirror held
@@ -2409,7 +2675,10 @@ bool bind_for(const DrawInputs& in) {
          * i.e. about half a millisecond per draw on the CPU, while the same code
          * on Vulkan ran at 60. The error scope still reports; it is drained by
          * the polls that happen once per frame and at submit. */
-        wgpuDevicePoll(g.device, false, nullptr);
+        {
+            StageTimer _sp(&t_poll_us);
+            wgpuDevicePoll(g.device, false, nullptr);
+        }
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
          * and the wait that follows is what makes it fire. */
         WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
@@ -2614,8 +2883,55 @@ void self_test() {
 void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
+
 void draw(const DrawInputs& in) {
+    StageTimer _st(&t_draw_us);
+    const auto pre_t0_begin = std::chrono::steady_clock::now();
     if (!g.ready || !g.color_view) return;
+    g_draw_count.fetch_add(1, std::memory_order_relaxed);
+    g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
+    g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
+    g_cur_frame.store(g_frame_no.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    /* What does a FULL-SCREEN COPY pass actually read? Measured context: the console
+     * enters the world, the HUD draws, but the world is a uniform colour underneath
+     * -- the classic signature of a full-screen pass sampling an empty or unresolved
+     * source. This logs, for the first few such draws, the source size, format and a
+     * signature of its bytes, so "empty source" and "wrong format" can be told apart
+     * without guessing. Generic: any game that copies the frame will answer it. */
+    if (in.index_count == 6 && in.vertex_count == 4 && in.texture_mask) {
+        /* Only the LARGE ones: the first twelve were the logo/menu copies (640x480) and
+         * said nothing about the world. The frame copy that matters samples 1280x960. */
+        /* By VOLUME, not by width: the ring measured 4 915 200 bytes for this copy, and a
+         * 640x1920 source weighs the same as a 1280x960 one -- filtering on width found
+         * nothing (measured). */
+        uint64_t big_bytes = 0;
+        for (uint32_t u = 0; u < 16; ++u) {
+            if (in.texture_mask & (1u << u)) {
+                big_bytes += uint64_t(in.texture[u].width) * in.texture[u].height * 4u;
+            }
+        }
+        /* 3 MiB, not 1: the logo/menu copies are 640x480 (1,2 MiB) and filled the whole
+         * budget of twelve, hiding the world copy (4,9 MiB) -- measured. */
+        const bool big = big_bytes >= (3ull << 20);
+        /* Count ONLY the big ones: the counter used to advance for the logo copies too, so
+         * it was already past its budget when the world copy finally happened (measured:
+         * eight ring dumps of this pass, zero probe lines). */
+        static std::atomic<uint32_t> nfs{0};
+        if (big) {
+            const uint32_t k = nfs.fetch_add(1, std::memory_order_relaxed);
+            for (uint32_t u = 0; u < 16; ++u) {
+                if (!(in.texture_mask & (1u << u))) continue;
+                const auto& t = in.texture[u];
+                size_t nz = 0;
+                const uint8_t* px = static_cast<const uint8_t*>(t.pixels);
+                const size_t probe = px ? std::min<size_t>(size_t(t.width) * t.height * 4u, 65536u) : 0;
+                for (size_t i = 0; i < probe; ++i) if (px[i]) ++nz;
+                LOG_INFO("wgpu", "fullscreen copy #%u unit %u: %ux%u fmt %u, pixels %p, nonzero %zu/%zu of the first 64 KiB, vp %llx fp %llx",
+                         k, u, t.width, t.height, t.vk_format, (const void*)t.pixels, nz, probe,
+                         (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash);
+            }
+        }
+    }
     {
         DrawRec r;
         r.prim = in.topology;
@@ -2655,19 +2971,54 @@ void draw(const DrawInputs& in) {
      * The size is the target the DRAW names. When the renderer does not supply
      * one (target_width 0), the init size stands. */
     static const bool no_resize = std::getenv("PS3BASE_WGPU_NO_RESIZE") != nullptr;
-    if (!no_resize && in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height)) {
+    const bool resizing = !no_resize && in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height);
+    const auto resize_begin = std::chrono::steady_clock::now();
+    const auto flush_begin = resize_begin;
+    if (resizing) {
+        const auto sub_begin = std::chrono::steady_clock::now();
         end_pass();
+        const auto after_endpass = std::chrono::steady_clock::now();
+        t_rsz_endpass_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(after_endpass - sub_begin).count()), std::memory_order_relaxed);
+        auto after_submit0 = after_endpass;
         if (g.encoder) {
             /* An open encoder holds references to the old views. Finish and
              * submit it before swapping the targets, or the resize invalidates a
              * command buffer that has not run yet. */
             wgpuQueueSubmit(g.queue, 0, nullptr);
+            after_submit0 = std::chrono::steady_clock::now();
+            t_rsz_submit0_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(after_submit0 - after_endpass).count()), std::memory_order_relaxed);
             wgpuCommandEncoderRelease(g.encoder);
+            n_obj_encoder.fetch_sub(1, std::memory_order_relaxed);
             g.encoder = nullptr;
             release_frame_buffers();
         }
+        {
+            const auto after_relbuf = std::chrono::steady_clock::now();
+            const uint64_t relbuf_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(after_relbuf - after_submit0).count());
+            t_rsz_relbuf_us.fetch_add(relbuf_us, std::memory_order_relaxed);
+        }
+        const auto make_begin = std::chrono::steady_clock::now();
         make_targets(in.target_width, in.target_height);
+        const auto make_end = std::chrono::steady_clock::now();
         g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        if (g.encoder) n_obj_encoder.fetch_add(1, std::memory_order_relaxed);
+        /* The release/create/clear slices inside make_targets are accumulated in
+         * locals there; this point is only the flush slice before it. */
+        {
+            const uint64_t flush_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(make_begin - flush_begin).count());
+            t_rsz_flush_us.fetch_add(flush_us, std::memory_order_relaxed);
+        }
+    }
+    {
+        const auto pre_t0_end = std::chrono::steady_clock::now();
+        auto us_between = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
+            return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
+        };
+        t_pre_t0_us.fetch_add(us_between(pre_t0_begin, pre_t0_end), std::memory_order_relaxed);
+        if (resizing) {
+            t_resize_us.fetch_add(us_between(resize_begin, pre_t0_end), std::memory_order_relaxed);
+            n_resize.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     /* Where does a draw spend its time? Measured need: the mirror runs at 4
      * images per second in the loaded phase while issuing ~1 000 draws per
@@ -2765,24 +3116,22 @@ void draw(const DrawInputs& in) {
         if (!ring_upload(uint64_t(in.index_count) * 4, in.indices, ib, ioff)) return;
         wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(in.index_count) * 4);
     }
-    {
-        static double tb = 0, tv = 0, ti = 0;
-        static uint64_t n = 0;
-        static auto tlast = std::chrono::steady_clock::now();
-        const auto t3 = std::chrono::steady_clock::now();
-        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-        tb += ms(t0, t1);   /* pipeline lookup */
-        tv += ms(t1, t2);   /* bind group + vertex uploads */
-        ti += ms(t2, t3);   /* index upload */
-        n++;
-        if (ms(tlast, t3) > 3000.0) {
-            std::fprintf(stderr, "wgpu: drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms (per draw)\n",
-                         (unsigned long long)n, tb / double(n), tv / double(n), ti / double(n));
-            tb = tv = ti = 0;
-            n = 0;
-            tlast = t3;
-        }
-    }
+    /* Segment boundaries AFTER the index upload. The earlier accounting closed at t3,
+     * before the per-draw probe, bind_for and DrawIndexed; those stages were therefore
+     * invisible in drawprof. All stages below use the same steady_clock, so their sum is
+     * directly comparable with t_draw_us. Measurement only: no rendering behaviour changes. */
+    struct DrawProfTailState {
+        double tb = 0, tv = 0, ti = 0, ttail = 0;
+        uint64_t n = 0;
+        std::chrono::steady_clock::time_point tlast = std::chrono::steady_clock::now();
+    };
+    static DrawProfTailState prof;
+    const auto t3 = std::chrono::steady_clock::now();
+    auto ms_tail = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    prof.tb += ms_tail(t0, t1);   /* pipeline lookup */
+    prof.tv += ms_tail(t1, t2);   /* bind group + vertex uploads */
+    prof.ti += ms_tail(t2, t3);   /* index upload */
+    prof.n++;
 
     /* Probe of the per-draw state the mirror itself applies. Measured context: the
      * Linux+Vulkan path renders the SAME draws into a 98.8% non-black surface,
@@ -2807,7 +3156,10 @@ void draw(const DrawInputs& in) {
                          in.vertex_inputs);
         }
     }
-    if (!bind_for(in)) return;
+    {
+        StageTimer _sb(&t_bind_for_us);
+        if (!bind_for(in)) return;
+    }
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
      * has to set them per draw. None of the three was set before: the viewport
@@ -2849,6 +3201,18 @@ void draw(const DrawInputs& in) {
     }
     static uint64_t issued = 0;
     if (issued++ < 3) std::fprintf(stderr, "wgpu: issued DrawIndexed(%u, 1, 0, %d, 0)\n", in.index_count, in.base_vertex);
+    {
+        const auto t_end = std::chrono::steady_clock::now();
+        prof.ttail += ms_tail(t3, t_end);
+        if (ms_tail(prof.tlast, t_end) > 3000.0 && prof.n) {
+            LOG_INFO("wgpu", "drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms, tail-after-index %.3f ms (per draw)",
+                     (unsigned long long)prof.n, prof.tb / double(prof.n), prof.tv / double(prof.n),
+                     prof.ti / double(prof.n), prof.ttail / double(prof.n));
+            prof.tb = prof.tv = prof.ti = prof.ttail = 0;
+            prof.n = 0;
+            prof.tlast = t_end;
+        }
+    }
     s.draws++;
     s.last_fp = in.fp_hash;
     s.last_mask = in.texture_mask;
@@ -3013,7 +3377,21 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * rendering into it) keeps one code path for both: the same texture a capture
  * reads is the one a monitor sees. */
 void present_frame() {
+    StageTimer _st(&t_present_us);
     if (!g.ready) return;
+    {
+        const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (g_frame_no.load(std::memory_order_relaxed) > 10 && (n % 10) == 0) {
+            const uint64_t d = t_draw_us.load(std::memory_order_relaxed);
+            const uint64_t pr = t_present_us.load(std::memory_order_relaxed);
+            const uint64_t fe = t_fence_us.load(std::memory_order_relaxed);
+            const uint64_t rd = t_read_us.load(std::memory_order_relaxed);
+            const uint64_t nf = n ? n : 1;
+            LOG_INFO("wgpu", "frame timing (us per frame, %llu frames): draws %llu, present %llu, of which fence %llu, read_frame %llu",
+                     (unsigned long long)nf, (unsigned long long)(d / nf), (unsigned long long)(pr / nf),
+                     (unsigned long long)(fe / nf), (unsigned long long)(rd / nf));
+        }
+    }
     /* PS3BASE_WGPU_STATS=<n>: report what the mirror has accumulated every n
      * presents. Added to answer one question by measurement: the mirror draws
      * and then the run stops, so the exit-time summary never prints. If a
@@ -3289,6 +3667,7 @@ struct TraceLine {
 };
 
 bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
+    StageTimer _st(&t_read_us);
     TraceLine probe("read_frame");
     if (!g.ready || !g.color || !g.device) return false;
     width = g.width;
@@ -3333,6 +3712,9 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     /* bounded poll: wgpuDevicePoll(wait=true) is a blocking WaitAny that never
      * returns when nothing is pending -- measured: the host thread hung on the
      * first read. Poll without waiting, a bounded number of times. */
+    /* DO NOT SKIP FRAMES: every image the game produces must reach the screen, so the
+     * copy is always waited for. What may change is HOW the copy is taken (contiguous
+     * memcpy, double-buffered or asynchronous readback), never whether it is taken. */
     for (int i = 0; i < 50 && !map_cb.done; i++) { wgpuDevicePoll(g.device, false, nullptr);
         std::this_thread::sleep_for(std::chrono::milliseconds(1)); }   /* 2000 polls froze the game thread: one frame published in 35 s */
     if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
@@ -3388,6 +3770,7 @@ void shutdown() {
     report_at_exit();
     end_pass();
     release_frame_buffers();
+    clear_bind_cache("shutdown");
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
     for (auto& kv : g.vs_modules) wgpuShaderModuleRelease(kv.second);

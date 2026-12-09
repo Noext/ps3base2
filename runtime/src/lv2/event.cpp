@@ -1,4 +1,5 @@
 #include "event.h"
+#include "waitstats.h"
 #include "runtime/guest_range.h"
 
 #include <cstdlib>
@@ -141,6 +142,7 @@ LV2_SYSCALL(129, sys_event_queue_destroy) {
 }
 
 LV2_SYSCALL(130, sys_event_queue_receive) {
+    waits::Timer _w(waits::EVENT_RECEIVE);
     auto q = get<EventQueue>(u32arg(ctx, 0));
     if (!q) return CELL_ESRCH;
     if (q->type != 1) return CELL_EINVAL;
