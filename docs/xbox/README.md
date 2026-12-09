@@ -3151,6 +3151,49 @@ dans le renderer et le comparer au temps passe dans le miroir, pour la meme tram
 Repartition a garder en tete : 916 tirages par trame n'est pas un chemin normal pour un miroir
 qui cree un objet par tirage. Meme a 0,06 ms, cela plafonne a 18 img/s avant tout travail GPU.
 
+### 5.89 Le goulot de la phase chargee est le DECODEUR RSX (mesure 2026-12-09)
+
+Mesure du CPU par thread (`cpusample.py`, `/proc/<pid>/task/*/stat`) pendant la phase chargee,
+processus verifie vivant :
+
+| thread | CPU sur 12 s | part d'un coeur |
+|---|---|---|
+| **RSX FIFO** | **10,88 s** | **90,7 %** |
+| PPU audiops3 | 3,46 s | 28,8 % |
+| PPU MainThread | 3,08 s | 25,7 % |
+| PPU RenderQueue | 2,64 s | 22,0 % |
+| PPU StreamThread | 0,95 s | 7,9 % |
+
+Le thread RSX est sature. Or `drawprof` mesure 0,06 ms par tirage dans le miroir : sur les
+**0,25 ms par tirage** que le thread RSX consomme au total, **~0,19 ms (76 %) se passe dans le
+decodeur** -- marche du FIFO, lecture des etats, decodage des sommets -- et non dans
+l'enregistrement des tirages.
+
+#### Le vrai ecart avec Linux n'est pas la vitesse du decodeur mais le NOMBRE DE TIRAGES PAR TRAME
+
+| | Linux + Vulkan | Windows + wgpu |
+|---|---|---|
+| tirages par seconde | 6 043 | 3 659 |
+| tirages par trame | **146** | **916** |
+| images/s | 41,5 | ~4 |
+
+Le cout par tirage est du meme ordre des deux cotes. Ce qui change tout, c'est que la session
+Windows dessine **916 tirages par trame** la ou la session Linux en dessine 146. Avec 916 tirages
+a 0,25 ms, une trame coute 229 ms de thread RSX : **4 img/s, exactement ce qui est mesure**.
+
+Deux consequences, dans cet ordre :
+
+1. **Verifier que les deux sessions regardent la meme image du jeu** avant toute conclusion de
+   vitesse. 916 contre 146 tirages par trame est un ecart trop grand pour etre un artefact de
+   mesure : ce sont probablement deux endroits differents du jeu (651 textures contre 284).
+   Tant que ce n'est pas identique, la comparaison 4 contre 41 img/s n'a pas de sens.
+2. Si l'ecart de charge est reel, le travail utile est de **reduire le cout par tirage du
+   decodeur**, pas celui du miroir : c'est lui qui pese 76 %.
+
+**Lecon de methode** : « le miroir est lent » etait une conclusion confortable et fausse. La mesure
+par thread coute trente secondes et designe le coupable sans ambiguite. C'est la premiere mesure a
+faire sur une lenteur, avant toute optimisation.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
