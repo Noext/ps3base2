@@ -46,3 +46,23 @@ trancher par une mesure et non par une hypothèse :
 La mesure qui tranche : relever l'adresse de base de la texture liée au quad du film
 (registres `TEXTURE_OFFSET`/`TEXTURE_BASE` au moment du tirage) et la comparer aux
 `ea` des PUT SPU de la même fenêtre.
+
+## 4. Refutation du candidat « invalidation de texture » (meme jour)
+
+Le runtime a une sonde expres pour ce doute : `PS3BASE_TEX_REUPLOAD_ALL=1` force le
+re-envoi de **chaque** texture a **chaque** image, sans passer par le cache. Si le defaut
+etait l'invalidation (ecritures DMA SPU non vues par le cache, qui continue de servir la
+version vide), l'image apparaitrait avec cette sonde.
+
+Mesure : run complet de 54 s (fin sur le timeout, `gpu: window closed`), `import -window
+root` a 40 s -> PNG de 250 octets, **0 ligne non noire sur 720**.
+
+Donc le cache n'est pas en cause : la memoire que la texture lit est reellement a zero, et
+forcer sa relecture ne change rien. Les ecritures SPU passent d'ailleurs deja par
+`rsv::store_range` (`runtime/src/spu/thread.cpp:1281` et `:1501`), le meme chemin que les
+stores PPU.
+
+Ce qui reste, seul candidat : les PUT des SPU n'ecrivent pas dans la plage que la texture
+lit. Mesure suivante, en journal texte et non en trace binaire : imprimer l'adresse d'une
+texture liee (0xc0800000, 0xc0f80000, 0xc1e80000 vus dans les evenements `TEX`) et les 20
+cibles de PUT SPU les plus frequentes de la meme fenetre, puis comparer.
