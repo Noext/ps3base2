@@ -209,3 +209,30 @@ mesure qui suit doit imprimer la surface **reellement choisie** par `color_targe
 Si la cible du quad `imv 1 prim 8` est `0xc0800000` lui-meme, alors le film est produit en
 dessinant dans la texture qu'il echantillonne (retroaction), et le contenu nul signifie que
 ces tirages-la sont sautes — ce qui recouperait les 1304 sauts restants.
+
+## 13. La cible reelle du quad de film (mesure, sans reconstruction)
+
+Sonde sur `color_targets()` lui-meme, pour les tirages `prim 8` :
+
+    imv draw targets 1: c0 off 0x800000 1280x720 fmt 44 depth off 0xf80000 1280x720
+    imv draw targets 1: c0 off 0x0      1280x720 fmt 44 depth off 0x0      1280x720
+    imv draw targets 1: c0 off 0x800000 1280x720 fmt 44 depth off 0xf80000 1280x720
+    imv draw targets 1: c0 off 0x400000 1280x720 fmt 44 depth off 0x0      1280x720
+
+Les tirages `prim 8` alternent donc deux formes : l'une dessine dans `0x800000` avec un
+depth `0xf80000`, l'autre dans `0x0` ou `0x400000` sans depth. Toutes en 1280x720, format 44.
+
+Et le quad immediat echantillonne `0x800000` (`draw tex ... off 0x800000 ea 0xc0800000
+imv 1 prim 8`). Autrement dit **la surface que le film echantillonne est aussi celle dans
+laquelle il dessine**, en alternance : c'est une retroaction, pas un transfert.
+
+Les PPM de surface deja dumps (`.work/surface_local_00{000000,400000,800000}...`) etaient
+tous nuls sauf un depth : ces tirages ne produisent donc rien de visible, ce qui reste
+coherent avec une source vide.
+
+## 14. Prochaine mesure
+
+Imprimer les **valeurs des 4 sommets** du quad immediat (attributs tels qu'ils sont lus dans
+`g_imv`) : si les positions sont degenerees (toutes egales, ou (0,0,0,1)), le probleme est
+l'affectation des attributs immediats et non la texture. C'est la seule chose qui reste a
+verifier avant de conclure sur ce chemin.

@@ -2951,8 +2951,24 @@ bool draw() {
     if (!fp || !fp->ready.load(std::memory_order_acquire) || !fp->ok) return skip(__LINE__);
     uint32_t w = clip_w(), h = clip_h();
     if (!w || !h) return skip(__LINE__);
+    bool imv_draw = false;
     std::vector<Surface*> colors = color_targets();
     Surface* depth = depth_target();
+    if (g_prim == 8) {
+        /* PS3BASE_DRAW_TEX: the surface this draw actually renders into, as
+         * color_targets() resolved it -- not a reconstruction from the offset
+         * register, which reads 0 for this title's surfaces. */
+        static const bool tlog2 = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+        if (tlog2) {
+            static std::atomic<uint64_t> cn{0};
+            if (cn.fetch_add(1) < 40)
+                LOG_INFO("rsx", "imv draw targets %zu: c0 off 0x%x %ux%u fmt %d depth off 0x%x %ux%u",
+                         colors.size(), colors.empty() ? 0u : colors[0]->offset,
+                         colors.empty() ? 0u : colors[0]->width, colors.empty() ? 0u : colors[0]->height,
+                         colors.empty() ? 0 : int(colors[0]->format), depth ? depth->offset : 0u,
+                         depth ? depth->width : 0u, depth ? depth->height : 0u);
+        }
+    }
     if (colors.empty() && !depth) {
         static int logged = 0;
         if (logged++ < 10) LOG_INFO("rsx", "no target: color target 0x%x dmaA 0x%x dmaB 0x%x zeta dma 0x%x fmt 0x%x offA 0x%x offZ 0x%x pitchA 0x%x clip %ux%u", R(SURFACE_COLOR_TARGET), R(CONTEXT_DMA_COLOR_A),
@@ -2962,7 +2978,6 @@ bool draw() {
     static std::vector<uint32_t> raw;
     bool inline_draw = false;
     uint32_t inline_stride = 0;
-    bool imv_draw = false;
     g_stats.phase[0] += ticks() - ph;
     ph = ticks();
     static std::vector<uint32_t> indices;
