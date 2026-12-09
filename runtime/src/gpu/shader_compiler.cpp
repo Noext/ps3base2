@@ -126,7 +126,46 @@ bool compile_glsl_uncached(ShaderStage stage, const std::string& source, std::ve
     return compile_version(stage, source, spirv, log, GLSLANG_TARGET_SPV_1_6);
 }
 
-bool compile_glsl_wgpu(ShaderStage stage, const std::string& source, std::vector<uint32_t>& spirv, std::string& log) {
+/* Drop the gl_PointSize builtin from a vertex shader before naga sees it.
+ *
+ * Measured: wgpu refuses EVERY render pipeline of this title's scene with
+ *   Internal error in ShaderStages(VERTEX) shader: HLSL: Custom("Unsupported builtin PointSize")
+ * so no pipeline ever exists, every draw returns before recording, and the
+ * mirror target stays black with no exception to show for it (0 pipelines,
+ * 140 validation errors, 11 554 draws in the renderer).
+ *
+ * The decompiler already omits the builtin when it is asked for the wgpu
+ * variant, but a program whose wgpu variant was never produced -- the cache-hit
+ * path hands over the Vulkan GLSL -- still carries it. Stripping it here covers
+ * both, and a point draw loses only its point size, which this title never asks
+ * for (and which WebGPU has no builtin for anyway). */
+std::string strip_point_size(const std::string& src) {
+    if (src.find("gl_PointSize") == std::string::npos) return src;
+    std::string out;
+    out.reserve(src.size());
+    size_t pos = 0;
+    while (pos < src.size()) {
+        size_t eol = src.find('\n', pos);
+        if (eol == std::string::npos) eol = src.size();
+        std::string line = src.substr(pos, eol - pos);
+        const size_t first = line.find_first_not_of(" \t");
+        const bool is_assignment = first != std::string::npos && line.compare(first, 12, "gl_PointSize") == 0;
+        if (!is_assignment) {
+            for (;;) {
+                const size_t at = line.find("float gl_PointSize;");
+                if (at == std::string::npos) break;
+                line.erase(at, 20);
+            }
+            out += line;
+            out += '\n';
+        }
+        pos = eol + 1;
+    }
+    return out;
+}
+
+bool compile_glsl_wgpu(ShaderStage stage, const std::string& source_in, std::vector<uint32_t>& spirv, std::string& log) {
+    const std::string source = stage == ShaderStage::Vertex ? strip_point_size(source_in) : source_in;
     /* A separate cache namespace (the key is XORed with "WPGU") so a 1.5 module
      * can never be mistaken for the 1.6 module of the same source. */
     std::string path = cache_path(source_key(stage, source) ^ 0x57504755ull);

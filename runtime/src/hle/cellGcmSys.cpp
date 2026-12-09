@@ -3,6 +3,12 @@
 #include "runtime/rsx_iomap.h"
 #include "runtime/memory.h"
 #include "runtime/thread.h"
+#include "runtime/log.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 
 /* cellGcmSys: the RSX command interface.
  *
@@ -173,18 +179,104 @@ HLE_FUNC(cellGcmSys, cellGcmSetVBlankHandler) {
     ret(ctx, 0);
 }
 
-/* Called from sys_rsx_context_attribute, which has a live ppu::Context, once per 0x102 packet:
- * registered. The address is an OPD; call_opd resolves it. Nothing happens until the title has
- * registered one, so the first frames cost a null check. */
-void gcm_call_flip_handler(ppu::Context& ctx, uint8_t* base) {
-    const uint32_t opd = g_flip_handler.load(std::memory_order_acquire);
-    if (!opd) return;
-    static std::atomic<uint64_t> calls{0};
-    const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed);
-    if (!base) return;
-    guest::call_opd(ctx, base, opd);
-    if (n < 3) LOG_INFO("gcm", "flip handler 0x%08x called (#%llu)", opd,
-                     (unsigned long long)(n + 1));
+/* The handlers run on a GUEST thread, not on the thread that noticed the event.
+ *
+ * Why: calling them from the RSX FIFO thread with a fresh ppu::Context killed the
+ * title after one frame (measured, and the reason the call had been commented out
+ * for many turns). A fresh Context has r1 = 0: the handler's prologue stores its
+ * frame at address ~0 and the process dies. A handler is guest code with the
+ * process's stack discipline, so it needs a stack, a TOC and a TLS block.
+ *
+ * guest::spawn_host builds exactly that: a real guest Thread (stack, guard, TLS,
+ * id in the thread table) whose body is native C++. The body below waits for
+ * events and calls the registered OPD with that thread's context.
+ *
+ * Measured before this change: the title registered both handlers at t=0.06 and
+ * neither was ever called, so the frame the world waits for never completed:
+ * ~2000 flips, ~0.15 draw per frame, black panel -- in Wine AND on the console.
+ */
+namespace {
+std::mutex g_cb_mu;
+std::condition_variable g_cb_cv;
+uint32_t g_cb_flips = 0, g_cb_vblanks = 0;
+bool g_cb_started = false;
+std::mutex g_cb_start_mu;
+std::atomic<uint64_t> g_cb_runs{0};
+
+void callback_body(guest::Thread& t) {
+    const uint32_t sp = static_cast<uint32_t>(t.ctx.gpr[1]);
+    for (;;) {
+        uint32_t flips = 0, vblanks = 0;
+        {
+            std::unique_lock lk(g_cb_mu);
+            g_cb_cv.wait(lk, [] { return g_cb_flips || g_cb_vblanks; });
+            flips = g_cb_flips;
+            vblanks = g_cb_vblanks;
+            g_cb_flips = g_cb_vblanks = 0;
+        }
+        /* At most four per wake-up: a guest handler slower than the field rate
+         * must fall behind by dropping events, never by queueing forever. */
+        const uint32_t vo = g_vblank_handler.load(std::memory_order_acquire);
+        if (vo) {
+            for (uint32_t i = 0; i < vblanks && i < 4; i++) {
+                t.ctx.gpr[1] = sp;
+                t.ctx.gpr[3] = 0;
+                guest::call_opd(t.ctx, vm::g_base, vo);
+            }
+            g_vblank_calls.fetch_add(vblanks < 4 ? vblanks : 4, std::memory_order_relaxed);
+        }
+        const uint32_t fo = g_flip_handler.load(std::memory_order_acquire);
+        if (fo) {
+            for (uint32_t i = 0; i < flips && i < 4; i++) {
+                t.ctx.gpr[1] = sp;
+                t.ctx.gpr[3] = 0;
+                guest::call_opd(t.ctx, vm::g_base, fo);
+            }
+            g_flip_calls.fetch_add(flips < 4 ? flips : 4, std::memory_order_relaxed);
+        }
+        const uint64_t n = g_cb_runs.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 3) LOG_INFO("gcm", "guest callback run #%llu (flip 0x%08x, vblank 0x%08x, %u/%u events)",
+                            static_cast<unsigned long long>(n), fo, vo, flips, vblanks);
+    }
+}
+
+void handlers_start() {
+    std::lock_guard lk(g_cb_start_mu);
+    if (g_cb_started) return;
+    g_cb_started = true;
+    const uint32_t tls = guest::process_tls();
+    if (!tls) {
+        LOG_WARN("gcm", "no process TLS yet; the vblank/flip handlers stay undelivered this frame");
+        g_cb_started = false;
+        return;
+    }
+    if (!guest::spawn_host("gcm callbacks", 500, 0x40000, tls, callback_body)) {
+        LOG_WARN("gcm", "could not create the guest callback thread");
+        g_cb_started = false;
+        return;
+    }
+    LOG_INFO("gcm", "guest callback thread ready (tls 0x%08x), handlers 0x%08x/0x%08x", tls,
+             g_flip_handler.load(), g_vblank_handler.load());
+}
+}  // namespace
+
+void gcm_post_flip() {
+    if (g_flip_handler.load(std::memory_order_acquire)) handlers_start();
+    {
+        std::lock_guard lk(g_cb_mu);
+        if (g_cb_flips < 4) g_cb_flips++;
+    }
+    g_cb_cv.notify_one();
+}
+
+void gcm_post_vblank() {
+    if (!g_vblank_handler.load(std::memory_order_acquire)) return;
+    handlers_start();
+    {
+        std::lock_guard lk(g_cb_mu);
+        if (g_cb_vblanks < 4) g_cb_vblanks++;
+    }
+    g_cb_cv.notify_one();
 }
 
 }  // namespace hle

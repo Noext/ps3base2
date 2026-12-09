@@ -44,6 +44,9 @@ namespace rdcapture { void maybe_capture(uint64_t flips); }
 
 namespace hle {
 void gcm_call_flip_handler(ppu::Context& ctx, uint8_t* base);
+/* Queue the handlers the title registered, for delivery on a guest thread. */
+void gcm_post_flip();
+void gcm_post_vblank();
 }  // namespace hle
 
 namespace lv2 {
@@ -222,12 +225,12 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
          * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
          * the callback was stored and never invoked, so a signal the world waits for was
          * never raised. See docs/perf/0081 and 0082. */
-        /* DISABLED: calling the guest callback from the RSX thread with a fresh Context crashes
-         * the title after one frame (measured: flip 1 at t=0.087, then status at t=0.615). The
-         * callback needs a guest thread whose stack and TOC are live, so this belongs on the
-         * guest thread that issued the flip, not on the host RSX thread. Kept as a note rather
-         * than a call: docs/perf/0083. */
-        /* hle::gcm_call_flip_handler(); */
+        /* The title registered a flip handler and a real console calls it once per
+         * presented frame. Delivered on a guest thread (stack + TOC + TLS), because a
+         * fresh Context on this thread has r1 = 0 and killed the title after one frame.
+         * Measured before: both handlers registered at t=0.06 and never called, the
+         * world never advanced (~0.15 draw per frame, black panel, Wine and console). */
+        hle::gcm_post_flip();
         if (!presented) gpu::flip(buffer);
         if (flip_count) {
             static std::atomic<uint64_t> ok{0}, no{0};
@@ -827,6 +830,9 @@ void vblank_thread() {
         vm::write32(h + 0x3C, static_cast<uint32_t>(tb >> 32));
         int64_t pf = g_rsx.pending_flip.exchange(-1);
         if (pf >= 0) flip_done(static_cast<uint32_t>(pf));
+        /* One field has elapsed: the title's vblank handler is what its frame pacing
+         * is built on, and nothing called it before. */
+        hle::gcm_post_vblank();
         send_event(1u << 1);
     }
 }

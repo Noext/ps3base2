@@ -339,6 +339,16 @@ void remove(uint32_t id) {
     g_threads.erase(id);
 }
 
+uint32_t process_tls() {
+    std::lock_guard lk(g_lock);
+    for (auto& [id, t] : g_threads) {
+        if (t->exited) continue;
+        const uint32_t tp = static_cast<uint32_t>(t->ctx.gpr[13]);
+        if (tp) return tp;
+    }
+    return 0;
+}
+
 void call_opd(ppu::Context& ctx, uint8_t* base, uint32_t opd) {
     /* An OPD is two words: entry point and TOC. Neither read was bounded, and this is the
      * path every indirect call takes -- a bad opd inside a hook or the wasm boot faults here,

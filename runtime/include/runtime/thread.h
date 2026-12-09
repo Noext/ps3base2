@@ -63,6 +63,15 @@ inline void open_start_gate(Thread* t) {
     if (t && t->gate_armed.load(std::memory_order_relaxed)) t->gate_open.store(true, std::memory_order_release);
 }
 std::shared_ptr<Thread> spawn_host(const std::string& name, int32_t prio, uint32_t stack_size, uint32_t tls, std::function<void(Thread&)> fn);
+
+/* The process's TLS block (r13 of a live guest thread).
+ *
+ * A callback thread the runtime creates for the title (gcm vblank/flip handlers) needs
+ * a TLS pointer: guest code reads its thread-local storage through r13, and a zero
+ * there is a fault at address ~0. The title's own TLS template lives in its ELF and is
+ * copied per thread, so the closest thing to "the process context" is the block a
+ * running guest thread already uses. */
+uint32_t process_tls();
 void join_host(const std::shared_ptr<Thread>& t);
 void remove(uint32_t id);
 void status_dump();
