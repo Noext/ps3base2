@@ -30,6 +30,7 @@
 #include <mutex>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <chrono>
 #include <filesystem>
@@ -857,7 +858,70 @@ uint8_t* SpuThread::translate(uint32_t ea, uint32_t size, bool write, bool& hand
                 return nullptr;
             }
         }
-        LOG_ERROR("spu", "thread 0x%x DMA to unsupported SPU window 0x%08x size 0x%x", id, ea, size);
+        /* A DMA to a window this thread group does not own: the SPU read a
+         * descriptor nobody ever wrote. The pc and the lsa are what say WHICH
+         * instruction and WHERE; without them the message is a dead end, because
+         * the caller learns that the address is impossible but not which of its
+         * kernels produced it. */
+        LOG_ERROR("spu", "thread 0x%x '%s' DMA to unsupported SPU window 0x%08x size 0x%x "
+                  "(pc 0x%05x lsa 0x%05x write %d)",
+                  id, name.c_str(), ea, size, ctx.pc, lsa, int(write));
+        /* GOWA_SPU_DUMP_LS=<dir>: the first refused DMA of each thread writes its
+         * whole local store, plus a text file with the registers and the words
+         * around the pc. The answer to "why this address" is in what the local
+         * store holds, not in the path that called translate(). One dump per
+         * thread: a faulting kernel repeats the same transfer thousands of times. */
+        if (const char* dump = std::getenv("GOWA_SPU_DUMP_LS")) {
+            static std::mutex dump_m;
+            static std::unordered_set<uint32_t> dumped;
+            std::lock_guard lk(dump_m);
+            if (dumped.insert(id).second) {
+                std::error_code ec;
+                std::filesystem::create_directories(dump, ec);
+                std::string base = std::string(dump) + "/ls_" + std::to_string(id);
+                if (FILE* f = std::fopen((base + ".bin").c_str(), "wb")) {
+                    std::fwrite(ls, 1, LS_SIZE, f);
+                    std::fclose(f);
+                }
+                /* GOWA_SPU_DUMP_MEM=<ea>[,<ea>...]: guest memory around each
+                 * address, 0x400 bytes, at the same moment as the local store.
+                 * A kernel that computes a wild address read a descriptor first;
+                 * the descriptor is what has to be looked at, and the local store
+                 * alone cannot show where it came from. */
+                if (const char* memspec = std::getenv("GOWA_SPU_DUMP_MEM")) {
+                    std::string spec = memspec;
+                    size_t pos = 0;
+                    while (pos < spec.size()) {
+                        size_t comma = spec.find(',', pos);
+                        if (comma == std::string::npos) comma = spec.size();
+                        uint32_t ea = static_cast<uint32_t>(std::strtoul(spec.substr(pos, comma - pos).c_str(), nullptr, 16));
+                        pos = comma + 1;
+                        char name[64];
+                        std::snprintf(name, sizeof name, "%s/mem_%08x.bin", dump, ea);
+                        if (FILE* m = std::fopen(name, "wb")) {
+                            if (vm::is_mapped(ea) && vm::is_mapped(ea + 0x3FF)) {
+                                std::fwrite(vm::ptr(ea), 1, 0x400, m);
+                            }
+                            std::fclose(m);
+                        }
+                    }
+                }
+                if (FILE* f = std::fopen((base + ".txt").c_str(), "w")) {
+                    std::fprintf(f, "thread 0x%x '%s'\npc 0x%05x lsa 0x%05x ea 0x%08x size 0x%x write %d\n",
+                                 id, name.c_str(), ctx.pc, lsa, ea, size, int(write));
+                    for (int r = 0; r < 128; r++)
+                        std::fprintf(f, "r%-3d %08x %08x %08x %08x\n", r,
+                                     ctx.gpr[r].u32[0], ctx.gpr[r].u32[1],
+                                     ctx.gpr[r].u32[2], ctx.gpr[r].u32[3]);
+                    for (int k = -8; k < 8; k++) {
+                        uint32_t a = (ctx.pc + k * 4) & 0x3FFFF, w;
+                        std::memcpy(&w, ls + a, 4);
+                        std::fprintf(f, "%05x: %08x\n", a, __builtin_bswap32(w));
+                    }
+                    std::fclose(f);
+                }
+            }
+        }
         handled = true;
         return nullptr;
     }
