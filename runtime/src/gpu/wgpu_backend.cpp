@@ -1268,6 +1268,66 @@ void apply_mapping(float v[4], const int m[4]) {
     }
 }
 
+/* Block-compressed textures. The RSX stores DXT1/DXT5 (BC1/BC3), and this
+ * backend walked them as if they were linear RGBA, reading each 4x4 block as
+ * unrelated pixels: measured, the whole scene came out black while replacing
+ * every texture unit with a 1x1 magenta stand-in painted 483 407 of 921 600
+ * pixels. Decoding here keeps ONE upload path (RGBA8) and reproduces the PS3
+ * exactly, instead of asking WebGPU for BC textures that the platform would
+ * then sample by different rules. */
+void bc_colours(uint16_t c0, uint16_t c1, bool four, uint8_t pal[4][3]) {
+    auto expand = [](uint16_t c, uint8_t* o) {
+        o[0] = uint8_t(((c >> 11) & 0x1F) * 255 / 31);
+        o[1] = uint8_t(((c >> 5) & 0x3F) * 255 / 63);
+        o[2] = uint8_t((c & 0x1F) * 255 / 31);
+    };
+    expand(c0, pal[0]);
+    expand(c1, pal[1]);
+    if (four) {
+        for (int i = 0; i < 3; i++) {
+            pal[2][i] = uint8_t((2 * pal[0][i] + pal[1][i]) / 3);
+            pal[3][i] = uint8_t((pal[0][i] + 2 * pal[1][i]) / 3);
+        }
+    } else {
+        for (int i = 0; i < 3; i++) pal[2][i] = uint8_t((pal[0][i] + pal[1][i]) / 2);
+        pal[3][0] = pal[3][1] = pal[3][2] = 0;
+    }
+}
+
+/* out: 4x4 RGBA8, row-major. bc1 = DXT1, bc2 = DXT2/3, otherwise DXT4/5. */
+void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
+    const uint16_t c0 = uint16_t(b[bc1 ? 0 : 8] | (b[bc1 ? 1 : 9] << 8));
+    const uint16_t c1 = uint16_t(b[bc1 ? 2 : 10] | (b[bc1 ? 3 : 11] << 8));
+    uint8_t pal[4][3];
+    bc_colours(c0, c1, bc1 ? (c0 > c1) : true, pal);
+    const uint8_t* idx = b + (bc1 ? 4 : 12);
+    const uint32_t bits = uint32_t(idx[0]) | (uint32_t(idx[1]) << 8) | (uint32_t(idx[2]) << 16) | (uint32_t(idx[3]) << 24);
+    uint64_t abits = 0;
+    for (int k = 0; k < 6; k++) abits |= uint64_t(b[2 + k]) << (8 * k);
+    for (int i = 0; i < 16; i++) {
+        const uint32_t sel = (bits >> (2 * i)) & 3u;
+        uint8_t a = 255;
+        if (bc1) {
+            if (sel == 3 && c0 <= c1) a = 0;
+        } else if (bc2) {
+            a = uint8_t(((b[i / 2] >> ((i & 1) * 4)) & 0xF) * 17);
+        } else {
+            const uint8_t a0 = b[0], a1 = b[1];
+            const uint32_t asel = uint32_t((abits >> (3 * i)) & 7u);
+            if (asel == 0) a = a0;
+            else if (asel == 1) a = a1;
+            else if (a0 > a1) a = uint8_t(((8 - asel) * a0 + (asel - 1) * a1) / 7);
+            else if (asel == 6) a = 0;
+            else if (asel == 7) a = 255;
+            else a = uint8_t(((6 - asel) * a0 + (asel - 1) * a1) / 5);
+        }
+        out[i * 4 + 0] = pal[sel][0];
+        out[i * 4 + 1] = pal[sel][1];
+        out[i * 4 + 2] = pal[sel][2];
+        out[i * 4 + 3] = a;
+    }
+}
+
 WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUTextureDimension dim) {
     if (!t.pixels || !t.width || !t.height) return nullptr;
     static std::map<std::pair<const void*, uint64_t>, WGPUTexture> cache;
@@ -1332,6 +1392,43 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     const uint64_t loff = levels > 1 ? t.mips[lv].offset : 0;
     if (lv > 0) rgba.resize(rgba.size() + size_t(lw) * lh * 4);
     uint8_t* out = &rgba[lv > 0 ? rgba.size() - size_t(lw) * lh * 4 : 0];
+    /* Block-compressed levels: 4x4 texels per 8- or 16-byte block. Numeric
+     * Vulkan format codes so this file does not depend on which Vulkan header
+     * names are visible: 131..134 = BC1 (RGB/RGBA, unorm/srgb), 135..136 = BC2,
+     * 137..138 = BC3. The title uses 133 (BC1 RGB) and 137 (BC3). */
+    {
+        const int f = int(t.vk_format);
+        const bool is_bc1 = (f >= 131 && f <= 134);
+        const bool is_bc2 = (f == 135 || f == 136);
+        const bool is_bc3 = (f == 137 || f == 138);
+        if (is_bc1 || is_bc2 || is_bc3) {
+            const uint32_t block_bytes = is_bc1 ? 8u : 16u;
+            const uint32_t bw = (lw + 3) / 4, bh = (lh + 3) / 4;
+            static const bool no_map_bc = std::getenv("PS3BASE_WGPU_NO_MAPPING") != nullptr;
+            static const bool raw_bc = std::getenv("PS3BASE_WGPU_BC_RAW") != nullptr;
+            for (uint32_t by = 0; by < bh; by++) {
+                for (uint32_t bx = 0; bx < bw; bx++) {
+                    const size_t off = size_t(loff) + (size_t(by) * bw + bx) * block_bytes;
+                    uint8_t px[64];
+                    for (int i = 0; i < 64; i++) px[i] = i % 4 == 3 ? 255 : 0;
+                    if (!t.bytes || off + block_bytes <= t.bytes) decode_bc(t.pixels + off, is_bc1, is_bc2, px);
+                    for (int y = 0; y < 4; y++) {
+                        for (int x = 0; x < 4; x++) {
+                            const uint32_t tx = bx * 4 + uint32_t(x), ty = by * 4 + uint32_t(y);
+                            if (tx >= lw || ty >= lh) continue;
+                            float v[4] = {px[(y * 4 + x) * 4 + 0] / 255.0f, px[(y * 4 + x) * 4 + 1] / 255.0f,
+                                          px[(y * 4 + x) * 4 + 2] / 255.0f, px[(y * 4 + x) * 4 + 3] / 255.0f};
+                            if (!no_map_bc) apply_mapping(v, t.mapping);
+                            uint8_t* d = &out[(size_t(ty) * lw + tx) * 4];
+                            for (int c = 0; c < 4; c++) d[c] = uint8_t(std::clamp(v[c], 0.0f, 1.0f) * 255.0f + 0.5f);
+                        }
+                    }
+                }
+            }
+            (void)raw_bc;
+            continue;
+        }
+    }
     for (uint32_t y = 0; y < lh; y++) {
         for (uint32_t x = 0; x < lw; x++) {
             const size_t si = size_t(loff) + (size_t(y) * lw + x) * bpt;

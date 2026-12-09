@@ -2577,6 +2577,49 @@ faute qui avait deja tue le thread RSX en 5.63.
 evite des tours entiers d'hypotheses. Une erreur absente n'est pas une absence d'erreur : c'est
 souvent une incoherence que wgpu ne peut pas voir.
 
+### 5.76 Les textures compressees : la derniere couche du noir (mesure 2026-12-09)
+
+Apres 5.75 (attributs), l'image existait mais restait presque noire : 30 211 pixels non noirs,
+valeurs 1 a 10, alors qu'un fragment a couleur constante en couvrait 485 179. Le contenu manquait
+donc, pas la geometrie.
+
+Mesure decisive : remplacer **toutes** les unites de texture par le substitut 1x1 magenta fait
+passer l'image a **483 407 pixels**. Les textures sont la couche manquante.
+
+Piege au passage, qui a coute deux essais : l'option s'ecrit comme **une liste de numeros d'unite**
+(`PS3BASE_WGPU_DUMMY_UNITS='0 1 2 3'`), pas comme un masque. `0xFFFF` etait donc analyse comme
+65535, rejete par le `if (v < 16)`, et **l'essai ne faisait rien** : j'en avais conclu a tort que
+les textures n'etaient pas en cause. Une option qui ne s'applique pas a l'air d'une mesure.
+
+La cause : le titre stocke ses textures en DXT1/DXT5 (BC1/BC3, formats Vulkan 133 et 137). Le
+miroir les parcourait comme une image RGBA lineaire, donc lisait des blocs 4x4 comme des pixels
+independants -- d'ou du bruit sombre. La correction decode les blocs en RGBA8 a l'envoi
+(`decode_bc`), ce qui garde **un seul chemin d'envoi** et reproduit la PS3, plutot que de demander
+a WebGPU des textures BC que la plateforme echantillonnerait selon d'autres regles.
+
+```
+avant (RGBA lineaire sur des blocs)   : 30 211 pixels non noirs, max 244, moyenne ~0.1
+apres (decodage BC1/BC3)              : 467 940 pixels non noirs, max 255, moyenne 20.1
+```
+
+L'image obtenue est l'**ecran de titre du jeu** : texte legal complet, fond de carte, et le
+bandeau « PRESS X TO CONTINUE ». Le miroir wgpu rend donc le jeu.
+
+Details d'implementation qui comptent pour un autre jeu :
+
+* BC1 : palette 565, mode 4 couleurs si `c0 > c1`, sinon 3 couleurs + transparent ; l'alpha du
+  mode 3 est un vrai transparent, il ne faut pas le remplacer par 1 ;
+* BC3 : canal alpha 8 octets (`a0`, `a1`, 48 bits de selections 3 bits, avec les deux modes
+  `a0 > a1` / `a0 <= a1`), puis un bloc couleur BC1 toujours en mode 4 couleurs ;
+* BC2 : alpha 4 bits explicite, puis le meme bloc couleur ;
+* les codes de format sont numeriques (131..134 BC1, 135..136 BC2, 137..138 BC3) pour ne pas
+  dependre des noms d'en-tete Vulkan visibles ;
+* chaque niveau de mip se decode separement, offset par offset.
+
+**Lecon** : apres avoir corrige une couche, la suivante se mesure avec la meme methode --
+substituer l'entree suspecte par une valeur impossible a confondre. Et verifier qu'une option
+diagnostique s'applique vraiment : un drapeau mal analyse transforme une mesure en opinion.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
