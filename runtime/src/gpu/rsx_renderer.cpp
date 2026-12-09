@@ -4060,6 +4060,7 @@ bool draw() {
             }
             win.texture_mask |= (1u << tu);
         }
+        win.fp_texture_mask = fp->textures;
         win.color_format = uint32_t(wgpu::format_for(colors.empty() ? VK_FORMAT_UNDEFINED : colors[0]->format));
         win.depth_format = depth ? uint32_t(wgpu::format_for(depth->format)) : 0;
         win.topology = k.topology_class;

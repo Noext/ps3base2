@@ -141,7 +141,11 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
+     * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"100");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "100");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
     _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
@@ -245,7 +249,11 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
+     * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"100");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "100");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
     _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");

@@ -164,6 +164,11 @@ struct DrawInputs {
         } sampler;
     } texture[16];
     uint32_t texture_mask = 0;
+    /* Units the FRAGMENT PROGRAM actually samples (fp->textures). Logged only:
+     * the mask the game set can be smaller, and every unit the shader reads but
+     * the draw did not set is bound to the magenta dummy -- measured need, the
+     * world came out uniformly magenta with no stand-in in use. */
+    uint32_t fp_texture_mask = 0;
     /* Values the RSX shader multiplies its texture coordinates by; part of the
      * fragment uniform block, kept here so the sampler state can use them. */
     float texture_scale[16] = {};
