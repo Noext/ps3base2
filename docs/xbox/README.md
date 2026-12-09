@@ -1904,6 +1904,37 @@ Deux lecons a garder :
 La capture `0009-console-premiere-image-du-rendu.png` est renommee pour dire ce qu'elle montre
 vraiment : le triangle du banc d'essai, vert.
 
+### 5.55 Deux causes du noir eliminees : bind groups repares, ring x8 (mesure 2026-12-10)
+
+**Cause 1 — mes bind groups sautaient tous les tirages du jeu.** La garde ajoutee en 5.42 (`return;`
+des qu'une entree est nulle) faisait exactement ce qu'il ne fallait pas : le banc d'essai, qui
+n'utilise aucun bind group, peignait 100 % de la cible, pendant que **chaque tirage du jeu etait
+silencieusement abandonne**. Les entrees nulles sont desormais **reparees** avec les substituts
+existants (substitut de texture pour les liaisons < 64, substitut de sampler au-dela) et le journal le
+dit : `bind group: 4 null entries repaired with dummies`.
+
+**Cause 2 — le ring buffer debordait a chaque image.** `ring buffer exhausted in one frame`
+apparaissait **23 657 fois** dans le journal de la console. Un seul decodage de texture 1280x720 pese
+~3,7 Mo, le jeu en envoie plusieurs par image, et l'anneau de 8 Mo etait plein des les premieres
+allocations : **les donnees de sommets et d'index n'etaient meme plus ecrites**, et le tirage portait
+sur des donnees perimees. Porte a **64 Mo par image** (2 creneaux, 128 Mo au total) : le message
+disparait completement (0 occurrence).
+
+| mesure | avant | apres |
+|---|---|---|
+| `ring buffer exhausted in one frame` | 23 657 | **0** |
+| `bind group: N null entries repaired` | (tirages sautes) | 4 reparees, tirages executes |
+| cible du miroir | noire | **noire** |
+
+Il reste donc une troisieme cause, et le journal la circonscrit : **3 tirages** seulement avant
+l'ecran de licence, et une cible noire. Les pistes, dans l'ordre : les 3 tirages couvrent une surface
+minuscule ou nulle (rect/viewport), ou l'ecran de licence est reellement noir a cet instant et c'est
+**plus tard** qu'il faut regarder (le jeu dessine `mirror draw #400` vers 14 s).
+
+La prochaine mesure ne demande aucune recompilation : **capter plus tard** (30 s, 45 s, 60 s) et
+comparer la taille des captures a celle du noir uniforme (19 756 octets). Une taille differente = du
+contenu.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

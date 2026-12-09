@@ -16,7 +16,11 @@ constexpr VkDeviceSize RING_SIZE = 256ull << 20;   /* per frame slot, Vulkan pat
  * indices and uniforms. A packaged app has a 1 GB budget and the decoder was
  * already holding ~290 MB, so reserving the Vulkan size here is what made the
  * allocation fail and skip every draw (measured on a Series X). */
-constexpr VkDeviceSize HOST_SLOT = 8ull << 20;
+/* 64 MiB per frame, not 8. Measured on the console: "ring buffer exhausted
+ * in one frame" 23 657 times -- a single 1280x720 texture decode is ~3.7 MB,
+ * the game uploads several per frame, the ring filled up and every later
+ * allocation (vertex data included) failed silently. */
+constexpr VkDeviceSize HOST_SLOT = 64ull << 20;
 constexpr VkDeviceSize RING_SLOTS = 2;
 
 VkBuffer g_buffer = VK_NULL_HANDLE;

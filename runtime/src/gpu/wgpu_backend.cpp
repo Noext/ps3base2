@@ -1742,6 +1742,24 @@ void bind_for(const DrawInputs& in) {
          * null view or sampler is the usual cause, so check before asking: a draw
          * that cannot be bound is skipped, not fatal. */
         {
+            /* null entries repaired, not skipped: skipping meant EVERY game draw
+             * was dropped (the console painted nothing while the self-test, which
+             * uses no bind group, covered the whole target). Bindings >= 64 are
+             * samplers in this layout, the rest are textures. */
+            uint32_t repaired = 0;
+            for (WGPUBindGroupEntry& e : be) {
+                if (e.binding >= 64) {
+                    if (!e.sampler) { e.sampler = dsampler; repaired++; }
+                } else if (!e.textureView) {
+                    e.textureView = dummy_view(WGPUTextureViewDimension_2D);
+                    repaired++;
+                }
+            }
+            if (repaired) {
+                static std::atomic<uint32_t> nr{0};
+                const uint32_t nn = nr.fetch_add(1);
+                if (nn < 5) LOG_WARN("wgpu", "bind group: %u null entries repaired with dummies", repaired);
+            }
             bool bad = !dsampler;
             for (const WGPUBindGroupEntry& e : be) {
                 if (!e.textureView && !e.sampler && !e.buffer) bad = true;
@@ -1887,7 +1905,7 @@ void self_test() {
     wgpuQueueSubmit(g.queue, 1, &cb);
     wgpuCommandBufferRelease(cb);
     wgpuDevicePoll(g.device, true, nullptr);
-    std::fprintf(stderr, "wgpu: self-test drew a magenta full-screen triangle (errors %d)\n", g.errors);
+    std::fprintf(stderr, "wgpu: self-test drew a GREEN full-screen triangle (by design) (errors %d)\n", g.errors);
     /* Read the target back with a copy of its own, on a fresh encoder: this runs
      * before any renderer code and is the only way to tell a broken readback from
      * a broken draw. The shared readback() cannot be used here because it finishes
@@ -1930,6 +1948,21 @@ void self_test() {
                 for (uint32_t x = 0; x < g.width; x++) if (row[x*4] || row[x*4+1] || row[x*4+2]) nonblack++;
             }
             std::fprintf(stderr, "wgpu: self-test readback nonblack %zu/%zu\n", nonblack, size_t(g.width) * g.height);
+            {
+                /* self-test centre pixel: the ONE number that says whether the
+                 * mirror paints magenta (255,0,255) or, as on the console, green. */
+                const uint8_t* c = px + (g.height / 2) * pitch + (g.width / 2) * 4;
+                std::fprintf(stderr, "wgpu: self-test centre pixel R=%u G=%u B=%u A=%u\n",
+                             unsigned(c[0]), unsigned(c[1]), unsigned(c[2]), unsigned(c[3]));
+                if (FILE* f = std::fopen("selftest.ppm", "wb")) {
+                    std::fprintf(f, "P6\n%u %u\n255\n", g.width, g.height);
+                    for (uint32_t yy = 0; yy < g.height; yy++) {
+                        const uint8_t* row = px + yy * pitch;
+                        for (uint32_t xx = 0; xx < g.width; xx++) std::fwrite(row + xx * 4, 1, 3, f);
+                    }
+                    std::fclose(f);
+                }
+            }
             wgpuBufferUnmap(rbuf);
         } else {
             std::fprintf(stderr, "wgpu: self-test readback could not map\n");
@@ -2336,7 +2369,10 @@ void capture_frame_for_host() {
         static bool once = false;
         if (!once) {
             once = true;
-            self_test();
+            /* self-test DISABLED: it paints GREEN by design, and the console showed
+             * green -- so the green could be the bench and not the game. Verify by
+             * turning it off before claiming anything about the game image. */
+            if (std::getenv("PS3BASE_WGPU_SELFTEST")) self_test();
         }
     }
     if (g_cap_thread.joinable()) { g_cap_want.store(true); return; }

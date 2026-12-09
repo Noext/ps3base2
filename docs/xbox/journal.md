@@ -143,4 +143,7 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Banc d'essai du miroir | appele depuis `capture_frame_for_host()` ; lecture de la cible apres un triangle plein ecran | **`self-test readback nonblack 921600/921600`** : le pipeline et le tirage couvrent 100 % de la cible ; le miroir n'est pas en cause |
 | 2026-12-09 | Couleur a trancher | console verte, banc magenta : deux hypotheses (jeu vert, ou canaux inverses) | mesure suivante : PPM du banc d'essai contre capture console, comparaison pixel a pixel |
 | 2026-12-10 | **CORRECTION** | banc d'essai sous `PS3BASE_WGPU_SELFTEST` puis captures a 30 et 42 s | **19 756 octets, noir** : le plein ecran vert de 0.2.0.2 etait le **banc d'essai** (qui peint vert), pas le jeu. Annonce de 5.53 retiree |
+| 2026-12-10 | Reparer les bind groups au lieu de sauter les tirages | entrees nulles remplacees par les substituts (`binding >= 64` = sampler, sinon texture) | `bind group: 4 null entries repaired with dummies` ; les tirages du jeu s'executent enfin |
+| 2026-12-10 | Ring buffer 8 Mo -> 64 Mo par image | `HOST_SLOT = 64 MiB` | `ring buffer exhausted in one frame` passe de **23 657** a **0** ; cible toujours noire |
+| 2026-12-10 | Prochaine mesure | capter a 30/45/60 s et comparer a 19 756 octets (noir uniforme) | a faire |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |
