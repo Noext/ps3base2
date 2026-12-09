@@ -1,0 +1,3 @@
+# The build directory: generated material, never committed (pre-commit hook
+# refuses artefacts too).
+/target
