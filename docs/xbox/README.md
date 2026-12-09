@@ -3454,6 +3454,62 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.99 « Parent device is lost » peut n'etre qu'une memoire insuffisante (mesure 2026-12-09)
+
+Symptome : au premier rendu du monde, `stderr.log` ne contient que
+
+```
+Error in wgpuQueueSubmit: Validation Error
+Caused by:
+  Parent device is lost
+```
+
+et la carte, elle, va bien : `ID3D12Device::GetDeviceRemovedReason()` repond **S_OK**, DRED vide ses
+breadcrumbs sans rien trouver, aucun appel hote ne bloque, et le meme code atteint le monde sous
+Vulkan. Le message designe donc un etat interne de wgpu, pas un evenement du pilote.
+
+#### La chaine exacte, lue dans wgpu-core 29.0.3
+
+```rust
+// src/device/resource.rs
+pub fn handle_hal_error(&self, error: hal::DeviceError) -> DeviceError {
+    match error {
+        hal::DeviceError::OutOfMemory | hal::DeviceError::Lost | hal::DeviceError::Unexpected => {
+            self.lose(&error.to_string());   // <-- marque le device invalide
+        }
+    }
+    DeviceError::from_hal(error)
+}
+
+fn lose(&self, message: &str) { self.valid.store(false, Ordering::Release); ... }
+}
+
+pub fn check_is_valid(&self) -> Result<(), DeviceError> {
+    if self.is_valid() { Ok(()) } else { Err(DeviceError::Lost) }   // <-- "Parent device is lost"
+}
+```
+
+**Consequence pratique** : une seule allocation refusee (`OutOfMemory`) suffit a faire passer le
+device pour perdu, et **toutes** les soumissions suivantes echouent avec ce message trompeur. Les
+symptomes observes (refus de textures au chargement, puis cette panique) sont donc la meme cause :
+la memoire, pas le GPU.
+
+#### Comment distinguer les deux cas, sans supposition
+
+| observation | retrait reel du peripherique | memoire insuffisante |
+|---|---|---|
+| `GetDeviceRemovedReason()` | renvoie une erreur (HUNG, REMOVED, ...) | **reste S_OK** |
+| DRED breadcrumbs | designe une operation GPU | aucun resultat |
+| journal du runtime | rien de plus | `texture refused` / `Not enough memory left` |
+| type d'application | indiferent | **decisif** (1 Go en App, 5 Go en Game) |
+
+#### Ce qu'il faut faire
+
+1. verifier le type d'application avant tout essai (guide 5.98) : en App, l'echec est garanti ;
+2. borner le cache de textures et **degrader** (texture de secours) plutot que demander l'impossible :
+   une allocation refusee ne coute pas un tirage, elle coute le device entier ;
+3. instrumenter les refus d'allocation pour les nommer (taille demandee, budget courant), afin de
+   dimensionner le budget sur la memoire reellement accordee.
 ### 5.98 Garder le type « Game » d'une installation a l'autre (limites memoire)
 
 Sur Xbox en mode dev, une application UWP est traitee soit comme **App**, soit comme **Game**, et
