@@ -282,6 +282,8 @@ private:
 
 void register_thread(SpuThread* t);
 void status_dump();
+/* PS3BASE_DMA_PUT_LOG: histogram of SPU->memory DMA targets (see thread.cpp). */
+void dma_put_dump();
 std::string brief();
 void request_capture(const std::string& dir);
 void lowfps_tick(uint64_t flips);

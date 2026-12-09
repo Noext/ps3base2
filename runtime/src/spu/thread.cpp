@@ -1116,6 +1116,43 @@ void SpuThread::clear_snap(uint32_t k) {
     d.size = 0;
 }
 
+/* PS3BASE_DMA_PUT_LOG: which 64 KiB pages the SPUs push to memory, and how
+ * often. Printed from the frame tick, so the window lines up with the RSX
+ * statistics it is compared against. */
+namespace {
+std::atomic<uint64_t> g_put_pages[0x10000];
+std::atomic<uint64_t> g_put_total{0};
+}
+
+void dma_put_note(uint32_t ea, uint32_t size) {
+    static const bool on = std::getenv("PS3BASE_DMA_PUT_LOG") != nullptr;
+    if (!on) return;
+    g_put_pages[(ea >> 16) & 0xFFFF].fetch_add(1, std::memory_order_relaxed);
+    g_put_total.fetch_add(1, std::memory_order_relaxed);
+}
+
+void dma_put_dump() {
+    static const bool on = std::getenv("PS3BASE_DMA_PUT_LOG") != nullptr;
+    if (!on) return;
+    char buf[512];
+    size_t o = 0;
+    o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, "PUT %llu pages:",
+                                           static_cast<unsigned long long>(g_put_total.exchange(0))));
+    for (uint32_t k = 0; k < 8; k++) {
+        uint32_t best = 0;
+        uint64_t bestc = 0;
+        for (uint32_t p = 0; p < 0x10000; p++) {
+            const uint64_t c = g_put_pages[p].load(std::memory_order_relaxed);
+            if (c > bestc) { bestc = c; best = p; }
+        }
+        if (!bestc || o + 24 >= sizeof buf) break;
+        o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, " %05x0000 x%llu",
+                                               best, static_cast<unsigned long long>(bestc)));
+        g_put_pages[best].store(0, std::memory_order_relaxed);
+    }
+    LOG_INFO("spuput", "%s", buf);
+}
+
 void SpuThread::forget_ls(uint32_t lsa, uint32_t size) {
     if (!size) return;
     uint64_t cand = 0;
@@ -1278,6 +1315,12 @@ bool SpuThread::dma_direct(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t siz
             edge_direct_puts++;
             return true;
         }
+        /* PS3BASE_DMA_PUT_LOG: a histogram of SPU->memory targets, by 64 KiB
+         * page, printed every 5 s. "The film never reaches its texture" needs
+         * the addresses on both sides before any conclusion: the texture bases
+         * are RSX local (0xc0...), and this says whether the SPUs write there at
+         * all. Read-only, one atomic add per PUT. */
+        dma_put_note(ea, size);
         rsv::store_range(ea, ls + lsa, size);
         return true;
     }
@@ -1498,6 +1541,7 @@ void SpuThread::dma(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, uint
         }
         uint32_t guest = ea;
         if (ea < 0xF0000000u) {
+            dma_put_note(guest, size);
             rsv::store_range(guest, ls + lsa, size);
         } else {
             std::memcpy(p, ls + lsa, size);
