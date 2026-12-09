@@ -2998,6 +2998,25 @@ bool draw() {
             inline_stride = 16;
             imv_draw = true;
         }
+        /* PS3BASE_DRAW_TEX: the immediate vertices themselves, right where they
+         * are synthesised. The earlier placement inside the attribute loop
+         * never fired: attr 0 is constant for this title, so the loop takes
+         * the constant branch (one immediate value) before reaching it. */
+        static const bool vlog = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+        if (vlog) {
+            static std::atomic<uint64_t> vn{0};
+            if (vn.fetch_add(1) < 12) {
+                char vb[256];
+                size_t vo = 0;
+                for (uint32_t v = 0; v < 4 && size_t(v) < g_imv.size(); v++)
+                    vo += static_cast<size_t>(std::snprintf(vb + vo, sizeof vb - vo, " [%u] %.2f %.2f %.2f %.2f | %.2f %.2f c0fmt0x%x",
+                                                         v, g_imv[v].attr[0][0], g_imv[v].attr[0][1],
+                                                         g_imv[v].attr[0][2], g_imv[v].attr[0][3],
+                                                         g_imv[v].attr[1][0], g_imv[v].attr[1][1],
+                                                         R(VERTEX_ARRAY_FORMAT)));
+                LOG_INFO("rsx", "imv verts (%zu)%s", g_imv.size(), vb);
+            }
+        }
         topo = expand(g_prim, raw, indices, restart);
         if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) {
             /* PS3BASE_DRAW_SKIP_LOG: name what was empty. A skipped draw that
