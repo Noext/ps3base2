@@ -45,8 +45,24 @@ bool ring_alloc(VkDeviceSize size, VkDeviceSize align, RingAlloc& out) {
     }
     VkDeviceSize start = (g_head + align - 1) & ~(align - 1);
     if (start + size > RING_SIZE) {
-        LOG_WARN("gpu", "ring buffer exhausted in one frame (%llu bytes requested)", static_cast<unsigned long long>(size));
-        return false;
+        /* A guest frame that outgrows its slot must stream, not drop draws:
+         * submit what is recorded, recycle this slot, and retry once on the
+         * fresh slot. Only a request bigger than a whole slot still fails. */
+        if (!ring_recycle_now()) {
+            LOG_WARN("gpu", "ring recycle failed (%llu bytes requested)", static_cast<unsigned long long>(size));
+            return false;
+        }
+        serial = frame_serial();
+        if (serial != g_serial) {
+            g_serial = serial;
+            g_base = (serial % RING_SLOTS) * RING_SIZE;
+            g_head = 0;
+        }
+        start = (g_head + align - 1) & ~(align - 1);
+        if (start + size > RING_SIZE) {
+            LOG_WARN("gpu", "ring request bigger than one slot (%llu bytes)", static_cast<unsigned long long>(size));
+            return false;
+        }
     }
     g_head = start + size;
     out.buffer = g_buffer;
