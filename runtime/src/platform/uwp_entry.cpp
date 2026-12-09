@@ -119,6 +119,15 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     _putenv_s("PS3BASE_WGPU", "1");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
     _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
+    /* The console runs out of GPU memory where a desktop does not: measured,
+     * wgpuDeviceCreateTexture failed with "Not enough memory left" after 841
+     * textures and 531 MiB uploaded, and every draw after that was skipped, so
+     * the panel showed black while the Vulkan renderer kept working. The cache
+     * budget is the knob that bounds it. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     ps3base::uwp::set_swapchain_panel(panel_native);
@@ -179,6 +188,15 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
         say("runtime: PS3BASE_LOG_FILE and PS3BASE_DISC_DIR pointed at the writable folder");
     }
+    /* The console runs out of GPU memory where a desktop does not: measured,
+     * wgpuDeviceCreateTexture failed with "Not enough memory left" after 841
+     * textures and 531 MiB uploaded, and every draw after that was skipped, so
+     * the panel showed black while the Vulkan renderer kept working. The cache
+     * budget is the knob that bounds it. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"192");
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "192");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "16");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     /* the magenta self-test is over: the game draws now */

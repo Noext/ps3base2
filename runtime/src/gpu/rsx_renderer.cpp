@@ -1422,6 +1422,10 @@ void collect_garbage() {
     }
 }
 
+/* The viewport scale/offset registers are IEEE floats stored in a 32-bit
+ * register, not fixed point: shifting them gives nonsense (measured 0.000 for a
+ * real scale). */
+float as_float(uint32_t bits) { float f; std::memcpy(&f, &bits, sizeof f); return f; }
 uint32_t clip_w() { return R(SURFACE_CLIP_HORIZONTAL) >> 16; }
 uint32_t clip_h() { return R(SURFACE_CLIP_VERTICAL) >> 16; }
 
@@ -4097,6 +4101,29 @@ bool draw() {
                          u0 ? u0[0] : 0.0f, u0 ? u0[1] : 0.0f, u0 ? u0[2] : 0.0f, u0 ? u0[3] : 0.0f,
                          u0 ? u0[4] : 0.0f, u0 ? u0[5] : 0.0f, u0 ? u0[6] : 0.0f, u0 ? u0[7] : 0.0f,
                          win.target_width, win.target_height, win.texture_mask, win.vertex_inputs, datamask);
+            }
+        }
+        /* CONSOLE vs WINE at the same draw. Same mirror code, same game, but on
+         * the console the picture only fills the bottom-right corner of the
+         * 1280x720 frame while Wine fills all of it. These are the values that
+         * decide it -- the RSX surface window, viewport, scissor and the colour
+         * target size -- logged for the first draws only, so the log stays small
+         * on a device that throttles when it is written to. */
+        {
+            static std::atomic<int> probe{0};
+            if (probe.fetch_add(1, std::memory_order_relaxed) < 20) {
+                LOG_INFO("drawprobe2",
+                         "draw %d: surface clip %u,%u %ux%u | window off %u,%u | "
+                         "viewport %u %u | scale %.4f %.4f | offset %.2f %.2f | scissor %u,%u %ux%u",
+                         probe.load() - 1,
+                         unsigned(R(SURFACE_CLIP_HORIZONTAL) & 0xFFFF), unsigned(R(SURFACE_CLIP_VERTICAL) & 0xFFFF),
+                         clip_w(), clip_h(),
+                         unsigned(R(0x0210) & 0xFFFF), unsigned(R(0x0214) & 0xFFFF),
+                         unsigned(R(0x0A00) >> 16), unsigned(R(0x0A04) >> 16),
+                         as_float(R(0x0A10)), as_float(R(0x0A14)),
+                         as_float(R(0x0A08)), as_float(R(0x0A0C)),
+                         unsigned(R(SCISSOR_HORIZONTAL) & 0xFFFF), unsigned(R(SCISSOR_VERTICAL) & 0xFFFF),
+                         unsigned(R(SCISSOR_HORIZONTAL) >> 16), unsigned(R(SCISSOR_VERTICAL) >> 16));
             }
         }
         wgpu::draw(win);    }

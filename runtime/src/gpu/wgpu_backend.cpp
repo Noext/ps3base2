@@ -295,7 +295,18 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
     const uint64_t kAlign = 256;   /* uniform binding offsets must be 256-aligned */
     const uint64_t aligned = (size + kAlign - 1) & ~(kAlign - 1);
     if (!g.ring || g.ring_used + aligned > g.ring_size) {
-        const uint64_t want = aligned > (64ull << 20) ? aligned : (64ull << 20);
+        /* The ring is the second big GPU allocation after the textures. The
+         * console hands a Dev Mode app only 512 MiB of dedicated GPU memory
+         * (measured: DedicatedMemory 536870912, 230 MiB used, then
+         * wgpuDeviceCreateTexture failed with "Not enough memory left" and every
+         * draw after it was skipped), so the desktop 64 MiB default is too
+         * generous there. */
+        static const uint64_t ring_min = [] {
+            const char* e = std::getenv("PS3BASE_WGPU_RING_MB");
+            const uint64_t mb = e ? uint64_t(std::atoll(e)) : 64ull;
+            return mb * 1024ull * 1024ull;
+        }();
+        const uint64_t want = aligned > ring_min ? aligned : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
         d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         d.size = want;
@@ -1383,6 +1394,29 @@ void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
 }
 
 std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes{0}, g_frame_no{0};
+/* One small opaque texture reused whenever memory runs out, so a refused
+ * allocation costs picture quality and never a whole draw. */
+WGPUTexture fallback_texture() {
+    static WGPUTexture t = nullptr;
+    if (t) return t;
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {1, 1, 1};
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    t = wgpuDeviceCreateTexture(g.device, &td);
+    if (t) {
+        const uint8_t white[4] = {255, 255, 255, 255};
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = t;
+        dst.aspect = WGPUTextureAspect_All;
+        WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        lay.bytesPerRow = 4;
+        lay.rowsPerImage = 1;
+        WGPUExtent3D sz = {1, 1, 1};
+        wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz);
+    }
+    return t;
+}
 std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
 /* Texture views live here rather than inside bind_for so that evicting a texture
  * can release the views derived from it; otherwise the view map keeps the
@@ -1584,7 +1618,19 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     td.mipLevelCount = levels;
     td.sampleCount = 1;
     WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td);
-    if (!tex) return nullptr;
+    if (!tex) {
+        /* The device refused another texture (measured on the console: a Dev Mode
+         * UWP APP gets 1 GB of memory and a share of the GPU, and
+         * wgpuDeviceCreateTexture answered "Not enough memory left"). Skipping the
+         * DRAW is the wrong answer: the frame then loses whole pieces of the
+         * picture -- that is how the console showed only a corner. Degrade instead:
+         * hand back a small stand-in so the draw is still recorded, and let the
+         * bounded cache below keep the real texture set small. */
+        static std::atomic<uint32_t> nfail{0};
+        if (nfail.fetch_add(1) < 5)
+            LOG_WARN("wgpu", "texture refused (%ux%u): drawing with the stand-in instead of skipping", t.width, t.height);
+        return fallback_texture();
+    }
     const bool one_d = dim == WGPUTextureDimension_1D;
     size_t level_off = 0;
     for (uint32_t lv = 0; lv < levels; lv++) {

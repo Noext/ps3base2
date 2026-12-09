@@ -3240,6 +3240,54 @@ ete televersees en entier dans le conteneur, seulement les fichiers d'index et d
    regarder l'ecran : c'est la condition d'un rendu, pas une consequence ;
 3. seulement ensuite, la mise a l'echelle plein ecran et l'absence de texte (5.91).
 
+### 5.91 Le budget memoire de la console, et la classe Jeu (mesures 2026-12-09)
+
+#### Ce que la console accorde a une application
+
+`GET /api/resourcemanager/systemperf` donne, sur la Series X de Maxime :
+
+```
+"AvailableAdapters": [ { "DedicatedMemory": 536870912, "DedicatedMemoryUsed": 241336320, ... } ]
+"CommitLimit": 811008 pages de 4096 = 3,1 Gio, "CommittedPages": 602153
+```
+
+Soit **512 Mio de memoire GPU dediee** et un plafond de commit de 3,1 Gio pour le systeme. Notre
+miroir demandait 774 textures / 490 Mio : `wgpuDeviceCreateTexture` a repondu
+**`Not enough memory left`**, puis **611 tirages ont ete abandonnes** et la trame publiee ne
+contenait plus que ~335 pixels non noirs sur 921 600 -- d'ou une image reduite a un coin, alors que
+le rendu Vulkan, lui, continuait (6,52 ms par trame).
+
+#### Ce que dit la documentation officielle
+
+[System resources for UWP apps and games on Xbox One](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/system-resource-allocation) :
+
+| | App | Jeu |
+|---|---|---|
+| memoire maximale au premier plan | **1 Go** | **5 Go** |
+| CPU | part de 2 a 4 coeurs | 4 coeurs exclusifs + 2 partages |
+| GPU | part de **45 %** du GPU | acces complet |
+| DirectX (Series X\|S) | D3D11 et D3D12, feature level 11.0 | idem |
+
+Et surtout : « depuis Dev Home, selectionner l'appli, bouton **Affichage**, *App details*, type
+**App** ou **Game** » -- **en mode developpeur, le changement ne demande aucune soumission**
+("Switching between App and Game allows you to test game scenarios without publishing to the
+store", [whats-new](https://learn.microsoft.com/en-in/windows/uwp/xbox-apps/whats-new)).
+
+**Consequence pour tout portage** : sans ce reglage, on developpe contre un plafond de 1 Go et 45 %
+du GPU, et les echecs d'allocation ressemblent a des bugs de rendu. Le symptome exact est
+`wgpuDeviceCreateTexture` -> « Not enough memory left » suivi de tirages abandonnes.
+
+#### Ce que le code doit faire dans les deux cas
+
+1. **Borner le cache de textures** (`PS3BASE_WGPU_TEX_BUDGET_MB`, 192 Mio sur UWP) et **l'anneau**
+   (`PS3BASE_WGPU_RING_MB`, 16 Mio sur UWP, 64 Mio ailleurs) ;
+2. **degrader, jamais abandonner un tirage** : une texture refusee est remplacee par une texture de
+   secours 1x1, le tirage est enregistre quand meme. Une limite memoire doit couter de la qualite,
+   pas des morceaux entiers de l'image.
+
+Mesure avant/apres a refaire une fois l'application passee en type **Jeu** : la creation de texture
+doit depasser largement 490 Mio et le logo doit remplir la trame.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
