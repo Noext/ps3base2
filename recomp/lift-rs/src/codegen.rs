@@ -360,8 +360,16 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
     // <out>/gen/landmarks.txt (scratch, per lift).
     let gen_dir = join(&dirname(&abspath(&out_dir)), "gen");
     let mut landmark_paths: Vec<String> = Vec::new();
-    if let Some(p) = find_recomp_landmarks() {
-        landmark_paths.push(p);
+    match find_recomp_landmarks() {
+        Some(p) => landmark_paths.push(p),
+        // codegen.py finds recomp/landmarks.txt from its own file, so it is
+        // always there. The binary has to be found by walking up from itself,
+        // and a copy outside recomp/ would silently produce a table.cpp without
+        // the landmark table: say so instead.
+        None => eprintln!(
+            "ppu-codegen: recomp/landmarks.txt not found from {} -- the landmark table will be empty",
+            std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+        ),
     }
     landmark_paths.push(join(&gen_dir, "landmarks.txt"));
     let mut landmarks: Vec<(String, i64, String)> = Vec::new();

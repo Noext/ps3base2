@@ -105,6 +105,12 @@ matters is the PPU lift, which is what this crate replaces.
 
 ## The equivalence proof
 
+The runnable form is `recomp/lift-rs/check-parity.sh <images.json> <nid_db.json>
+<work_dir>`: it lifts with the Python, lifts with the Rust, and diffs the md5 of
+every file. The `static_seeds` flags are checked the same way -- `--tables` on
+libfs (918 seeds), `--code-addresses` on the Ratchet & Clank 2 EBOOT (28,584
+seeds) and `--json` all produce identical files and identical stdout.
+
 ```
 $ cd /workspace
 $ LIFT=ps3base2/recomp/lift-rs/target/release/lift-rs
@@ -122,6 +128,16 @@ IDENTICAL: 209 files, every md5 equal
 and the same for `mc` (111 files) and `gta` (94 files). Each game was lifted
 twice by the Rust on different runs and compared to itself as well: identical,
 so the parallel schedule does not leak into the bytes.
+
+```
+$ cd recomp/lift-rs
+$ ./check-parity.sh ../../recomp/images-gta.json ../../ref/nid_db.json /tmp/parity-gta
+python 94 file(s), rust 94 file(s)
+IDENTICAL: 94 files, every md5 equal
+$ cargo test --release
+test isa::tests::suffix_forms_match_isa_py ... ok
+test isa::tests::binary_searched_tables_are_sorted ... ok
+```
 
 ## Two Python behaviours that are the contract
 
