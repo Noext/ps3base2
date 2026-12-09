@@ -3566,6 +3566,15 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t) {
     nclears++;
     if (nclears <= 4) std::fprintf(stderr, "wgpu: clear %llu mask 0x%x color %.2f %.2f %.2f %.2f depth %.2f (draws %llu)\n",
                         (unsigned long long)nclears, mask, color[0], color[1], color[2], color[3], depth, (unsigned long long)s.draws);
+    /* GAME CLEAR PROBE (log only, gowa.log). The stderr line above stops at 4
+     * clears (boot), so a magenta game clear in play was never visible. Gate on
+     * this function's own counter, past the boot clears, sampled. */
+    if (nclears >= 100 && (nclears % 100) == 0) {
+        LOG_INFO("wgpu", "game clear #%llu mask 0x%x color %.4f %.4f %.4f %.4f depth %.4f (draws %llu)",
+                 (unsigned long long)nclears, mask,
+                 double(color[0]), double(color[1]), double(color[2]), double(color[3]),
+                 double(depth), (unsigned long long)s.draws);
+    }
     if (!g.ready || !g.color_view) return;
     end_pass();
     /* Keep the frame's encoder: it already holds the draws before this
