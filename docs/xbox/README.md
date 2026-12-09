@@ -2000,6 +2000,35 @@ C'est aussi une lecon de methode pour le guide : quand une regression est entour
 connus, **la bissection est plus rapide que le diagnostic**, et le compteur a suivre doit etre affiche
 en une ligne (`frame: flip N`).
 
+### 5.58 `GOWA_PLACE=off` force, et le symptome qui reste : 0k/s de tirages (mesure 2026-12-10)
+
+L'hypothese de l'epinglage perdu etait la bonne piste a verifier en premier, et elle est
+desormais **hors de cause, proprement** :
+
+- l'entree UWP force `GOWA_PLACE=off` **sans condition** (l'ancienne version ne le posait que si la
+  variable etait absente, donc une valeur heritee pouvait gagner) et journalise la valeur effective :
+  `runtime: GOWA_PLACE forced off (effective off)` ;
+- le journal confirme `settings: environment overrides settings.ini: GOWA_PLACE` ;
+- **et le symptome ne change pas** : `draw ... (0k/s)`, `flip ... (0k/s)`, une seule image.
+
+La ligne qui reste a comprendre est celle-ci, repetee toutes les 5 s :
+
+```
+rsx: fifo 5s packets: draw 6.7% (0k/s) flip 4.6% (0k/s) clear 0.2% (0k/s)
+                      bulk 0.0% (1k/s) other 0.1% (16k/s)
+```
+
+Le FIFO consomme **16 000 paquets par seconde de type `other`** et presque aucun tirage : le guest
+n'est pas affame par l'ordonnancement, il **tourne en rond dans des paquets qui ne dessinent pas**.
+C'est coherent avec le `StreamThread` bloque dans le syscall 141 (14 720 appels) : le jeu attend
+quelque chose que nous ne lui donnons pas.
+
+**Le prochain pas n'est plus une question de portage Xbox** : il faut regarder *quels* paquets ces
+16k/s sont (l'outil de vidage du FIFO existe deja dans le runtime), puis identifier le syscall ou
+l'evenement que le jeu attend. Tout cela se fait **hors console**, sous Wine, a condition de
+reproduire l'attente — et c'est la qu'il faut commencer : le meme symptome sous Wine, avec le meme
+compteur.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

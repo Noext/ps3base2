@@ -215,9 +215,16 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     // Thread placement pins guest threads to core ids read from the host; inside
     // an app container the usable cores are a subset, and pinning to a core the
     // container does not own starves the thread. Measure with it off first.
-    if (!GetEnvironmentVariableW(L"GOWA_PLACE", nullptr, 0)) {
+    /* GOWA_PLACE forced off: pinning guest threads to cores the UWP container does
+     * not own starved the guest -- measured 2026-12-08 as "draw 0k/s", and again
+     * tonight. Not conditional any more: an inherited value must not win. */
+    {
         SetEnvironmentVariableW(L"GOWA_PLACE", L"off");
-        _putenv_s("GOWA_PLACE", "off");
+        _putenv_s("GOWA_PLACE", "off");   /* _putenv_s: getenv must see it too */
+        const char* eff = std::getenv("GOWA_PLACE");
+        char pl[96];
+        std::snprintf(pl, sizeof pl, "runtime: GOWA_PLACE forced off (effective %s)", eff ? eff : "(null)");
+        say(pl);
     }
 
     const char* argv[] = {"ps3base", "--no-launcher", nullptr};
