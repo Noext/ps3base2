@@ -2691,6 +2691,46 @@ un backend stable.
 (film, ecran de titre, fondu). Un script qui presse a 16, 30 et 42 s ne fait rien, et laisse
 croire que le jeu ne reagit pas. Mesurer l'instant ou l'ecran attendu apparait, puis presser.
 
+### 5.79 Ou passe le temps, et l'ecran blanc de fin de chargement (mesure 2026-12-09)
+
+Session de 249,6 s avec le script d'entrees, apres la correction de la fuite (5.78). Aucune erreur,
+aucun plantage, et les chiffres du renderer :
+
+```
+rsx: renderer: 108 064 draws, 161 skipped, 11 449 979 vertices, 0 pipelines,
+              1 155 uploads, 58 textures, 22 surfaces
+```
+
+Repartition des tirages par cible, qui dit a quoi on a affaire :
+
+| cible | tirages | lecture |
+|---|---|---|
+| 1280x720 | 1 985 | l'image affichee |
+| 512x512 | 385 | passes de rendu hors ecran (3D) |
+| 256x256 | 28 | idem, plus petit |
+| 128x128 | 1 | idem |
+
+Cadence : **5 581 flips en 231 s, soit ~24 images par seconde**, mais 60 trames depassent 100 ms et
+la pire atteint **3 003 ms**. Le jeu est donc jouable par moments et bloque par d'autres.
+
+Etat final observe : la derniere trame capturee est **entierement blanche** (921 600 pixels non
+noirs, moyenne 255). Trois lectures possibles, a departager par la mesure et pas par l'opinion :
+
+1. un fondu de chargement qui n'aboutit pas faute de temps -- le chargement a des blocages de 3 s,
+   donc tout est plus lent que sur PS3 ;
+2. une passe qui ecrase la cible d'affichage (un quad plein ecran peint en blanc par un tirage
+   dont la texture n'est pas prete) ;
+3. un etat d'erreur du jeu (par exemple un ecran de chargement bloque).
+
+Le moyen de trancher est le meme que depuis 5.71 : forcer la couleur de sortie du fragment
+(`GOWA_FP_DEBUG=1`), ce qui distingue « rien n'est dessine » de « quelque chose est dessine en
+blanc » ; puis, si c'est dessine, journaliser les tirages dont la cible est 1280x720 dans les
+dernieres secondes, avec leur etat.
+
+**Lecon** : une session stable n'est pas une session jouable. Les deux nombres a suivre ensemble
+sont la cadence moyenne **et** la queue des temps de trame : 24 img/s de moyenne avec une trame a
+3 s est un jeu qui se bloque, pas un jeu a 24 img/s.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
