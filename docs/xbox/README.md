@@ -2731,6 +2731,43 @@ dernieres secondes, avec leur etat.
 sont la cadence moyenne **et** la queue des temps de trame : 24 img/s de moyenne avec une trame a
 3 s est un jeu qui se bloque, pas un jeu a 24 img/s.
 
+### 5.80 Le jeu se fige vers 146 s : signature d'un blocage de chargement (mesure 2026-12-09)
+
+Apres la correction de la fuite (5.78), une session de 200 s a montre un **gel** que la moyenne
+cachait. Les chiffres, dans l'ordre ou ils ont ete mesures :
+
+| observation | valeur |
+|---|---|
+| derniere lecture de disque | 146,7 s (`/dev_bdvd/PS3_GAME/USRDIR/PS3DataMain.obb`) |
+| flips | 5 461 a 146,9 s -> 5 521 a 177,4 s, soit **60 flips en 30 s (2 img/s)** |
+| pire trame | 2 836 ms |
+| `CdStream`, `BankLoader`, `TrophyThread` | **+0 appel systeme** sur tout l'intervalle |
+| `MainThread`, `RenderQueue` | actifs mais en baisse (717 puis 4 896 appels sur 3 s) |
+| `main_thread`, `StreamThread`, `term` | bloques dans `usleep` (syscall 141) en boucle |
+| ecran | blanc a partir de ~160 s, et il le reste |
+
+Lecture : le jeu n'est pas plante -- il **tourne en rond**. Les threads qui devraient charger le
+monde ne font plus un seul appel systeme, et ceux qui attendent ce chargement dorment 10 a 20 ms
+en boucle. Le thread RSX, lui, continue d'enregistrer des tirages, ce qui donne l'illusion d'un jeu
+vivant si l'on ne regarde que le compteur de tirages.
+
+Ce que l'ecran blanc signifie, mesure par forçage de la sortie (`GOWA_FP_DEBUG=1`) : la moitie de
+l'ecran est peinte par le nuanceur du jeu (elle devient magenta) et l'autre moitie est faite de
+fragments **rejetes** laissant voir un fond blanc. Ce n'est donc ni un effacement du backend ni une
+cible non rendue : c'est l'image que le jeu produit a ce moment-la.
+
+Deux mesures restent a faire, dans cet ordre :
+
+1. **le differentiel de 5.70, applique au gel** : rejouer le meme scenario (memes entrees, meme
+   minutage) sur la version Linux native. Si elle se fige au meme point, le defaut est dans le
+   runtime et pas dans la couche Windows ; si elle continue, c'est la plateforme ;
+2. si le gel est commun, relever le PC et le LR du thread principal au moment du blocage et les
+   ramener a une fonction liftee, ce qui nomme directement ce qu'il attend.
+
+**Lecon** : trois compteurs suffisent a distinguer « lent » de « bloque » -- les E/S, les flips
+et les appels systeme **par thread**. Un jeu qui n'ouvre plus rien, ne presente plus et laisse ses
+chargeurs muets est bloque, meme si son thread graphique continue de tourner.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
