@@ -2029,6 +2029,35 @@ l'evenement que le jeu attend. Tout cela se fait **hors console**, sous Wine, a 
 reproduire l'attente — et c'est la qu'il faut commencer : le meme symptome sous Wine, avec le meme
 compteur.
 
+### 5.59 Le FIFO trace : ce que le guest envoie quand il ne dessine pas (mesure 2026-12-10)
+
+`GOWA_RSX_TRACE=1` journalise chaque commande du FIFO. Sur 25 s sous Wine (977 818 lignes),
+l'histogramme des methodes est sans ambiguite :
+
+| commande | occurrences | methode |
+|---|---|---|
+| `0x00141efc` | 11 217 | **0x1EFC = `TRANSFORM_CONSTANT_LOAD`** |
+| `0x00041808` | 5 116 | 0x1808 |
+| `0x00200a20` | 4 318 | paquet **CALL** vers 0x0A20 |
+| `0x00040064` | 3 496 | 0x0064 |
+| `0x00041680` | 3 433 | 0x1680 |
+| `0x00041ff0` | 2 983 | 0x1FF0 |
+
+Deux consequences utiles :
+
+1. le flux n'est pas vide et n'est pas bloque : le guest **travaille** (chargements de constantes de
+   transformation, appels de sous-programmes FIFO), mais il ne produit presque aucun paquet de
+   tirage ;
+2. `0x1EFC` est, dans CE runtime, `TRANSFORM_CONSTANT_LOAD` (et non le `WAIT_FOR_IDLE` de NV4097)
+   — c'est donc bien du travail, pas une attente sur le GPU. Le blocage est **en amont du FIFO**, dans
+   le PPU : le jeu boucle dans son propre code d'initialisation et attend un evenement (le
+   `StreamThread` bloque dans le syscall 141, 14 720 appels).
+
+**Le prochain pas est donc cote PPU/syscalls, pas cote rendu** : identifier ce que le syscall 141
+attend (l'histogramme des syscalls du journal le nomme) et comparer avec ce que le runtime livre.
+C'est exactement le genre de blocage que le guide doit lister : « le jeu charge, le FIFO recoit du
+travail, mais aucun tirage — regarder le thread bloque et son syscall, pas le renderer ».
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
