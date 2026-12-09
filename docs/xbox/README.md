@@ -3454,6 +3454,45 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.100 LE JEU ATTEINT L'INTERIEUR DU MONDE sur la console (0.6.6.0, mesure 2026-12-09)
+
+Pour la premiere fois, le jeu **entre dans le monde** sur la console de Maxime et **ne plante pas** :
+l'horloge du jeu avance (06:30 -> 06:31), le HUD s'affiche (argent, icone du poing, radar avec le N),
+**le son fonctionne**. Ce qui manque est le rendu du monde : l'ecran est rose/violet uni, avec
+l'interface par-dessus.
+
+Deux choses l'ont rendu possible, et les deux etaient necessaires :
+
+1. **le type Game** (guide 5.98) : `CommitLimit` = 8,09 Go pendant l'execution, contre 3,09 Go en
+   App. A noter : au repos le `CommitLimit` peut afficher une autre valeur -- il ne vaut que
+   **pendant que l'application tourne** ;
+2. **le retrait de la sonde DRED** : la sonde appelee a chaque scrutation de fence tuait
+   l'application en 1,8 s, au milieu de `read_frame`, sans message. Essai A/B : meme runtime,
+   wgpu avec la sonde -> mort en 1,8 s ; wgpu sans la sonde -> jeu en vie, en jeu.
+
+Empreintes de la reference (a conserver) :
+
+| element | md5 |
+|---|---|
+| paquet `grove-0.6.6.0-signed.msix` | `640209698da207cecbfe7bd7640be492` |
+| `ps3base_uwp.dll` (runtime) | `76f692b0860cbfd3b2544b06810a658c` |
+| `wgpu_native.dll` (sans DRED) | `a127e018e0466a03b7fdbeaab0667aa3` |
+
+#### Le piege a retenir : une sonde de diagnostic peut tuer l'application
+
+Une verification `GetDeviceRemovedReason()` par appel de fence, ajoutee pour diagnostiquer une perte
+de peripherique, a rendu l'application **plus fragile que le defaut qu'elle devait expliquer**. Sur un
+chemin appele des milliers de fois par seconde, un appel de diagnostic doit etre **hors du chemin
+chaud** (un thread dedie qui interroge une fois par seconde, par exemple).
+
+#### Ce qui reste a corriger
+
+Le monde ne se dessine pas : ecran uni rose recouvert par l'interface. Piste principale, a verifier
+par la mesure : la **passe plein ecran** (`fp 88f36af8`, texture 1280x960 de 4,7 Mio) qui recopie
+l'image du monde pour le filtre de couleur du jeu. Si la source copiee est vide, non resolue ou dans
+un mauvais format (canaux, sRGB, surface jamais resolue sur D3D12), on obtient exactement une teinte
+uniforme sous l'interface. Comparaison a faire entre Vulkan natif (ou le monde s'affiche) et la
+console, **a la meme passe**.
 ### 5.99 « Parent device is lost » peut n'etre qu'une memoire insuffisante (mesure 2026-12-09)
 
 Symptome : au premier rendu du monde, `stderr.log` ne contient que
