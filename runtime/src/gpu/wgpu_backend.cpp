@@ -1382,6 +1382,10 @@ void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
     }
 }
 
+std::atomic<uint64_t> g_texture_count{0}, g_view_count{0};
+uint64_t texture_cache_size() { return g_texture_count.load(); }
+uint64_t view_cache_size() { return g_view_count.load(); }
+
 WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUTextureDimension dim) {
     if (!t.pixels || !t.width || !t.height) return nullptr;
     static std::map<std::pair<const void*, uint64_t>, WGPUTexture> cache;
@@ -1564,6 +1568,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     s.upload_bytes += rgba.size();
     s.textures++;
     cache[key] = tex;
+    g_texture_count.fetch_add(1);
     (void)unit;
     return tex;
 }
@@ -1994,7 +1999,7 @@ bool bind_for(const DrawInputs& in) {
                         if (vit2 != views.end()) view = vit2->second;
                         else {
                             view = wgpuTextureCreateView(t, &vd);
-                            if (view) views[vk] = view;
+                            if (view) { views[vk] = view; g_view_count.fetch_add(1); }
                         }
                     }
                     {
@@ -2118,6 +2123,13 @@ bool bind_for(const DrawInputs& in) {
                 return false;
             }
         }
+        /* A flush of the pending bind groups was tried HERE and had to be
+         * removed: ending the pass and submitting mid-frame aborted the process
+         * 24 s in (wgpu exception), and reopening the pass did not help. The
+         * bound has to happen at a point the renderer knows is a frame boundary,
+         * or the bind groups have to stop being created per draw (cached by their
+         * uniform offset and texture set). Measured growth before the deadlock:
+         * 13 330 -> 36 413 bind groups alive at once. */
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
         if (group) g.frame_bind_groups.push_back(group);
         /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
@@ -2766,6 +2778,14 @@ void present_frame() {
         if (ms(tlast, tnow) > 3000.0) {
             std::fprintf(stderr, "wgpu: presentprof %llu frames: finish+submit %.1f ms, pre-end_frame %.1f ms per frame\n",
                          (unsigned long long)n, sub_ms / double(n), surf_ms / double(n));
+            /* What grows until the stall? The mirror deadlocks at ~77 s with the
+             * process at 0 % CPU, and runs fine without it, so the growth is the
+             * suspect: textures, views, bind groups and ring memory are all kept
+             * for the life of the process. */
+            std::fprintf(stderr, "wgpu: resources: textures %llu, views %llu, ring %.1f MiB used %llu bytes, retired %zu, frame buffers %zu, bind groups %zu\n",
+                         (unsigned long long)texture_cache_size(), (unsigned long long)view_cache_size(),
+                         double(g.ring_size) / (1024.0 * 1024.0), (unsigned long long)g.ring_used,
+                         g.ring_retired.size(), g.frame_buffers.size(), g.frame_bind_groups.size());
             sub_ms = surf_ms = 0;
             n = 0;
             tlast = tnow;

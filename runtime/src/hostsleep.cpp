@@ -60,9 +60,18 @@ void sleep_us(uint64_t us) {
      * wake-up on the next call instead of accumulating it. The requested
      * duration is never SHORTENED: the deadline can only be reached later than
      * asked, never earlier. */
+    static const bool relative = std::getenv("PS3BASE_SLEEP_RELATIVE") != nullptr;
     static thread_local int64_t deadline_ns = 0;
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (relative) {
+        /* A/B switch: the pre-deadline behaviour, a plain relative wait. */
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>(static_cast<int64_t>(us) * 10);
+        SetWaitableTimerEx(t, &due, 0, nullptr, nullptr, nullptr, 0);
+        WaitForSingleObject(t, INFINITE);
+        return;
+    }
     const int64_t us_ns = static_cast<int64_t>(us) * 1000;
     if (deadline_ns == 0 || now_ns - deadline_ns > us_ns + 2000000) deadline_ns = now_ns;
     deadline_ns += us_ns;
