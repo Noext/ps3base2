@@ -12,6 +12,13 @@
 // path. The outputs are the ones the Python writes, byte for byte -- that is
 // the whole contract, see docs/lift-rs.md.
 
+// The data structures here mirror the Python's field for field, including the
+// parts this lift does not read: Prx.attr, Opd.addr, Phdr.memsz and Fields.bo
+// are kept so a reader can diff the two models, and so that a future use finds
+// the field instead of re-deriving it from the header. Nothing is deleted to
+// silence a warning.
+#![allow(dead_code)]
+
 mod analysis;
 mod codegen;
 mod elf;

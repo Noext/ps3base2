@@ -22,16 +22,6 @@ pub fn trace(msg: &str) {
     }
 }
 
-pub fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
-    if std::env::var_os("LIFT_RS_TRACE").is_none() {
-        return f();
-    }
-    let t = Instant::now();
-    let r = f();
-    eprintln!("[trace {:>8.3}s] {} took {:.3}s", start().elapsed().as_secs_f64(), label, t.elapsed().as_secs_f64());
-    r
-}
-
 pub fn default_threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
 }

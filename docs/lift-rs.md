@@ -98,10 +98,20 @@ cProfile on Ratchet & Clank 2 (237 s instrumented, 99 s real) says where:
 | `static_seeds.py` | 1.0 s | 1% | nine images |
 
 So the lift is half control flow and half text generation; the island scan is a
-tenth. SPU is not part of the 100 s: with no capture rounds -- Ratchet & Clank 2's
-case -- `recomp/spu/codegen.py` takes 96 ms and writes no files, and neither
-`spu_blocks.py` nor `tools/jump_tables.py` runs at all. The perimeter that
-matters is the PPU lift, which is what this crate replaces.
+tenth.
+
+The other steps, measured on the same machine:
+
+| step | cost | note |
+|---|---|---|
+| `static_seeds.py`, 9 images | 1.02 s | 1% of the lift |
+| `recomp/spu/codegen.py` | 0.096 s | no capture rounds, writes no file |
+| `spu_blocks.py` | not run | only runs when `work/spu-captures` has rounds |
+| `tools/jump_tables.py`, 9 images | 4.23 s | not part of lift.sh; 3.32 s for the title alone |
+
+SPU is therefore not part of the 100 s, and jump_tables is 4% of the total and
+outside the lift. What is left is the PPU lift, which is what this crate
+replaces.
 
 ## The equivalence proof
 

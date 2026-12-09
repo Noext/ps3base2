@@ -779,25 +779,27 @@ pub fn explore(img: &Image, entry: u32, entries: &HashSet<u32>, cfg: &Cfg) -> Fu
                             jt = Some(mt.clone());
                         }
                     }
-                    if let Some(mut j) = jt {
+                    if let Some(j) = &mut jt {
                         j.fn_entry = Some(f.entry);
-                        let strict = j.strict_fn;
-                        let bad = j.targets.iter().any(|t| !f.insns.contains(t));
-                        if bad && strict == Some(true) {
+                    }
+                    // A strict_fn table may only case-label instructions this
+                    // function actually reached; anything else is a tail call,
+                    // and the bctr stays an ordinary indirect jump.
+                    if let Some(j) = &jt {
+                        if j.strict_fn == Some(true) && j.targets.iter().any(|t| !f.insns.contains(t)) {
                             jt = None;
-                        } else {
-                            f.jump_tables.insert(pc, j.clone());
-                            let base = j.base as u64;
-                            let count = j.count as u64;
-                            for k in 0..count {
-                                let a = base + k * 4;
-                                if a <= u32::MAX as u64 {
-                                    f.data.insert(a as u32);
-                                }
+                        }
+                    }
+                    if let Some(j) = jt {
+                        f.jump_tables.insert(pc, j.clone());
+                        for k in 0..j.count as u64 {
+                            let a = j.base as u64 + k * 4;
+                            if a <= u32::MAX as u64 {
+                                f.data.insert(a as u32);
                             }
-                            for t in &j.targets {
-                                work.push(*t);
-                            }
+                        }
+                        for t in &j.targets {
+                            work.push(*t);
                         }
                     } else {
                         f.indirect_jumps.push(pc);
