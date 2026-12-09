@@ -3194,6 +3194,52 @@ Deux consequences, dans cet ordre :
 par thread coute trente secondes et designe le coupable sans ambiguite. C'est la premiere mesure a
 faire sur une lenteur, avant toute optimisation.
 
+### 5.90 Ecran noir sur la console : le runtime rend la main (mesure 2026-12-09)
+
+Symptome vu a la TV : fond noir et le texte de la coquille au centre. La chaine se separe en
+trois, et chaque maillon se mesure separement.
+
+| maillon | mesure | verdict |
+|---|---|---|
+| l'application tourne | `grove-start.log` : `dx: presented 6840 frames 1280x720` | **oui** |
+| le runtime demarre | `grove-start.log` : `runtime: ps3base_uwp_main entered` puis **`runtime: ps3base_main returned 1`** | **non : il echoue et rend la main** |
+| les trames ont du contenu | trames PPM publiees : **0 pixel non noir sur 921 600** | non |
+
+Donc l'ecran noir ne vient ni de DXGI, ni de la mise a l'echelle, ni du miroir : la coquille
+presente fidelement des tampons que le runtime n'a jamais remplis, parce que le runtime s'arrete
+sur un echec de chargement.
+
+#### La cause, dans le conteneur de l'application
+
+`LocalState\disc` sur la console ne contient que les **index** et les textes :
+
+```
+PS3Data.obb.idx 2642   PS3DataMain.obb.idx 8216   PS3DataText.zip 11 400 486
+PS3DataText2.zip 9 523 770   PS3DataText.zip.idx 10 578   PS3DataText2.zip.idx 175
+```
+
+Il n'y a ni `EBOOT.elf` ni `PS3DataMain.obb` : le chargement echoue, `main` rend 1, aucun tirage
+n'a lieu. Les donnees du jeu sur l'hote pesent **2,1 Gio** (`/workspace/disc`) : elles n'ont jamais
+ete televersees en entier dans le conteneur, seulement les fichiers d'index et de texte.
+
+#### Deux pieges qui ont rendu ce diagnostic lent
+
+1. **`gowa.log` fait 0 octet** alors que le runtime ecrit a `INFO` par defaut : sur UWP le
+   `stderr` du processus n'est pas celui de la DLL (CRT distinct), donc `shell-stderr.log` reste
+   vide lui aussi. La seule trace fiable est le journal de la **coquille**, alimente par le
+   rappel `log_fn` -- c'est la qu'il faut lire `ps3base_main returned N`.
+2. **Une coquille qui presente des tampons vides ressemble a une coquille qui ne presente pas.**
+   Le compteur `dx: presented N frames` prouve seulement que la boucle tourne ; il ne dit rien du
+   contenu. Le compteur de pixels non noirs, publie par le runtime, est la mesure qui tranche.
+
+#### Ce qu'il faut faire ensuite, dans cet ordre
+
+1. televerser les 2,1 Gio de `disc` dans `LocalState\disc` du conteneur (Device Portal,
+   `POST /api/filesystem/apps/file`) ;
+2. relancer et verifier `ps3base_main returned 0` dans le journal de la coquille **avant** de
+   regarder l'ecran : c'est la condition d'un rendu, pas une consequence ;
+3. seulement ensuite, la mise a l'echelle plein ecran et l'absence de texte (5.91).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
