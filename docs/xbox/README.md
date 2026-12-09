@@ -3454,6 +3454,67 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.96 Le banc de test : conduire le jeu depuis le portail (valide 2026-12-09)
+
+Sans personne devant la console, un essai ne mesure rien : un build laisse sur l'ecran legal ne
+prouve aucun changement. Le runtime sait donc **rejouer un script d'appuis lu dans un fichier**,
+reecrit a chaud depuis le portail.
+
+#### Le mecanisme
+
+`PS3BASE_VPAD_FILE=<chemin>` : meme syntaxe que `PS3BASE_VPAD_SCRIPT`, mais le fichier est
+**relu a chaque changement** (verification quatre fois par seconde) et rejoue depuis cet instant.
+Les temps sont donc relatifs a la derniere ecriture, ce qui permet d'enchainer les phases :
+ecrire un script pour franchir l'ecran legal, puis un autre pour le menu, sans relancer le jeu.
+La vraie manette continue de fonctionner : le script **ajoute** des appuis, il ne remplace rien.
+
+Sous UWP, le chemin est pose par l'entree : `LocalState\vpad.txt`. Pour l'ecrire :
+
+```sh
+# jeton anti-CSRF du portail
+curl -sk -c /tmp/cj.txt 'https://<console>:11443/api/app/packagemanager/packages' -o /dev/null
+TOK=$(awk '/CSRF-Token/{print $7}' /tmp/cj.txt | tail -1)
+printf 'cross@26:0.5,cross@40:0.5,cross@54:0.5' > /tmp/vpad.txt
+curl -sk -b /tmp/cj.txt -H "X-CSRF-Token: $TOK" -X POST \
+  "https://<console>:11443/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=<paquet>&path=%5C%5CLocalState&filename=vpad.txt" \
+  -F 'file=@/tmp/vpad.txt'
+```
+
+Controles a faire dans `gowa.log` (sinon on ne mesure rien) :
+
+```
+I input: poll_pad: first call
+I input: reload_script_file: first call, PS3BASE_VPAD_FILE='Q:\Users\...\LocalState\\vpad.txt'
+I input: vpad: reading '...' (51 bytes)
+I input: vpad file: cross at 26.00s for 0.50s
+I input: vpad file reloaded: 4 presses
+```
+
+#### Ce qui a coute trois essais : `%s` dans `swprintf`
+
+Symptome : le journal ne contenait **aucune** ligne `vpad` et la variable valait `Q\vpad.txt`,
+c'est-a-dire le lecteur et tout le dossier **disparus**, avec `GetLastError 3` (chemin introuvable)
+pour un fichier bien present.
+
+Cause : dans la bibliotheque C de Microsoft, `%s` d'un `swprintf` attend une chaine **etroite**.
+Passer la chaine large `writable_dir` fait interpreter ses octets comme du texte etroits, d'ou la
+troncature au premier octet nul. Il faut `%ls`.
+
+```c
+swprintf(vpad, 1024, L"%ls\\vpad.txt", writable_dir);   /* %ls, jamais %s */
+```
+
+Lecon de methode : trois sondes (premier appel de `poll_pad`, valeur vue de la variable, code
+d'erreur a l'ouverture) ont designe la cause en **un** essai, apres trois essais ou l'on ne
+pouvait que constater l'absence de ligne. Instrumenter d'abord, corriger ensuite.
+
+#### Regle d'essai
+
+Un essai = le banc + **un seul** changement. Le banc doit etre present dans **tous** les builds
+d'essai, sinon l'essai ne mesure rien. Chaque version installee = un commit + une compilation
+nouvelle + l'empreinte md5 de la DLL dans le compte rendu, avec les captures de l'etape atteinte
+(derniere image = preuve).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

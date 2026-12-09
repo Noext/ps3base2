@@ -99,6 +99,12 @@ ULONGLONG g_script_t0 = 0;
  * script ADDS presses, it never replaces the pad. */
 bool reload_script_file() {
     const char* path = std::getenv("PS3BASE_VPAD_FILE");
+    /* ONE-SHOT instrumentation: is the variable seen at all? */
+    static bool told = false;
+    if (!told) {
+        told = true;
+        LOG_INFO("input", "reload_script_file: first call, PS3BASE_VPAD_FILE='%s'", path ? path : "(unset)");
+    }
     if (!path || !*path) return false;
     static uint64_t last_size = 0;
     static uint64_t last_time = 0;
@@ -106,7 +112,18 @@ bool reload_script_file() {
     Stat st{0, 0};
     {
         WIN32_FILE_ATTRIBUTE_DATA fad{};
-        if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return false;
+        if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
+            /* Is the file missing, or unreadable from the container? The Windows
+             * error code says which (measured need: three attempts produced no line
+             * at all until the variable and this error were both logged). */
+            static bool told_err = false;
+            if (!told_err) {
+                told_err = true;
+                LOG_WARN("input", "vpad: cannot stat '%s' (GetLastError %lu)", path,
+                         (unsigned long)GetLastError());
+            }
+            return false;
+        }
         st.size = (uint64_t(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
         st.time = (uint64_t(fad.ftLastWriteTime.dwHighDateTime) << 32) | fad.ftLastWriteTime.dwLowDateTime;
     }
@@ -114,7 +131,15 @@ bool reload_script_file() {
     last_size = st.size;
     last_time = st.time;
     FILE* f = std::fopen(path, "rb");
-    if (!f) return false;
+    if (!f) {
+        static bool told_open = false;
+        if (!told_open) {
+            told_open = true;
+            LOG_WARN("input", "vpad: cannot open '%s' (GetLastError %lu)", path, (unsigned long)GetLastError());
+        }
+        return false;
+    }
+    LOG_INFO("input", "vpad: reading '%s' (%llu bytes)", path, (unsigned long long)st.size);
     std::string text;
     char buf[512];
     size_t n;
@@ -234,6 +259,7 @@ void apply_script(uint16_t* b) {
 #ifdef _WIN32
 
 void poll_pad(uint16_t* b) {
+    { static bool told = false; if (!told) { told = true; LOG_INFO("input", "poll_pad: first call"); } }
     std::call_once(g_once, load);
     if (g_xinput) {
         XINPUT_STATE st{};

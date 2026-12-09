@@ -212,7 +212,11 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * path is ASCII (Q:\Users\UserMgr0\AppData\Local\Packages\...), and the
          * byte-wise copy below says so instead of pretending to handle UTF-8. */
         wchar_t vpad[1024];
-        swprintf(vpad, 1024, L"%s\\vpad.txt", writable_dir);
+        /* %ls, NOT %s: in the Microsoft C library a wide printf's %s takes a NARROW
+         * string, so passing the wide directory produced "Q\vpad.txt" -- the drive
+         * and the whole folder were cut at the first zero byte, and the runtime
+         * reported GetLastError 3 (path not found) for a file that was there. */
+        swprintf(vpad, 1024, L"%ls\\vpad.txt", writable_dir);
         char narrow[2048];
         size_t k = 0;
         for (; vpad[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(vpad[k]);
