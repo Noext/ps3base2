@@ -3105,6 +3105,52 @@ memoire partagee, c'est le prochain risque : il faut une borne (LRU, ou liberati
 trame pour les textures d'une seule trame). A mesurer avant de corriger, comme le reste :
 consigner la taille et le nombre, puis decider.
 
+### 5.88 Cache de textures borne, et deux mesures qui ferment des pistes (2026-12-09)
+
+#### Le cache de textures, enfin compte
+
+Le journal donnait un **nombre** de textures sans leur taille, ce qui laissait croire a plusieurs
+gigaoctets. Mesure : 1 591 textures = **635 Mio** en fin de session. Mon estimation precedente
+(~7 Go, une texture par 1280x720 RGBA) etait fausse -- beaucoup sont de petits atlas.
+
+Le cache est desormais borne par un budget (`PS3BASE_WGPU_TEX_BUDGET_MB`, 1 536 Mio par defaut) :
+chaque entree porte sa taille et la derniere trame qui l'a utilisee, et l'eviction ne touche que les
+entrees qu'une trame ulterieure n'utilise plus. Les vues derivees sont liberees avec la texture,
+sinon la table de vues garderait la texture en vie et l'eviction ne libererait rien.
+
+**Lecon** : un compteur de ressources doit porter les OCTETS, pas seulement le nombre. Un nombre
+sans unite m'a fait annoncer un risque de 7 Go qui n'existait pas.
+
+#### Le decodage des textures n'est pas le goulot
+
+Piste evidente pour la phase chargee : le CPU decode chaque bloc BC a la main, alors que le chemin
+Vulkan televerse les blocs compresses. Mesure (`wgpu: textures: N decoded in 3 s`) :
+
+```
+26 textures decodees en 3 s, 7,3 ms au total, 0,3 ms chacune
+```
+
+Soit **0,2 % du temps**. Piste fermee, en une mesure et trois minutes.
+
+#### Ou passe vraiment le temps de la phase chargee
+
+Mesures de la meme session, une fois la phase chargee atteinte (4 img/s, 12 trames en 3 s) :
+
+| mesure | valeur | par trame |
+|---|---|---|
+| tirages | 10 977 en 3 s | **916 par trame** |
+| enregistrement d'un tirage | 0,06 ms | **55 ms** |
+| fin + soumission | 3,1 a 6,6 ms | 6 ms |
+| **reste a expliquer** | | **~190 ms** |
+
+Le miroir explique donc ~60 ms d'une trame de 250 ms. Les ~190 ms restants sont hors de lui :
+c'est le **decodage du flux RSX** (marche du FIFO, lecture des etats, decodage des sommets), que
+`drawprof` ne mesure pas. Prochaine mesure, ciblee : chronometrer le traitement d'un bloc de FIFO
+dans le renderer et le comparer au temps passe dans le miroir, pour la meme trame.
+
+Repartition a garder en tete : 916 tirages par trame n'est pas un chemin normal pour un miroir
+qui cree un objet par tirage. Meme a 0,06 ms, cela plafonne a 18 img/s avant tout travail GPU.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

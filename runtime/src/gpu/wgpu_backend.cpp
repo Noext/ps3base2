@@ -1382,13 +1382,45 @@ void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
     }
 }
 
-std::atomic<uint64_t> g_texture_count{0}, g_view_count{0};
+std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes{0}, g_frame_no{0};
+std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
+/* Texture views live here rather than inside bind_for so that evicting a texture
+ * can release the views derived from it; otherwise the view map keeps the
+ * texture alive and the eviction frees nothing. */
+std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
+void drop_views_of(WGPUTexture t) {
+    for (auto it = g_views.begin(); it != g_views.end();) {
+        if (std::get<0>(it->first) == t) {
+            wgpuTextureViewRelease(it->second);
+            g_view_count.fetch_sub(1);
+            it = g_views.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
 uint64_t texture_cache_size() { return g_texture_count.load(); }
 uint64_t view_cache_size() { return g_view_count.load(); }
 
 WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUTextureDimension dim) {
     if (!t.pixels || !t.width || !t.height) return nullptr;
-    static std::map<std::pair<const void*, uint64_t>, WGPUTexture> cache;
+    /* Bounded cache. Measured before this: 1 867 live textures at the end of a
+     * 235 s session, never released -- on a console with 10 GB of shared memory
+     * that is a leak that ends the session, not a slow path. Entries carry their
+     * size and the last frame that used them, so the oldest ones can go. */
+    struct Entry {
+        WGPUTexture tex = nullptr;
+        uint64_t bytes = 0;
+        uint64_t last_frame = 0;
+    };
+    static std::map<std::pair<const void*, uint64_t>, Entry> cache;
+    static uint64_t cached_bytes = 0;
+    static const uint64_t budget = [] {
+        const char* e = std::getenv("PS3BASE_WGPU_TEX_BUDGET_MB");
+        const uint64_t mb = e ? uint64_t(std::atoll(e)) : 1536ull;
+        return mb * 1024ull * 1024ull;
+    }();
+    g_texture_cache_bytes.store(cached_bytes);
     const uint32_t bpt = t.bytes_per_texel ? t.bytes_per_texel : 4u;
     const size_t src_bytes = size_t(t.width) * t.height * bpt;
 
@@ -1421,7 +1453,16 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * produce a different texture object, and reusing the level-0-only one for a
      * draw that samples the chain is a silent wrong answer. */
     auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
+    if (it != cache.end()) {
+        it->second.last_frame = g_frame_no.load();
+        return it->second.tex;
+    }
+    /* Time spent decoding and uploading ONE texture. The loaded phase streams
+     * textures continuously, and the CPU decodes every BC block by hand (the
+     * Vulkan path uploads the compressed blocks and lets the GPU sample them).
+     * A 1280x720 BC1 texture is 230 400 blocks to walk -- measuring it decides
+     * whether the frame rate is lost here. */
+    const auto tu0 = std::chrono::steady_clock::now();
 
     /* Decode EVERY mip level to RGBA8 with the component mapping folded in.
      * RGBA8Unorm is what the backend already bound, and it keeps the texture
@@ -1567,7 +1608,31 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     }
     s.upload_bytes += rgba.size();
     s.textures++;
-    cache[key] = tex;
+    /* Evict what this frame does not use, oldest first, before inserting. */
+    if (cached_bytes + rgba.size() > budget) {
+        const uint64_t now_frame = g_frame_no.load();
+        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
+            if (e->second.last_frame >= now_frame) { ++e; continue; }
+            drop_views_of(e->second.tex);
+            wgpuTextureRelease(e->second.tex);
+            cached_bytes -= e->second.bytes;
+            g_texture_count.fetch_sub(1);
+            e = cache.erase(e);
+        }
+        static std::atomic<int> warned{0};
+        if (warned.fetch_add(1) < 3)
+            LOG_INFO("wgpu", "texture cache over budget: %llu MiB kept, budget %llu MiB, %zu entries",
+                     (unsigned long long)(cached_bytes / (1024 * 1024)), (unsigned long long)(budget / (1024 * 1024)), cache.size());
+    }
+    {
+        const auto tu1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(tu1 - tu0).count();
+        g_tex_upload_ms.fetch_add(uint64_t(ms * 1000.0));
+        g_tex_upload_n.fetch_add(1);
+    }
+    cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
+    cached_bytes += rgba.size();
+    g_texture_cache_bytes.store(cached_bytes);
     g_texture_count.fetch_add(1);
     (void)unit;
     return tex;
@@ -1993,13 +2058,12 @@ bool bind_for(const DrawInputs& in) {
                      * texture cache already makes the texture itself stable, so
                      * the view derived from it is stable too. */
                     {
-                        static std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> views;
                         const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
-                        auto vit2 = views.find(vk);
-                        if (vit2 != views.end()) view = vit2->second;
+                        auto vit2 = g_views.find(vk);
+                        if (vit2 != g_views.end()) view = vit2->second;
                         else {
                             view = wgpuTextureCreateView(t, &vd);
-                            if (view) { views[vk] = view; g_view_count.fetch_add(1); }
+                            if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
                         }
                     }
                     {
@@ -2782,8 +2846,14 @@ void present_frame() {
              * process at 0 % CPU, and runs fine without it, so the growth is the
              * suspect: textures, views, bind groups and ring memory are all kept
              * for the life of the process. */
-            std::fprintf(stderr, "wgpu: resources: textures %llu, views %llu, ring %.1f MiB used %llu bytes, retired %zu, frame buffers %zu, bind groups %zu\n",
-                         (unsigned long long)texture_cache_size(), (unsigned long long)view_cache_size(),
+            g_frame_no.fetch_add(1);
+            {
+                const uint64_t ms = g_tex_upload_ms.exchange(0), n = g_tex_upload_n.exchange(0);
+                std::fprintf(stderr, "wgpu: textures: %llu decoded in 3 s, %.1f ms total, %.1f ms each\n",
+                             (unsigned long long)n, double(ms) / 1000.0, n ? double(ms) / 1000.0 / double(n) : 0.0);
+            }
+            std::fprintf(stderr, "wgpu: resources: textures %llu (%.1f MiB), views %llu, ring %.1f MiB used %llu bytes, retired %zu, frame buffers %zu, bind groups %zu\n",
+                         (unsigned long long)texture_cache_size(), double(g_texture_cache_bytes.load()) / (1024.0 * 1024.0), (unsigned long long)view_cache_size(),
                          double(g.ring_size) / (1024.0 * 1024.0), (unsigned long long)g.ring_used,
                          g.ring_retired.size(), g.frame_buffers.size(), g.frame_bind_groups.size());
             sub_ms = surf_ms = 0;
