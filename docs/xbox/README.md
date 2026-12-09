@@ -2058,6 +2058,29 @@ attend (l'histogramme des syscalls du journal le nomme) et comparer avec ce que 
 C'est exactement le genre de blocage que le guide doit lister : « le jeu charge, le FIFO recoit du
 travail, mais aucun tirage — regarder le thread bloque et son syscall, pas le renderer ».
 
+### 5.60 Le syscall 141 est `sys_timer_usleep`, et le thread qui l'appelle est en attente (mesure 2026-12-10)
+
+`LV2_SYSCALL(141, sys_timer_usleep)` (`runtime/src/lv2/process.cpp:127`). Le journal de la console
+montre `StreamThread` bloque dans **141** avec **14 720 appels** en ~17 s, soit ~866 appels/s —
+c'est-a-dire une boucle de sommeil de ~30 ms : exactement le motif deja documente dans `rsx.cpp`
+(« `sys_timer_usleep(30); if (target != [obj+8]) goto ...` »), ou le jeu attend qu'un **compteur**
+bouge.
+
+Ce que cela signifie pour le diagnostic, apres la trace du FIFO (5.59) :
+
+- le FIFO recoit du travail et ne bloque pas ;
+- le thread de vblank tourne ;
+- mais un thread **guest** tourne en rond dans un sommeil de 30 ms en attendant une valeur.
+
+**Le prochain pas est une instrumentation, pas une correction** : journaliser, dans `sys_timer_usleep`
+quand l'appelant est ce motif, l'adresse lue (`[obj+8]`) et la valeur attendue, puis identifier qui
+doit l'ecrire. C'est la meme methode qui a debloque le premier « 41 img/s » : trouver le compteur
+que le guest attend et s'assurer qu'il avance.
+
+La lecon rejoint celles des tours precedents : **quand un jeu ne dessine pas mais consomme du FIFO,
+le coupable est presque toujours une attente de synchronisation cote guest**, et le syscall du thread
+bloque la nomme.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
