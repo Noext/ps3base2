@@ -534,6 +534,14 @@ void make_targets(uint32_t width, uint32_t height) {
          * capture showing it proves the runtime rendering path end to end. */
         if (std::getenv("PS3BASE_WGPU_PRESENT_TEST")) ca.clearValue = {1.0f, 0.0f, 1.0f, 1.0f};
         else ca.clearValue = {0.0f, 0.0f, 0.0f, 1.0f};
+        {
+            static std::atomic<uint32_t> nclr{0};
+            if (nclr.fetch_add(1, std::memory_order_relaxed) < 12) {
+                LOG_INFO("wgpu", "target clear initial: %.0f %.0f %.0f %.0f (PRESENT_TEST %s)",
+                         ca.clearValue.r, ca.clearValue.g, ca.clearValue.b, ca.clearValue.a,
+                         std::getenv("PS3BASE_WGPU_PRESENT_TEST") ? "set" : "unset");
+            }
+        }
         WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         da.view = g.depth_view;
         da.depthLoadOp = WGPULoadOp_Clear;
@@ -757,24 +765,6 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                 return nullptr;
             }
             g.fs_modules[in.fp_hash] = fs;
-        }
-    }
-    /* COMPOSITE MODULE PROBE (log only). The compiled GLSL for fp d962a5a2…
-     * emits vec4(0) on both targets and its blend makes it a no-op, so the
-     * fullscreen magenta on the mirror cannot come from that program. The one
-     * wgpu-only mechanism that CAN repaint it opaque is the trivial fragment
-     * shader above (vec4f(1,0,1,1) behind PS3BASE_WGPU_TRIVIAL_FS). Print, for
-     * this program only and past the boot draws, which module is ACTUALLY bound
-     * and whether the trivial path is on: if trivial_fs is false here, the
-     * magenta is outside this draw (shell/presentation), proven. */
-    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
-        static std::atomic<uint32_t> nmod{0};
-        const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
-        if (occ >= 5000 && occ < 5004) {
-            const char* dbg = std::getenv("GOWA_FP_DEBUG");
-            LOG_INFO("wgpu", "composite module occ %u: trivial_fs %d, fs %p, GOWA_FP_DEBUG %s, blend_enable %u sfactor %u dfactor %u write_mask 0x%x",
-                     occ, trivial_fs ? 1 : 0, (void*)fs, dbg ? dbg : "(unset)",
-                     k.blend_enable, k.sfactor, k.dfactor, k.write_mask);
         }
     }
 
@@ -3194,7 +3184,34 @@ void draw(const DrawInputs& in) {
      * silent for 20 s, then "Parent device is lost"). Observation must never wait. */
     const auto t0 = std::chrono::steady_clock::now();
     WGPURenderPipeline p = pipeline_for(in);
-    if (!p) return;
+    /* COMPOSITE MODULE PROBE (log only). Guards the two ways the trivial
+     * magenta fragment shader (vec4f(1,0,1,1), PS3BASE_WGPU_TRIVIAL_FS) could
+     * be bound for fp d962a5a2…: env set at startup, or a creation failure
+     * falling back to it. Counted HERE per draw (pipeline_for only runs on
+     * cache misses, so a counter there never reaches a boot-skipping
+     * threshold). Prints the pipeline actually used and the env reads. */
+    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> nmod{0};
+        const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 20 && occ < 24) {
+            const char* triv = std::getenv("PS3BASE_WGPU_TRIVIAL_FS");
+            const char* dbg = std::getenv("GOWA_FP_DEBUG");
+            LOG_INFO("wgpu", "composite module occ %u: pipeline %p, TRIVIAL_FS env %s, GOWA_FP_DEBUG %s, blend_enable %u sfactor %u dfactor %u write_mask 0x%x",
+                     occ, (void*)p, triv ? triv : "(unset)", dbg ? dbg : "(unset)",
+                     in.blend_enable, in.sfactor, in.dfactor, in.write_mask);
+        }
+    }
+    if (!p) {
+        static std::map<uint64_t, uint64_t> skip_by_fp;
+        static std::atomic<uint32_t> nskip{0};
+        const uint64_t c = ++skip_by_fp[in.fp_hash];
+        if (nskip.fetch_add(1, std::memory_order_relaxed) < 12 || (c % 1000) == 0) {
+            LOG_INFO("wgpu", "draw SKIPPED fp %016llx (#%llu for this program): pipeline null, errors %d, first: %s",
+                     (unsigned long long)in.fp_hash, (unsigned long long)c, g.errors,
+                     s.first_error.empty() ? g.first_error : s.first_error.c_str());
+        }
+        return;
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
