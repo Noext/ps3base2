@@ -464,6 +464,7 @@ void end_pass() {
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
+    { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     Device::PipeKey k;
     k.vs = in.vp_hash;
     k.fs = in.fp_hash;
@@ -771,9 +772,20 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
     wgpuDevicePoll(g.device, true, nullptr);
+    /* The console reported "0 pipelines" while still drawing thousands of times,
+     * which cannot both be true: log the first creations so the run says whether
+     * D3D12 refuses them, and with which message. */
+    {
+        static std::atomic<uint32_t> nlog{0};
+        if (nlog.fetch_add(1, std::memory_order_relaxed) < 5) {
+            LOG_INFO("wgpu", "pipeline create -> %p (%d errors so far)", (void*)p, g.errors);
+        }
+    }
     if (p && g.errors == before) {
         g.pipelines[k] = p;
         s.pipelines++;
+        static std::atomic<uint32_t> nok{0};
+        if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
     } else {
         s.skipped++;
         static int logged = 0;
@@ -1394,6 +1406,38 @@ void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
 }
 
 std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes{0}, g_frame_no{0};
+
+/* The last 20 draws, kept so that a GPU that never finishes can be explained. Measured
+ * on the console: every host call RETURNS (submit/read_frame exit in tens of ms), the
+ * RSX thread merely stops emitting at 97.9 s, and the device is reported lost ~20 s
+ * later -- so the fault is in work already handed to the GPU, and only the LAST
+ * submitted draws can say which. A watchdog dumps them when frames stop advancing. */
+struct DrawRec {
+    uint32_t prim = 0, indices = 0, instances = 0, vertices = 0, texmask = 0, largest = 0;
+    uint64_t vp = 0, fp = 0, bytes = 0, frame = 0;
+};
+DrawRec g_ring[20];
+std::atomic<uint32_t> g_ring_n{0};
+
+void ring_push(const DrawRec& r) {
+    const uint32_t i = g_ring_n.fetch_add(1, std::memory_order_relaxed) % 20u;
+    g_ring[i] = r;
+}
+
+void ring_dump(const char* why) {
+    const uint32_t n = g_ring_n.load(std::memory_order_relaxed);
+    const uint32_t count = n < 20 ? n : 20;
+    LOG_WARN("wgpu", "last %u draws (%s):", count, why);
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t i = (n - 1 - k) % 20u;   /* newest first */
+        const DrawRec& r = g_ring[i];
+        LOG_WARN("wgpu", "  #-%u frame %llu prim %u, %u indices, %u instances, %u vertices, texmask 0x%x, %llu tex bytes (largest %u), vp %llx fp %llx",
+                 k, (unsigned long long)r.frame, r.prim, r.indices, r.instances, r.vertices,
+                 r.texmask, (unsigned long long)r.bytes, r.largest,
+                 (unsigned long long)r.vp, (unsigned long long)r.fp);
+    }
+    std::fflush(nullptr);
+}
 /* One small opaque texture reused whenever memory runs out, so a refused
  * allocation costs picture quality and never a whole draw. */
 WGPUTexture fallback_texture() {
@@ -1720,6 +1764,37 @@ void set_panel(void* panel_native) { g_host_panel = panel_native; }
 
 void* host_panel() { return g_host_panel; }
 
+/* Dumps the ring when frames stop advancing: the GPU is then stuck on work already
+ * submitted, and the last draws in the ring are the suspects. Observation only. */
+void start_watchdog() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    std::thread([] {
+        uint64_t last = 0;
+        int stale = 0;
+        int told = 0;
+        bool armed = false;   /* only after frames have actually advanced */
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const uint64_t now = g_frame_no.load();
+            if (now != last) {
+                last = now;
+                stale = 0;
+                if (now > 2) armed = true;   /* measured: the first frames are slow by nature */
+                continue;
+            }
+            if (!armed) continue;
+            if (++stale == 4 && told < 2) {
+                ++told;
+                char why[128];
+                std::snprintf(why, sizeof why, "no frame for 4 s (frame %llu)", (unsigned long long)now);
+                ring_dump(why);
+            }
+        }
+    }).detach();
+}
+
 bool init(uint32_t width, uint32_t height) {
     if (g.ready) return true;
     if (!enabled()) return false;
@@ -1940,6 +2015,7 @@ bool init(uint32_t width, uint32_t height) {
     }
 
     g.ready = true;
+    start_watchdog();
     /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
      * full-screen triangle. If the target becomes non-black, the pipeline and
      * the draw path are fine and any black image comes from the game data. */
@@ -2468,6 +2544,25 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 }  // namespace
 void draw(const DrawInputs& in) {
     if (!g.ready || !g.color_view) return;
+    {
+        DrawRec r;
+        r.prim = in.topology;
+        r.indices = in.index_count;
+        r.vertices = in.vertex_count;
+        r.instances = 1;
+        r.texmask = in.texture_mask;
+        r.vp = in.vp_hash;
+        r.fp = in.fp_hash;
+        r.frame = g_frame_no.load();
+        for (uint32_t u = 0; u < 16; ++u) {
+            if (!(in.texture_mask & (1u << u))) continue;
+            const auto& t = in.texture[u];
+            const uint64_t b = uint64_t(t.width) * t.height * 4u;
+            r.bytes += b;
+            if (b > r.largest) r.largest = uint32_t(b);
+        }
+        ring_push(r);
+    }
     /* PS3BASE_WGPU_SKIP_UNTEXTURED: a draw that samples nothing paints the whole
      * surface with the dummy texture, so the last one of those hides every draw
      * before it. Skipping them shows what the textured draws produced. */
@@ -2862,7 +2957,9 @@ void present_frame() {
         wgpuCommandEncoderRelease(g.encoder);
         g.encoder = nullptr;
         if (cb) {
+            LOG_INFO("wgpu", "submit(frame): enter");
             wgpuQueueSubmit(g.queue, 1, &cb);
+            LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
     }
@@ -3095,7 +3192,23 @@ bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
     return true;
 }
 
+/* Three probes, one line each, to find where the ~12 s of silence before the device
+ * loss goes (measured on the console: last draw 203.28 s, last RSX line 204.00 s,
+ * device lost by 216 s). Whichever "enter" has no matching "exit" is the call. */
+struct TraceLine {
+    const char* what;
+    std::chrono::steady_clock::time_point t0;
+    explicit TraceLine(const char* w) : what(w), t0(std::chrono::steady_clock::now()) {
+        LOG_INFO("wgpu", "%s: enter", w);
+    }
+    ~TraceLine() {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        LOG_INFO("wgpu", "%s: exit %.1f ms", what, ms);
+    }
+};
+
 bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
+    TraceLine probe("read_frame");
     if (!g.ready || !g.color || !g.device) return false;
     width = g.width;
     height = g.height;
