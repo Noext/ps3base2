@@ -748,10 +748,33 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             fs = module_from_spirv(in.fs_spirv, in.fs_words);
             wgpuDevicePoll(g.device, false, nullptr);
             if (!fs || g.errors != before) {
+                if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+                    LOG_INFO("wgpu", "composite module CREATE FAILED: fs %p errors %d -> %d first: %s",
+                             (void*)fs, before, g.errors,
+                             s.first_error.empty() ? g.first_error : s.first_error.c_str());
+                }
                 s.skipped++;
                 return nullptr;
             }
             g.fs_modules[in.fp_hash] = fs;
+        }
+    }
+    /* COMPOSITE MODULE PROBE (log only). The compiled GLSL for fp d962a5a2…
+     * emits vec4(0) on both targets and its blend makes it a no-op, so the
+     * fullscreen magenta on the mirror cannot come from that program. The one
+     * wgpu-only mechanism that CAN repaint it opaque is the trivial fragment
+     * shader above (vec4f(1,0,1,1) behind PS3BASE_WGPU_TRIVIAL_FS). Print, for
+     * this program only and past the boot draws, which module is ACTUALLY bound
+     * and whether the trivial path is on: if trivial_fs is false here, the
+     * magenta is outside this draw (shell/presentation), proven. */
+    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> nmod{0};
+        const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5004) {
+            const char* dbg = std::getenv("GOWA_FP_DEBUG");
+            LOG_INFO("wgpu", "composite module occ %u: trivial_fs %d, fs %p, GOWA_FP_DEBUG %s, blend_enable %u sfactor %u dfactor %u write_mask 0x%x",
+                     occ, trivial_fs ? 1 : 0, (void*)fs, dbg ? dbg : "(unset)",
+                     k.blend_enable, k.sfactor, k.dfactor, k.write_mask);
         }
     }
 
@@ -923,6 +946,13 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         static std::atomic<uint32_t> nlog{0};
         if (nlog.fetch_add(1, std::memory_order_relaxed) < 5) {
             LOG_INFO("wgpu", "pipeline create -> %p (%d errors so far)", (void*)p, g.errors);
+        }
+    }
+    if (!p || g.errors != before) {
+        if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+            LOG_INFO("wgpu", "composite pipeline CREATE FAILED: p %p errors %d -> %d first: %s",
+                     (void*)p, before, g.errors,
+                     s.first_error.empty() ? g.first_error : s.first_error.c_str());
         }
     }
     if (p && g.errors == before) {
