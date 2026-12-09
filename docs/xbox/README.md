@@ -3323,6 +3323,63 @@ sommets dans le miroir**, pas de la copie ni du mode.
 Reste ouvert : ce recadrage, et le **grand triangle noir** present dans le coin haut-gauche (le
 meme que sous Wine, donc un defaut partage et non specifique a la console).
 
+### 5.93 L'image est conforme sur la console : deux causes, deux corrections (mesure 2026-12-09, 0.3.2.0)
+
+Symptome final : l'ecran legal du jeu s'affichait **agrandi x2, ancre en haut-gauche**, texte coupe
+a droite, avec une **diagonale** et deux moities de carte differentes. Deux causes independantes,
+chacune corrigee et mesuree.
+
+#### 1. Les primitives QUADS / STRIPS / FANS dans le miroir
+
+Le miroir wgpu ne connait que POINT / LINE / TRIANGLE-LIST (WebGPU n'a ni strip ni fan) et
+recevait l'index buffer **brut** avec la classe « triangle » : un strip de 4 sommets ne dessinait
+qu'**un** triangle. C'est exactement la diagonale avec deux moities de carte, et la geometrie
+(texte compris) projetee d'un cote.
+
+Le chemin Vulkan, lui, n'a jamais eu ce defaut : il convertit les quads lui-meme
+(`{i,i+1,i+2, i+2,i+3,i}`) et confie strips et fans au pilote comme vraies topologies.
+
+Correction : conversion des indices **pour le miroir**, par famille, avec l'oscillation de winding
+attendue (strip : `i,i+1,i+2` puis `i+1,i,i+2` ; fan : `0,i,i+1` ; quad : deux triangles).
+Mesure : la trame du runtime passe de **467 690 a 907 432 pixels non noirs sur 921 600 (98 %)**,
+la diagonale disparait.
+
+#### 2. La mise a l'echelle 200 % des applications XAML sur Xbox
+
+Documentation Microsoft, *How to turn off scaling* : « By default, applications are scaled to
+**200%** for XAML and 150% for HTML apps. » Une appli XAML sur Xbox a donc une resolution
+effective de 960x540, et un `SwapChainPanel` couvrant 1920x1080 physiques est compose **x2 ancre
+en haut-gauche**. Mesure : le centre du texte legal (640 px dans la trame) tombait a **x≈1280**
+a l'ecran au lieu de 960.
+
+Correction, celle que la documentation donne pour XAML :
+
+```cpp
+bool ok = winrt::Windows::UI::ViewManagement::ApplicationViewScaling::
+              TrySetDisableLayoutScaling(true);
+```
+
+#### Et la mise a l'echelle utile, faite par nous
+
+Une fois le x2 systeme retire, une swapchain 1920x1080 correspond **1:1** a l'ecran, et c'est a
+nous de mettre la trame 1280x720 a l'echelle : copie **bilineaire** plein cadre, coordonnees
+calculees depuis le centre du pixel de destination
+(`(x+0.5)*src_w/dst_w - 0.5`), donc centree, sans bord et sans recadrage.
+
+#### Resultat mesure
+
+| | valeur |
+|---|---|
+| centre du bloc de texte legal | **x = 959** (attendu 960) |
+| largeur occupee par le texte | 1 410 px sur 1 920 |
+| texte complet | oui, aucune ligne coupee |
+| triangle noir | disparu |
+| trame du runtime | 907 432 / 921 600 pixels non noirs |
+
+**Lecon pour tout portage** : sur Xbox, avant de chercher une erreur de projection, verifier la
+mise a l'echelle de layout (200 % pour XAML). Elle produit exactement les memes symptomes qu'un
+viewport faux -- agrandissement et ancrage en haut-gauche -- et se corrige en une ligne.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

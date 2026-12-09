@@ -2,6 +2,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
@@ -144,6 +145,26 @@ namespace winrt::Grove::implementation
     void App::OnLaunched(winrt::Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&)
     {
     grove_redirect_stderr();
+
+        /* Xbox scales a XAML app to 200% by default, so a SwapChainPanel covering
+         * 1920x1080 physical pixels is composed at 960x540 and every frame is
+         * stretched x2 anchored at the top-left: measured on the console, the centre
+         * of the legal screen (640 px in the 1280x720 frame) landed at x≈1280 on
+         * screen instead of 960, and the bottom left the picture.
+         *
+         * Microsoft documents the opt-out, "How to turn off scaling": "By default,
+         * applications are scaled to 200% for XAML and 150% for HTML apps", and the
+         * XAML remedy is exactly this call:
+         *   bool result = Windows.UI.ViewManagement::ApplicationViewScaling::
+         *                     TrySetDisableLayoutScaling(true);
+         * https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/disable-scaling
+         */
+        {
+            const bool ok = winrt::Windows::UI::ViewManagement::ApplicationViewScaling::
+                TrySetDisableLayoutScaling(true);
+            grove_log_appdata(ok ? "scaling: 200% layout scaling DISABLED (real pixels)"
+                                 : "scaling: TrySetDisableLayoutScaling refused");
+        }
 
         grove_log_appdata("OnLaunched entered");
 

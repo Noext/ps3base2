@@ -52,6 +52,17 @@ bool make_swapchain(void* panel_unknown) {
         return false;
     }
 
+    /* The swapchain is created at the FRAME's size (1280x720) and the composition
+     * stretches it to the panel. Reason: the runtime's own frame was measured
+     * correct (PPM 1280x720, centred EULA text, full background) while the panel
+     * showed it magnified and shifted, even though frame, staging, back buffer and
+     * g_w/g_h all read 1920x1080. With the swap chain at the frame size there is no
+     * scaling arithmetic left to get wrong: the copy is 1:1 and DXGI_SCALING_STRETCH
+     * does the stretch, exactly as a 720p console output on a 1080p TV. */
+    /* 1920x1080 again: with the 200% XAML layout scaling turned off (see
+     * our_app.cpp), this swap chain now maps 1:1 onto the screen instead of being
+     * composed at half resolution, so the frame has to be scaled here -- and a
+     * bilinear scale is what makes a 720p picture look right on a 1080p panel. */
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = 1920;
     d.Height = 1080;
@@ -70,7 +81,7 @@ bool make_swapchain(void* panel_unknown) {
         grove_log_appdata(m);
         return false;
     }
-    grove_log_appdata("dx: composition swapchain created 1920x1080");
+    grove_log_appdata("dx: composition swapchain created 1920x1080 (no layout scaling)");
 
     /* Hand the swapchain to the panel through the SDK interface. This is the step
      * wgpu was doing for us -- and the one that differs between WinUI 3 and UWP. */
@@ -121,20 +132,68 @@ extern "C" int grove_dx_start(void* panel_unknown) {
 /* frame: RGBA8, src_w x src_h; scaled to the swapchain with nearest neighbour. */
 extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h) {
     if (!g_ready || !frame || src_w <= 0 || src_h <= 0) return 1;
+    /* The runtime's own frame is full and centred (measured: PPM 1280x720, content
+     * 0,0 -> 1278,718) while the panel shows it shifted by about half its size, so
+     * the defect is in THIS copy. These are the numbers that decide it: what the
+     * runtime hands over, what the swapchain is, what the staging row pitch is and
+     * what the back buffer really is. */
+    {
+        static bool once = false;
+        if (!once) {
+            once = true;
+            ComPtr<ID3D11Texture2D> bb;
+            UINT bw = 0, bh = 0;
+            if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &bb)) && bb) {
+                D3D11_TEXTURE2D_DESC bd{};
+                bb->GetDesc(&bd);
+                bw = bd.Width;
+                bh = bd.Height;
+            }
+            D3D11_TEXTURE2D_DESC sd{};
+            if (g_staging) g_staging->GetDesc(&sd);
+            char m[220];
+            snprintf(m, sizeof m,
+                     "dx: frame %dx%d | staging %ux%u | backbuffer %ux%u | g_w x g_h %ux%u",
+                     src_w, src_h, sd.Width, sd.Height, bw, bh, g_w, g_h);
+            grove_log_appdata(m);
+        }
+    }
     D3D11_MAPPED_SUBRESOURCE map{};
     if (FAILED(g_ctx->Map(g_staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return 2;
     unsigned char* dst = static_cast<unsigned char*>(map.pData);
+    /* Bilinear scale of the whole frame onto the whole swap chain, with the
+     * RGBA->BGRA channel swap folded in. Source coordinates are derived from the
+     * destination pixel centre, so the picture is centred with no border and no
+     * cropped edge: (x + 0.5) * src_w / dst_w - 0.5. */
     for (UINT y = 0; y < g_h; ++y) {
-        const int sy = int(y) * src_h / int(g_h);
-        const unsigned char* srow = frame + size_t(sy) * size_t(src_w) * 4;
+        const float fy = (float(y) + 0.5f) * float(src_h) / float(g_h) - 0.5f;
+        int y0 = int(fy);
+        if (y0 < 0) y0 = 0;
+        if (y0 > src_h - 1) y0 = src_h - 1;
+        const int y1 = y0 + 1 < src_h ? y0 + 1 : y0;
+        const float ty = fy - float(y0);
+        const unsigned char* r0 = frame + size_t(y0) * size_t(src_w) * 4;
+        const unsigned char* r1 = frame + size_t(y1) * size_t(src_w) * 4;
         unsigned char* drow = dst + size_t(y) * map.RowPitch;
         for (UINT x = 0; x < g_w; ++x) {
-            const int sx = int(x) * src_w / int(g_w);
-            const unsigned char* sp = srow + size_t(sx) * 4;
-            drow[x * 4 + 0] = sp[2];  /* B */
-            drow[x * 4 + 1] = sp[1];  /* G */
-            drow[x * 4 + 2] = sp[0];  /* R */
-            drow[x * 4 + 3] = sp[3];  /* A */
+            const float fx = (float(x) + 0.5f) * float(src_w) / float(g_w) - 0.5f;
+            int x0 = int(fx);
+            if (x0 < 0) x0 = 0;
+            if (x0 > src_w - 1) x0 = src_w - 1;
+            const int x1 = x0 + 1 < src_w ? x0 + 1 : x0;
+            const float tx = fx - float(x0);
+            const unsigned char* p00 = r0 + size_t(x0) * 4;
+            const unsigned char* p10 = r0 + size_t(x1) * 4;
+            const unsigned char* p01 = r1 + size_t(x0) * 4;
+            const unsigned char* p11 = r1 + size_t(x1) * 4;
+            for (int c = 0; c < 3; ++c) {
+                /* RGBA source order is R,G,B -> BGRA destination: 2,1,0 */
+                const int sc = 2 - c;
+                const float top = float(p00[sc]) * (1.0f - tx) + float(p10[sc]) * tx;
+                const float bot = float(p01[sc]) * (1.0f - tx) + float(p11[sc]) * tx;
+                drow[x * 4 + c] = (unsigned char)(top * (1.0f - ty) + bot * ty + 0.5f);
+            }
+            drow[x * 4 + 3] = 255;
         }
     }
     g_ctx->Unmap(g_staging.Get(), 0);

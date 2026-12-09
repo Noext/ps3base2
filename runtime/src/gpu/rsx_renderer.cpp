@@ -3909,8 +3909,50 @@ bool draw() {
         win.vertex_inputs = vp->inputs | 1u;
         for (uint32_t bi = 0; bi < 16; bi++) if ((vp->inputs & (1u << bi)) && vdata[bi]) win.vertex[bi] = vdata[bi];
         win.vertex_count = vcount;
-        win.indices = reinterpret_cast<const uint32_t*>(ib.ptr);
-        win.index_count = index_count;
+        /* The mirror only knows POINT/LINE/TRIANGLE-LIST (WebGPU has no strip and
+         * no fan), and it was handed the guest's RAW index buffer with the triangle
+         * class: a 4-vertex strip then drew ONE triangle, which is exactly what the
+         * console showed -- a diagonal across the legal screen with two different
+         * halves of the map, and text pushed off to one side. The Vulkan path never
+         * had this bug: it converts quads itself and hands strips/fans to the
+         * driver as real topologies. Convert here, per family, with the winding the
+         * OS expects. */
+        {
+            static thread_local std::vector<uint32_t> conv;
+            const uint32_t* src = reinterpret_cast<const uint32_t*>(ib.ptr);
+            const bool is_strip = (g_prim == 6 || g_prim == 9);
+            const bool is_fan = (g_prim == 7 || g_prim == 10);
+            const bool is_quad = (g_prim == 8);
+            if ((is_strip || is_fan || is_quad) && src && index_count >= 3) {
+                conv.clear();
+                conv.reserve(size_t(index_count) + size_t(index_count) / 2 + 6);
+                if (is_strip) {
+                    for (uint32_t i = 0; i + 2 < index_count; ++i) {
+                        if ((i & 1) == 0) { conv.push_back(src[i]); conv.push_back(src[i + 1]); conv.push_back(src[i + 2]); }
+                        else { conv.push_back(src[i + 1]); conv.push_back(src[i]); conv.push_back(src[i + 2]); }
+                    }
+                } else if (is_fan) {
+                    for (uint32_t i = 1; i + 1 < index_count; ++i) {
+                        conv.push_back(src[0]); conv.push_back(src[i]); conv.push_back(src[i + 1]);
+                    }
+                } else {
+                    for (uint32_t i = 0; i + 3 < index_count; i += 4) {
+                        conv.push_back(src[i]);     conv.push_back(src[i + 1]); conv.push_back(src[i + 2]);
+                        conv.push_back(src[i + 2]); conv.push_back(src[i + 3]); conv.push_back(src[i]);
+                    }
+                }
+                if (!conv.empty()) {
+                    win.indices = conv.data();
+                    win.index_count = uint32_t(conv.size());
+                } else {
+                    win.indices = src;
+                    win.index_count = index_count;
+                }
+            } else {
+                win.indices = src;
+                win.index_count = index_count;
+            }
+        }
         win.base_vertex = -static_cast<int32_t>(vmin);
         win.uniform[0] = g_vp_constants;
         win.uniform_size[0] = sizeof g_vp_constants;
