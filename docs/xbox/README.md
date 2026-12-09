@@ -2980,6 +2980,49 @@ de 39 threads. Ce n'etait pas un blocage : le processus avait deja **quitte** (l
 arriere-plan meurt avec le shell qui l'a lance). Verifier que la cible vit encore fait partie de la
 mesure ; un compteur qui ne bouge pas peut vouloir dire « plus de processus ».
 
+### 5.85 Un vrai blocage existe aussi : 40 threads, 0 % de CPU (mesure 2026-12-09)
+
+En cherchant ou passait le temps de la phase chargee, l'echantillonnage du processus a donne un
+resultat qui change la lecture : **le processus etait vivant, avec 40 threads, et consommait 0 % de
+CPU pendant 12 s**. Ce n'est pas de la lenteur, c'est une attente : tous les threads dorment.
+
+```
+pid /proc/82791 threads 40
+total 0.0 s sur 12 s
+```
+
+Le meme echantillonneur, applique a la phase fluide (menu, 60 img/s), donne 7,6 s de CPU sur 12 s
+repartis ainsi -- ce qui prouve que l'outil mesure bien :
+
+| thread | CPU sur 12 s | part |
+|---|---|---|
+| RSX FIFO | 2,19 s | 18 % |
+| PPU audiops3 | 1,96 s | 16 % |
+| PPU RenderQueue | 1,70 s | 14 % |
+| PPU MainThread | 1,41 s | 12 % |
+
+#### Le piege qui a cache l'arret : le tampon de sortie
+
+Pendant ce blocage, le journal s'arretait a 77 s alors que le processus tournait depuis 150 s.
+Ce n'etait pas la preuve d'un arret : stdout redirige vers un fichier est **tamponne par blocs**, et
+les dernieres lignes restent en memoire jusqu'au prochain remplissage ou a la mort du processus.
+Deux consequences pour toutes les mesures de ce projet :
+
+1. lancer avec `stdbuf -oL -eL` (ou `PS3BASE_LOG_FLUSH` s'il existe) pour lire un journal **vivant** ;
+2. ne jamais conclure « le journal s'arrete donc le jeu s'arrete » sans verifier le CPU du processus.
+
+#### Ce que cela change
+
+Les runs qui atteignaient 199 s (flips 5 461 -> 5 821) restent valides : ils ont ete tues par
+`timeout`, ce qui vide le tampon. Mais un run peut aussi **se bloquer** (ici vers 77 s, dans le
+menu), et cette fois tous les threads dorment. Les deux etats existent, et seule la mesure du CPU
+NaN
+
+Prochain pas, precis : relancer avec `stdbuf -oL -eL` et `GOWA_STATUS=1` jusqu'au blocage, puis lire
+l'etat imprime par thread (`blocked in N (r3 ...) lr ...`) -- le numero d'appel systeme et l'adresse
+de retour nomment la fonction invitee qui attend. Les piles natives de gdb ne servent a rien ici :
+sans symboles, elles n'affichent que le prologue des threads.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
