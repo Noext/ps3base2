@@ -2807,6 +2807,37 @@ Prochain travail, dans cet ordre :
    60 img/s et aucune trame au-dela de 50 ms. Le miroir n'a pas besoin d'egaler Vulkan pour etre
    utilisable, mais 2 img/s n'est pas un jeu.
 
+#### Correction du 2026-12-09 : la comparaison de 5.81 etait faussee
+
+Le tableau de 5.81 comparait deux executions qui **n'etaient pas dans la meme phase de jeu**. Le
+critere est simple et il est ecrit ici pour ne plus refaire l'erreur : le nombre de surfaces et de
+textures du resume du renderer dit ou en est le jeu.
+
+| | surfaces | textures | tirages |
+|---|---|---|---|
+| Linux (cense etre la reference de la phase chargee) | **3** | **4** | 64 425 en 198 s (325/s) |
+| Wine (phase chargee) | **22** | **58** | 112 417 en 136,9 s (821/s) |
+
+Sur Linux, le jeu est reste au **menu** : il n'a jamais ouvert les fichiers du monde (derniere
+lecture de disque a 16,4 s contre 146,7 s sous Wine) ni cree les surfaces de la scene. Les 60 img/s
+mesurees sont donc celles du menu, pas celles de la phase chargee. Les deux executions ne peuvent
+pas etre comparees.
+
+Ce qui reste vrai et mesure :
+
+* le miroir wgpu tient des sessions longues sans erreur ni plantage ;
+* son cout **par tirage cote processeur** est faible -- `drawprof` : pipeline 0,000 ms,
+  bind+vertex 0,038 ms, indice 0,011 ms, soit ~0,05 ms par tirage ;
+* le pire temps de trame est passe de 2 836 ms a 261-318 ms apres trois corrections (anneau de
+  trame, cache des vues de texture, et suppression d'un `wgpuDevicePoll(wait=true)` qui attendait
+  le GPU a chaque bind group) ;
+* la phase chargee reste lente, et **la reference Linux de cette phase n'existe pas encore**.
+
+Ce qu'il faut faire avant de conclure quoi que ce soit sur la vitesse : amener l'execution Linux
+dans la meme phase (verifier `surfaces == 22` et des lectures de disque apres 100 s dans son
+journal), puis comparer. Tant que ce n'est pas fait, la phrase « le miroir est 30 fois plus lent »
+n'est pas une mesure.
+
 **Lecon** : un « gel » n'est pas forcement un blocage. Trois compteurs -- images par seconde,
 queue des temps de trame, et etat des threads compare a une reference qui marche -- separent
 « bloquee » de « trop lente ». Ici, la reference Linux a rendu la reponse en une execution : le jeu

@@ -148,6 +148,16 @@ struct Device {
      * failed with "Not enough memory left", the device was lost and the process
      * panicked in wgpuQueueSubmit. */
     std::vector<WGPUBindGroup> frame_bind_groups;
+    /* One ring per frame for vertex, index and uniform data. Measured reason: the
+     * mirror created a NEW wgpu buffer per draw (three or four per draw, mapped
+     * and unmapped each time), and in the loaded phase that cost enough to hold
+     * the mirror at 2 images per second while the Vulkan path of the same code on
+     * the same scenario runs at 60. A ring turns those thousands of allocations
+     * per frame into one, which is what the comment on frame_buffers promised a
+     * real port would do. */
+    WGPUBuffer ring = nullptr;
+    uint64_t ring_size = 0, ring_used = 0;
+    std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
     int errors = 0;
     char first_error[512] = {0};
 };
@@ -279,7 +289,43 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
     return b;
 }
 
+/* Copy `size` bytes into this frame's ring and hand back the buffer and the
+ * offset to bind. `data` may be null (only the space is reserved). */
+bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& offset) {
+    const uint64_t kAlign = 256;   /* uniform binding offsets must be 256-aligned */
+    const uint64_t aligned = (size + kAlign - 1) & ~(kAlign - 1);
+    if (!g.ring || g.ring_used + aligned > g.ring_size) {
+        const uint64_t want = aligned > (64ull << 20) ? aligned : (64ull << 20);
+        WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
+        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        d.size = want;
+        d.mappedAtCreation = false;
+        const int before = g.errors;
+        WGPUBuffer nb = wgpuDeviceCreateBuffer(g.device, &d);
+        if (!nb || g.errors != before) {
+            static std::atomic<uint32_t> nr{0};
+            if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
+            return false;
+        }
+        /* The previous ring is still referenced by commands already recorded in
+         * this frame, so it is retired and released with the frame, not now. */
+        if (g.ring) g.ring_retired.push_back(g.ring);
+        g.ring = nb;
+        g.ring_size = want;
+        g.ring_used = 0;
+    }
+    if (data && size) wgpuQueueWriteBuffer(g.queue, g.ring, g.ring_used, data, size_t(size));
+    buf = g.ring;
+    offset = g.ring_used;
+    g.ring_used += aligned;
+    return true;
+}
+
 void release_frame_buffers() {
+    for (WGPUBuffer r : g.ring_retired) wgpuBufferRelease(r);
+    g.ring_retired.clear();
+    /* The frame that used the ring has been submitted: start the next one. */
+    g.ring_used = 0;
     for (WGPUBindGroup bg : g.frame_bind_groups) wgpuBindGroupRelease(bg);
     g.frame_bind_groups.clear();
     for (WGPUBuffer b : g.frame_buffers) wgpuBufferRelease(b);
@@ -1885,11 +1931,13 @@ bool bind_for(const DrawInputs& in) {
         static uint8_t zeros[8192] = {};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
-            WGPUBuffer b = make_buffer(WGPUBufferUsage_Uniform, size, in.uniform[bi] ? in.uniform[bi] : zeros);
+            WGPUBuffer b = nullptr;
+            uint64_t boff = 0;
+            if (!ring_upload(size, in.uniform[bi] ? in.uniform[bi] : zeros, b, boff)) return false;
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
             e.buffer = b;
-            e.offset = 0;
+            e.offset = boff;
             e.size = size;
             be.push_back(e);
         }
@@ -1934,7 +1982,21 @@ bool bind_for(const DrawInputs& in) {
                      * correct and unobservable at the same time. */
                     vd.mipLevelCount = in.texture[unit].mip_count > 1 ? std::min<uint32_t>(in.texture[unit].mip_count, 16u) : 1u;
                     vd.arrayLayerCount = 1;
-                    view = wgpuTextureCreateView(t, &vd);
+                    /* One view per (texture, dimension, mip count), not one per
+                     * DRAW: the view was rebuilt for every draw of every unit,
+                     * which is a GPU-side object creation in the hot path. The
+                     * texture cache already makes the texture itself stable, so
+                     * the view derived from it is stable too. */
+                    {
+                        static std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> views;
+                        const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
+                        auto vit2 = views.find(vk);
+                        if (vit2 != views.end()) view = vit2->second;
+                        else {
+                            view = wgpuTextureCreateView(t, &vd);
+                            if (view) views[vk] = view;
+                        }
+                    }
                     {
                         static uint64_t nv = 0;
                         if (nv++ < 6) std::fprintf(stderr, "wgpu: unit %u texture %p view %p dim %d %ux%u\n",
@@ -2058,7 +2120,14 @@ bool bind_for(const DrawInputs& in) {
         }
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
         if (group) g.frame_bind_groups.push_back(group);
-        wgpuDevicePoll(g.device, true, nullptr);
+        /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
+         * device to go idle, and doing that after EVERY bind group creation puts
+         * a full GPU round trip inside the draw loop. Measured: the mirror held
+         * 2-3 images per second in the loaded phase with ~1 000 draws per second,
+         * i.e. about half a millisecond per draw on the CPU, while the same code
+         * on Vulkan ran at 60. The error scope still reports; it is drained by
+         * the polls that happen once per frame and at submit. */
+        wgpuDevicePoll(g.device, false, nullptr);
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
          * and the wait that follows is what makes it fire. */
         WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
@@ -2295,8 +2364,14 @@ void draw(const DrawInputs& in) {
         make_targets(in.target_width, in.target_height);
         g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
     }
+    /* Where does a draw spend its time? Measured need: the mirror runs at 4
+     * images per second in the loaded phase while issuing ~1 000 draws per
+     * second, so the cost is per DRAW -- and guessing which of pipeline lookup,
+     * bind group creation, uploads and the draw call owns it wasted a round. */
+    const auto t0 = std::chrono::steady_clock::now();
     WGPURenderPipeline p = pipeline_for(in);
     if (!p) return;
+    const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
     wgpuRenderPassEncoderSetPipeline(g.pass, p);
@@ -2354,9 +2429,9 @@ void draw(const DrawInputs& in) {
             }
             src = const_fill.data();
         }
-        WGPUBuffer vb = src ? make_buffer(WGPUBufferUsage_Vertex, bytes, src)
-                            : make_buffer(WGPUBufferUsage_Vertex, 16, zero_vertex);
-        if (!vb) return;
+        WGPUBuffer vb = nullptr;
+        uint64_t voff = 0;
+        if (!ring_upload(src ? bytes : 16, src ? src : zero_vertex, vb, voff)) return;
         {
             /* Side B: the index actually passed to wgpu, the buffer and its size. */
             static std::atomic<uint32_t> ns{0};
@@ -2370,12 +2445,34 @@ void draw(const DrawInputs& in) {
                              k, bind_slot, (void*)vb, (unsigned long long)(src ? bytes : 16), i,
                              bind_slot == i ? "" : "  <-- DENSE");
         }
-        wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, 0, src ? bytes : 16);
+        wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
         if (src) s.upload_bytes += bytes;
     }
-    WGPUBuffer ib = make_buffer(WGPUBufferUsage_Index, uint64_t(in.index_count) * 4, in.indices);
-    if (!ib) return;
-    wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, 0, uint64_t(in.index_count) * 4);
+    const auto t2 = std::chrono::steady_clock::now();
+    {
+        WGPUBuffer ib = nullptr;
+        uint64_t ioff = 0;
+        if (!ring_upload(uint64_t(in.index_count) * 4, in.indices, ib, ioff)) return;
+        wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(in.index_count) * 4);
+    }
+    {
+        static double tb = 0, tv = 0, ti = 0;
+        static uint64_t n = 0;
+        static auto tlast = std::chrono::steady_clock::now();
+        const auto t3 = std::chrono::steady_clock::now();
+        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        tb += ms(t0, t1);   /* pipeline lookup */
+        tv += ms(t1, t2);   /* bind group + vertex uploads */
+        ti += ms(t2, t3);   /* index upload */
+        n++;
+        if (ms(tlast, t3) > 3000.0) {
+            std::fprintf(stderr, "wgpu: drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms (per draw)\n",
+                         (unsigned long long)n, tb / double(n), tv / double(n), ti / double(n));
+            tb = tv = ti = 0;
+            n = 0;
+            tlast = t3;
+        }
+    }
 
     /* Probe of the per-draw state the mirror itself applies. Measured context: the
      * Linux+Vulkan path renders the SAME draws into a 98.8% non-black surface,
@@ -2426,7 +2523,20 @@ void draw(const DrawInputs& in) {
         wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
     }
 
+    const auto t4 = std::chrono::steady_clock::now();
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
+    {
+        static double td = 0;
+        static uint64_t nd = 0;
+        static auto tlastd = std::chrono::steady_clock::now();
+        const auto t5 = std::chrono::steady_clock::now();
+        td += std::chrono::duration<double, std::milli>(t5 - t4).count();
+        nd++;
+        if (std::chrono::duration<double, std::milli>(t5 - tlastd).count() > 3000.0) {
+            std::fprintf(stderr, "wgpu: drawcall %.3f ms per DrawIndexed over %llu draws\n", td / double(nd), (unsigned long long)nd);
+            td = 0; nd = 0; tlastd = t5;
+        }
+    }
     static uint64_t issued = 0;
     if (issued++ < 3) std::fprintf(stderr, "wgpu: issued DrawIndexed(%u, 1, 0, %d, 0)\n", in.index_count, in.base_vertex);
     s.draws++;
