@@ -133,4 +133,6 @@ Une ligne par essai, du plus ancien au plus recent. Le guide dit **comment faire
 | 2026-12-09 | Correctif a tester hors console | `DevicePoll(wait=false)` borne, ou capture sur un thread dedie du runtime + sequence atomique + double tampon | a implementer sous Wine d'abord (la lecture y fonctionne) |
 | 2026-12-09 | Corriger la porte magenta | `have_frame = true` etait place apres un bloc qui fait `continue` : jamais atteint, magenta permanent | 0.1.9.8 : `dx: read` x17, `dx: presented` x8, captures **noires** (vraie image du runtime, cible vide) |
 | 2026-12-09 | Controler a 41 s | `Grove.exe` vivant, 716 Mo ; `mirror draw` x5 dans `gowa.log` | la chaine est complete ; reste le **contenu** du miroir |
+| 2026-12-09 | Comprendre le noir du miroir | console : `mirror draw` x5 mais cible noire ; Wine NO_VK : 0 tirage, `texture null, host pixels 0` | cause : `memory_texture()` construit une `VkImage` ; sans Vulkan (la console n'en a pas) `host_pixels` reste vide -> le miroir n'a rien a lier |
+| 2026-12-09 | Prochain travail | decoder dans `host_pixels` sans `VkImage` ; verifier hors console (`PS3BASE_NO_VK=1` + `READBACK=60`, PPM non noir) | a implementer |
 | 2026-12-08 | Empaqueter / deployer sur la console | **non fait** : pas de Windows SDK ni de console disponible | en attente |

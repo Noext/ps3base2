@@ -1743,6 +1743,30 @@ Le prochain travail n'est donc plus du portage Xbox : c'est le rendu du miroir, 
 (texture null)` — les unites de texture sont nulles parce que `bind_texture` s'appuie sur des objets
 Vulkan qui n'existent pas en mode headless.
 
+### 5.50 Pourquoi l'image du miroir est noire : les textures n'existent pas sans Vulkan (mesure 2026-12-09)
+
+La chaine d'affichage etant prouvee (5.49), le noir vient du **contenu**. Mesures croisees :
+
+| execution | `mirror draw` | unites de texture | cible du miroir |
+|---|---|---|---|
+| console (D3D12, wgpu seul) | oui (x5) | — | **noir** (capture + readback) |
+| Wine sans Vulkan (`PS3BASE_NO_VK=1`) | **0** | `SKIPPED (texture null, host pixels 0)` | noir |
+
+Cause identifiee dans le code : `memory_texture()` **construit une `VkImage`** et l'upload qui remplit
+`host_pixels` passe par ce chemin. Sans peripherique Vulkan — ce qui est le cas **par construction**
+sur la console, ou il n'y a que D3D12 — l'image n'existe pas, `host_pixels` reste vide, et le miroir
+n'a rien a lier. Le noir n'est donc pas un bug d'affichage : c'est un chemin de donnees qui suppose
+Vulkan.
+
+**Le travail a faire est precis** : rendre `memory_texture()` capable de produire `host_pixels`
+**sans `VkImage`** — decoder dans le tampon d'accueil et retourner la texture, en sautant la creation
+et la copie Vulkan. C'est du code de runtime, testable **hors console** : sous Wine, `PS3BASE_NO_VK=1`
++ `PS3BASE_WGPU_READBACK=60` ecrit un PPM, et `nonblack > 0 %` est la preuve cherchee.
+
+C'est aussi une lecon generale pour le guide : **un chemin de rendu qui suppose Vulkan ne peut pas
+servir de miroir sur Xbox**. Le miroir doit etre alimente par le decodeur, pas par les objets GPU d'un
+autre API.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
