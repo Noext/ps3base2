@@ -126,6 +126,15 @@ LV2_SYSCALL(144, sys_time_get_timezone) {
 
 LV2_SYSCALL(141, sys_timer_usleep) {
     uint64_t us = u64arg(ctx, 0);
+    /* caller probe: WHO sleeps and for how long. The guest stalls in this
+     * syscall (14 720 calls in 17 s on the console) and the return address says
+     * which loop it is -- cheaper and safer than reading guest memory blind. */
+    {
+        static std::atomic<uint64_t> nprobe{0};
+        if ((nprobe.fetch_add(1) % 500) == 0) {
+            LOG_INFO("lv2", "usleep caller lr 0x%08x us %llu", uint32_t(ctx.lr), (unsigned long long)us);
+        }
+    }
     static const long min_us = std::getenv("GOWA_USLEEP_MIN") ? std::atol(std::getenv("GOWA_USLEEP_MIN")) : 100;
     static std::atomic<uint64_t> hist[8];
     static const bool stats = std::getenv("GOWA_USLEEP_STATS") != nullptr;

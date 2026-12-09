@@ -2081,6 +2081,36 @@ La lecon rejoint celles des tours precedents : **quand un jeu ne dessine pas mai
 le coupable est presque toujours une attente de synchronisation cote guest**, et le syscall du thread
 bloque la nomme.
 
+### 5.61 Les adresses de retour des attentes (`sys_timer_usleep`) (mesure 2026-12-10)
+
+Une sonde dans `sys_timer_usleep` journalise, un appel sur 500, **l'adresse de retour** de
+l'appelant : c'est l'ancre la plus utile pour savoir qui attend, sans lire la memoire du guest a
+l'aveugle.
+
+Sous Wine (40 s, 571 echantillons) :
+
+| `lr` | echantillons |
+|---|---|
+| `0x00057268` | 308 |
+| `0x000103c8` | 143 |
+| `0x0001a044` | 73 |
+| `0x006297b0` | 18 |
+| **`0x002e0ae8`** | 10 |
+| `0x000cfdbc` | 7 |
+
+**`0x002e0ae8` est exactement le `lr` du `StreamThread` bloque sur la console** (releve au tour
+precedent). Sous Wine, c'est un appelant mineur — le jeu y progresse donc plus loin qu'sur la
+console, ce qui est une information precieuse : **le blocage de la console n'est pas reproductible
+tel quel sous Wine**, et la comparaison des deux listes est le meilleur point de depart.
+
+Le prochain travail, arme de ces adresses :
+
+1. cartographier `0x2e0ae8` (dans quel module, quel symbole de la table de recompilation) ;
+2. regarder ce que le code a cet endroit attend (une valeur lue dans un objet RSX, cf. 5.59-5.60) ;
+3. verifier si cette attente est **la meme** que celle qui bloque la console, et quelle fonction du
+   runtime doit ecrire la valeur. Les outils existent : `addr2line` sur le binaire, la table des
+   fonctions recompil bes, et la sonde deja en place.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
