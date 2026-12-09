@@ -3023,6 +3023,51 @@ l'etat imprime par thread (`blocked in N (r3 ...) lr ...`) -- le numero d'appel 
 de retour nomment la fonction invitee qui attend. Les piles natives de gdb ne servent a rien ici :
 sans symboles, elles n'affichent que le prologue des threads.
 
+### 5.86 Le blocage est dans le miroir : 36 413 bind groups vivants (mesure 2026-12-09)
+
+Le blocage de 5.85 est localise par un A/B simple :
+
+| execution | duree atteinte | images/s | pire trame |
+|---|---|---|---|
+| **sans** le miroir (`PS3BASE_WGPU` non defini) | **127,9 s** | 60 | 18,9 ms |
+| avec le miroir | 77,4 s puis blocage | -- | 26,5 ms |
+
+Sur processus vivant, pendant le blocage : **41 threads, 0,0 s de CPU sur 12 s**. Tout dort.
+
+#### Ce qui grossit
+
+Un journal des ressources (toutes les 3 s) designe un coupable et disculpe les autres :
+
+| ressource | evolution avant le blocage |
+|---|---|
+| textures / vues | plafonnent a 868 (cache, normal) |
+| anneau de trame | 64 Mio, `used` varie, 0 a 6 anneaux retires |
+| tampons de trame | 0 (la liberation par trame fonctionne) |
+| **bind groups vivants** | **13 330 -> 36 413** |
+
+Lecture : le thread RSX enregistre des milliers de tirages entre deux presentations. Quand la
+creation d'un bind group finit par bloquer (memoire GPU), plus aucune presentation n'a lieu, donc
+`release_frame_buffers()` ne tourne plus jamais et le processus entier s'arrete. C'est un
+interblocage par epuisement, pas une boucle lente.
+
+#### Le correctif evident ne marche pas, et c'est mesure
+
+Borner la file en soumettant au milieu d'une trame (`end_pass` + `Finish` + `Submit` +
+`release_frame_buffers`, puis reouverture du passage) **abort le processus a 24 s** sur une
+exception wgpu, meme en rouvrant le passage. Le miroir ne supporte pas qu'on soumette pendant
+qu'une trame se construit.
+
+Deux voies restent, dans cet ordre :
+
+1. **ne plus creer un bind group par tirage** : les mettre en cache par (layout, offset des
+   uniformes dans l'anneau, jeu de vues de textures). L'anneau rend les tampons stables ; il
+   reste a rendre les offsets candidates au cache ;
+2. vider la file a une **frontiere de trame connue du renderer** (au changement de cible, ou sur
+   demande), pas au milieu d'un enregistrement.
+
+L'option 1 est aussi la reponse au probleme de vitesse : 36 000 creations d'objet par trame
+n'est pas un chemin soutenable, quelle que soit la plateforme.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
