@@ -17,8 +17,15 @@ OUT=${1:-${SHELL_OUT:-$HERE/build/shell}}
 XWIN=${XWIN:-/workspace/xwin}
 WGPU_DIR=${WGPU_DIR:-/workspace/wgpu-hdr}
 
-INC="-I$SRC -I$XWIN/crt/include -I$XWIN/sdk/include/ucrt -I$XWIN/sdk/include/shared"
-INC="$INC -I$XWIN/sdk/include/um -I$XWIN/sdk/include/cppwinrt"
+# $SRC/generated holds the midlrt + cppwinrt OUTPUT (App.g.h, module.g.cpp,
+# winrt/Grove.h, winrt/impl/*.h, winrt/fast_forward.h). It is versioned on
+# purpose: producing it needs the Windows tooling (midlrt under Wine + cppwinrt),
+# which is a whole other setup, and a shell that cannot be rebuilt is how a
+# working shell was lost once already (see the header note above). Regenerating
+# them is documented in docs/xbox/README.md 5.9; the files are small (~130 KB) and
+# change only when the IDL does.
+INC="-I$SRC/generated -I$SRC -I$XWIN/crt/include -I$XWIN/sdk/include/ucrt -I$XWIN/sdk/include/shared"
+INC="$INC -I$XWIN/sdk/include/um -I$XWIN/sdk/include/cppwinrt -I$XWIN/sdk/include/winrt"
 # clang-cl ignores -isystem (GCC syntax) and drops its argument, which then
 # looks like a source file to compile: "/I" is the switch clang-cl understands.
 INC="$INC /I$WGPU_DIR/include"
