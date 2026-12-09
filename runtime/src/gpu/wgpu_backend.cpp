@@ -768,6 +768,20 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             g.fs_modules[in.fp_hash] = fs;
         }
     }
+    /* COMPOSITE MODULE BIND PROBE (log only). The compiled GLSL for fp
+     * d962a5a2… emits vec4(0) on both targets, yet the published frames are
+     * magenta (measured in 0.8.40.0). This prints, at the moment the fragment
+     * module is actually chosen for that program, whether the trivial shader
+     * is the one bound and which module pointer was selected. */
+    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> nmod{0};
+        const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 20 && occ < 24) {
+            LOG_INFO("wgpu", "composite module bind occ %u: trivial_fs %d, fs %p, fp %016llx",
+                     occ, trivial_fs ? 1 : 0, (void*)fs,
+                     (unsigned long long)in.fp_hash);
+        }
+    }
 
     /* The vertex buffer layout array index IS the slot number, so the array must
      * be dense from 0 to the highest declared slot. Holes get an empty layout
