@@ -1673,6 +1673,40 @@ Trois versions ont brule sur une hypothese (WinUI 3) que **Maxime avait deja ref
 mesure** (l'orange du 19 h 48). Une observation de l'utilisateur devant l'ecran vaut une theorie :
 elle passe avant, et elle aurait du m'arreter avant la reecriture DXGI.
 
+### 5.48 Le blocage est dans la lecture de l'image, pas dans l'affichage (mesure 2026-12-09)
+
+Le magenta plein ecran etant prouve (5.47), la question etait : pourquoi l'ecran ne change-t-il
+pas ? Deux traces ajoutees dans la boucle de presentation (`panel_dx.cpp`) repondent :
+
+```
+dx: loop started            <-- la boucle tourne
+(puis plus rien)
+```
+
+Ni `dx: first frame read ok`, ni `dx: no frame from the runtime` (qui s'ecrit tous les 300 echecs,
+soit environ 5 s) n'apparaissent en 18 s. La boucle est donc **bloquee dans le premier appel a
+`ps3base_uwp_read_frame`** — et comme cette fonction prend le mutex qui protege la derniere image,
+elle bloque aussi la capture cote runtime.
+
+Le suspect le plus solide est une attente **sans borne** cote runtime, dans `read_frame()` :
+`wgpuDevicePoll(g.device, true, nullptr)` est un `WaitAny` **bloquant**. Appele depuis le thread du jeu
+alors que rien n'est en attente, il ne rend jamais la main, et le mutex reste pris. La correction a
+essayer est petite et testable **hors console** (sous Wine, ou la lecture a deja fonctionne) :
+
+- soit `wgpuDevicePoll(g.device, false, nullptr)` dans une boucle bornee (deja ecrite pour
+  `MapAsync`, il suffit de la reutiliser pour la copie),
+- soit capturer sur un **thread dedie du runtime**, proprietaire du device, et publier l'image avec
+  un simple `std::atomic` de sequence + double tampon (aucun mutex tenu pendant le GPU).
+
+La seconde est la bonne architecture : le thread du jeu ne doit jamais attendre le GPU pour
+l'affichage, et la coquille ne doit jamais tenir un verrou pendant une operation GPU.
+
+### Ce que ce tour a appris sur la methode
+
+Deux traces valent mieux que dix recompilations : `dx: loop started` a coute une version et a
+elimine d'un coup toutes les hypotheses « la boucle ne tourne pas ». Ajouter **une trace avant et
+une apres** chaque appel susceptible de bloquer, avant d'ecrire la moindre correction.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

@@ -155,10 +155,19 @@ DWORD WINAPI present_loop(LPVOID param) {
     unsigned char* buf = static_cast<unsigned char*>(
         VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buf) return 0;
+    grove_log_appdata("dx: loop started");
     int shown = 0;
+    int reads = 0;
     for (;;) {
         int w = 0, h = 0;
-        if (!fn(buf, int(size_t(1920) * 1080 * 4), &w, &h) || w <= 0 || h <= 0) { Sleep(16); continue; }
+        if (!fn(buf, int(size_t(1920) * 1080 * 4), &w, &h) || w <= 0 || h <= 0) {
+            static int fails = 0;
+            if (++fails % 300 == 0) {
+                char fm[96];
+                snprintf(fm, sizeof fm, "dx: no frame from the runtime (attempt %d)", fails);
+                grove_log_appdata(fm);
+            }
+            Sleep(16); continue; }
         /* magenta until a real frame has been read back: a colour the UI never
          * uses, so a capture showing it proves the swapchain->panel path, and a
          * black screen then means the runtime's target itself is black. */
@@ -182,8 +191,14 @@ DWORD WINAPI present_loop(LPVOID param) {
             }
         }
         have_frame = true;
+        if (++reads == 1) grove_log_appdata("dx: first frame read ok");
         const int rc = grove_dx_present(buf, w, h);
         if (rc == 0 && shown++ == 2) grove_log_appdata("dx: runtime frames on screen");
+        if (rc == 0 && shown % 120 == 0) {
+            char pm[96];
+            snprintf(pm, sizeof pm, "dx: presented %d frames %dx%d", shown, w, h);
+            grove_log_appdata(pm);
+        }
         if (rc != 0 && rc != 1 && shown == 0) {
             char m[64];
             snprintf(m, sizeof m, "dx: present failed %d", rc);
