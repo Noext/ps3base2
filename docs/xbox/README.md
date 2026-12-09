@@ -2768,6 +2768,50 @@ Deux mesures restent a faire, dans cet ordre :
 et les appels systeme **par thread**. Un jeu qui n'ouvre plus rien, ne presente plus et laisse ses
 chargeurs muets est bloque, meme si son thread graphique continue de tourner.
 
+### 5.81 Le faux gel : ce n'est pas le jeu, c'est le miroir 30 fois trop lent (mesure 2026-12-09)
+
+Le gel de 5.80 a ete soumis au differentiel de 5.70 : **meme source, meme scenario, memes entrees
+scriptees**, une execution sous Linux natif (Vulkan) et une sous Wine (miroir wgpu).
+
+| | Linux + Vulkan | Windows/Wine + wgpu |
+|---|---|---|
+| flips | **11 461 en 199 s (60 img/s)** | 5 521 en 177 s puis 60 en 30 s (**2 img/s**) |
+| pire trame | **16,7 ms** | 2 836 ms |
+| trames > 50 ms | **0** | 53 |
+| plantage | 0 | 0 |
+| etat des threads a la fin | `BankLoader` +0, `StreamThread` en `usleep`, `main_thread` en `usleep` | **identique** |
+| derniere lecture de disque | 16,4 s | 146,7 s |
+
+Conclusion mesuree, et elle renverse la lecture precedente : **le jeu ne se fige pas**, il avance
+normalement -- et les threads dans `usleep` sont son fonctionnement normal, pas une attente sans
+fin (l'execution Linux, a 60 img/s, a exactement le meme profil de threads).
+
+Ce qui s'effondre, c'est le **debit du miroir wgpu** dans la phase chargee : 30 fois moins d'images
+par seconde que Vulkan, avec des trames a 2,8 s. A 2 img/s, l'ecran reste sur une image blanche
+pendant une demi-seconde a chaque fois, ce qui ressemble a un gel.
+
+Ou passe le temps, cote backend : le miroir alloue **par tirage** ses tampons de sommets, son
+tampon d'indices et ses uniformes (`make_buffer`, une allocation wgpu neuve a chaque appel) et
+cree un bind group par tirage. Dans la phase chargee, cela fait des milliers d'allocations par
+trame la ou le chemin Vulkan utilise un anneau alloue une fois par trame. Le commentaire du code
+le dit deja : « A ring allocator is what a real port would use; this backend exists to be
+measured ».
+
+Prochain travail, dans cet ordre :
+
+1. allouer les donnees de trame dans **un seul tampon anneau** (sommets, indices, uniformes) et
+   sous-allouer par tirage ;
+2. **mettre en cache les bind groups** par (pipeline, textures, tampons) au lieu d'en creer un par
+   tirage ;
+3. mesurer a nouveau avec le meme scenario : les deux nombres a atteindre sont ceux de Linux,
+   60 img/s et aucune trame au-dela de 50 ms. Le miroir n'a pas besoin d'egaler Vulkan pour etre
+   utilisable, mais 2 img/s n'est pas un jeu.
+
+**Lecon** : un « gel » n'est pas forcement un blocage. Trois compteurs -- images par seconde,
+queue des temps de trame, et etat des threads compare a une reference qui marche -- separent
+« bloquee » de « trop lente ». Ici, la reference Linux a rendu la reponse en une execution : le jeu
+allait bien, le rendu non.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
