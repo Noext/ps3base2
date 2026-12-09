@@ -27,10 +27,24 @@ def load_blocks(paths):
 
 def load_sources(elf, fw_dir):
     srcs = [("gowa", open(elf, "rb").read())]
+    seen = {elf}
     for name in FW_SOURCES:
-        path = os.path.join(fw_dir, name + ".prx")
-        if os.path.exists(path):
-            srcs.append((name, open(path, "rb").read()))
+        for ext in (".prx", ".elf"):
+            path = os.path.join(fw_dir, name + ext)
+            if os.path.exists(path) and path not in seen:
+                seen.add(path)
+                srcs.append((name, open(path, "rb").read()))
+    # A port relocates its firmware modules and names them .elf, so the list of
+    # names above misses a tree that is set up the way tools/lift.sh leaves it:
+    # every block that came from a firmware image was then unlocated, including
+    # the whole SPURS kernel. Take whatever the directory holds, under its own
+    # name, so nothing is searched for by a name nobody guarantees.
+    for path in sorted(glob.glob(os.path.join(fw_dir, "*.prx")) +
+                       glob.glob(os.path.join(fw_dir, "*.elf"))):
+        if path in seen:
+            continue
+        seen.add(path)
+        srcs.append((os.path.splitext(os.path.basename(path))[0], open(path, "rb").read()))
     return srcs
 
 
