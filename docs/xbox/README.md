@@ -2111,6 +2111,37 @@ Le prochain travail, arme de ces adresses :
    runtime doit ecrire la valeur. Les outils existent : `addr2line` sur le binaire, la table des
    fonctions recompil bes, et la sonde deja en place.
 
+### 5.62 Le code du guest qui attend est une BOUCLE DE NOUVELLE TENTATIVE (mesure 2026-12-10)
+
+L'adresse relevee sur la console (`StreamThread`, `lr 0x2e0ae8`) a ete cartographiee dans le code
+recompilé : elle tombe dans `f_002e0a3c` (`out-gta/ppu/gta_028.cpp`), et le site d'appel est celui-ci :
+
+```cpp
+ctx.gpr[3] = 0 + 5;
+{ ... ctx.gpr[3] = r; }                       // r = ~attempt + 5 + 1
+ctx.gpr[3] = int64_t(ctx.gpr[3]) * 1000;       // (5 - attempt) * 1000
+ctx.lr = 0x2e0ae8; f_0001a6f4(ctx, base);      // <- sys_timer_usleep
+```
+
+Autrement dit : ce n'est **pas** une attente d'image. C'est une **boucle de nouvelle tentative avec
+temporisation** — `sleep((5 - attempt) * 1000 µs)` — c'est-a-dire un code qui reessaie une operation
+qui ne reussit pas, en attendant de plus en plus longtemps.
+
+Ce que cela change pour le diagnostic :
+
+- inutile de chercher un compteur d'images ou un vblank : le guest attend qu'**une operation
+  reussisse** ;
+- la question devient : *quelle* operation, et pourquoi le runtime la refuse ? Le test qui precede le
+  sommeil lit `[r31+25]` (un octet d'etat) et `[r31+8]` (un champ) ; c'est ce couple qu'il faut
+  identifier, et la fonction appelee juste avant (`f_002bc0f8`, `f_0001aee4`, `f_002e0554`) qui
+  devrait faire passer cet octet a 1 ;
+- le meme schema explique pourquoi le jeu ne dessine pas : il est **coince dans cette boucle avant
+  d'arriver au rendu**, pas dans le rendu.
+
+**Prochain travail, tres concret** : lire `f_002e0a3c` en entier pour nommer l'operation tentee, puis
+verifier dans le runtime pourquoi elle echoue (le journal du runtime devrait contenir l'erreur
+correspondante — chercher, autour du meme instant, un `ENOENT`, un `EAGAIN` ou un refus de syscall).
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
