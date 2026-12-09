@@ -47,6 +47,42 @@ std::string symbol_of(DWORD64 addr) {
     return "?";
 }
 
+/* Which module an address belongs to, as "name+0xoffset".
+ *
+ * WHY: on the Xbox the crash report named a thread that did not exist
+ * ("host 0x0") and an instruction in a module SymFromAddr knew nothing about, so
+ * a run that died 17 s after launch produced no usable site -- and that run is
+ * the only instrumented moment we get per console installation. Symbols are
+ * only registered for the modules loaded when install() ran (fInvadeProcess),
+ * and the renderer's DLLs are loaded lazily, so a late module always reads as
+ * "?". The module list is the PEB, which the loader keeps current: it names the
+ * DLL even when nothing else can, and the offset still maps back to a line with
+ * addr2line once the same build is at hand (measured under Wine: address inside
+ * ps3base.exe resolved to "?" while the same build had full DWARF on disk). */
+std::string module_of(DWORD64 addr) {
+    HMODULE h = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(static_cast<ULONG_PTR>(addr)), &h) || !h) {
+        return {};
+    }
+    wchar_t path[512];
+    std::string name;
+    DWORD n = GetModuleFileNameW(h, path, 512);
+    if (n) {
+        int len = WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(n), nullptr, 0, nullptr, nullptr);
+        if (len > 0) {
+            name.resize(static_cast<size_t>(len));
+            WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(n), name.data(), len, nullptr, nullptr);
+        }
+        const size_t slash = name.find_last_of("\\/");
+        if (slash != std::string::npos) name = name.substr(slash + 1);
+    }
+    char out[400];
+    std::snprintf(out, sizeof out, "%s+0x%llx", name.empty() ? "?" : name.c_str(),
+                  static_cast<unsigned long long>(addr - reinterpret_cast<uint64_t>(h)));
+    return out;
+}
+
 struct Trap {
     uint32_t addr = 0;
     uint32_t len = 4;
@@ -217,9 +253,17 @@ LONG WINAPI handler(EXCEPTION_POINTERS* ep) {
     uint64_t fault = rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0;
     uint64_t base = reinterpret_cast<uint64_t>(vm::g_base);
     guest::Thread* t = guest::current();
-    LOG_ERROR("crash", "exception 0x%08lx at %p (%s) fault 0x%llx (guest 0x%llx) thread %s 0x%x", code, rec->ExceptionAddress,
-              symbol_of(reinterpret_cast<DWORD64>(rec->ExceptionAddress)).c_str(), static_cast<unsigned long long>(fault),
-              static_cast<unsigned long long>(fault - base), t ? t->name.c_str() : "host", t ? t->id : 0);
+    /* The module is printed next to the symbol because the two answer different
+     * questions: a symbol says which function, and "?" there means "no symbols",
+     * not "no code". The module names the DLL even when the symbol is unknown,
+     * and that is what turns "the RSX thread died somewhere" into "the RSX
+     * thread died inside wgpu_native.dll" -- the difference between a theory and
+     * a next step. Same for the fault address, which is the wild pointer. */
+    LOG_ERROR("crash", "exception 0x%08lx at %p (%s) [%s] fault 0x%llx in [%s] (guest 0x%llx) thread %s 0x%x",
+              code, rec->ExceptionAddress, symbol_of(reinterpret_cast<DWORD64>(rec->ExceptionAddress)).c_str(),
+              module_of(reinterpret_cast<DWORD64>(rec->ExceptionAddress)).c_str(), static_cast<unsigned long long>(fault),
+              module_of(fault).c_str(), static_cast<unsigned long long>(fault - base),
+              t ? t->name.c_str() : current_thread_name().c_str(), t ? t->id : GetCurrentThreadId());
     CONTEXT ctx = *ep->ContextRecord;
     STACKFRAME64 frame{};
     frame.AddrPC.Offset = ctx.Rip;
@@ -230,7 +274,7 @@ LONG WINAPI handler(EXCEPTION_POINTERS* ep) {
     frame.AddrStack.Mode = AddrModeFlat;
     for (int i = 0; i < 24; i++) {
         if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), GetCurrentThread(), &frame, &ctx, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) break;
-        LOG_ERROR("crash", "  #%d %s", i, symbol_of(frame.AddrPC.Offset).c_str());
+        LOG_ERROR("crash", "  #%d %s [%s]", i, symbol_of(frame.AddrPC.Offset).c_str(), module_of(frame.AddrPC.Offset).c_str());
     }
     if (t) {
         auto& c = t->ctx;

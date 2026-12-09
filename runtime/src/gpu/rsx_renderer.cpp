@@ -3897,6 +3897,10 @@ bool draw() {
              * a read past the end and it segfaulted the process. */
             win.texture[tu].bytes_per_texel = ht->host_bytes_per_texel;
             win.texture[tu].vk_format = ht->host_vk_format;
+            /* The length the decode really produced. It is the only bound the
+             * backend can trust: the declared size (width*height*bytes_per_texel)
+             * is wrong by 16x for a block format. */
+            win.texture[tu].bytes = ht->host_pixels.size();
             /* The view mapping this draw applies. Vulkan applies it in the
              * image view; wgpu-native has no such feature, so the mirror folds
              * it into the converted texels. Ignoring it cost 17.4% of pixels

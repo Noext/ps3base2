@@ -92,6 +92,16 @@ struct DrawInputs {
          * and SIGSEGV inside upload_texture. */
         int vk_format = 0;
         uint32_t bytes_per_texel = 4;
+        /* The REAL length of the decoded buffer, in bytes. Every read below is
+         * bounded by it, because width * height * bytes_per_texel is not the
+         * length for a block-compressed format: BC1/BC3 store a 4x4 texel block
+         * in 8 or 16 bytes, so a 1024x1024 image is 512 KiB while the product
+         * says 8 MiB. Walking that product sampled a hash 16 times past the end
+         * of the vector and killed the RSX FIFO thread 17 s into the run (the
+         * faulting instruction was the hash's byte load, measured under Wine on
+         * the same build). 0 means "length unknown" and leaves the old
+         * behaviour in place. */
+        uint64_t bytes = 0;
         /* True when the Vulkan image is an sRGB format: WebGPU linearises on
          * sample only for an *Srgb texture format, so this cannot be ignored. */
         bool srgb = false;

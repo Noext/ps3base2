@@ -1125,8 +1125,19 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * would force a full per-draw conversion of every texture -- 1280x720 x 118
      * draws is 106 million texels, and it would hide the very cost the
      * comparison is trying to attribute. */
+    /* The declared size is not the buffer's size: for a block format it is 16
+     * times too big, and for anything whose decode was clipped it is simply
+     * wrong. Clamp to what the decoder really wrote (t.bytes) and SAY when that
+     * happens -- a silent clamp would turn a crash into a colour error nobody
+     * can attribute. */
+    const size_t limit = t.bytes ? std::min<size_t>(src_bytes, size_t(t.bytes)) : src_bytes;
+    if (limit < src_bytes) {
+        static std::atomic<int> nb{0};
+        const int n = nb.fetch_add(1);
+        if (n < 8) LOG_WARN("wgpu", "unit %u: format %d %ux%u declares %zu bytes but the decode wrote %llu; reads clamped", unit, t.vk_format, t.width, t.height, src_bytes, static_cast<unsigned long long>(t.bytes));
+    }
     uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < src_bytes; i += 97) {  /* sampled: a full hash per texture per draw is the wrong trade */
+    for (size_t i = 0; i < limit; i += 97) {  /* sampled: a full hash per texture per draw is the wrong trade */
         h ^= t.pixels[i];
         h *= 1099511628211ull;
     }
@@ -1171,6 +1182,16 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         for (uint32_t x = 0; x < lw; x++) {
             const size_t si = size_t(loff) + (size_t(y) * lw + x) * bpt;
             float v[4];
+            /* Same bound as the hash above, and for the same reason: the walk
+             * stays inside a linear image and leaves a block-compressed one.
+             * An unreachable texel is written transparent black instead of
+             * read, so a format this backend cannot index costs a colour, not
+             * the process. */
+            if (t.bytes && si + bpt > t.bytes) {
+                uint8_t* d0 = &out[(size_t(y) * lw + x) * 4];
+                d0[0] = d0[1] = d0[2] = d0[3] = 0;
+                continue;
+            }
             texel_to_float(t.pixels + si, t.vk_format, v);
             /* Diagnostics: PS3BASE_WGPU_NO_MAPPING drops the view remap, and
              * PS3BASE_WGPU_RGBA_RAW reads the decoded bytes as RGBA regardless
