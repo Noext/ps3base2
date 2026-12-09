@@ -1174,6 +1174,32 @@ void flip(uint32_t id) {
      * nothing was ever presented -- measured as a panel that kept whatever the
      * shell last put in it. */
     if (!g_enabled) {
+        /* The host (the UWP shell) cannot read the wgpu device from its own
+         * thread, so the frame is captured here, on the game thread. */
+        if (gpu::wgpu::device_ready()) gpu::wgpu::capture_frame_for_host();
+        {
+            /* Readback proof: the runtime renders offscreen, so dump what it
+             * would hand to a host. PPM, every PS3BASE_WGPU_READBACK frames. */
+            static const long every = std::getenv("PS3BASE_WGPU_READBACK") ? std::atol(std::getenv("PS3BASE_WGPU_READBACK")) : 0;
+            static uint64_t n = 0;
+            if (every > 0 && (n++ % uint64_t(every)) == 0 && gpu::wgpu::device_ready()) {
+                std::vector<uint8_t> px;
+                uint32_t w = 0, h = 0;
+                if (gpu::wgpu::read_frame(px, w, h)) {
+                    const char* dir = std::getenv("PS3BASE_FRAME_DIR") ? std::getenv("PS3BASE_FRAME_DIR") : "frames";
+                    char nm[512];
+                    std::snprintf(nm, sizeof nm, "%s/readback.ppm", dir);
+                    if (FILE* f = std::fopen(nm, "wb")) {
+                        std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+                        for (uint32_t i = 0; i < w * h; i++) {
+                            std::fwrite(&px[size_t(i) * 4], 1, 3, f);
+                        }
+                        std::fclose(f);
+                        LOG_INFO("wgpu", "readback %ux%u -> %s", w, h, nm);
+                    }
+                }
+            }
+        }
         if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
         return;
     }

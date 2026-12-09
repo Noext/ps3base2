@@ -1631,6 +1631,48 @@ Note : le `wgpuSurfaceConfigure` d'une surface de panneau doit **suivre** la mis
 jamais la preceder ; et un `stderr` non redirige rend une faute silencieuse indiscernable d'un
 `E_ABORT` du portail.
 
+### 5.47 Le magenta arrive a l'ecran par une swapchain DXGI (mesure 2026-12-09)
+
+**Mesure decisive de la soiree** : le panneau affiche **plein ecran magenta** (capture a l'appui),
+produit par la coquille et non par XAML. Ce qui est prouve par la :
+
+- une swapchain **DXGI de composition** (`CreateSwapChainForComposition`) peut etre posee sur notre
+  `SwapChainPanel` UWP classique via `ISwapChainPanelNative::SetSwapChain` — donc **l'IID du panneau
+  UWP passe bien**, ce qui confirme l'observation de Maxime (les 60 images orange de 19 h 48) et
+  **infirme mon hypothese WinUI 3** ;
+- la coquille peut donc posseder l'affichage **sans wgpu**, en D3D11 seul ;
+- l'application reste vivante 21 s pendant que le jeu charge (393 -> 713 Mo).
+
+Le chemin retenu cote coquille (`panel_dx.cpp`, versionne) :
+
+```
+D3D11CreateDevice -> IDXGIFactory2::CreateSwapChainForComposition(1920x1080, BGRA8)
+  -> ISwapChainPanelNative::SetSwapChain   (journal : "dx: swapchain set on the panel")
+  -> texture dynamique 1920x1080, Map/ecriture des pixels RGBA du runtime (BGR echange), Unmap
+  -> CopyResource vers le backbuffer -> Present1(1, 0)
+```
+
+**Et le transfert des pixels a change de camp, pour une raison mesuree** : la lecture du device wgpu
+depuis le thread de la coquille ne livrait jamais le callback de `MapAsync` (la coquille restait sur
+son magenta de secours, donc « pas d'image »). Le runtime capture desormais **sur son propre thread**
+(`capture_frame_for_host()`, appele depuis `presenter::flip`), garde la derniere image dans un tampon
+protege par un mutex, et `ps3base_uwp_read_frame` ne fait plus que la copier. Journal cote coquille :
+`dx: runtime frames on screen`.
+
+**Ce qui reste ouvert, et c'est precis** : l'ecran est encore magenta alors que le test magenta est
+eteint cote runtime (`gowa.log` ne contient plus `PRESENT_TEST`). Deux suspects, a trancher par une
+mesure et non par un raisonnement :
+
+1. la DLL servie au paquet n'est pas la nouvelle (le binaire a exactement la meme taille qu'avant) —
+   verifier l'empreinte de `ps3base_uwp.dll` sur la console contre celle du bac a sable ;
+2. la cible du miroir est encore la texture effacee en magenta, et c'est elle qui est lue.
+
+### Ce que ce tour a coute, et la lecon
+
+Trois versions ont brule sur une hypothese (WinUI 3) que **Maxime avait deja refutee par une
+mesure** (l'orange du 19 h 48). Une observation de l'utilisateur devant l'ecran vaut une theorie :
+elle passe avant, et elle aurait du m'arreter avant la reecriture DXGI.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

@@ -220,6 +220,10 @@ bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
  * Costs a GPU readback, so call it at the display rate, not per draw. */
 bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
 
+/* Called on the GAME thread: read the target and keep the latest frame for a host. */
+void capture_frame_for_host();
+bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
+
 void shutdown();
 
 /* Vulkan -> WebGPU value conversion for the handful of values the mirror

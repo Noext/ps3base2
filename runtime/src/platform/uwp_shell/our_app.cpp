@@ -17,6 +17,8 @@ extern "C" void grove_log(const char* text);
 extern "C" void grove_log_to(const wchar_t* dir, const char* text);
 extern "C" unsigned long grove_try_load(const wchar_t* name);
 extern "C" void grove_redirect_stderr();
+extern "C" int grove_dx_start(void* panel_unknown);
+extern "C" int grove_dx_present_loop(void* read_frame);
 extern "C" void grove_gpu_start(void* panel_unknown);
 extern "C" unsigned long __stdcall Sleep(unsigned long);
 extern "C" void* __stdcall CreateThread(void*, unsigned long, unsigned long (__stdcall*)(void*), void*, unsigned long, unsigned long*);
@@ -203,7 +205,9 @@ namespace winrt::Grove::implementation
             /* The shell owns the surface again: it is the only one that can
             * configure a SwapChainPanel without aborting inside wgpu, and the
             * runtime frames are copied into it. */
-            if (err == 0) grove_gpu_start(winrt::get_unknown(panel));
+            if (err == 0) { /* no wgpu surface on the panel: DXGI owns it */
+                const int dxrc = grove_dx_start(winrt::get_unknown(panel));
+                char mb[64]; snprintf(mb, sizeof mb, "dx: start -> %d", dxrc); grove_log_appdata(mb); }
         }
         {
             void* mod = LoadLibraryW(L"ps3base_uwp.dll");
@@ -233,7 +237,7 @@ namespace winrt::Grove::implementation
                     g_panel = winrt::get_unknown(panel);
                     unsigned long tid2 = 0;
                     CreateThread(nullptr, 0, game_thread, entry, 0, &tid2);
-                    grove_present_runtime_frames(GetProcAddress(mod, "ps3base_uwp_read_frame"));
+                    grove_dx_present_loop(GetProcAddress(mod, "ps3base_uwp_read_frame"));
                 }
             }
         }

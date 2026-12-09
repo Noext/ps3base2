@@ -1,0 +1,201 @@
+/* Present the runtime's frames on a SwapChainPanel WITHOUT wgpu.
+ *
+ * WHY: configuring a wgpu surface on this panel dies silently on the console
+ * (wgpuSurfaceConfigure, no panic message -- a fault, not a validation error).
+ * The documented wgpu source for SwapChainPanel targets WinUI 3, while this app
+ * is classic UWP XAML: the ISwapChainPanelNative IIDs differ, and the safe move is
+ * to stop asking wgpu about the panel at all. This file owns a DXGI swapchain
+ * created for composition, hands it to the panel through the SDK interop
+ * interface, and copies the runtime's pixels into it with D3D11.
+ */
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <windows.ui.xaml.media.dxinterop.h>
+#include <wrl/client.h>
+#include <cstring>
+#include <cstdio>
+
+extern "C" void grove_log_appdata(const char* text);
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+ComPtr<ID3D11Device> g_dev;
+ComPtr<ID3D11DeviceContext> g_ctx;
+ComPtr<IDXGISwapChain1> g_swap;
+ComPtr<ID3D11Texture2D> g_staging;
+UINT g_w = 0, g_h = 0;
+bool g_ready = false;
+
+bool make_swapchain(void* panel_unknown) {
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
+    D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_11_0;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, want, 3,
+                                   D3D11_SDK_VERSION, &g_dev, &got, &g_ctx);
+    if (FAILED(hr)) {
+        char m[96];
+        snprintf(m, sizeof m, "dx: D3D11CreateDevice failed 0x%08lx", (unsigned long)hr);
+        grove_log_appdata(m);
+        return false;
+    }
+    grove_log_appdata("dx: D3D11 device created");
+
+    ComPtr<IDXGIDevice> dxgi_dev;
+    if (FAILED(g_dev.As(&dxgi_dev))) { grove_log_appdata("dx: no IDXGIDevice"); return false; }
+    ComPtr<IDXGIAdapter> adapter;
+    dxgi_dev->GetAdapter(&adapter);
+    ComPtr<IDXGIFactory2> factory;
+    if (FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), &factory))) {
+        grove_log_appdata("dx: no IDXGIFactory2");
+        return false;
+    }
+
+    DXGI_SWAP_CHAIN_DESC1 d{};
+    d.Width = 1920;
+    d.Height = 1080;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.Stereo = FALSE;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 2;
+    d.Scaling = DXGI_SCALING_STRETCH;
+    d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    hr = factory->CreateSwapChainForComposition(g_dev.Get(), &d, nullptr, &g_swap);
+    if (FAILED(hr)) {
+        char m[96];
+        snprintf(m, sizeof m, "dx: CreateSwapChainForComposition failed 0x%08lx", (unsigned long)hr);
+        grove_log_appdata(m);
+        return false;
+    }
+    grove_log_appdata("dx: composition swapchain created 1920x1080");
+
+    /* Hand the swapchain to the panel through the SDK interface. This is the step
+     * wgpu was doing for us -- and the one that differs between WinUI 3 and UWP. */
+    auto panel = static_cast<IUnknown*>(panel_unknown);
+    ComPtr<ISwapChainPanelNative> native;
+    HRESULT qhr = panel->QueryInterface(__uuidof(ISwapChainPanelNative), &native);
+    if (FAILED(qhr) || !native) {
+        char m[128];
+        snprintf(m, sizeof m, "dx: panel is not ISwapChainPanelNative (0x%08lx)", (unsigned long)qhr);
+        grove_log_appdata(m);
+        return false;
+    }
+    HRESULT shr = native->SetSwapChain(g_swap.Get());
+    if (FAILED(shr)) {
+        char m[96];
+        snprintf(m, sizeof m, "dx: SetSwapChain failed 0x%08lx", (unsigned long)shr);
+        grove_log_appdata(m);
+        return false;
+    }
+    grove_log_appdata("dx: swapchain set on the panel");
+
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = d.Width;
+    td.Height = d.Height;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DYNAMIC;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_staging))) {
+        grove_log_appdata("dx: staging texture refused");
+        return false;
+    }
+    g_w = d.Width;
+    g_h = d.Height;
+    g_ready = true;
+    return true;
+}
+}  // namespace
+
+extern "C" int grove_dx_start(void* panel_unknown) {
+    if (g_ready) return 0;
+    return make_swapchain(panel_unknown) ? 0 : 1;
+}
+
+/* frame: RGBA8, src_w x src_h; scaled to the swapchain with nearest neighbour. */
+extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h) {
+    if (!g_ready || !frame || src_w <= 0 || src_h <= 0) return 1;
+    D3D11_MAPPED_SUBRESOURCE map{};
+    if (FAILED(g_ctx->Map(g_staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return 2;
+    unsigned char* dst = static_cast<unsigned char*>(map.pData);
+    for (UINT y = 0; y < g_h; ++y) {
+        const int sy = int(y) * src_h / int(g_h);
+        const unsigned char* srow = frame + size_t(sy) * size_t(src_w) * 4;
+        unsigned char* drow = dst + size_t(y) * map.RowPitch;
+        for (UINT x = 0; x < g_w; ++x) {
+            const int sx = int(x) * src_w / int(g_w);
+            const unsigned char* sp = srow + size_t(sx) * 4;
+            drow[x * 4 + 0] = sp[2];  /* B */
+            drow[x * 4 + 1] = sp[1];  /* G */
+            drow[x * 4 + 2] = sp[0];  /* R */
+            drow[x * 4 + 3] = sp[3];  /* A */
+        }
+    }
+    g_ctx->Unmap(g_staging.Get(), 0);
+    ComPtr<ID3D11Texture2D> back;
+    if (FAILED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back))) return 3;
+    g_ctx->CopyResource(back.Get(), g_staging.Get());
+    DXGI_PRESENT_PARAMETERS pp{};
+    return FAILED(g_swap->Present1(1, 0, &pp)) ? 4 : 0;
+}
+/* The present loop: ask the runtime for a finished frame, copy it into the
+ * swapchain, present. One thread, no wgpu, no shader. */
+typedef int (*read_frame_fn)(unsigned char*, int, int*, int*);
+
+namespace {
+DWORD WINAPI present_loop(LPVOID param) {
+    auto fn = reinterpret_cast<read_frame_fn>(param);
+    if (!fn) { grove_log_appdata("dx: no read_frame"); return 0; }
+    unsigned char* buf = static_cast<unsigned char*>(
+        VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!buf) return 0;
+    int shown = 0;
+    for (;;) {
+        int w = 0, h = 0;
+        if (!fn(buf, int(size_t(1920) * 1080 * 4), &w, &h) || w <= 0 || h <= 0) { Sleep(16); continue; }
+        /* magenta until a real frame has been read back: a colour the UI never
+         * uses, so a capture showing it proves the swapchain->panel path, and a
+         * black screen then means the runtime's target itself is black. */
+        static bool have_frame = false;
+        if (!have_frame) {
+            static unsigned char* magenta = nullptr;
+            if (!magenta) {
+                magenta = static_cast<unsigned char*>(VirtualAlloc(nullptr, size_t(64) * 64 * 4,
+                    MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+                if (magenta) {
+                    for (size_t i = 0; i < size_t(64) * 64; ++i) {
+                        magenta[i * 4 + 0] = 255; magenta[i * 4 + 1] = 0;
+                        magenta[i * 4 + 2] = 255; magenta[i * 4 + 3] = 255;
+                    }
+                }
+            }
+            if (magenta) {
+                grove_dx_present(magenta, 64, 64);
+                Sleep(16);
+                continue;
+            }
+        }
+        have_frame = true;
+        const int rc = grove_dx_present(buf, w, h);
+        if (rc == 0 && shown++ == 2) grove_log_appdata("dx: runtime frames on screen");
+        if (rc != 0 && rc != 1 && shown == 0) {
+            char m[64];
+            snprintf(m, sizeof m, "dx: present failed %d", rc);
+            grove_log_appdata(m);
+            return 0;
+        }
+        Sleep(1);
+    }
+}
+}  // namespace
+
+extern "C" int grove_dx_present_loop(void* read_frame) {
+    CreateThread(nullptr, 0, present_loop, read_frame, 0, nullptr);
+    return 0;
+}

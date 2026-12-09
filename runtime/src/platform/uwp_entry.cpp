@@ -13,6 +13,7 @@
  */
 #if defined(PS3BASE_UWP)
 
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@ int ps3base_main(int argc, char** argv);
 
 namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
 namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); }
+namespace gpu::wgpu { bool latest_frame(std::vector<unsigned char>& rgba, unsigned& w, unsigned& h); void capture_frame_for_host(); }
 
 namespace {
 void (*g_log)(const char*) = nullptr;
@@ -129,6 +131,23 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     return ok ? 0 : 1;
 }
 
+
+/* Hand a finished frame to the host as RGBA8. The host owns the swapchain (a
+ * SwapChainPanel cannot be configured from the runtime: it aborts inside our
+ * wgpu build), so the picture travels as pixels. Returns 1 on success. */
+extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, int dst_bytes, int* out_w, int* out_h) {
+    if (!dst || dst_bytes <= 0) return 0;
+    std::vector<unsigned char> px;
+    unsigned w = 0, h = 0;
+    if (!gpu::wgpu::latest_frame(px, w, h) || w == 0 || h == 0) return 0;
+    const int need = int(w * h * 4);
+    if (need > dst_bytes) return 0;
+    memcpy(dst, px.data(), size_t(need));
+    if (out_w) *out_w = int(w);
+    if (out_h) *out_h = int(h);
+    return 1;
+}
+
 extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                                                      void (*log_fn)(const char*),
                                                      const wchar_t* writable_dir) {
@@ -158,8 +177,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     }
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_PRESENT_TEST", L"1");
-    _putenv_s("PS3BASE_WGPU_PRESENT_TEST", "1");
+    /* the magenta self-test is over: the game draws now */
     SetEnvironmentVariableW(L"PS3BASE_DRAW_LOG", L"1");
     _putenv_s("PS3BASE_DRAW_LOG", "1");
     SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");

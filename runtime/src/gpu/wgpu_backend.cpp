@@ -2269,6 +2269,39 @@ void present_frame() {
  * WHY THIS EXISTS: on the console the host owns the swapchain (configuring one
  * from the runtime aborts inside wgpuSurfaceConfigure), so the picture has to
  * travel from the runtime to the host as pixels. This is that edge. */
+
+/* The wgpu device belongs to the GAME thread. Doing the readback from the host
+ * thread did not deliver the map callback (the shell showed magenta forever: it
+ * never had a frame), so the runtime reads its own target here, on its own
+ * thread, and the host only copies the latest buffer. */
+namespace {
+std::mutex g_frame_mu;
+std::vector<uint8_t> g_frame_buf;
+uint32_t g_frame_w = 0, g_frame_h = 0;
+std::atomic<uint32_t> g_frame_seq{0};
+}
+
+void capture_frame_for_host() {
+    if (!g.ready || !g.color) return;
+    std::vector<uint8_t> px;
+    uint32_t w = 0, h = 0;
+    if (!read_frame(px, w, h) || !w || !h) return;
+    std::lock_guard<std::mutex> lk(g_frame_mu);
+    g_frame_buf.swap(px);
+    g_frame_w = w;
+    g_frame_h = h;
+    g_frame_seq.fetch_add(1);
+}
+
+bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
+    std::lock_guard<std::mutex> lk(g_frame_mu);
+    if (!g_frame_seq.load() || g_frame_buf.empty()) return false;
+    out = g_frame_buf;
+    w = g_frame_w;
+    h = g_frame_h;
+    return true;
+}
+
 bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     if (!g.ready || !g.color || !g.device) return false;
     width = g.width;
