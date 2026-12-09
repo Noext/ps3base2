@@ -3454,6 +3454,67 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.97 « Parent device is lost » : demander la raison a D3D12 (outil DRED)
+
+Symptome mesure sur une Series X : l'application meurt au premier rendu du monde avec, dans
+`stderr.log`, la seule ligne `Error in wgpuQueueSubmit: Validation Error / Caused by: Parent
+device is lost`. Aucune erreur de validation en amont, aucune ligne dans le journal du runtime,
+et tous les appels hote rendent la main en dizaines de millisecondes.
+
+Quatre suppositions ont ete refutees par la mesure, dans cet ordre : viewport demesure (le
+vidage montre `0,0 1280x720`, ciseau exact), boucle de shader (les shaders de fragment exportes
+n'ont aucun `OpLoopMerge`), taille de texture declaree fausse, attente bloquante du peripherique.
+
+Conclusion de methode : **ne pas deviner, demander a l'API**. D3D12 expose exactement ce qu'il
+faut, sans debogueur.
+
+#### L'outil
+
+`tools/xbox/wgpu-dred/patch-wgpu.sh <dossier wgpu-native>` copie `wgpu-hal` depuis le registre
+cargo, ajoute le module `dred.rs`, branche deux appels et declare un `[patch.crates-io]`.
+
+- `enable_dred()` avant la creation du device : `D3D12GetDebugInterface` ->
+  `ID3D12DeviceRemovedExtendedDataSettings`, puis `SetAutoBreadcrumbsEnablement(FORCED_ON)` et
+  `SetPageFaultEnablement(FORCED_ON)`. **Cela ne peut pas etre fait apres la creation du device** :
+  c'est la raison pour laquelle il faut patcher wgpu-hal et non le runtime ;
+- `report_if_lost()` juste apres `ExecuteCommandLists` : `GetDeviceRemovedReason()` puis, si le
+  device expose `ID3D12DeviceRemovedExtendedData`, `GetAutoBreadcrumbsOutput()` (file concernee,
+  nombre d'operations completees, operations autour du point d'arret avec leur nom) et
+  `GetPageFaultAllocationOutput()` (adresse fautive et allocation concernee).
+
+Le module n'ajoute aucune dependance : il utilise la crate `windows` deja presente dans
+wgpu-hal 29.
+
+#### Lecture du resultat
+
+| code rendu | ce que cela veut dire | ou chercher |
+|---|---|---|
+| `DEVICE_HUNG` | une operation GPU depasse son delai | l'operation DRED autour du point d'arret |
+| `INVALID_CALL` | une commande malformee | l'etat ou la ressource du dernier tirage |
+| `PAGE_FAULT` | acces memoire GPU invalide | l'allocation nommee par DRED |
+| `DEVICE_REMOVED` / `DRIVER_INTERNAL_ERROR` | pilote ou carte | la version du pilote de la console |
+
+Journal attendu des le demarrage : `dred: forced ON (breadcrumbs + page faults)`, puis a la
+perte : `dred: device lost at queue submit: ... -- DEVICE_HUNG (...)`.
+
+#### Compilation de wgpu-native (recette utilisee)
+
+```sh
+export PATH=/root/.cargo/bin:$PATH
+export RUSTUP_TOOLCHAIN=1.93
+export LIB='/workspace/xwin/crt/lib/x86_64;/workspace/xwin/sdk/lib/ucrt/x86_64;/workspace/xwin/sdk/lib/um/x86_64'
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
+export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc='--target=x86_64-pc-windows-msvc \
+  -isystem /workspace/xwin/crt/include -isystem /workspace/xwin/sdk/include/ucrt \
+  -isystem /workspace/xwin/sdk/include/shared -isystem /workspace/xwin/sdk/include/um'
+export RUSTFLAGS='-C target-feature=+crt-static'
+cargo build --release --target x86_64-pc-windows-msvc --no-default-features \
+  --features dx12,wgsl,spirv --lib
+```
+
+Piege : `export RUSTFLAGS='+crt-static'` echoue avec `multiple input filenames provided`, parce
+que rustc recoit `+crt-static` comme nom de fichier. La forme correcte est
+`-C target-feature=+crt-static`.
 ### 5.96 Le banc de test : conduire le jeu depuis le portail (valide 2026-12-09)
 
 Sans personne devant la console, un essai ne mesure rien : un build laisse sur l'ecran legal ne
