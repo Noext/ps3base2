@@ -173,8 +173,12 @@ namespace winrt::Grove::implementation
         stackItems.Append(padLabel);
 
         auto children = grid.Children().as<winrt::Windows::Foundation::Collections::IVector<winrt::Windows::UI::Xaml::UIElement>>();
+        /* THE PANEL IS THE ONLY CHILD. A shell label must never appear over the
+         * game: the owner saw "Grove - coquille UWP active" and "pad: ..." on the
+         * TV, over a black screen. Every shell message goes to the application
+         * log; the screen belongs to the game. */
         children.Append(panel);
-        children.Append(stack);
+        (void)stack;
 
         winrt::Windows::UI::Xaml::Window::Current().Content(grid);
         winrt::Windows::UI::Xaml::Window::Current().Activate();

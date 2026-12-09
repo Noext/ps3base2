@@ -19,7 +19,9 @@ WGPU_DIR=${WGPU_DIR:-/workspace/wgpu-hdr}
 
 INC="-I$SRC -I$XWIN/crt/include -I$XWIN/sdk/include/ucrt -I$XWIN/sdk/include/shared"
 INC="$INC -I$XWIN/sdk/include/um -I$XWIN/sdk/include/cppwinrt"
-INC="$INC -isystem $WGPU_DIR/include"
+# clang-cl ignores -isystem (GCC syntax) and drops its argument, which then
+# looks like a source file to compile: "/I" is the switch clang-cl understands.
+INC="$INC /I$WGPU_DIR/include"
 
 mkdir -p "$OUT"
 FLAGS="--driver-mode=cl --target=x86_64-pc-windows-msvc -mcx16 /std:c++20 /EHsc /MT"
