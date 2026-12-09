@@ -40,7 +40,7 @@ def tree(base):
             out[os.path.relpath(p, base)] = hashlib.md5(open(p, 'rb').read()).hexdigest()
     return out
 
-def run_impl(name, seeds_cmd, codegen_cmd):
+def run_impl(name, seeds_cmd, codegen_cmd, env=None):
     d = os.path.join(work, name)
     subprocess.run(['rm', '-rf', d], check=True)
     os.makedirs(os.path.join(d, 'gen', 'seeds'))
@@ -48,9 +48,9 @@ def run_impl(name, seeds_cmd, codegen_cmd):
         elf = os.path.join(rootdir, spec['elf'])
         if not os.path.exists(elf):
             sys.exit('%s: missing image %s' % (name, elf))
-        subprocess.run(seeds_cmd(elf, spec['name'], os.path.join(d, 'gen', 'seeds', spec['name'] + '.txt')), check=True,
-                       stdout=subprocess.DEVNULL)
-    subprocess.run(codegen_cmd(os.path.join(d, 'ppu')), check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(seeds_cmd(elf, spec['name'], os.path.join(d, 'gen', 'seeds', spec['name'] + '.txt')),
+                       check=True, stdout=subprocess.DEVNULL, env=env)
+    subprocess.run(codegen_cmd(os.path.join(d, 'ppu')), check=True, stdout=subprocess.DEVNULL, env=env)
     return tree(d)
 
 py = run_impl('python',
@@ -58,9 +58,14 @@ py = run_impl('python',
                                  '--elf', elf, '--name', n, '--out', o],
               lambda out: [sys.executable, os.path.join(root, 'recomp', 'ppu', 'codegen.py'),
                            manifest, nid_db, out])
+# LIFT_RS_MAX_FILE_KB=0 asks the Rust for the Python's own grouping: bounding a
+# file's size is a deliberate difference in how the functions are packed, and this
+# script compares bytes, so it must be off here. check-repartition.sh is the proof
+# that the bounded grouping changes nothing but the packing.
 rs = run_impl('rust',
               lambda elf, n, o: [lift, '--elf', elf, '--name', n, '--out', o],
-              lambda out: [lift, manifest, nid_db, out])
+              lambda out: [lift, manifest, nid_db, out],
+              env=dict(os.environ, LIFT_RS_MAX_FILE_KB='0'))
 
 only_py = sorted(set(py) - set(rs))
 only_rs = sorted(set(rs) - set(py))

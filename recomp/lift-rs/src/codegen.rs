@@ -404,6 +404,21 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
         }
     }
     let chunk = crate::analysis::parse_int_opt_hex(chunk_bytes).unwrap_or(0x19000) as u64;
+    // The size bound of one generated .cpp, in bytes of C. 0 keeps the Python's
+    // grouping exactly (that is what check-parity.sh compares against).
+    //
+    // 1024 KB is measured, not guessed: every translation unit re-parses funcs.h
+    // and ppu/ops.h, which costs 1.65 s before a single line of the file is
+    // compiled, so a cap that is too small loses more to headers than it gains in
+    // balance (256 KB: 357.5 s against the Python's 325.4 s on R&C 2). At 1 MB the
+    // giant function stops sharing its file with thirty others and the critical
+    // path becomes the function alone: 256.0 s. See docs/lift-rs.md, "The size of
+    // one file".
+    let max_file: usize = std::env::var("LIFT_RS_MAX_FILE_KB")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(1024)
+        * 1024;
 
     let mut all_funcs: Vec<(u32, String)> = Vec::new();
     let mut images: Vec<ImgOut> = Vec::new();
@@ -650,48 +665,74 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
         }
         let mut order: Vec<u32> = funcs.keys().copied().collect();
         order.sort_unstable();
-        // Chunk the functions into files by (entry - text_lo) / chunk, in the
-        // same order the Python writes them.
-        let mut files: Vec<(u64, Vec<u32>)> = Vec::new();
-        let mut cur: Option<u64> = None;
-        let mut buf: Vec<u32> = Vec::new();
-        for e in &order {
-            let bucket = e.wrapping_sub(img.text_lo) as u64 / chunk;
-            if Some(bucket) != cur {
-                if !buf.is_empty() {
-                    files.push((cur.unwrap(), buf));
-                    buf = Vec::new();
-                }
-                cur = Some(bucket);
-            }
-            buf.push(*e);
-        }
-        if !buf.is_empty() {
-            files.push((cur.unwrap(), buf));
-        }
         let t_emit = std::time::Instant::now();
-        for (bucket, bodies) in &files {
-            let out = par_map(bodies, cfg.threads, |e| em.function(&funcs[e]));
-            let mut content = String::with_capacity(HEADER.len() + bodies.len() * 512);
+        // Every body, once, in address order. The grouping below only decides
+        // which file a body lands in -- never how the body is written.
+        let bodies = par_map(&order, cfg.threads, |e| em.function(&funcs[e]));
+        for (_, un) in &bodies {
+            for (k, v) in un {
+                match unimpl.iter_mut().find(|(kk, _)| kk == k) {
+                    Some(e) => e.1 += v,
+                    None => unimpl.push((k.clone(), *v)),
+                }
+            }
+        }
+        // Two groupings, and the choice is the whole difference between this
+        // lift's files and the Python's:
+        //
+        //   max_file == 0  the Python's: bucket by (entry - text_lo) / chunk, one
+        //                  file per bucket, so the file NUMBER is the guest
+        //                  address range. Output-identical to codegen.py.
+        //   max_file > 0   bound the emitted size instead: accumulate bodies
+        //                  until the next one would push the file past the cap.
+        //                  A cut is always BETWEEN two functions, so every body is
+        //                  byte for byte the one the Python writes; only the
+        //                  distribution into files changes. It exists because the
+        //                  Python's buckets put a 1.92 MB function in the same file
+        //                  as thirty others, and that file alone is the critical
+        //                  path of a 16-core build.
+        let mut groups: Vec<(usize, usize, u64)> = Vec::new();
+        if max_file == 0 {
+            let mut start = 0usize;
+            let bucket_of = |e: u32| e.wrapping_sub(img.text_lo) as u64 / chunk;
+            for i in 1..=order.len() {
+                if i == order.len() || bucket_of(order[i]) != bucket_of(order[i - 1]) {
+                    groups.push((start, i, bucket_of(order[start])));
+                    start = i;
+                }
+            }
+        } else {
+            let mut start = 0usize;
+            let mut cur = 0usize;
+            for i in 0..order.len() {
+                let len = bodies[i].0.len() + 2;
+                if i > start && cur + len > max_file {
+                    groups.push((start, i, groups.len() as u64));
+                    start = i;
+                    cur = 0;
+                }
+                cur += len;
+            }
+            if start < order.len() {
+                groups.push((start, order.len(), groups.len() as u64));
+            }
+        }
+        for (start, end, index) in &groups {
+            let mut content = String::with_capacity(HEADER.len() + (end - start) * 512);
             content.push_str(HEADER);
-            for (i, (body, un)) in out.iter().enumerate() {
-                if i > 0 {
+            for i in *start..*end {
+                if i > *start {
                     content.push_str(NL);
                     content.push_str(NL);
                 }
-                content.push_str(body);
-                for (k, v) in un {
-                    match unimpl.iter_mut().find(|(kk, _)| kk == k) {
-                        Some(e) => e.1 += v,
-                        None => unimpl.push((k.clone(), *v)),
-                    }
-                }
+                content.push_str(&bodies[i].0);
             }
             content.push_str(NL);
-            let path = join(&out_dir, &format!("{}_{:03}.cpp", spec.name, bucket));
+            let path = join(&out_dir, &format!("{}_{:03}.cpp", spec.name, index));
             std::fs::write(&path, content).map_err(|e| format!("{}: {}", path, e))?;
         }
-        crate::par::trace(&format!("{}: emit of {} files took {:.3}s", spec.name, files.len(), t_emit.elapsed().as_secs_f64()));
+        let files = groups.len();
+        crate::par::trace(&format!("{}: emit of {} files took {:.3}s", spec.name, files, t_emit.elapsed().as_secs_f64()));
         all_funcs.extend(order.iter().map(|e| (*e, fname(*e))));
         images.push(ImgOut {
             name: spec.name.clone(),
@@ -706,7 +747,7 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
             "{:14} functions {:>6} files {:>3} imports {:>4} exports {:>4}",
             spec.name,
             order.len(),
-            files.len(),
+            files,
             img.imports.len(),
             img.exports.len()
         );

@@ -149,6 +149,78 @@ test isa::tests::suffix_forms_match_isa_py ... ok
 test isa::tests::binary_searched_tables_are_sorted ... ok
 ```
 
+## The size of one file -- the first deliberate difference
+
+Every file above that section is byte-identical to the Python's, and that is still
+what `check-parity.sh` proves: it asks for `LIFT_RS_MAX_FILE_KB=0`, the Python's
+own grouping. The grouping of functions into files is the one thing this lift now
+does differently on purpose, because it costs build time.
+
+`codegen.py` cuts by **guest address**: `(entry - text_lo) / 0x19000`, one file
+per bucket. Nothing bounds the *emitted* size, so Ratchet & Clank 2 gets a
+`rc2_001.cpp` of 2.53 MB whose largest function alone is 1.92 MB of C. Compiled on
+its own that file costs 245 s; on 16 cores it is the critical path of the whole
+build, which measured 325.4 s against 258 s of ideal parallel work.
+
+`lift-rs` bounds the emitted size instead: `LIFT_RS_MAX_FILE_KB` (default **1024**,
+`0` = the Python's grouping). Bodies are generated once, in address order, and
+accumulated into a file until the next body would push it past the cap. A cut is
+always **between two functions**, so:
+
+* same functions, same bodies -- `check-repartition.sh` keys every function by its
+  entry address and hashes it on its own text: 27 079 functions, every body md5
+  equal, in both trees;
+* different packing -- 197 files become 303, and the largest file is no longer a
+  1.92 MB function plus thirty others. Measured on all three games: R&C 2 197 ->
+  303 files and the largest 2.53 -> 2.20 MB, Minecraft 99 -> 131 and 3.11 ->
+  2.27 MB, GTA SA 82 -> 118 and 1.83 -> 1.05 MB.
+
+### Measured: R&C 2's lifted sources, same flags as CMake
+
+The number that decides it is the critical path -- the one file the build cannot
+finish without. Compiled alone on the same machine, back to back:
+
+```
+python grouping  rc2_001.cpp  2534832 bytes (one 1.92 MB function + 31 others)  245.9 s
+cap 1 MB         rc2_003.cpp  1916699 bytes (the same function, alone)           241.8 s
+```
+
+**The repartition buys 4 s, not a minute.** The giant function is 97% of that
+file's compile cost, so moving the other 31 functions out of it changes almost
+nothing: the floor is the function.
+
+Parallel builds, `-j16`, three groupings (the host is shared, so these carry the
+load at the time -- recorded, and the noise shows):
+
+```
+[198 files]  wall 325.4 s (load 10.2)  sum 4122 s (258 s/core)  slowest rc2_001.cpp 325.4 s
+[198 files]  wall 282.1 s (load 14.4)  sum 3697 s (231 s/core)  slowest rc2_001.cpp 282.1 s
+[1149 files] wall 357.5 s (load 8.0)   sum 5691 s (356 s/core)  slowest rc2_010.cpp 258.7 s
+[304 files]  wall 256.0 s (load 7.9)   sum 3899 s (244 s/core)  slowest rc2_003.cpp 256.0 s
+```
+
+What those say, with the noise taken out:
+
+1. **A small cap certainly loses.** Every translation unit re-parses `funcs.h`
+   (27 079 declarations) and `ppu/ops.h`, and an empty TU that includes both costs
+   **1.65 s**. At 256 KB that is paid 1149 times: +1570 s of CPU (5691 against
+   4122), more than the packing can ever save.
+2. **A cap around 1 MB is a few seconds either way.** Its extra 106 translation
+   units cost ~175 s of CPU (+11 s of wall on 16 cores) and its critical path is
+   4 s shorter: a wash. The 325 -> 256 s above is the host, not the packing.
+3. **The floor is one function.** `f_0005bb48_body` is 2.2 MB of C lifted from a
+   single guest function and costs 242 s on its own. No cut *between* functions can
+   split it, and 242 s is where this lever stops on 16 cores.
+
+Going below it means cutting *inside* a function: the emitter already emits a
+label per basic block, so a function could be cut at a label into a `_part`
+continuation called by the previous part. That changes the code of that function,
+which this milestone does not do -- and the 242 s above is the measurement that
+says it is the only lever left.
+
+Scope: the measurement compiles the lifted sources, which is the half the packing
+touches. The runtime objects and the link are the same in both variants.
+
 ## Two Python behaviours that are the contract
 
 Both cost a debugging session each, and both are the kind a port "fixes" by

@@ -1069,3 +1069,46 @@ debugging session each: `islands()` never flushes the run it has open when the
 scan ends (flushing it added 345 functions to Minecraft), and `Image.word` is
 given negative offsets that Python resolves from the end of the slice. Details
 and the measurements: docs/lift-rs.md.
+
+## Milestone: the lift bounds the size of a file, and the floor is one function
+
+**Criterion:** a lifted .cpp can no longer be as large as the packing makes it,
+and the difference from the Python is provably only the packing.
+
+`codegen.py` cuts by guest address, so nothing bounds the emitted size: on
+Ratchet & Clank 2, `rc2_001.cpp` is 2.53 MB and one of its functions is 1.92 MB
+of C. That file is the critical path of a 16-core build (325.4 s measured, against
+258 s of ideal parallel work).
+
+`lift-rs` now bounds the emitted size (`LIFT_RS_MAX_FILE_KB`, default 1024 KB,
+`0` = the Python's grouping) and cuts only between two functions.
+
+```
+$ cd ps3base2/recomp/lift-rs
+$ ./check-parity.sh ../../recomp/images-rc2.json ../../ref/nid_db.json /tmp/p-rc2
+IDENTICAL: 209 files, every md5 equal            # LIFT_RS_MAX_FILE_KB=0 inside
+
+$ ./check-repartition.sh /tmp/p-rc2/rust/ppu /tmp/c1024/ppu
+A: 197 file(s), 296119956 byte(s), biggest rc2_001.cpp (2534832)
+B: 303 file(s), 296157996 byte(s), biggest rc2_005.cpp (2199264)
+functions: A 27079, B 27079
+SAME FUNCTIONS: 27079, every body md5 equal
+```
+
+The critical path, compiled alone on the same machine, back to back:
+
+```
+python grouping  rc2_001.cpp 2534832 B (one 1.92 MB function + 31 others)  245.9 s
+cap 1 MB         rc2_003.cpp 1916699 B (the same function, alone)           241.8 s
+```
+
+So the repartition buys 4 s, not a minute: the giant function is 97% of that file.
+Parallel builds (-j16, shared host, load recorded) range 325/282 s for the Python's
+grouping and 256 s for the 1 MB cap, which is host noise, not the packing; what is
+not noise is the 256 KB cap being 38% worse in CPU work (5691 s against 4122),
+because every translation unit pays 1.65 s to parse funcs.h before compiling a
+line.
+
+The floor that remains is one function -- 2.2 MB of C from a single guest function,
+242 s alone -- which no cut between functions can split. Numbers and scope in
+docs/lift-rs.md, "The size of one file".
