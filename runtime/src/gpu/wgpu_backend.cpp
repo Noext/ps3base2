@@ -2670,6 +2670,35 @@ bool bind_for(const DrawInputs& in) {
             be.push_back(se);
         }
         for (uint32_t tu = 0; tu < 16; tu++) add_pair(32 + tu, tu);
+        /* FINAL BIND PROBE (log only). dummy_view() is created by default for
+         * every unit and only counted at boot, so it never shows the in-game
+         * decision. Here, at the end of bind_for, print for the fragment units
+         * whether the FINAL view is the real texture view or the 1x1 magenta
+         * dummy, gated by the draw's own occurrence counter past boot. */
+        {
+            static std::atomic<uint64_t> nfin2{0};
+            static WGPUTextureView const d2 = dummy_view(WGPUTextureViewDimension_2D);
+            static WGPUTextureView const d1 = dummy_view(WGPUTextureViewDimension_1D);
+            const uint64_t occ = nfin2.fetch_add(1, std::memory_order_relaxed);
+            const bool want = occ >= 200000 && ((occ % 50000) == 0);
+            if (want) {
+                std::string line;
+                for (const auto& e : be) {
+                    if (e.binding < 32 || e.binding >= 48) continue;
+                    const uint32_t u = e.binding - 32;
+                    const char* st = !e.textureView ? "null" : (e.textureView == d2 ? "D2" : (e.textureView == d1 ? "D1" : "real"));
+                    char b[64];
+                    std::snprintf(b, sizeof b, " u%u:%s(mask%d shader%d)", u, st,
+                                  (in.texture_mask & (1u << u)) ? 1 : 0,
+                                  (in.fp_texture_mask & (1u << u)) ? 1 : 0);
+                    line += b;
+                }
+                LOG_INFO("wgpu", "final bind occ %llu vp %llx fp %llx texmask 0x%x shaderreads 0x%x:%s",
+                         (unsigned long long)occ,
+                         (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                         in.texture_mask, in.fp_texture_mask, line.c_str());
+            }
+        }
         {
             static uint64_t reported = 0;
             if (reported++ < 4) {
