@@ -236,3 +236,13 @@ Imprimer les **valeurs des 4 sommets** du quad immediat (attributs tels qu'ils s
 `g_imv`) : si les positions sont degenerees (toutes egales, ou (0,0,0,1)), le probleme est
 l'affectation des attributs immediats et non la texture. C'est la seule chose qui reste a
 verifier avant de conclure sur ce chemin.
+
+## 15. Defaut connu, mis de cote (2026-12-09, manche 50)
+
+Les films Bink se passent a la manette (pad virtuel Start/Cross repetes:
+67 -> 71/77 -> 43, puis sauvegarde et chargement du niveau). Pendant le film,
+toutes les surfaces de rendu restent noires (dumps `surface_local_*` a mean 0)
+: l'image decodee n'atteint jamais la texture `0xc0800000` du quad (voir
+sections 5-13). La geometrie du quad est valide (sommets plein ecran mesures,
+section 14 closee). On suit le jeu apres les films (titre -> menu -> en jeu)
+et on reviendra au Bink ensuite.
