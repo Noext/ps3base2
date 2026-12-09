@@ -3454,6 +3454,55 @@ est donc specifique a **D3D12 sur la console**, pas au portage ni au jeu.
    transformer un abandon en image figee plutot qu'en disparition -- a concevoir, car l'API ne
    signale la perte qu'en paniquant.
 
+### 5.101 Un `-O0` resté dans le cache se lit comme un probleme de GPU (mesure 2026-12-09)
+
+Symptome : sur la console, le jeu tourne, affiche son interface, joue son, mais a **0,3 image par
+seconde** au lieu de 60. Tout le reste semble sain : pipelines crees (84), textures (434), aucun
+plantage, aucune erreur de validation.
+
+#### La mesure qui tranche : l'horloge du jeu
+
+Dans GTA San Andreas, **une minute de jeu dure une seconde reelle**. Deux captures du portail a
+16 s d'ecart montraient l'horloge passer de 06:30 a 06:31 : le jeu avance donc ~16 fois trop
+lentement. C'est un fait absolu, independant de toute instrumentation -- et il faut le preferer aux
+compteurs internes, parce que `present_frame` peut etre appele des milliers de fois pour reafficher
+**la meme image** sans qu'aucune image du jeu ne soit produite.
+
+#### La cause
+
+```
+PS3BASE_GENERATED_OPT:STRING=-O0      # dans build-win/CMakeCache.txt
+CMAKE_BUILD_TYPE=Release              # le reste du runtime etait bien en -O3
+```
+
+Tout le code du jeu recompile (83 unites de compilation) etait compile **sans optimisation**, alors
+que le runtime, lui, etait en `-O3 -DNDEBUG`. Un facteur ~16 sur du code de jeu, c'est exactement
+l'ecart `-O0` contre `-O2` -- et c'etait le facteur mesure.
+
+#### La regle
+
+**Verifier les options EFFECTIVES, jamais celles du `CMakeLists`.** Une valeur passee une fois sur la
+ligne de commande reste dans le cache et gouverne tous les builds suivants. La lecture est immediate :
+
+```sh
+grep -E 'PS3BASE_GENERATED_OPT|CMAKE_BUILD_TYPE' build-win/CMakeCache.txt
+grep -c 'FLAGS = -O0' build-win/build.ninja      # doit valoir 0
+grep -m3 'FLAGS = ' build-win/build.ninja        # -O3 -DNDEBUG attendu
+```
+
+Si le cache est en cause, il faut **reconfigurer**, pas seulement recompiler :
+
+```sh
+cmake -S . -B build-win -DPS3BASE_GENERATED_OPT=-O2
+cmake --build build-win -j4 --target ps3base_uwp
+```
+
+#### Ce que cela a coute
+
+Des heures passees a chercher la cause cote GPU : sonde DRED (qui tuait l'application), attentes non
+bloquantes, stand-in magenta, dummies d'unites, MSAA, `read_frame`, `bind_for`, poll par tirage. Tous
+ces postes ont ete **mesures et innocentés** -- ce qui reste utile -- mais le coupable etait une
+option de compilation.
 ### 5.100 LE JEU ATTEINT L'INTERIEUR DU MONDE sur la console (0.6.6.0, mesure 2026-12-09)
 
 Pour la premiere fois, le jeu **entre dans le monde** sur la console de Maxime et **ne plante pas** :
