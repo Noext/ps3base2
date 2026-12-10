@@ -1597,9 +1597,15 @@ void texel_to_float(const uint8_t* p, int vk_format, float out[4]) {
         break;
     case VK_FORMAT_B8G8R8A8_UNORM_:
     case VK_FORMAT_B8G8R8A8_SRGB_:
-        out[0] = p[2] / 255.0f;
+        /* The renderer decoder (texture_decode SWAP32) already reversed the
+         * guest word into the format's own byte order (B,G,R,A), so the bytes
+         * here are B first -- read them in order. The old p[2],p[1],p[0] swap
+         * swapped a second time and exchanged R/B (skin/walls blue in
+         * 0.8.72.0, while BC textures and the HUD, which never pass here,
+         * were correct). */
+        out[0] = p[0] / 255.0f;
         out[1] = p[1] / 255.0f;
-        out[2] = p[0] / 255.0f;
+        out[2] = p[2] / 255.0f;
         out[3] = p[3] / 255.0f;
         break;
     case VK_FORMAT_R8G8B8A8_UNORM_:
