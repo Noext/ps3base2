@@ -417,6 +417,17 @@ void poll_pad(uint16_t* b) {
         if (btn(SDL_GAMEPAD_BUTTON_SOUTH)) press(b, 3, 0x40, 14);
         if (btn(SDL_GAMEPAD_BUTTON_WEST)) press(b, 3, 0x80, 15);
         auto axis = [&](SDL_GamepadAxis a) { return std::clamp(static_cast<int>(SDL_GetGamepadAxis(p, a)), -32767, 32767); };
+        /* PS3BASE_PAD_TRACE also journals the SDL-side reads here, so a scripted
+         * virtual axis that never reaches button[] can be split: written value
+         * (vpad log) vs SDL_GetGamepadAxis return vs raw joystick slots. */
+        static const bool ptrace_on = std::getenv("PS3BASE_PAD_TRACE") != nullptr;
+        if (ptrace_on) {
+            static std::atomic<uint32_t> pn{0};
+            if ((pn.fetch_add(1) & 0xFF) == 0) {
+                SDL_Joystick* joy = SDL_GetJoystickFromID(SDL_GetGamepadID(p));
+                LOG_INFO("padlog", "sdlread gp LX %d LY %d RX %d RY %d raw %d %d %d %d %d %d", axis(SDL_GAMEPAD_AXIS_LEFTX), axis(SDL_GAMEPAD_AXIS_LEFTY), axis(SDL_GAMEPAD_AXIS_RIGHTX), axis(SDL_GAMEPAD_AXIS_RIGHTY), joy ? SDL_GetJoystickAxis(joy, 0) : 9999, joy ? SDL_GetJoystickAxis(joy, 1) : 9999, joy ? SDL_GetJoystickAxis(joy, 2) : 9999, joy ? SDL_GetJoystickAxis(joy, 3) : 9999, joy ? SDL_GetJoystickAxis(joy, 4) : 9999, joy ? SDL_GetJoystickAxis(joy, 5) : 9999);
+            }
+        }
         stick(axis(SDL_GAMEPAD_AXIS_RIGHTX), -axis(SDL_GAMEPAD_AXIS_RIGHTY), 8689, b[4], b[5]);
         stick(axis(SDL_GAMEPAD_AXIS_LEFTX), -axis(SDL_GAMEPAD_AXIS_LEFTY), 7849, b[6], b[7]);
     }
