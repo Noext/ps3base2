@@ -2717,6 +2717,24 @@ bool bind_for(const DrawInputs& in) {
             be.push_back(se);
         }
         for (uint32_t tu = 0; tu < 16; tu++) add_pair(32 + tu, tu);
+        /* NDC BIND PROBE (log only). The NDC fullscreen quad samples unit 0
+         * (fptex 0x1) with omask 0x34020. Print the FINAL view state for
+         * unit 0 at this draw's bind, past the first occurrences. */
+        {
+            static std::atomic<uint64_t> nndb{0};
+            static WGPUTextureView const dd2 = dummy_view(WGPUTextureViewDimension_2D);
+            static WGPUTextureView const dd1 = dummy_view(WGPUTextureViewDimension_1D);
+            const uint64_t occ = nndb.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 5000 && occ < 5005) {
+                for (const auto& e : be) {
+                    if (e.binding != 32) continue;
+                    const char* st = !e.textureView ? "null" : (e.textureView == dd2 ? "D2" : (e.textureView == dd1 ? "D1" : "real"));
+                    LOG_INFO("wgpu", "ndc bind occ %llu vp %llx fp %llx u0 %s texmask 0x%x shaderreads 0x%x ust0 %u fmt %u %ux%u",
+                             (unsigned long long)occ, (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash, st,
+                             in.texture_mask, in.fp_texture_mask, unsigned(ust[0]), ufmt[0], uw[0], uh[0]);
+                }
+            }
+        }
         /* COPY MAPPING PROBE (log only). The fullscreen copy samples unit 0
          * (real view, healthy decode) and multiplies by in_col0 = 1: the
          * published colour has G exactly 0 with R/B high, the signature of
