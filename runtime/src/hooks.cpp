@@ -1092,15 +1092,22 @@ static bool tls_pool_entry_probe(ppu::Context& ctx) {
  * 2 (if any) is identifiable. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
 static bool arg40_probe(ppu::Context& ctx) {
     /* SSX FGGameSim is thread 0x1000014 in this runtime (stable since the
-     * first census). Count only its hits, so the main thread's lock traffic
-     * cannot consume the cap before FGGameSim is observed. */
+     * first census). Filter to it only (no global cap: the main thread's
+     * lock traffic consumed 2000 hits before FGGameSim in round 116), and
+     * emit one line only when (object, value) changes, so a single pass
+     * shows FGGameSim's object and its field evolution. */
     if (ctx.thread_id != 0x1000014u) return false;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
     const uint32_t field = (v40 >> 4) & 0xf;
-    if (k < 200 || field == 2) {
+    static uint32_t last_arg = 0xffffffffu;
+    static uint32_t last_v40 = 0xffffffffu;
+    const bool changed = (arg != last_arg || v40 != last_v40);
+    last_arg = arg;
+    last_v40 = v40;
+    if (changed) {
         LOG_INFO("arg40", "#%d th=0x%x lr=0x%08x arg=0x%08x [arg+40]=0x%08x field=%u", k, ctx.thread_id,
                  static_cast<uint32_t>(ctx.lr), arg, v40, field);
     }
