@@ -681,6 +681,21 @@ HLE_FUNC(cellAudio, cellAudioSetPortLevel) {
 /* cellAudioAddData(portNum, src, samples, volume) -- refs/.../cellAudio.cpp:2287-2318.
  * Only gta-sa imports this of the three titles here; before this it resolved
  * nowhere and the dispatcher answered a silent 0. */
+static void audio_add_trace(const char* what, const ppu::Context& ctx, int32_t rc) {
+    /* Measurement only (SSX round 56): env-gated count of successful
+     * AddData-family calls by calling thread, so a fill the game performs
+     * through these imports is named instead of inferred from the buffer.
+     * No return value or guest memory is changed. */
+    static const bool on = std::getenv("PS3BASE_AUDIO_ADD_TRACE") != nullptr;
+    if (!on || rc != 0) return;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) >= 40) return;
+    const guest::Thread* self = guest::current();
+    LOG_INFO("audioadd", "%s ok th=0x%x '%s' lr=0x%08x port=%u",
+             what, ctx.thread_id, self ? self->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), a32(ctx, 0));
+}
+
 HLE_FUNC(cellAudio, cellAudioAddData) {
     const uint32_t num = a32(ctx, 0), src = a32(ctx, 1), samples = a32(ctx, 2);
     float volume = 0.0f;
@@ -688,6 +703,7 @@ HLE_FUNC(cellAudio, cellAudioAddData) {
     std::memcpy(&volume, &raw, 4);
     std::lock_guard lk(g_lock);
     const int32_t rc = audio::add_data(g_mgr, num, src, samples, volume);
+    audio_add_trace("AddData", ctx, rc);
     if (rc) LOG_WARN("cellAudio", "cellAudioAddData(%u, 0x%08x, %u, %.3f) -> 0x%08x", num, src, samples,
                      static_cast<double>(volume), static_cast<uint32_t>(rc));
     ret(ctx, static_cast<int64_t>(rc));
@@ -701,6 +717,7 @@ HLE_FUNC(cellAudio, cellAudioAdd2chData) {
     std::memcpy(&volume, &raw, 4);
     std::lock_guard lk(g_lock);
     const int32_t rc = audio::add_2ch_data(g_mgr, num, src, samples, volume);
+    audio_add_trace("Add2chData", ctx, rc);
     if (rc) LOG_WARN("cellAudio", "cellAudioAdd2chData(%u, 0x%08x, %u, %.3f) -> 0x%08x", num, src, samples,
                      static_cast<double>(volume), static_cast<uint32_t>(rc));
     ret(ctx, static_cast<int64_t>(rc));
@@ -714,6 +731,7 @@ HLE_FUNC(cellAudio, cellAudioAdd6chData) {
     std::memcpy(&volume, &raw, 4);
     std::lock_guard lk(g_lock);
     const int32_t rc = audio::add_6ch_data(g_mgr, num, src, volume);
+    audio_add_trace("Add6chData", ctx, rc);
     if (rc) LOG_WARN("cellAudio", "cellAudioAdd6chData(%u, 0x%08x, %.3f) -> 0x%08x", num, src,
                      static_cast<double>(volume), static_cast<uint32_t>(rc));
     ret(ctx, static_cast<int64_t>(rc));
