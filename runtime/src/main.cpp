@@ -574,6 +574,7 @@ int main(int argc, char** argv) {
             spu::status_dump();
             guest::status_dump();
             lv2::rsx_status();
+            if (std::getenv("PS3BASE_TLS_CENSUS")) guest::tls_census("status");
         }
         std::unique_lock lk(main_thread->lock);
         if (main_thread->cv.wait_for(lk, std::chrono::seconds(1), [&] { return main_thread->exited; })) break;
