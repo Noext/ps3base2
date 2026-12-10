@@ -91,7 +91,7 @@ cat > "$STAGE/AppxManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="rescap">
   <Identity Name="$XBOX_PACKAGE_NAME" Publisher="$XBOX_PUBLISHER" Version="$VERSION" ProcessorArchitecture="$ARCH" />
   <Properties>
     <DisplayName>$XBOX_PUBLISHER_DISPLAY</DisplayName>
@@ -109,6 +109,15 @@ cat > "$STAGE/AppxManifest.xml" <<EOF
                           Square44x44Logo="Assets\icon.png" />
     </Application>
   </Applications>
+  <!-- 0.8.144.0 (mesure console): sans cette capacite, l app tourne en
+       mode App (2-4 coeurs partages, ~45% GPU) au lieu du mode Game
+       (4 coeurs exclusifs + 2 partages, GPU plein) -- Microsoft Learn
+       "System resources for UWP apps and games on Xbox". Le namespace
+       rescap est declare ci-dessous; IgnorableNamespaces le rend
+       tolere par les validateurs qui ne le connaissent pas. -->
+  <Capabilities>
+    <rescap:Capability Name="expandedResources" />
+  </Capabilities>
 </Package>
 EOF
 
