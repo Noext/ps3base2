@@ -3,6 +3,7 @@
 #include "runtime/host.h"
 #include "runtime/force.h"
 #include "runtime/thread.h"
+#include "runtime/hle.h"
 #include "runtime/critpath.h"
 #include "runtime/hooks.h"
 #include "runtime/game_profile.h"
