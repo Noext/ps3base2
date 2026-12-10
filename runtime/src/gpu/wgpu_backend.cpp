@@ -490,6 +490,45 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
     return true;
 }
 
+/* 0.8.134.0: reserver un slot du ring SANS ecrire (l ecriture se fait une
+ * fois pour les 4 blocs uniforms regroupes, voir bind_for). Memes regles
+ * d alignement et d allocation que ring_upload. */
+bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& offset) {
+    const uint64_t kAlign = 256;
+    const uint64_t span = reserve > size ? reserve : size;
+    const uint64_t aligned = (span + kAlign - 1) & ~(kAlign - 1);
+    if (!g.ring || g.ring_used + aligned > g.ring_size) {
+        static const uint64_t ring_min = [] {
+            const char* e = std::getenv("PS3BASE_WGPU_RING_MB");
+            const uint64_t mb = e ? uint64_t(std::atoll(e)) : 64ull;
+            return mb * 1024ull * 1024ull;
+        }();
+        const uint64_t want = aligned > ring_min ? aligned : ring_min;
+        WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
+        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        d.size = want;
+        d.mappedAtCreation = false;
+        const int before = g.errors;
+        WGPUBuffer nb = ring_take_pooled();
+        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
+        if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
+        if (!nb || g.errors != before) {
+            static std::atomic<uint32_t> nr{0};
+            if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
+            return false;
+        }
+        if (bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
+        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        g.ring = nb;
+        g.ring_size = want;
+        g.ring_used = 0;
+    }
+    buf = g.ring;
+    offset = g.ring_used;
+    g.ring_used += aligned;
+    return true;
+}
+
 void release_frame_buffers() {
     const auto rb_begin = std::chrono::steady_clock::now();
     for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); g.m_ring_destroyed.fetch_add(1, std::memory_order_relaxed); }
@@ -1312,6 +1351,12 @@ std::atomic<uint64_t> t_bind_for_us{0}, t_poll_us{0};
 /* 0.8.133.0 sonde bind_for: ventilation par sous-etape (us cumules). */
 std::atomic<uint64_t> t_bf_uniform_us{0}, t_bf_units_us{0}, t_bf_upload_us{0}, t_bf_cachekey_us{0}, t_bf_set_us{0};
 std::atomic<uint64_t> n_bf_hits{0}, n_bf_miss{0}, n_bf_upload_calls{0};
+/* 0.8.134.0 cache uniforms: meme contenu que le slot precedent de CETTE
+ * trame => reutiliser son offset (aucune ecriture). Invalide a chaque
+ * nouvelle trame (le ring repart a zero). Fidelite: octets identiques. */
+struct UniCache { std::vector<uint8_t> bytes; WGPUBuffer buf = nullptr; uint64_t off = 0; bool valid = false; };
+static UniCache g_uni_cache[4];
+static uint64_t g_uni_cache_frame = ~0ull;
 /* Pre-t0 cost in draw() and the optional target-resize slice within it. */
 std::atomic<uint64_t> t_pre_t0_us{0}, t_resize_us{0}, n_resize{0};
 struct StageTimer {
@@ -2734,7 +2779,48 @@ bool bind_for(const DrawInputs& in) {
                          occ, in.uniform_size[3], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11]);
             }
         }
-            if (!ring_upload(size, in.uniform[bi] ? in.uniform[bi] : zeros, b, boff, bgc ? kWindow : 0)) return false;
+            /* 0.8.134.0: UNE seule ecriture pour les 4 blocs (avant: 4x
+             * queue.write_buffer = 129 us/draw mesures en jeu). Les slots
+             * restent contigus et alignes 256; seul le transport change. */
+            thread_local static uint8_t stage[4 * 8192];
+            static uint64_t stage_base = 0;
+            static uint64_t stage_span_end = 0;
+            {
+                UniCache& uc = g_uni_cache[bi];
+                if (g_uni_cache_frame != g_frame_no.load(std::memory_order_relaxed)) {
+                    for (auto& c : g_uni_cache) { c.bytes.clear(); c.buf = nullptr; c.off = 0; c.valid = false; }
+                    g_uni_cache_frame = g_frame_no.load(std::memory_order_relaxed);
+                }
+                const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
+                    b = uc.buf; boff = uc.off;
+                    dyn[bi] = uint32_t(boff);
+                    WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+                    e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = bgc ? kWindow : size;
+                    be.push_back(e);
+                    continue;
+                }
+            }
+            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            if (bi == 0) { stage_base = boff; stage_span_end = boff; }
+            {
+                const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                if (boff + size <= stage_base + sizeof(stage) && srcp && size)
+                    std::memcpy(stage + (boff - stage_base), srcp, size);
+                if (boff + size > stage_span_end) stage_span_end = boff + size;
+            }
+            {
+                UniCache& uc = g_uni_cache[bi];
+                const uint8_t* srcp2 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                uc.bytes.assign(srcp2, srcp2 + size);
+                uc.buf = b; uc.off = boff; uc.valid = true;
+            }
+            if (bi == 3) {
+                const uint64_t total = stage_span_end - stage_base;
+                if (total && stage_span_end <= stage_base + sizeof(stage))
+                    wgpuQueueWriteBuffer(g.queue, b, stage_base, stage, size_t(total));
+                stage_span_end = stage_base;
+            }
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
