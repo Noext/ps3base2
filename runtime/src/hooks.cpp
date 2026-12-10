@@ -1162,6 +1162,29 @@ static bool netchain_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 134: entry of f_00f87cd4, the Lua lock wrapper whose
+ * get_id/lock loop FGGameSim repeats after LoadModule(0x16) instead of
+ * reaching the Lua syscall in f_00f86f84 (rounds 132-133). At entry
+ * r3 is the lock object: [obj+0]=counter, [obj+8]=owner thread id.
+ * Filter FGGameSim only, emit on (obj,counter,owner) change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool lualock_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd32 = [&](uint32_t ea) { return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu; };
+    auto rd64 = [&](uint32_t ea) { return (ea && vm::range_mapped(ea, 8)) ? static_cast<uint32_t>(vm::read64(ea)) : 0xdeadbeefu; };
+    const uint32_t cnt = rd32(obj);
+    const uint32_t own = rd64(obj + 8);
+    static uint32_t last_obj = 0xffffffffu, last_cnt = 0xffffffffu, last_own = 0xffffffffu;
+    if (obj == last_obj && cnt == last_cnt && own == last_own) return false;
+    last_obj = obj; last_cnt = cnt; last_own = own;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    LOG_INFO("lualock", "#%d th=0x%x lr=0x%08x obj=0x%08x [obj+0]=0x%08x [obj+8]=0x%08x r4=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, cnt, own,
+             static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
 /* SSX round 126: full guest stack at the sys_net_initialize_network_ex
  * import, captured through its tap (args + result, live thread context).
  * The back-chain walk ([r1] next frame, LR at [next+16]) is the same walk
@@ -1657,6 +1680,7 @@ void init() {
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
         add_guard(0x00c32ccc, netchain_probe);
+        add_guard(0x00f87cd4, lualock_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
