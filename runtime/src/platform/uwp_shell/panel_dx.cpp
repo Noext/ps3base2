@@ -166,9 +166,11 @@ bool make_swapchain(void* panel_unknown) {
                 "struct O{float4 p:SV_POSITION; float2 uv:TEXCOORD0;};"
                 "O main(float4 p:POSITION, float2 uv:TEXCOORD0):O{O o;"
                 "o.p = p; o.uv = uv; return o;}";
+            /* 0.8.128.0 ISOLATION: PS sans texture (magenta constant).
+             * Si l ecran reste noir: le draw ne rasterise pas du tout.
+             * Si magenta: la texture/upload est en cause ensuite. */
             static const char* PS =
-                "Texture2D t; SamplerState s;"
-                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return t.Sample(s,uv);}";
+                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return float4(1.0,0.0,1.0,1.0);}";
             ComPtr<ID3DBlob> vsb, psb, err;
             const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
@@ -206,6 +208,14 @@ bool make_swapchain(void* panel_unknown) {
                 rs.DepthClipEnable = TRUE;
                 g_dev->CreateRasterizerState(&rs, &g_fs_rs);  /* 0.8.126.0 */
                 if (!g_fs_rs) grove_log_appdata("dx: rasterizer fullscreen refused");
+                {   /* 0.8.128.0 ISOLATION: blend opaque explicite - l etat par
+                     * defaut de l OM sur cette console peut etre bloque. */
+                    D3D11_BLEND_DESC bl{};
+                    bl.RenderTarget[0].BlendEnable = FALSE;
+                    bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                    g_dev->CreateBlendState(&bl, &g_fs_blend);
+                    if (!g_fs_blend) grove_log_appdata("dx: blend fullscreen refused");
+                }
                 D3D11_SAMPLER_DESC smp{};
                 smp.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
                 smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -337,6 +347,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                         g_ctx->RSSetViewports(1, &vp);
                         g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
                         if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());  /* 0.8.126.0 */
+                        { const FLOAT bf[4] = {0,0,0,0}; g_ctx->OMSetBlendState(g_fs_blend.Get(), bf, 0xFFFFFFFFu); }  /* 0.8.128.0 */
                         g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
                         g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
                         g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
