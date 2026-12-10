@@ -4200,15 +4200,23 @@ void present_frame() {
             const double win2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - fps_t0).count();
             std::snprintf(fps_buf, sizeof fps_buf, "%.1f PRES %.1f FLIP %.0fMS", fps_ms_n ? double(fps_presented) / (win2 > 0.05 ? win2 : 0.05) : 0.0, 0.0, fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0);
             if (!fps_pipe) {
+                /* 0.8.111.0: le quad 0.8.110 couvrait tout l'ecran (fond noir
+                 * partout, segments verts etires en barres). Ici: seul un
+                 * rectangle en haut a gauche (240x80 px sur 1280x720) est
+                 * dessine; la texture texte y est mappee 1:1 (texel=1px,
+                 * Neighbour), fond alpha=0, blend alpha standard: le jeu
+                 * reste visible partout ailleurs. */
                 static const char* kFpsWGSL =
                     "@group(0) @binding(0) var t: texture_2d<f32>;"
                     "@group(0) @binding(1) var s: sampler;"
-                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {"
-                    "  var p = array<vec2f,3>(vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(-1.0,3.0));"
-                    "  return vec4f(p[i], 0.0, 1.0); }"
-                    "@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {"
-                    "  let c = textureSample(t, s, pos.xy / vec2f(1280.0, 720.0));"
-                    "  return vec4f(c.r, c.g, c.b, c.a); }";
+                    "struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };"
+                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {"
+                    "  var p = array<vec2f,3>(vec2f(-1.0,1.0), vec2f(-0.625,1.0), vec2f(-1.0,0.778));"
+                    "  var o: VO; o.pos = vec4f(p[i], 0.0, 1.0);"
+                    "  o.uv = vec2f((p[i].x + 1.0) / 0.375, (1.0 - p[i].y) / 0.222);"
+                    "  return o; }"
+                    "@fragment fn fs(in: VO) -> @location(0) vec4f {"
+                    "  return textureSample(t, s, in.uv); }";
                 WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
                 {
                     WGPUShaderSourceWGSL wg = WGPU_SHADER_SOURCE_WGSL_INIT;
@@ -4228,6 +4236,10 @@ void present_frame() {
                     fps_samp = wgpuDeviceCreateSampler(g.device, &smd);
                     WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
                     ct.format = g.color_format; ct.writeMask = WGPUColorWriteMask_All;
+                    WGPUBlendState bl = WGPU_BLEND_STATE_INIT;
+                    bl.color.srcFactor = WGPUBlendFactor_SrcAlpha; bl.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha; bl.color.operation = WGPUBlendOperation_Add;
+                    bl.alpha.srcFactor = WGPUBlendFactor_One; bl.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha; bl.alpha.operation = WGPUBlendOperation_Add;
+                    ct.blend = &bl;
                     WGPUFragmentState fst = WGPU_FRAGMENT_STATE_INIT;
                     fst.module = sm; fst.entryPoint = {"fs", 2}; fst.targetCount = 1; fst.targets = &ct;
                     WGPUVertexState vst = WGPU_VERTEX_STATE_INIT;
@@ -4243,26 +4255,44 @@ void present_frame() {
                 }
                 WGPUTextureDescriptor td2 = WGPU_TEXTURE_DESCRIPTOR_INIT;
                 td2.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-                td2.dimension = WGPUTextureDimension_2D; td2.size = {256, 32, 1};
+                td2.dimension = WGPUTextureDimension_2D; td2.size = {240, 80, 1};
                 td2.format = WGPUTextureFormat_RGBA8Unorm; td2.mipLevelCount = 1; td2.sampleCount = 1;
                 fps_tex = wgpuDeviceCreateTexture(g.device, &td2);
                 LOG_INFO("wgpu", "fps overlay pipeline: %p", (void*)fps_pipe);
             }
             if (fps_pipe && fps_tex) {
-                /* Rendu texte CPU minimal: fond noir, chiffres verts 3x5 par
-                 * segments simples (suffisant pour %.1f/s affiche). */
-                static uint8_t img[256 * 32 * 4];
-                for (size_t i = 0; i < sizeof img; i += 4) { img[i] = 0; img[i+1] = 0; img[i+2] = 0; img[i+3] = 255; }
-                auto seg = [&](int x, int y) { for (int dy = 0; dy < 4; dy++) for (int dx = 0; dx < 3; dx++) { const int px = x + dx, py = y + dy; if (px >= 0 && px < 256 && py >= 0 && py < 32) { const size_t o = (size_t(py) * 256 + px) * 4; img[o] = 40; img[o+1] = 230; img[o+2] = 40; img[o+3] = 255; } } };
-                int v = int(fps_ms_n ? (fps_ms_sum / double(fps_ms_n)) : 0.0);
-                if (v > 999) v = 999;
-                seg(4, 4); seg(12, 4); seg(20, 4);
-                if (v >= 100) seg(4, 12); if (v >= 10) seg(12, 12); seg(20, 12);
+                /* Police 3x5 (bit0 haut-gauche), chiffres + lettres min. pour
+                 * « 7.1 PRES 7.1 FLIP 141MS ». Fond alpha 0: seul le texte
+                 * vert est dessine, le jeu reste visible dessous. */
+                /* 13 glyphes x 5 lignes = 65 octets: 0-9, espace, '.', lettres => vide. */
+                static const uint8_t F5[65] = {
+                    0x7,0x5,0x5,0x5,0x7, 0x2,0x2,0x2,0x2,0x2, 0x7,0x1,0x7,0x4,0x7,
+                    0x7,0x1,0x7,0x1,0x7, 0x5,0x5,0x7,0x1,0x1, 0x7,0x4,0x7,0x1,0x7,
+                    0x7,0x4,0x7,0x5,0x7, 0x7,0x5,0x7,0x5,0x5, 0x7,0x1,0x2,0x1,0x7,
+                    0x7,0x5,0x7,0x1,0x7, 0x0,0x0,0x0,0x0,0x0, 0x2,0x0,0x0,0x0,0x0,
+                    0x4,0x2,0x1,0x0,0x0 };
+                static uint8_t img[240 * 80 * 4];
+                for (size_t i = 0; i < sizeof img; i += 4) { img[i] = 0; img[i+1] = 0; img[i+2] = 0; img[i+3] = 0; }
+                auto glyph = [&](int gi, int x, int y) {
+                    for (int r = 0; r < 5; r++) { const uint8_t row = F5[gi * 5 + r];
+                        for (int cpin = 0; cpin < 3; cpin++) { if (!(row & (1u << (2 - cpin)))) continue;
+                            const int px = x + cpin, py = y + r;
+                            if (px < 0 || px >= 240 || py < 0 || py >= 80) continue;
+                            const size_t o = (size_t(py) * 240 + px) * 4;
+                            img[o] = 40; img[o+1] = 230; img[o+2] = 40; img[o+3] = 255; } } };
+                auto putch = [&](char ch, int x, int y) {
+                    int gi = (ch >= '0' && ch <= '9') ? ch - '0' : ch == ' ' ? 10 : ch == '.' ? 11 : 12;
+                    glyph(gi, x, y); };
+                const double pres = fps_ms_n ? double(fps_presented) / (std::chrono::duration<double>(std::chrono::steady_clock::now() - fps_t0).count() > 0.05 ? std::chrono::duration<double>(std::chrono::steady_clock::now() - fps_t0).count() : 0.05) : 0.0;
+                const double msm = fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0;
+                char line[32];
+                std::snprintf(line, sizeof line, "%.1fPRES%uMS", pres, unsigned(msm));
+                for (int i = 0; line[i]; i++) putch(line[i], 4 + i * 4, 6);
                 WGPUTexelCopyTextureInfo dt = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
                 dt.texture = fps_tex; dt.aspect = WGPUTextureAspect_All;
                 WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-                lay.bytesPerRow = 256 * 4; lay.rowsPerImage = 32;
-                WGPUExtent3D sz2 = {256, 32, 1};
+                lay.bytesPerRow = 240 * 4; lay.rowsPerImage = 80;
+                WGPUExtent3D sz2 = {240, 80, 1};
                 wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2);
                 WGPURenderPassColorAttachment ca2 = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
                 ca2.view = wgpuTextureCreateView(st.texture, nullptr);
