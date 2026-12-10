@@ -233,9 +233,13 @@ struct DrawInputs {
 /* Replay one draw. No-op when not enabled. */
 void draw(const DrawInputs& in);
 
-/* Clear the current target. `color` is RGBA in 0..1; pass clear_depth = false
- * to leave depth untouched. */
-void clear(uint32_t mask, const float color[4], float depth, uint32_t stencil);
+/* Clear the named guest surface's mirror target (creating/switching to it
+ * first). `color` is RGBA in 0..1. Width/height/formats are the surface's;
+ * offset 0 keeps the current target (legacy callers). */
+void clear(uint32_t mask, const float color[4], float depth, uint32_t stencil,
+           uint32_t target_offset = 0, bool target_main = false,
+           uint32_t width = 0, uint32_t height = 0,
+           uint32_t color_format = 0, uint32_t depth_format = 0);
 
 /* Read the current colour target back as RGBA8 and write it as a PPM. Returns
  * false on failure. This is what the comparison is computed from. */

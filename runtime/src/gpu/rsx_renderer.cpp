@@ -1556,7 +1556,15 @@ void clear(uint32_t mask) {
         const float cc[4] = {((v >> 16) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f, (v & 0xFF) / 255.0f, ((v >> 24) & 0xFF) / 255.0f};
         const uint32_t z = R(ZSTENCIL_CLEAR_VALUE);
         const float dz = (depth && depth->format == VK_FORMAT_D16_UNORM) ? (z & 0xFFFF) / 65535.0f : (z >> 8) / 16777215.0f;
-        wgpu::clear(mask, cc, dz, z & 0xFF);
+        if (!colors.empty()) {
+            Surface* c0 = colors[0];
+            wgpu::clear(mask, cc, dz, z & 0xFF, c0->offset, c0->main,
+                        up(w, c0->scale), up(h, c0->scale),
+                        uint32_t(wgpu::format_for(int(c0->format))),
+                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0);
+        } else {
+            wgpu::clear(mask, cc, dz, z & 0xFF);
+        }
     }
     begin_pass(colors, depth, w, h);
     { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};

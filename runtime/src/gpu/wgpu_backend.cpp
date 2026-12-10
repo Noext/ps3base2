@@ -3837,7 +3837,10 @@ void draw(const DrawInputs& in) {
     }
 }
 
-void clear(uint32_t mask, const float color[4], float depth, uint32_t) {
+void clear(uint32_t mask, const float color[4], float depth, uint32_t,
+           uint32_t target_offset, bool target_main,
+           uint32_t width, uint32_t height,
+           uint32_t color_format, uint32_t depth_format) {
     static uint64_t nclears = 0;
     nclears++;
     if (nclears <= 4) std::fprintf(stderr, "wgpu: clear %llu mask 0x%x color %.2f %.2f %.2f %.2f depth %.2f (draws %llu)\n",
@@ -3852,6 +3855,16 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t) {
                  double(depth), (unsigned long long)s.draws);
     }
     if (!g.ready || !g.color_view) return;
+    if (target_offset && width && height) {
+        TargetKey want{target_offset, target_main,
+                       color_format ? color_format : uint32_t(g.color_format),
+                       depth_format ? depth_format : uint32_t(g.depth_format),
+                       width, height};
+        const bool changed = !g_cur_target_key || *g_cur_target_key < want || want < *g_cur_target_key;
+        if (changed || width != g.width || height != g.height)
+            make_targets(width, height, want);
+    }
+    if (!g.color_view) return;
     end_pass();
     /* Keep the frame's encoder: it already holds the draws before this
      * clear, and releasing it would discard them. A clear is just another
