@@ -1161,6 +1161,36 @@ static bool netchain_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 126: full guest stack at the sys_net_initialize_network_ex
+ * import, captured through its tap (args + result, live thread context).
+ * The back-chain walk ([r1] next frame, LR at [next+16]) is the same walk
+ * guest_backtrace already uses; here it is taken at the exact import the
+ * round 123-125 diff isolated, so one RPCS3 pass can breakpoint every
+ * call site of the chain. Environment: PS3BASE_NETSTACK=1 */
+static void netstack_tap(const uint64_t* args, uint64_t result) {
+    (void)args; (void)result;
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) >= 4) return;
+    guest::Thread* t = guest::current();
+    if (!t || t->id != 0x1000014u) return;
+    std::string bt;
+    char b[40];
+    std::snprintf(b, sizeof b, "lr %08x", static_cast<uint32_t>(t->ctx.lr));
+    bt += b;
+    uint32_t sp = static_cast<uint32_t>(t->ctx.gpr[1]);
+    for (int i = 0; i < 48 && sp && vm::range_mapped(sp, 24); i++) {
+        const uint32_t next = static_cast<uint32_t>(vm::read64(sp));
+        if (!next || next <= sp || !vm::range_mapped(next, 24)) break;
+        const uint32_t flr = static_cast<uint32_t>(vm::read64(next + 16));
+        std::snprintf(b, sizeof b, " %08x", flr);
+        bt += b;
+        sp = next;
+    }
+    LOG_INFO("netstack", "th=0x%x r1=0x%08x ret=0x%llx stack:%s", t->id,
+             static_cast<uint32_t>(t->ctx.gpr[1]),
+             static_cast<unsigned long long>(result), bt.c_str());
+}
+static hle::TapReg netstack_reg("sys_net", "sys_net_initialize_network_ex", netstack_tap);
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
