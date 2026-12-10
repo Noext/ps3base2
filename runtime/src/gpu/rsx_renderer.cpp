@@ -4783,20 +4783,31 @@ bool present(uint32_t buffer_id) {
     }
     uint32_t offset, pitch, width, height;
     if (!display_buffer(buffer_id, offset, pitch, width, height)) return false;
+    static const double snap_every = std::getenv("GOWA_SNAP_EVERY") ? std::atof(std::getenv("GOWA_SNAP_EVERY")) : 0.0;
+    static const double snap_from = std::getenv("GOWA_SNAP_FROM") ? std::atof(std::getenv("GOWA_SNAP_FROM")) : 0.0;
+    static const std::string snap_dir = std::getenv("GOWA_SNAP_DIR") ? std::getenv("GOWA_SNAP_DIR") : ".";
+    static double next_snap = snap_from;
     static const char* show = std::getenv("GOWA_SHOW_SURFACE");
     if (show) {
         uint32_t want = static_cast<uint32_t>(std::strtoul(show, nullptr, 0));
         for (auto& [key, s] : g_surfaces) {
             if (s->offset == want && !s->depth()) {
+                /* Snapshot under forced presentation too: without this the
+                 * SHOW path presented the scene but never produced a
+                 * presented-image capture (early return above the snap
+                 * block), so window content stayed unprovable. */
+                bool snap = snap_every > 0.0 && elapsed >= next_snap;
+                if (snap) {
+                    char name[64];
+                    std::snprintf(name, sizeof name, "/snap_%07.1f.ppm", elapsed);
+                    while (next_snap <= elapsed) next_snap += snap_every;
+                    schedule_snapshot(s.get(), width, height, snap_dir + name);
+                }
                 present_image(s->image, s->layout, s->iw, s->ih);
                 return true;
             }
         }
     }
-    static const double snap_every = std::getenv("GOWA_SNAP_EVERY") ? std::atof(std::getenv("GOWA_SNAP_EVERY")) : 0.0;
-    static const double snap_from = std::getenv("GOWA_SNAP_FROM") ? std::atof(std::getenv("GOWA_SNAP_FROM")) : 0.0;
-    static const std::string snap_dir = std::getenv("GOWA_SNAP_DIR") ? std::getenv("GOWA_SNAP_DIR") : ".";
-    static double next_snap = snap_from;
     for (auto& [key, s] : g_surfaces) {
         if (s->offset == offset && !s->depth() && s->width >= width && s->height >= height) {
             bool snap = snap_every > 0.0 && elapsed >= next_snap;
