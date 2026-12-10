@@ -111,7 +111,10 @@ std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0},
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
  * draw in SetBindGroup; that run also returned BEFORE the per-draw poll, so the
  * D3D12 queue was no longer throttled. This flag keeps the reuse AND the poll so
- * the two causes can be told apart: same code path, one difference. */
+ * the two causes can be told apart: same code path, one difference.
+ * 0.8.114.0: le poll par tirage a ete retire du chemin normal en 0.8.86.0 (ring
+ * frais sans wrap = protection), donc l'essai BG_CACHE retesté maintenant ne
+ * rejoue pas la confusion 0.8.15.0: hit = SetBindGroup seul, sans poll. */
 bool bg_cache_enabled() {
     static const bool on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
     return on;
@@ -2929,8 +2932,8 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         /* With the flag on, the group depends only on the texture/sampler set.
-         * NOTE: a hit still runs the per-draw poll below, because 0.8.15.0 skipped
-         * it and measured 10.1 ms per draw -- this run separates the two causes. */
+         * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
+         * ailleurs (t_poll_us) mais ne gate plus le hit. */
         std::string bkey;
         if (bgc) {
             bkey.reserve(be.size() * sizeof(uint64_t));
@@ -2941,8 +2944,9 @@ bool bind_for(const DrawInputs& in) {
             }
             auto cit = g_bg_cache.find(bkey);
             if (cit != g_bg_cache.end()) {
+                /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
+                 * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
                 wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());
-                { StageTimer _sp(&t_poll_us); wgpuDevicePoll(g.device, false, nullptr); }
                 return true;
             }
         }
