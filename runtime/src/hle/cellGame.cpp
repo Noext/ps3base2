@@ -274,7 +274,14 @@ HLE_FUNC(cellGame, cellGameContentPermit) {
             p.exists = true;
         }
         p.temp_host.clear();
-    } else if (p.can_create) {
+    } else if (p.can_create && !p.exists) {
+        /* RPCS3 rewrites the SFO only on the create path (new_data in
+         * cellGameDataCheckCreate2 assigns CATEGORY GD); ContentPermit's
+         * can_create branch updates an existing game-data SFO from values
+         * the title set. Rewriting an installed HG SFO here would turn the
+         * title's own folder into GD -- measured on SSX at run12, where the
+         * next DataCheck read GD instead of HG. Only rewrite when no SFO
+         * was present at check time. */
         if (!rewrite_game_data_sfo(dir, p.sfo))
             LOG_WARN("cellGame", "cellGameContentPermit: could not rewrite '%s/PARAM.SFO'", dir.c_str());
     }
