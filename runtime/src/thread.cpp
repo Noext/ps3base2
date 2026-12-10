@@ -357,6 +357,20 @@ void remove(uint32_t id) {
 
 void call_opd(ppu::Context& ctx, uint8_t* base, uint32_t opd) {
     uint32_t code = vm::read32(opd);
+    if (std::getenv("PS3BASE_OPD_PROBE")) {
+        LOG_INFO("opd", "call_opd entry 0x%08x code 0x%08x r3=0x%llx r4=0x%llx r5=0x%llx r6=0x%llx r7=0x%llx r8=0x%llx r9=0x%llx r10=0x%llx r11=0x%llx r12=0x%llx th=0x%x",
+                 opd, code,
+                 static_cast<unsigned long long>(ctx.gpr[3]),
+                 static_cast<unsigned long long>(ctx.gpr[4]),
+                 static_cast<unsigned long long>(ctx.gpr[5]),
+                 static_cast<unsigned long long>(ctx.gpr[6]),
+                 static_cast<unsigned long long>(ctx.gpr[7]),
+                 static_cast<unsigned long long>(ctx.gpr[8]),
+                 static_cast<unsigned long long>(ctx.gpr[9]),
+                 static_cast<unsigned long long>(ctx.gpr[10]),
+                 static_cast<unsigned long long>(ctx.gpr[11]),
+                 static_cast<unsigned long long>(ctx.gpr[12]), ctx.thread_id);
+    }
     ctx.gpr[2] = vm::read32(opd + 4);
     ctx.lr = 0;
     ppu::call_indirect(ctx, base, code);
