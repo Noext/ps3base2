@@ -4227,17 +4227,10 @@ bool draw() {
             if (occ3 >= 5 && occ3 < 10) {
                 const TextureRegs tr0 = texture_regs(0);
                 TextureLayout lay{};
-                const uint32_t d0 = (fp->dims >> 0) & 3;
                 const bool okd = describe_texture(tr0, lay);
-        if (fp->hash == 0x9db5d20f92f6796cull) {
-            static std::atomic<uint64_t> ndm{0};
-            const uint64_t occ3 = ndm.fetch_add(1, std::memory_order_relaxed);
-            if (occ3 >= 5 && occ3 < 10) {
                 LOG_INFO("rsx", "ndc dims occ %llu dims 0x%x dim_u0 %u fptex 0x%x surf0 %d surfsz %zu",
                          (unsigned long long)occ3, fp->dims, (fp->dims >> 0) & 3, fp->textures,
                          surfaces_at(tr0.offset).empty() ? 0 : 1, surfaces_at(tr0.offset).size());
-            }
-        }
                 LOG_INFO("rsx", "ndc describe occ %llu ok %d ea 0x%x readable %d srcsize 0x%x decsize 0x%x fmt %d %ux%u levels %u regions %zu viewtype %d",
                          (unsigned long long)occ3, okd ? 1 : 0,
                          lv2::rsx_address(tr0.offset, (tr0.format & 3) - 1),
