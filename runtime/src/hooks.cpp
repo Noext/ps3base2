@@ -1062,6 +1062,14 @@ static bool loop_flag_probe(ppu::Context& ctx) {
  * without any file call, so log args at creator and entry, the queue head
  * fields the helpers use (+0/+4/+8), and the popped event type. */
 static bool copier_creator_probe(ppu::Context& ctx) {
+    /* Filter first, count second: run17 showed f_001a7594 is a generic EA
+     * spawner called in a loop by LoopSimulation (obj 0x407ff438); the
+     * FileCopier object is 0x1be55b0. Counting every call burned the whole
+     * budget on the wrong thread before 3 s. */
+    const uint32_t want = static_cast<uint32_t>(ctx.gpr[3]);
+    const guest::Thread* self = guest::current();
+    const bool is_copier = (want == 0x01be55b0u) || (self && self->name.find("FileCopier") != std::string::npos);
+    if (!is_copier) return false;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     if (k >= 16) return false;
@@ -1075,6 +1083,10 @@ static bool copier_creator_probe(ppu::Context& ctx) {
 }
 
 static bool copier_entry_probe(ppu::Context& ctx) {
+    const uint32_t want = static_cast<uint32_t>(ctx.gpr[3]);
+    const guest::Thread* self = guest::current();
+    const bool is_copier = (want == 0x01be55b0u) || (self && self->name.find("FileCopier") != std::string::npos);
+    if (!is_copier) return false;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     if (k >= 16) return false;
@@ -1088,6 +1100,8 @@ static bool copier_entry_probe(ppu::Context& ctx) {
 
 static bool copier_pop_probe(ppu::Context& ctx) {
     /* f_001aed38(obj, queue, timeout=0): r3=object, r4=queue ptr, r5=timeout. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     if (k >= 32) return false;
