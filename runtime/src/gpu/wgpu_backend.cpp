@@ -1309,6 +1309,9 @@ std::atomic<uint64_t> t_draw_us{0}, t_present_us{0}, t_fence_us{0}, t_read_us{0}
 /* bind_for() is called AFTER drawprof's last mark, so it is the unmeasured part of a
  * draw -- and it calls wgpuDevicePoll once per draw. Time both, separately. */
 std::atomic<uint64_t> t_bind_for_us{0}, t_poll_us{0};
+/* 0.8.133.0 sonde bind_for: ventilation par sous-etape (us cumules). */
+std::atomic<uint64_t> t_bf_uniform_us{0}, t_bf_units_us{0}, t_bf_upload_us{0}, t_bf_cachekey_us{0}, t_bf_set_us{0};
+std::atomic<uint64_t> n_bf_hits{0}, n_bf_miss{0}, n_bf_upload_calls{0};
 /* Pre-t0 cost in draw() and the optional target-resize slice within it. */
 std::atomic<uint64_t> t_pre_t0_us{0}, t_resize_us{0}, n_resize{0};
 struct StageTimer {
@@ -2701,6 +2704,7 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
  * cannot be bound is skipped, not fatal. */
 bool bind_for(const DrawInputs& in) {
     if (!g.pass) return false;
+    const auto bf_t0 = std::chrono::steady_clock::now();  /* 0.8.133.0 sonde */
     /* One bind group per draw. EVERY binding of the layout is filled: WebGPU
      * rejects a group that leaves a declared binding empty, which is what made
      * the first version invalid ("BindGroup with ... is invalid") and aborted the
@@ -2739,6 +2743,8 @@ bool bind_for(const DrawInputs& in) {
             e.size = bgc ? kWindow : size;
             be.push_back(e);
         }
+        { const auto bf_tu = std::chrono::steady_clock::now();
+          t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
         WGPUSampler dsampler = dummy_sampler();
         /* FINAL-BIND STATE, per unit, for the world draws. The capture shows a
@@ -2798,7 +2804,10 @@ bool bind_for(const DrawInputs& in) {
             }
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
                 if (unit < 16) { ust[unit] = 1; ufmt[unit] = in.texture[unit].vk_format; uw[unit] = in.texture[unit].width; uh[unit] = in.texture[unit].height; }
+                const auto bf_up0 = std::chrono::steady_clock::now();
                 WGPUTexture uploaded = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D);
+                t_bf_upload_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_up0).count()), std::memory_order_relaxed);
+                n_bf_upload_calls.fetch_add(1, std::memory_order_relaxed);  /* 0.8.133.0 */
                 if (!uploaded) {
                     /* LOG ONLY: the binding stays exactly as before (the unit keeps
                      * whatever the bind group already held). Binding a stand-in here
@@ -2988,7 +2997,11 @@ bool bind_for(const DrawInputs& in) {
         /* With the flag on, the group depends only on the texture/sampler set.
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
-        std::string bkey;
+        { const auto bf_tn = std::chrono::steady_clock::now();
+          /* units = tout sauf les uniforms, y compris l upload chronometre
+           * separement ci-dessus (double comptage assume, lu en ratio). */
+          t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }
+        std::string bkey;  /* 0.8.133.0 borne cachekey */
         if (bgc) {
             bkey.reserve(be.size() * sizeof(uint64_t));
             for (const WGPUBindGroupEntry& e : be) {
@@ -2996,11 +3009,17 @@ bool bind_for(const DrawInputs& in) {
                                                  : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
                 bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
             }
+            const auto bf_ck0 = std::chrono::steady_clock::now();
             auto cit = g_bg_cache.find(bkey);
+            t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);
+            n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
+            n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
             if (cit != g_bg_cache.end()) {
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());
+                { const auto bf_s0 = std::chrono::steady_clock::now();
+                  wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());
+                  t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); }
                 return true;
             }
         }
@@ -3133,6 +3152,20 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)n_obj_encoder.load(std::memory_order_relaxed),
                          g.frame_bind_groups.size(), g.frame_buffers.size(), g.ring_retired.size(), g_views.size(),
                          (unsigned long long)g_texture_cache_bytes.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "bind_for detail: uniform %llu us, units %llu us (dont upload %llu us / %llu appels), cachekey %llu us, set %llu us | bg hits %llu miss %llu (per draw: uniform %llu, units %llu, upload/%llu, cachekey %llu, set %llu)",
+                         (unsigned long long)t_bf_uniform_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_bf_units_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_bf_upload_us.load(std::memory_order_relaxed),
+                         (unsigned long long)n_bf_upload_calls.load(std::memory_order_relaxed),
+                         (unsigned long long)t_bf_cachekey_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_bf_set_us.load(std::memory_order_relaxed),
+                         (unsigned long long)n_bf_hits.load(std::memory_order_relaxed),
+                         (unsigned long long)n_bf_miss.load(std::memory_order_relaxed),
+                         (unsigned long long)(t_bf_uniform_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)(t_bf_units_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)(n_bf_upload_calls.load(std::memory_order_relaxed) ? t_bf_upload_us.load(std::memory_order_relaxed) / n_bf_upload_calls.load(std::memory_order_relaxed) : 0),
+                         (unsigned long long)(t_bf_cachekey_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)(t_bf_set_us.load(std::memory_order_relaxed) / nd));
                 LOG_INFO("wgpu", "bind cost: create %llu us, set %llu us, poll %llu us, scope %llu us (per draw: create %llu, set %llu, scope %llu)",
                          (unsigned long long)t_bg_create_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bg_set_us.load(std::memory_order_relaxed),
