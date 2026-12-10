@@ -200,6 +200,10 @@ struct Device {
     WGPUBuffer ring = nullptr;
     uint64_t ring_size = 0, ring_used = 0;
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
+    /* 0.8.97.0 MESURE PURE: compteurs de cycle de vie par origine. Aucun
+     * changement de comportement: on compte creations/destructions de buffers
+     * (ring vs frame_buffers) et de bind groups, publies a la frontiere. */
+    std::atomic<uint64_t> m_ring_create{0}, m_ring_destroy{0}, m_bg_create{0}, m_bg_destroy{0}, m_fb_create{0}, m_fb_destroy{0};
     int errors = 0;
     char first_error[512] = {0};
 };
@@ -369,6 +373,7 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
         wgpuBufferUnmap(b);
     }
     g.frame_buffers.push_back(b);
+    g.m_fb_create.fetch_add(1, std::memory_order_relaxed);
     return b;
 }
 
@@ -400,7 +405,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         d.mappedAtCreation = false;
         const int before = g.errors;
         WGPUBuffer nb = wgpuDeviceCreateBuffer(g.device, &d);
-        if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
+        if (nb) { n_obj_buffer.fetch_add(1, std::memory_order_relaxed); g.m_ring_create.fetch_add(1, std::memory_order_relaxed); }
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
@@ -425,7 +430,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
 
 void release_frame_buffers() {
     const auto rb_begin = std::chrono::steady_clock::now();
-    for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
+    for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); g.m_ring_destroy.fetch_add(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
     /* 0.8.86.0 FREIN: buffer de ring retire a chaque trame, jamais reutilise
      * par la suivante. Avec le ring dimensionne pour ne jamais wrapper dans
@@ -437,11 +442,11 @@ void release_frame_buffers() {
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
-    for (WGPUBindGroup bg : g.frame_bind_groups) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
+    for (WGPUBindGroup bg : g.frame_bind_groups) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); g.m_bg_destroy.fetch_add(1, std::memory_order_relaxed); }
     g.frame_bind_groups.clear();
     const auto rb_after_bg = std::chrono::steady_clock::now();
     t_rb_bg_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_bg - rb_after_ring).count()), std::memory_order_relaxed);
-    for (WGPUBuffer b : g.frame_buffers) { wgpuBufferRelease(b); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
+    for (WGPUBuffer b : g.frame_buffers) { wgpuBufferRelease(b); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); g.m_fb_destroy.fetch_add(1, std::memory_order_relaxed); }
     g.frame_buffers.clear();
     const auto rb_end = std::chrono::steady_clock::now();
     t_rb_buf_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_end - rb_after_bg).count()), std::memory_order_relaxed);
@@ -3051,7 +3056,7 @@ bool bind_for(const DrawInputs& in) {
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
             if (bgc) g_bg_cache.emplace(bkey, group);
-            else g.frame_bind_groups.push_back(group);
+            else { g.frame_bind_groups.push_back(group); g.m_bg_create.fetch_add(1, std::memory_order_relaxed); }
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
         }
         /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
@@ -4091,6 +4096,12 @@ void present_frame() {
      * at 77 s with the process at 0 % CPU. The encoder above has been submitted, so
      * releasing now is safe: a submitted command buffer keeps its own reference. */
     release_frame_buffers();
+    { static uint64_t p_ring_c=0, p_ring_d=0, p_bg_c=0, p_bg_d=0, p_fb_c=0, p_fb_d=0; static uint64_t pn=0;
+      const uint64_t rc=g.m_ring_create.load(std::memory_order_relaxed), rd=g.m_ring_destroy.load(std::memory_order_relaxed);
+      const uint64_t bc=g.m_bg_create.load(std::memory_order_relaxed), bd=g.m_bg_destroy.load(std::memory_order_relaxed);
+      const uint64_t fc=g.m_fb_create.load(std::memory_order_relaxed), fd=g.m_fb_destroy.load(std::memory_order_relaxed);
+      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "alloc counts #%llu: ring create %llu destroy %llu | bg create %llu destroy %llu | framebuf create %llu destroy %llu | live buf %llu bg %llu", (unsigned long long)pn, (unsigned long long)(rc-p_ring_c), (unsigned long long)(rd-p_ring_d), (unsigned long long)(bc-p_bg_c), (unsigned long long)(bd-p_bg_d), (unsigned long long)(fc-p_fb_c), (unsigned long long)(fd-p_fb_d), (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed), (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed));
+      p_ring_c=rc; p_ring_d=rd; p_bg_c=bc; p_bg_d=bd; p_fb_c=fc; p_fb_d=fd; pn++; }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
