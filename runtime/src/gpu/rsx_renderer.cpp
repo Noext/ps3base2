@@ -2148,7 +2148,12 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
                     uint32_t pw = s->pitch / 4;
                     if (s->width && pw > s->width && pw % s->width == 0 && pw / s->width <= 4) memw = pw;
                 }
-                bool aa_match = !s->depth() && memw > w && h == s->height && memw % w == 0;
+                bool aa_match = !s->depth() && memw >= w && memw > s->width && h == s->height && w % s->width == 0 && memw == w;
+                if (std::getenv("PS3BASE_BIND_DEBUG")) {
+                    static std::atomic<uint32_t> dbg_seen{0};
+                    if (dbg_seen.fetch_add(1) < 4000)
+                        LOG_INFO("binddbg", "unit %u off 0x%x rect %ux%u dim %u fmt 0x%x -> cand pitch 0x%x w %ux%u memw %u aa %d depth %d", unit, t.offset, w, h, dim, t.format, s->pitch, s->width, s->height, memw, aa_match ? 1 : 0, s->depth() ? 1 : 0);
+                }
                 if (!aa_match && (s->width < w || s->height < h)) continue;
                 if (aa_match && !exact && !larger) larger = s;
             }
