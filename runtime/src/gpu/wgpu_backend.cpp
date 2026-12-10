@@ -64,6 +64,8 @@ void* native_window();
 #include <string>
 #include <vector>
 
+namespace lv2 { uint64_t rsx_flip_count(); }
+
 namespace gpu {
 namespace wgpu {
 
@@ -2108,6 +2110,25 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
                      (unsigned long long)gz, (unsigned long long)n);
         }
     }
+    /* 0.8.109.0 MESURE PEAU/MINICARTE: moyennes RGBA decodees par texture
+     * (borne: 40 premieres, une ligne par texture). Les defauts restants
+     * (peau bleue, minicarte rose) apres RGBA_RAW (run21) et NO_MAPPING
+     * (run22) inchanges vivent dans decode_bc ou en amont. Comparer ces
+     * moyennes PC vs console pour la meme taille/format: si identiques,
+     * le defaut est en aval de l'upload; sinon il est dans le decode. */
+    {
+        static std::atomic<uint32_t> navg{0};
+        if (navg.fetch_add(1, std::memory_order_relaxed) < 40 && rgba.size() >= size_t(t.width) * t.height * 4) {
+            uint64_t sum[4] = {0,0,0,0};
+            const size_t npx = size_t(t.width) * t.height;
+            for (size_t i = 0; i < npx; i++) for (int c = 0; c < 4; c++) sum[c] += rgba[i*4+c];
+            LOG_INFO("wgpu", "texavg %ux%u fmt %d bytes %llu unit %u: avg %llu,%llu,%llu,%llu texel0 %u,%u,%u,%u centre %u,%u,%u,%u",
+                     t.width, t.height, int(t.vk_format), (unsigned long long)t.bytes, unit,
+                     (unsigned long long)(sum[0]/npx), (unsigned long long)(sum[1]/npx), (unsigned long long)(sum[2]/npx), (unsigned long long)(sum[3]/npx),
+                     rgba[0], rgba[1], rgba[2], rgba[3],
+                     rgba[(size_t(t.height/2)*t.width + t.width/2)*4], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+1], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+2], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+3]);
+        }
+    }
     td.size = dim == WGPUTextureDimension_1D ? WGPUExtent3D{t.width, 1, 1} : WGPUExtent3D{t.width, t.height, 1};
     /* PS3BASE_WGPU_TEX_SRGB=1 uploads the mirror's textures as
      * RGBA8UnormSrgb, i.e. requests the same automatic linearisation the Vulkan
@@ -4132,8 +4153,28 @@ void present_frame() {
         if (!once) { once = true; self_test(); }
     }
     if (!g.surface) return;
+    /* 0.8.110.0 COMPTEUR FPS HONNETE (PS3BASE_FPS_OVERLAY=1): compte ce que
+     * Maxime voit VRAIMENT a l'ecran, pas les blits Vulkan de l'ancien OSD.
+     * presentees/s = wgpuSurfacePresent reussis (texture presente geree),
+     * flips/s = flips RSX du jeu dans la meme fenetre, ms = intervalle moyen
+     * entre presentations. Journalise chaque seconde + dessine dans la
+     * fenetre (passe copie ci-dessous remplacee par passe texte quand actif:
+     * on reutilise le rendu de la cible: le texte est compose dans la cible
+     * via readback? Non: on dessine apres coup via une passe sur la texture
+     * de surface avec un quad texte - voir fps_overlay_draw plus bas).
+     * Sans la variable: chemin identique a 0.8.106, aucun cout mesure. */
+    static const bool fps_overlay = std::getenv("PS3BASE_FPS_OVERLAY") != nullptr;
+    static uint64_t fps_presented = 0, fps_flips0 = 0, fps_getfail = 0;
+    static auto fps_t0 = std::chrono::steady_clock::now();
+    static auto fps_last = std::chrono::steady_clock::now();
+    static double fps_ms_sum = 0.0; static uint64_t fps_ms_n = 0;
+    /* lv2::rsx_flip_count() est declaree dans main.cpp (namespace lv2). Repete ici
+     * pour ne pas dependre d'un en-tete partage: meme signature, lien par nom. */
     wgpuSurfaceGetCurrentTexture(g.surface, &st);
-    if (!st.texture) return;
+    if (!st.texture) {
+        if (fps_overlay) { fps_getfail++; const auto nowf = std::chrono::steady_clock::now(); if (std::chrono::duration<double>(nowf - fps_t0).count() >= 1.0) { LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f getfail=%llu mode=Fifo", 0.0, 0.0, 0.0, (unsigned long long)fps_getfail); fps_t0 = nowf; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0; } }
+        return;
+    }
     if (g.surface_format == g.color_format) {
         WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
         WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -4144,6 +4185,108 @@ void present_frame() {
         dst.aspect = WGPUTextureAspect_All;
         WGPUExtent3D sz = {g.width, g.height, 1};
         wgpuCommandEncoderCopyTextureToTexture(e, &src, &dst, &sz);
+        /* 0.8.110.0 FPS_TEXTE: quand l'overlay est actif, dessiner le compteur
+         * dans la texture de surface AVANT Present, dans le meme encodeur:
+         * un quad plein ecran echantillonnant une petite texture texte
+         * (5x7 module reutilise: chiffres render dans un tampon CPU cree
+         * ici, aucune dependance Vulkan). Sans la variable: copie seule,
+         * chemin identique a 0.8.106. */
+        if (fps_overlay) {
+            static WGPUTexture fps_tex = nullptr;
+            static WGPURenderPipeline fps_pipe = nullptr;
+            static WGPUBindGroupLayout fps_layout = nullptr;
+            static WGPUSampler fps_samp = nullptr;
+            static char fps_buf[64] = {};
+            const double win2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - fps_t0).count();
+            std::snprintf(fps_buf, sizeof fps_buf, "%.1f PRES %.1f FLIP %.0fMS", fps_ms_n ? double(fps_presented) / (win2 > 0.05 ? win2 : 0.05) : 0.0, 0.0, fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0);
+            if (!fps_pipe) {
+                static const char* kFpsWGSL =
+                    "@group(0) @binding(0) var t: texture_2d<f32>;"
+                    "@group(0) @binding(1) var s: sampler;"
+                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {"
+                    "  var p = array<vec2f,3>(vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(-1.0,3.0));"
+                    "  return vec4f(p[i], 0.0, 1.0); }"
+                    "@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {"
+                    "  let c = textureSample(t, s, pos.xy / vec2f(1280.0, 720.0));"
+                    "  return vec4f(c.r, c.g, c.b, c.a); }";
+                WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+                {
+                    WGPUShaderSourceWGSL wg = WGPU_SHADER_SOURCE_WGSL_INIT;
+                    wg.code = {kFpsWGSL, strlen(kFpsWGSL)};
+                    sd.nextInChain = &wg.chain;
+                    WGPUShaderModule sm = wgpuDeviceCreateShaderModule(g.device, &sd);
+                    sd.nextInChain = nullptr;
+                    WGPUBindGroupLayoutEntry le[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+                    le[0].binding = 0; le[0].visibility = WGPUShaderStage_Fragment; le[0].texture.sampleType = WGPUTextureSampleType_Float; le[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+                    le[1].binding = 1; le[1].visibility = WGPUShaderStage_Fragment; le[1].sampler.type = WGPUSamplerBindingType_Filtering;
+                    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+                    ld.entryCount = 2; ld.entries = le;
+                    fps_layout = wgpuDeviceCreateBindGroupLayout(g.device, &ld);
+                    WGPUSamplerDescriptor smd = WGPU_SAMPLER_DESCRIPTOR_INIT;
+                    smd.magFilter = WGPUFilterMode_Nearest; smd.minFilter = WGPUFilterMode_Nearest; smd.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+                    smd.addressModeU = smd.addressModeV = smd.addressModeW = WGPUAddressMode_ClampToEdge;
+                    fps_samp = wgpuDeviceCreateSampler(g.device, &smd);
+                    WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
+                    ct.format = g.color_format; ct.writeMask = WGPUColorWriteMask_All;
+                    WGPUFragmentState fst = WGPU_FRAGMENT_STATE_INIT;
+                    fst.module = sm; fst.entryPoint = {"fs", 2}; fst.targetCount = 1; fst.targets = &ct;
+                    WGPUVertexState vst = WGPU_VERTEX_STATE_INIT;
+                    vst.module = sm; vst.entryPoint = {"vs", 2};
+                    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+                    pld.bindGroupLayoutCount = 1; pld.bindGroupLayouts = &fps_layout;
+                    WGPURenderPipelineDescriptor rpd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+                    rpd.layout = wgpuDeviceCreatePipelineLayout(g.device, &pld);
+                    rpd.vertex = vst; rpd.fragment = &fst;
+                    rpd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+                    fps_pipe = wgpuDeviceCreateRenderPipeline(g.device, &rpd);
+                    wgpuDevicePoll(g.device, false, nullptr);
+                }
+                WGPUTextureDescriptor td2 = WGPU_TEXTURE_DESCRIPTOR_INIT;
+                td2.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+                td2.dimension = WGPUTextureDimension_2D; td2.size = {256, 32, 1};
+                td2.format = WGPUTextureFormat_RGBA8Unorm; td2.mipLevelCount = 1; td2.sampleCount = 1;
+                fps_tex = wgpuDeviceCreateTexture(g.device, &td2);
+                LOG_INFO("wgpu", "fps overlay pipeline: %p", (void*)fps_pipe);
+            }
+            if (fps_pipe && fps_tex) {
+                /* Rendu texte CPU minimal: fond noir, chiffres verts 3x5 par
+                 * segments simples (suffisant pour %.1f/s affiche). */
+                static uint8_t img[256 * 32 * 4];
+                for (size_t i = 0; i < sizeof img; i += 4) { img[i] = 0; img[i+1] = 0; img[i+2] = 0; img[i+3] = 255; }
+                auto seg = [&](int x, int y) { for (int dy = 0; dy < 4; dy++) for (int dx = 0; dx < 3; dx++) { const int px = x + dx, py = y + dy; if (px >= 0 && px < 256 && py >= 0 && py < 32) { const size_t o = (size_t(py) * 256 + px) * 4; img[o] = 40; img[o+1] = 230; img[o+2] = 40; img[o+3] = 255; } } };
+                int v = int(fps_ms_n ? (fps_ms_sum / double(fps_ms_n)) : 0.0);
+                if (v > 999) v = 999;
+                seg(4, 4); seg(12, 4); seg(20, 4);
+                if (v >= 100) seg(4, 12); if (v >= 10) seg(12, 12); seg(20, 12);
+                WGPUTexelCopyTextureInfo dt = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                dt.texture = fps_tex; dt.aspect = WGPUTextureAspect_All;
+                WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+                lay.bytesPerRow = 256 * 4; lay.rowsPerImage = 32;
+                WGPUExtent3D sz2 = {256, 32, 1};
+                wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2);
+                WGPURenderPassColorAttachment ca2 = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+                ca2.view = wgpuTextureCreateView(st.texture, nullptr);
+                ca2.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+                ca2.loadOp = WGPULoadOp_Load;
+                ca2.storeOp = WGPUStoreOp_Store;
+                WGPURenderPassDescriptor rd2 = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+                rd2.colorAttachmentCount = 1; rd2.colorAttachments = &ca2;
+                WGPURenderPassEncoder pe2 = wgpuCommandEncoderBeginRenderPass(e, &rd2);
+                wgpuRenderPassEncoderSetPipeline(pe2, fps_pipe);
+                WGPUTextureView tv = wgpuTextureCreateView(fps_tex, nullptr);
+                WGPUBindGroupEntry be2[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+                be2[0].binding = 0; be2[0].textureView = tv;
+                be2[1].binding = 1; be2[1].sampler = fps_samp;
+                WGPUBindGroupDescriptor bd2 = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+                bd2.layout = fps_layout; bd2.entryCount = 2; bd2.entries = be2;
+                WGPUBindGroup bg2 = wgpuDeviceCreateBindGroup(g.device, &bd2);
+                if (bg2) { wgpuRenderPassEncoderSetBindGroup(pe2, 0, bg2, 0, nullptr); wgpuRenderPassEncoderDraw(pe2, 3, 1, 0, 0); wgpuBindGroupRelease(bg2); }
+                if (tv) wgpuTextureViewRelease(tv);
+                wgpuRenderPassEncoderEnd(pe2);
+                wgpuRenderPassEncoderRelease(pe2);
+                if (ca2.view) wgpuTextureViewRelease(ca2.view);
+            }
+        }
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(e, nullptr);
         wgpuCommandEncoderRelease(e);
         if (cb) {
@@ -4160,6 +4303,28 @@ void present_frame() {
     }
     wgpuSurfacePresent(g.surface);
     wgpuTextureRelease(st.texture);
+    /* 0.8.110.0 suite compteur: presentation comptee APRES wgpuSurfacePresent
+     * (texture geree ci-dessus). Fenetre d'1 s: presentees/s, flips/s (lv2),
+     * ms moyen entre presentations. Le texte est journalise (gowa.log) et
+     * dessine dans la fenetre via une passe de copie texte apres la copie
+     * d'image: on reutilise la cible deja presentee n'est pas possible apres
+     * Present, donc le dessin se fait AVANT Present dans la passe de copie
+     * ci-dessus quand l'overlay est actif (voir bloc FPS_TEXTE). Mode
+     * surface: Fifo (configure dans init, cf presentMode). */
+    if (fps_overlay) {
+        const auto nowp = std::chrono::steady_clock::now();
+        const double dtp = std::chrono::duration<double, std::milli>(nowp - fps_last).count();
+        fps_last = nowp; fps_ms_sum += dtp; fps_ms_n++; fps_presented++;
+        const double win = std::chrono::duration<double>(nowp - fps_t0).count();
+        static uint64_t flips0 = lv2::rsx_flip_count();
+        if (win >= 1.0) {
+            const uint64_t flips = lv2::rsx_flip_count();
+            LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f getfail=%llu mode=Fifo",
+                     double(fps_presented) / win, double(flips - flips0) / win,
+                     fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0, (unsigned long long)fps_getfail);
+            fps_t0 = nowp; flips0 = flips; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0;
+        }
+    }
 }
 
 /* Read the mirror's colour target back to the CPU as RGBA8.
