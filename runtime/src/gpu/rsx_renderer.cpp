@@ -2121,8 +2121,32 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
              * "s->main != (loc == 1)" required main to be TRUE for a LOCAL
              * texture and could never match one. That is why a texture whose
              * data is produced by rendering into a local surface was read from
-             * guest memory instead -- which holds nothing, and sampled as noise. */
-            if (s->offset != t.offset || s->width < w || s->height < h) continue;
+             * guest memory instead -- which holds nothing, and sampled as noise.
+             * RSX horizontal 2x AA (centred/quincunx): the surface lives in
+             * memory at twice the clip width (pitch 0x2800 for a 1280 clip in
+             * R&C2), and the fullscreen composition quad re-reads it as a
+             * 2560-wide texture to downsample. The clip-sized surface must
+             * still match: the texture IS the surface at AA width. Accept a
+             * surface whose pitch-derived memory width is an integer
+             * multiple (2 or 4) of the clip width and equals the rect width
+             * (or a multiple of it), at the same height. */
+            if (s->offset != t.offset) continue;
+            {
+                uint32_t memw = s->width;
+                if (s->pitch && s->format) {
+                    /* bytes per pixel from the Vulkan format is overkill here:
+                     * pitch/width gives the AA factor directly when the clip
+                     * width is the pitch-implied width at 1x. Derive factor
+                     * from pitch vs the 5120-byte display pitch class by
+                     * comparing pitch/4 to width for 4-byte formats only:
+                     * memw = pitch/4 when that is a small multiple of width. */
+                    uint32_t pw = s->pitch / 4;
+                    if (s->width && pw > s->width && pw % s->width == 0 && pw / s->width <= 4) memw = pw;
+                }
+                bool aa_match = !s->depth() && memw > w && h == s->height && memw % w == 0;
+                if (!aa_match && (s->width < w || s->height < h)) continue;
+                if (aa_match && !exact && !larger) larger = s;
+            }
             if (s->depth() == depth_fmt) {
                 if (s->width == w && s->height == h) exact = s;
                 else if (!larger) larger = s;
@@ -2133,7 +2157,12 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         Surface* src = exact ? exact : larger ? larger : redirect;
         bool target = src && (std::find(colors.begin(), colors.end(), src) != colors.end() || src == depth);
         if (src && (src != exact || target || src == redirect)) {
-            TempImage* tmp = copy_to_temp(src, w, h, src == redirect);
+            /* AA case: rect (2560) wider than the clip surface (1280). Copy
+             * at surface size; sampling the copied region with the quad's
+             * 0..1 UVs then shows the whole frame, the hardware filter
+             * doing the AA downsample the PS3 quad performed. */
+            uint32_t cw = std::min(w, src->width), ch = std::min(h, src->height);
+            TempImage* tmp = copy_to_temp(src, cw, ch, src == redirect);
             if (!tmp) return b;
             VkComponentMapping m;
             if (src == redirect) {
