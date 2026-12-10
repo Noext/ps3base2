@@ -84,12 +84,12 @@ bool make_swapchain(void* panel_unknown) {
      * composed at half resolution, so the frame has to be scaled here -- and a
      * bilinear scale is what makes a 720p picture look right on a 1080p panel. */
     DXGI_SWAP_CHAIN_DESC1 d{};
-    /* 0.8.122.0: swapchain 1920x1080; l image 1280x720 est dessinee plein
-     * ecran par un draw GPU (texture source echantillonnee lineairement).
-     * Rejet 0.8.121: swapchain 1280x720 affiche en coin haut-gauche non
-     * etire (composition sans scaling sur cette console). */
-    d.Width = 1920;
-    d.Height = 1080;
+    /* 0.8.130.0 RETOUR SIMPLE (borne Maxime): swapchain 1280x720 en
+     * DXGI_SCALING_STRETCH; CopyResource direct, le systeme etire au
+     * plein ecran. Abandon du draw fullscreen D3D11 (noir 122-128,
+     * mesures faussees par l HDMI debranche depuis ~18h12). */
+    d.Width = 1280;
+    d.Height = 720;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
@@ -150,7 +150,7 @@ bool make_swapchain(void* panel_unknown) {
         /* 0.8.124.0: DEFAULT sans CPU access - DYNAMIC+WRITE est refuse sur
          * console ("src texture refused" au journal 0.8.122/123, ecran noir).
          * L upload passe par UpdateSubresource sur la texture DEFAULT. */
-        sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = D3D11_BIND_SHADER_RESOURCE; sd.CPUAccessFlags = 0;
+        sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = 0; sd.CPUAccessFlags = 0;  /* 0.8.130.0 CopyResource seul */
         const HRESULT hrs = g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex);
         if (FAILED(hrs)) {
             char mm[96];
@@ -189,14 +189,16 @@ bool make_swapchain(void* panel_unknown) {
                 bd.ByteWidth = sizeof(FS_VERTS); bd.Usage = D3D11_USAGE_IMMUTABLE;
                 bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
                 D3D11_SUBRESOURCE_DATA idd{}; idd.pSysMem = FS_VERTS;
-                g_dev->CreateBuffer(&bd, &idd, &g_fs_vb);
+                { const HRESULT hvb = g_dev->CreateBuffer(&bd, &idd, &g_fs_vb);
+                  if (FAILED(hvb) || !g_fs_vb) { char mm[96]; snprintf(mm, sizeof mm, "dx: VB refused 0x%08lx", (unsigned long)hvb); grove_log_appdata(mm); } }
                 const D3D11_INPUT_ELEMENT_DESC layout[] = {
                     {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                     {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 };
                 ComPtr<ID3D11InputLayout> il;
-                if (SUCCEEDED(g_dev->CreateInputLayout(layout, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &il)))
-                    g_fs_layout = il;
+                const HRESULT hil = g_dev->CreateInputLayout(layout, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &il);
+                if (SUCCEEDED(hil)) g_fs_layout = il;
+                else { char mm[96]; snprintf(mm, sizeof mm, "dx: layout refused 0x%08lx", (unsigned long)hil); grove_log_appdata(mm); }
             }
             if (SUCCEEDED(hvs) && SUCCEEDED(hps) &&
                 SUCCEEDED(g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_fs_vs)) &&
@@ -329,53 +331,8 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
-                /* 0.8.122.0: dessin plein ecran GPU de la texture source
-                 * (1280x720) sur le back buffer 1920x1080, sampler lineaire:
-                 * remplace le CopyResource 1:1 0.8.121 (image en coin).
-                 * Repli CPU historique si le pipeline n est pas pret. */
-                if (g_fs_ready && g_src_srv) {
-                    ComPtr<ID3D11RenderTargetView> rtv;
-                    const HRESULT hrtv = g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv);
-                    if (FAILED(hrtv) || !rtv) {
-                        char mm[96];
-                        snprintf(mm, sizeof mm, "dx: RTV refused 0x%08lx", (unsigned long)hrtv);
-                        grove_log_appdata(mm);
-                    }
-                    if (SUCCEEDED(hrtv) && rtv) {
-                        D3D11_VIEWPORT vp{};
-                        vp.Width = 1920.0f; vp.Height = 1080.0f; vp.MaxDepth = 1.0f;
-                        g_ctx->RSSetViewports(1, &vp);
-                        g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-                        if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());  /* 0.8.126.0 */
-                        { const FLOAT bf[4] = {0,0,0,0}; g_ctx->OMSetBlendState(g_fs_blend.Get(), bf, 0xFFFFFFFFu); }  /* 0.8.128.0 */
-                        g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
-                        g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
-                        g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
-                        g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
-                        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                        if (g_fs_vb) { UINT stride = 20, off = 0; g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &off); }
-                        if (g_fs_layout) g_ctx->IASetInputLayout(g_fs_layout.Get());
-                        g_ctx->Draw(3, 0);
-                        /* 0.8.127.0 ISOLATION: forcer l execution et compter. */
-                        g_ctx->Flush();
-                        {
-                            static uint64_t iso_n = 0;
-                            if ((++iso_n % 60) == 0) {
-                                char mm[96];
-                                snprintf(mm, sizeof mm, "dx: iso draws=%llu rtv_ok=1 fs_ready=1", (unsigned long long)iso_n);
-                                grove_log_appdata(mm);
-                            }
-                        }
-                        ID3D11ShaderResourceView* nul = nullptr;
-                        g_ctx->PSSetShaderResources(0, 1, &nul);
-                    }
-                } else {
-                    /* 0.8.127.0 ISOLATION: plus de repli silencieux - on
-                     * journalise pourquoi le draw ne tourne pas. */
-                    if (!g_fs_ready) grove_log_appdata("dx: draw skipped fs_not_ready");
-                    else if (!g_src_srv) grove_log_appdata("dx: draw skipped no_srv");
-                    else grove_log_appdata("dx: draw skipped unknown");
-                }
+                /* 0.8.130.0: CopyResource direct (aucun draw, aucun RTV lie). */
+                g_ctx->CopyResource(back.Get(), g_src_tex.Get());
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
                 const HRESULT hrp = g_swap->Present1(0, 0, &pp);
