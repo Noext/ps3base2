@@ -1768,6 +1768,26 @@ void SpuThread::process_mfc(uint32_t cmd) {
                          raddr, static_cast<unsigned long long>(rtime));
         }
 #endif
+        /* PS3BASE_PUTLLC_LINE=<hex>: env-gated per-line journal (no global cap)
+         * for one 128-byte line: who (thread/pc), result, whether the data
+         * differed from the reservation snapshot, and version drift. Splits
+         * "never attempted" from "attempted and lost to a version bump on
+         * unchanged data" -- the latter is what RPCS3 tolerates via its
+         * cmp_rdata path when spu_accurate_reservations is off. */
+        {
+            static const uint32_t want_line = [] {
+                const char* e = std::getenv("PS3BASE_PUTLLC_LINE");
+                return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~127u : 0xFFFFFFFFu;
+            }();
+            if (line == want_line) {
+                const bool same = std::memcmp(ls + (lsa & 0x3FF80), rdata, 128) == 0;
+                const uint64_t cur = rsv::version(line).load();
+                LOG_INFO("putllcline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
+                         ok ? "OK" : "FAIL", id, ctx.pc, line, same ? 1 : 0,
+                         static_cast<unsigned long long>(rtime), static_cast<unsigned long long>(cur),
+                         raddr);
+            }
+        }
         if (!ok && std::getenv("GOWA_PUTLLC_TRACE")) {
             static std::atomic<int> n{0};
             if (n.fetch_add(1) < 40)
