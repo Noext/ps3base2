@@ -202,6 +202,16 @@ struct Device {
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
     int errors = 0;
     char first_error[512] = {0};
+    /* 0.8.87.0 MESURE GPU: query set timestamp par trame (2 requetes) + buffer
+     * de resolution. Null si le device n'a pas TimestampQuery. */
+    WGPUQuerySet gpu_qs = nullptr;
+    WGPUBuffer gpu_qbuf = nullptr;
+    WGPUBuffer gpu_qbuf2 = nullptr; /* alternance lecture trame precedente */
+    WGPUBuffer* gpu_qcur = nullptr;
+    uint32_t gpu_period_ns = 0;
+    bool gpu_ts_tried = false;
+    uint64_t gpu_frame_no = 0;
+    bool gpu_ts_pending = false;
 };
 
 Device g;
@@ -651,6 +661,8 @@ void begin_pass() {
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
     g.pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
+    /* 0.8.87.0: timestamp de DEBUT de trame GPU, une fois par trame. */
+    if (g.gpu_qs && !g.gpu_ts_pending) { wgpuRenderPassEncoderWriteTimestamp(g.pass, g.gpu_qs, 0); g.gpu_ts_pending = true; }
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
@@ -2387,6 +2399,12 @@ bool init(uint32_t width, uint32_t height) {
     dl.mode = WGPUCallbackMode_AllowSpontaneous;
     dl.callback = on_device_lost;
     dd.deviceLostCallbackInfo = dl;
+    /* 0.8.87.0: feature TimestampQuery seulement si l'adaptateur l'a -- la
+     * demander a un device qui ne l'a pas fait echouer la creation. */
+    static WGPUFeatureName ts_feat = WGPUFeatureName_TimestampQuery;
+    const bool has_ts = wgpuAdapterHasFeature(g.adapter, ts_feat);
+    if (has_ts) { dd.requiredFeatureCount = 1; dd.requiredFeatures = &ts_feat; }
+    LOG_INFO("wgpu", "timestamp query adapter support: %d", int(has_ts));
     WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
     dci.mode = WGPUCallbackMode_AllowProcessEvents;
     dci.callback = on_device;
@@ -2398,6 +2416,25 @@ bool init(uint32_t width, uint32_t height) {
     }
     g.device = dr.device;
     g.queue = wgpuDeviceGetQueue(g.device);
+    /* 0.8.87.0: query set (2 timestamps) + buffer de resolution (QueryResolve|CopySrc). Aucune erreur fatale si refuse: la mesure reste muette. */
+    if (has_ts) {
+        g.gpu_period_ns = wgpuQueueGetTimestampPeriod(g.queue);
+        WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
+        qd.type = WGPUQueryType_Timestamp;
+        qd.count = 2;
+        const int e_before = g.errors;
+        g.gpu_qs = wgpuDeviceCreateQuerySet(g.device, &qd);
+        if (g.gpu_qs && g.errors == e_before) {
+            WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+            bd.size = 16;
+            bd.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
+            g.gpu_qbuf = wgpuDeviceCreateBuffer(g.device, &bd);
+            g.gpu_qbuf2 = g.gpu_qbuf ? wgpuDeviceCreateBuffer(g.device, &bd) : nullptr;
+            if (!g.gpu_qbuf || !g.gpu_qbuf2) { wgpuQuerySetRelease(g.gpu_qs); g.gpu_qs = nullptr; }
+            else g.gpu_qcur = &g.gpu_qbuf;
+        } else g.gpu_qs = nullptr;
+        LOG_INFO("wgpu", "gpu timestamp: period %u ns, query set %d", g.gpu_period_ns, int(g.gpu_qs != nullptr));
+    }
 
     /* Bindings mirror the Vulkan layout so the same SPIR-V is valid in both:
      * 0..3 uniform buffers, 16..19 vertex samplers, 32..47 fragment samplers.
@@ -4011,7 +4048,11 @@ void present_frame() {
         }
         presents++;
     }
+    /* 0.8.87.0: timestamp de FIN de trame GPU + resolution, dans le meme encoder. */
+    if (g.gpu_qs && g.pass) wgpuRenderPassEncoderWriteTimestamp(g.pass, g.gpu_qs, 1);
     end_pass();
+    WGPUBuffer* qdst = nullptr;
+    if (g.gpu_qs && g.encoder) { qdst = (g.gpu_qcur == &g.gpu_qbuf) ? &g.gpu_qbuf2 : &g.gpu_qbuf; wgpuCommandEncoderResolveQuerySet(g.encoder, g.gpu_qs, 0, 2, *qdst, 0); }
     const auto tp0 = std::chrono::steady_clock::now();
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
@@ -4022,6 +4063,39 @@ void present_frame() {
             wgpuQueueSubmit(g.queue, 1, &cb);
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
+            /* 0.8.87.0: lire les timestamps GPU de la trame PRECEDENTE (son resolve est soumis depuis une trame). Copie vers un staging mappe, borne courte: si pas pret en 50 polls, on saute cette trame de mesure. */
+            if (g.gpu_qs && g.gpu_qcur && *g.gpu_qcur) {
+                WGPUBuffer prev = *g.gpu_qcur;
+                if (qdst) g.gpu_qcur = qdst;
+                static WGPUBufferMapCallbackInfo dummy_ci; (void)dummy_ci;
+                WGPUBufferDescriptor sd = WGPU_BUFFER_DESCRIPTOR_INIT;
+                sd.size = 16; sd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+                WGPUBuffer staging = wgpuDeviceCreateBuffer(g.device, &sd);
+                if (staging) {
+                    WGPUCommandEncoder se = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+                    wgpuCommandEncoderCopyBufferToBuffer(se, prev, 0, staging, 0, 16);
+                    WGPUCommandBuffer scb = wgpuCommandEncoderFinish(se, nullptr);
+                    wgpuCommandEncoderRelease(se);
+                    if (scb) { wgpuQueueSubmit(g.queue, 1, &scb); wgpuCommandBufferRelease(scb); }
+                    struct GpuMapCb { bool done=false; bool ok=false; } gmc;
+                    WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+                    mci.mode = WGPUCallbackMode_AllowSpontaneous;
+                    mci.callback = [](WGPUMapAsyncStatus st, WGPUStringView, void* u1, void*) { auto* c = static_cast<GpuMapCb*>(u1); c->done = true; c->ok = st == WGPUMapAsyncStatus_Success; };
+                    mci.userdata1 = &gmc;
+                    wgpuBufferMapAsync(staging, WGPUMapMode_Read, 0, 16, mci);
+                    for (int i = 0; i < 50 && !gmc.done; i++) { wgpuDevicePoll(g.device, false, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+                    if (gmc.ok) {
+                        const uint64_t* tv = static_cast<const uint64_t*>(wgpuBufferGetConstMappedRange(staging, 0, 16));
+                        if (tv && g.gpu_period_ns) {
+                            const double ms = double(tv[1] - tv[0]) * double(g.gpu_period_ns) / 1e6;
+                            const uint64_t fn = ++g.gpu_frame_no;
+                            if ((fn % 10) == 0) LOG_INFO("wgpu", "gpu time frame %llu: %.2f ms (ts %llu..%llu, period %u ns)", (unsigned long long)fn, ms, (unsigned long long)tv[0], (unsigned long long)tv[1], g.gpu_period_ns);
+                        }
+                    }
+                    wgpuBufferUnmap(staging);
+                    wgpuBufferRelease(staging);
+                }
+            }
         }
     }
     /* Scratch copies of a live target (bind_for) are read by the frame just
