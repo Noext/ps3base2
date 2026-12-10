@@ -4370,3 +4370,24 @@ plus tard — l'image montre **Dev Home**, pas la coquille : le jeu a plante dan
 et l'accueil a repris le premier plan. Une capture ne prouve donc quelque chose que si
 l'application **reste** au premier plan ; a verifier dans l'image avant de la garder, et ne jamais
 conserver une capture de Dev Home (elle affiche les comptes du proprietaire).
+
+### 5.105 Desinstaller = efface LocalState (donnees du jeu) ; jamais desinstaller pour revenir a une version (2026-12-10)
+
+Mesure : apres desinstallation du paquet Grove (DELETE `/api/app/packagemanager/package`),
+`LocalState` est vide au lancement suivant (journal : `loader: cannot read .../LocalState/bin/gta/EBOOT.elf`,
+ecran = splash bleu uni de la coquille, processus vivant a 0 % CPU). Les 2,1 Gio de donnees
+(`bin/gta`, `out-gta/gen/reloc`, `disc/PS3_GAME/...`) televersees une fois ne survivent pas a une
+desinstallation. **Pour revenir a une version anterieure : reinstallar par-dessus (update,
+version inferieure refusee si une plus haute est installee -> desinstaller la plus haute,
+reinstaller l ancienne, PUIS reteleverser les donnees).** Ne jamais desinstaller sans prevision
+de reteleverser.
+
+Recopie (bac Harbor -> console, sans reboot) : `POST /api/filesystem/apps/file` avec, pour un
+fichier en sous-dossier, `path=%5CLocalState%5Cbin%5Cgta&filename=EBOOT.elf` (le dossier va dans
+`path`, PAS dans `filename` : `filename=bin/gta/EBOOT.elf` repond 200 mais n ecrit rien de lisible,
+verifie par GET derriere). Le transfert des 21 fichiers (1,9 Gio) prend ~70 s depuis le bac.
+Verification : GET du meme chemin, taille egale a la source (EBOOT.elf 8111224 octets).
+Piege associe : `tools/xbox/deploy.sh --launch` redemarre la console quand le lancement echoue
+sans processus (`no process alive: restarting the console`) -- a interdire par defaut ; lancer
+par l API directe (`POST /api/taskmanager/app?appid=<base64 AUMID>`, cookie+header CSRF).
+
