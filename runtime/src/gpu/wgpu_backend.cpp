@@ -2110,20 +2110,24 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
                      (unsigned long long)gz, (unsigned long long)n);
         }
     }
-    /* 0.8.109.0 MESURE PEAU/MINICARTE: moyennes RGBA decodees par texture
-     * (borne: 40 premieres, une ligne par texture). Les defauts restants
-     * (peau bleue, minicarte rose) apres RGBA_RAW (run21) et NO_MAPPING
-     * (run22) inchanges vivent dans decode_bc ou en amont. Comparer ces
-     * moyennes PC vs console pour la meme taille/format: si identiques,
-     * le defaut est en aval de l'upload; sinon il est dans le decode. */
+    /* 0.8.112.0 MESURE PEAU/MINICARTE (BC, piste confirmee): les journaux
+     * « fmt 133/137 » sont en VkFormat (BC1_RGBA=133, BC3=137), RSX
+     * 0x86/0x88. Borne 80 premieres uploads BC en jeu: src = octets du bloc
+     * (t.pixels, COPY du decodeur), texel0/avg/centre = apres decode_bc+
+     * mapping (rgba). Meme texture PC vs console: si texel0 inverse R/B,
+     * l'ordre des couleurs du bloc (c0/c1 565) diverge; si identique, le
+     * defaut est en aval (upload RGBA8 vs BC natif, vue SRGB). */
     {
         static std::atomic<uint32_t> navg{0};
-        if (navg.fetch_add(1, std::memory_order_relaxed) < 40 && rgba.size() >= size_t(t.width) * t.height * 4) {
+        const int fbc = int(t.vk_format);
+        if ((fbc >= 131 && fbc <= 138) && navg.fetch_add(1, std::memory_order_relaxed) < 80 && rgba.size() >= size_t(t.width) * t.height * 4) {
             uint64_t sum[4] = {0,0,0,0};
             const size_t npx = size_t(t.width) * t.height;
             for (size_t i = 0; i < npx; i++) for (int c = 0; c < 4; c++) sum[c] += rgba[i*4+c];
-            LOG_INFO("wgpu", "texavg %ux%u fmt %d bytes %llu unit %u: avg %llu,%llu,%llu,%llu texel0 %u,%u,%u,%u centre %u,%u,%u,%u",
-                     t.width, t.height, int(t.vk_format), (unsigned long long)t.bytes, unit,
+            LOG_INFO("wgpu", "texavg %ux%u fmt %d bytes %llu unit %u map %d,%d,%d,%d src %02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x: avg %llu,%llu,%llu,%llu texel0 %u,%u,%u,%u centre %u,%u,%u,%u",
+                     t.width, t.height, int(t.vk_format), (unsigned long long)t.bytes, unit, t.mapping[0], t.mapping[1], t.mapping[2], t.mapping[3],
+                     t.pixels ? t.pixels[0] : 0, t.pixels ? t.pixels[1] : 0, t.pixels ? t.pixels[2] : 0, t.pixels ? t.pixels[3] : 0,
+                     t.pixels && t.bytes > 4 ? t.pixels[4] : 0, t.pixels && t.bytes > 5 ? t.pixels[5] : 0, t.pixels && t.bytes > 6 ? t.pixels[6] : 0, t.pixels && t.bytes > 7 ? t.pixels[7] : 0,
                      (unsigned long long)(sum[0]/npx), (unsigned long long)(sum[1]/npx), (unsigned long long)(sum[2]/npx), (unsigned long long)(sum[3]/npx),
                      rgba[0], rgba[1], rgba[2], rgba[3],
                      rgba[(size_t(t.height/2)*t.width + t.width/2)*4], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+1], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+2], rgba[(size_t(t.height/2)*t.width + t.width/2)*4+3]);
@@ -4168,11 +4172,13 @@ void present_frame() {
     static auto fps_t0 = std::chrono::steady_clock::now();
     static auto fps_last = std::chrono::steady_clock::now();
     static double fps_ms_sum = 0.0; static uint64_t fps_ms_n = 0;
+    static double fps_worst = 0.0; /* pire intervalle de la seconde courante */
+    static uint64_t fps_sec_low = 0, fps_sec_tot = 0, fps_pic500 = 0; /* cumul phase */
     /* lv2::rsx_flip_count() est declaree dans main.cpp (namespace lv2). Repete ici
      * pour ne pas dependre d'un en-tete partage: meme signature, lien par nom. */
     wgpuSurfaceGetCurrentTexture(g.surface, &st);
     if (!st.texture) {
-        if (fps_overlay) { fps_getfail++; const auto nowf = std::chrono::steady_clock::now(); if (std::chrono::duration<double>(nowf - fps_t0).count() >= 1.0) { LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f getfail=%llu mode=Fifo", 0.0, 0.0, 0.0, (unsigned long long)fps_getfail); fps_t0 = nowf; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0; } }
+        if (fps_overlay) { fps_getfail++; const auto nowf = std::chrono::steady_clock::now(); if (std::chrono::duration<double>(nowf - fps_t0).count() >= 1.0) { LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f getfail=%llu mode=Fifo", 0.0, 0.0, 0.0, (unsigned long long)fps_getfail); fps_t0 = nowf; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0; fps_worst = 0.0; } }
         return;
     }
     if (g.surface_format == g.color_format) {
@@ -4200,7 +4206,8 @@ void present_frame() {
             const double win2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - fps_t0).count();
             std::snprintf(fps_buf, sizeof fps_buf, "%.1f PRES %.1f FLIP %.0fMS", fps_ms_n ? double(fps_presented) / (win2 > 0.05 ? win2 : 0.05) : 0.0, 0.0, fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0);
             if (!fps_pipe) {
-                /* 0.8.111.0: le quad 0.8.110 couvrait tout l'ecran (fond noir
+                /* 0.8.112.0: police x4 (quad x2 + glyphe x2) pour lecture a l'ecran.
+                 * 0.8.111.0: le quad 0.8.110 couvrait tout l'ecran (fond noir
                  * partout, segments verts etires en barres). Ici: seul un
                  * rectangle en haut a gauche (240x80 px sur 1280x720) est
                  * dessine; la texture texte y est mappee 1:1 (texel=1px,
@@ -4211,9 +4218,9 @@ void present_frame() {
                     "@group(0) @binding(1) var s: sampler;"
                     "struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };"
                     "@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {"
-                    "  var p = array<vec2f,3>(vec2f(-1.0,1.0), vec2f(-0.625,1.0), vec2f(-1.0,0.778));"
+                    "  var p = array<vec2f,3>(vec2f(-1.0,1.0), vec2f(-0.25,1.0), vec2f(-1.0,0.555));"
                     "  var o: VO; o.pos = vec4f(p[i], 0.0, 1.0);"
-                    "  o.uv = vec2f((p[i].x + 1.0) / 0.375, (1.0 - p[i].y) / 0.222);"
+                    "  o.uv = vec2f((p[i].x + 1.0) / 0.75, (1.0 - p[i].y) / 0.445);"
                     "  return o; }"
                     "@fragment fn fs(in: VO) -> @location(0) vec4f {"
                     "  return textureSample(t, s, in.uv); }";
@@ -4273,13 +4280,15 @@ void present_frame() {
                     0x4,0x2,0x1,0x0,0x0 };
                 static uint8_t img[240 * 80 * 4];
                 for (size_t i = 0; i < sizeof img; i += 4) { img[i] = 0; img[i+1] = 0; img[i+2] = 0; img[i+3] = 0; }
+                /* Police x2 (bloc 2x2 par pixel de glyphe), pas 8 px/caractere. */
                 auto glyph = [&](int gi, int x, int y) {
                     for (int r = 0; r < 5; r++) { const uint8_t row = F5[gi * 5 + r];
                         for (int cpin = 0; cpin < 3; cpin++) { if (!(row & (1u << (2 - cpin)))) continue;
-                            const int px = x + cpin, py = y + r;
-                            if (px < 0 || px >= 240 || py < 0 || py >= 80) continue;
-                            const size_t o = (size_t(py) * 240 + px) * 4;
-                            img[o] = 40; img[o+1] = 230; img[o+2] = 40; img[o+3] = 255; } } };
+                            for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
+                                const int px = x + cpin * 2 + dx, py = y + r * 2 + dy;
+                                if (px < 0 || px >= 240 || py < 0 || py >= 80) continue;
+                                const size_t o = (size_t(py) * 240 + px) * 4;
+                                img[o] = 40; img[o+1] = 230; img[o+2] = 40; img[o+3] = 255; } } } };
                 auto putch = [&](char ch, int x, int y) {
                     int gi = (ch >= '0' && ch <= '9') ? ch - '0' : ch == ' ' ? 10 : ch == '.' ? 11 : 12;
                     glyph(gi, x, y); };
@@ -4287,7 +4296,7 @@ void present_frame() {
                 const double msm = fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0;
                 char line[32];
                 std::snprintf(line, sizeof line, "%.1fPRES%uMS", pres, unsigned(msm));
-                for (int i = 0; line[i]; i++) putch(line[i], 4 + i * 4, 6);
+                for (int i = 0; line[i]; i++) putch(line[i], 8 + i * 8, 8);
                 WGPUTexelCopyTextureInfo dt = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
                 dt.texture = fps_tex; dt.aspect = WGPUTextureAspect_All;
                 WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
@@ -4345,14 +4354,19 @@ void present_frame() {
         const auto nowp = std::chrono::steady_clock::now();
         const double dtp = std::chrono::duration<double, std::milli>(nowp - fps_last).count();
         fps_last = nowp; fps_ms_sum += dtp; fps_ms_n++; fps_presented++;
+        if (dtp > fps_worst) fps_worst = dtp;
+        if (dtp > 500.0) fps_pic500++;
         const double win = std::chrono::duration<double>(nowp - fps_t0).count();
         static uint64_t flips0 = lv2::rsx_flip_count();
         if (win >= 1.0) {
             const uint64_t flips = lv2::rsx_flip_count();
-            LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f getfail=%llu mode=Fifo",
-                     double(fps_presented) / win, double(flips - flips0) / win,
-                     fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0, (unsigned long long)fps_getfail);
-            fps_t0 = nowp; flips0 = flips; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0;
+            const double pres_s = double(fps_presented) / win;
+            fps_sec_tot++; if (pres_s < 3.0) fps_sec_low++;
+            LOG_INFO("wgpu", "fps_overlay: presentees=%.1f/s flips=%.1f/s ms=%.1f pire=%.0fms getfail=%llu mode=Fifo cum_low3=%llu/%llu pic500=%llu",
+                     pres_s, double(flips - flips0) / win,
+                     fps_ms_n ? fps_ms_sum / double(fps_ms_n) : 0.0, fps_worst, (unsigned long long)fps_getfail,
+                     (unsigned long long)fps_sec_low, (unsigned long long)fps_sec_tot, (unsigned long long)fps_pic500);
+            fps_t0 = nowp; flips0 = flips; fps_presented = 0; fps_getfail = 0; fps_ms_sum = 0; fps_ms_n = 0; fps_worst = 0.0;
         }
     }
 }
