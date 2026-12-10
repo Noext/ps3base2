@@ -902,7 +902,13 @@ VpEntry* vertex_program() {
         std::vector<uint32_t> canon(g_vp_canon, g_vp_canon + 544 * 4);
         g_compile_pool.submit([&e, canon = std::move(canon), st = g_vp_canon_start] {
             VertexProgramInfo vp = decompile_vertex_program(canon.data(), st);
-            if (wgpu::enabled() && vp.valid) g_vp_wgpu_glsl = decompile_vertex_program_wgpu(canon.data(), st).glsl;
+            /* 0.8.106.0 FLIP Y PERDU (voie async): le GLSL wgpu (avec -xy.y) etait
+             * ecrit dans la globale partagee g_vp_wgpu_glsl mais jamais recopie
+             * dans e.wgpu_glsl, donc finish_vp retombait sur le GLSL Vulkan sans
+             * flip -> monde retourne quand un programme VP monde est compile en
+             * arriere-plan (budget sync depasse), CJ/HUD droits car passes sync
+             * ou 2D. Copie directe dans l'entree, comme la voie fragment. */
+            if (wgpu::enabled() && vp.valid) e.wgpu_glsl = decompile_vertex_program_wgpu(canon.data(), st).glsl;
             e.inputs = vp.input_mask | 1u;
             if (vp.valid) finish_vp(e, vp.glsl);
             else e.ready.store(true, std::memory_order_release);
