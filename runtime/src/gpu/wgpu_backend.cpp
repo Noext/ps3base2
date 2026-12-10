@@ -2897,7 +2897,10 @@ bool bind_for(const DrawInputs& in) {
          * setBindGroup. An invalid bind group is created successfully and only
          * fails when it is used, so the check has to be around creation. */
         const int before = g.errors;
-        wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
+        /* 0.8.74.0: no error scope per draw either -- it was pushed here and
+         * popped (with a sleep-poll) right after creation, ~87 us/draw more.
+         * Validation errors still surface through wgpu's own error log and
+         * the device-lost callback; the per-draw drain is what is removed. */
         /* wgpu-native PANICS on an invalid entry ("invalid bind group entry for
          * bind group descriptor", conv.rs) and the panic aborts the process. A
          * null view or sampler is the usual cause, so check before asking: a draw
@@ -3046,44 +3049,21 @@ bool bind_for(const DrawInputs& in) {
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
         }
-        /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
-         * device to go idle, and doing that after EVERY bind group creation puts
-         * a full GPU round trip inside the draw loop. Measured: the mirror held
-         * 2-3 images per second in the loaded phase with ~1 000 draws per second,
-         * i.e. about half a millisecond per draw on the CPU, while the same code
-         * on Vulkan ran at 60. The error scope still reports; it is drained by
-         * the polls that happen once per frame and at submit. */
+        /* Poll and error scope are NOT per draw any more. Measured in
+         * 0.8.73.0: poll 546 us/draw + scope 87 us/draw = 633 us of the ~900 us
+         * bind_for cost, on the hot path, only to learn whether THIS group was
+         * rejected. Neither is pushed/drained per draw now (see the push
+         * removal above): a rejected group is left to wgpu's own validation
+         * log instead of aborting the draw here. This is the one change of
+         * 0.8.74.0. A periodic poll (every 1024 draws) keeps events flowing. */
         {
-            StageTimer _sp(&t_poll_us);
-            const auto p0 = std::chrono::steady_clock::now();
-            wgpuDevicePoll(g.device, false, nullptr);
-            t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
-        }
-        /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
-         * and the wait that follows is what makes it fire. */
-        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-        pci.mode = WGPUCallbackMode_AllowProcessEvents;
-        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
-            auto* out = static_cast<std::pair<int, std::string>*>(u1);
-            out->first = int(type);
-            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
-                out->second.assign(msg.data ? msg.data : "", size_t(msg.length));
+            static thread_local uint32_t since_poll = 0;
+            if ((++since_poll & 0x3FFu) == 0) {
+                StageTimer _sp(&t_poll_us);
+                const auto p0 = std::chrono::steady_clock::now();
+                wgpuDevicePoll(g.device, false, nullptr);
+                t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
             }
-        };
-        std::pair<int, std::string> scope{WGPUErrorType_NoError, {}};
-        pci.userdata1 = &scope;
-        const auto sc0 = std::chrono::steady_clock::now();
-        wgpuDevicePopErrorScope(g.device, pci);
-        for (int i = 0; i < 200 && scope.first == WGPUErrorType_NoError && scope.second.empty(); i++) {
-            wgpuInstanceProcessEvents(g.instance);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-        t_bg_scope_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sc0).count()), std::memory_order_relaxed);
-        if (!scope.second.empty()) {
-            static int logged = 0;
-            if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
-            s.skipped++;
-            return false;
         }
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
