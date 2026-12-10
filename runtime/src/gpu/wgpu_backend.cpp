@@ -2802,6 +2802,9 @@ bool bind_for(const DrawInputs& in) {
                     for (auto& c : g_uni_cache) { c.bytes.clear(); c.buf = nullptr; c.off = 0; c.valid = false; }
                     g_uni_cache_frame = g_frame_no.load(std::memory_order_relaxed);
                 }
+                /* 0.8.140.0: un ring fraichement alloue invalide les slots
+                 * memorises (ils reference l ancien buffer). */
+                if (!g.ring || uc.buf != g.ring) { uc.bytes.clear(); uc.buf = nullptr; uc.off = 0; uc.valid = false; }
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
                     stage_flush(g.ring);
@@ -3111,6 +3114,14 @@ bool bind_for(const DrawInputs& in) {
              * pas partager un groupe). dyn[] = offsets reels des bindings 0..3. */
             for (uint32_t di = 0; di < 4; di++) {
                 const uint64_t h = uint64_t(dyn[di]);
+                bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
+            }
+            /* 0.8.140.0: le POINTEUR du buffer ring fait aussi partie de l
+             * identite (le ring peut changer de buffer en cours de trame;
+             * dyn seul ne distingue pas deux buffers differents aux memes
+             * offsets). be[0..3].buffer = le ring de chaque binding. */
+            for (uint32_t di = 0; di < 4 && di < be.size(); di++) {
+                const uint64_t h = uint64_t(reinterpret_cast<uintptr_t>(be[di].buffer));
                 bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
             }
             const auto bf_ck0 = std::chrono::steady_clock::now();
