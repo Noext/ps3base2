@@ -3201,7 +3201,13 @@ bool draw() {
         if (inline_draw) inline_offset += host;
         if (!(vp->inputs & (1u << i))) continue;
         RingAlloc a;
-        bool constant = !size;
+        /* Immediate-mode draws ignore the array format entirely (RPCS3
+         * RSXDrawCommands: in immediate rendering all vertex setup is
+         * ignored, and a push buffer with >1 vertex wins over the array).
+         * A size-0 (disabled) array format therefore must not collapse an
+         * imv_draw attribute to its single last immediate value: the
+         * per-vertex values in g_imv are the vertices. */
+        bool constant = !size && !imv_draw;
         uint32_t base = 0;
         if (!constant && !inline_draw) {
             uint32_t off = R(VERTEX_ARRAY_OFFSET + i * 4);
