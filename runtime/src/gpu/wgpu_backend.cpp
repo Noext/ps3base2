@@ -3383,6 +3383,22 @@ void draw(const DrawInputs& in) {
                      v4(8,0).c_str(), v4(8,1).c_str(), v4(8,2).c_str(), v4(8,3).c_str());
         }
     }
+    /* BLEND CONSTANT PROBE (log only). Both fullscreen candidates paint with
+     * blend 1/5/6; the published colour is (R high, G 0, B high). That is the
+     * signature of a constant blend source (1,0,1) or a wrong factor pair.
+     * Print the blend constant and factors actually sent for these draws. */
+    if ((in.fp_hash == 0xd962a5a2efcab5cduLL || in.fp_hash == 0x88f36af86d95d527ull) && in.vertex_count == 4) {
+        static std::atomic<uint64_t> nbc{0};
+        const uint64_t occ = nbc.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5010) {
+            LOG_INFO("wgpu", "blend state occ %llu vp %llx fp %llx blend %u sf %u df %u sfa %u dfa %u eq %u eqa %u const %.4f %.4f %.4f %.4f wm 0x%x",
+                     (unsigned long long)occ, (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                     in.blend_enable, in.sfactor, in.dfactor, in.sfactor_alpha, in.dfactor_alpha,
+                     in.equation, in.equation_alpha,
+                     double(in.blend_constant[0]), double(in.blend_constant[1]),
+                     double(in.blend_constant[2]), double(in.blend_constant[3]), in.write_mask);
+        }
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
