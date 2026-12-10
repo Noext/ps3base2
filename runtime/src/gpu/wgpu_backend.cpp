@@ -2110,17 +2110,24 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
                      (unsigned long long)gz, (unsigned long long)n);
         }
     }
-    /* 0.8.112.0 MESURE PEAU/MINICARTE (BC, piste confirmee): les journaux
+    /* 0.8.113.0 MESURE PEAU/MINICARTE (BC, piste confirmee): les journaux
      * « fmt 133/137 » sont en VkFormat (BC1_RGBA=133, BC3=137), RSX
      * 0x86/0x88. Borne 80 premieres uploads BC en jeu: src = octets du bloc
      * (t.pixels, COPY du decodeur), texel0/avg/centre = apres decode_bc+
      * mapping (rgba). Meme texture PC vs console: si texel0 inverse R/B,
      * l'ordre des couleurs du bloc (c0/c1 565) diverge; si identique, le
-     * defaut est en aval (upload RGBA8 vs BC natif, vue SRGB). */
+     * defaut est en aval (upload RGBA8 vs BC natif, vue SRGB).
+     * 0.8.112 borne cassée: compteur global consomme par les textures boot
+     * (fmt 9 R8 puis 1024² monde), jamais la peau (128² char, t>80 s).
+     * Ici borne PAR TAILLE utile (128x128/256x256/512x512/1024x1024 BC1/BC3
+     * en jeu), apres 60 s de run, pour capter enfin les uploads personnage. */
     {
         static std::atomic<uint32_t> navg{0};
         const int fbc = int(t.vk_format);
-        if ((fbc >= 131 && fbc <= 138) && navg.fetch_add(1, std::memory_order_relaxed) < 80 && rgba.size() >= size_t(t.width) * t.height * 4) {
+        static const auto texavg_t0 = std::chrono::steady_clock::now();
+        const double texavg_dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - texavg_t0).count();
+        const bool texavg_size = (t.width == 128 && t.height == 128) || (t.width == 256 && t.height == 256) || (t.width == 512 && t.height == 512) || (t.width == 1024 && t.height == 1024);
+        if ((fbc >= 131 && fbc <= 138) && texavg_size && texavg_dt > 60.0 && navg.fetch_add(1, std::memory_order_relaxed) < 120 && rgba.size() >= size_t(t.width) * t.height * 4) {
             uint64_t sum[4] = {0,0,0,0};
             const size_t npx = size_t(t.width) * t.height;
             for (size_t i = 0; i < npx; i++) for (int c = 0; c < 4; c++) sum[c] += rgba[i*4+c];
