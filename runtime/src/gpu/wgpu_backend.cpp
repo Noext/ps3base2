@@ -3046,18 +3046,21 @@ bool bind_for(const DrawInputs& in) {
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
         }
-        /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
-         * device to go idle, and doing that after EVERY bind group creation puts
-         * a full GPU round trip inside the draw loop. Measured: the mirror held
-         * 2-3 images per second in the loaded phase with ~1 000 draws per second,
-         * i.e. about half a millisecond per draw on the CPU, while the same code
-         * on Vulkan ran at 60. The error scope still reports; it is drained by
-         * the polls that happen once per frame and at submit. */
+        /* 0.8.76.0: UN SEUL changement vs 0.8.73.0 -- le poll par draw est
+         * retire (il coutait 546 us/draw mesures). Le error scope (push plus
+         * haut, pop et refus de groupe juste apres) est CONSERVE tel quel:
+         * 0.8.74.0 avait retire les trois a la fois et l'image a regresse
+         * (CJ tete en bas) pendant que le cout se deplacait hors draw.
+         * Ici on isole la cause du poll. Un poll periodique tous les 1024
+         * draws garde les evenements en mouvement sans payer par draw. */
         {
-            StageTimer _sp(&t_poll_us);
-            const auto p0 = std::chrono::steady_clock::now();
-            wgpuDevicePoll(g.device, false, nullptr);
-            t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
+            static thread_local uint32_t since_poll = 0;
+            if ((++since_poll & 0x3FFu) == 0) {
+                StageTimer _sp(&t_poll_us);
+                const auto p0 = std::chrono::steady_clock::now();
+                wgpuDevicePoll(g.device, false, nullptr);
+                t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
+            }
         }
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
          * and the wait that follows is what makes it fire. */
