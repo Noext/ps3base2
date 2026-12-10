@@ -782,6 +782,18 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             g.fs_modules[in.fp_hash] = fs;
         }
     }
+    /* NDC MODULE PROBE (log only). The NDC quad has fc0=(1,0,0,0) and no
+     * texture. Print whether the trivial shader is bound for its program
+     * and the fragment module pointer actually selected. */
+    if (in.fp_hash == 0x9db5d20f92f6796cull) {
+        static std::atomic<uint64_t> nndm{0};
+        const uint64_t occ = nndm.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5 && occ < 9) {
+            LOG_INFO("wgpu", "ndc module occ %llu trivial_fs %d fs %p pipeline_cache_hit %d",
+                     (unsigned long long)occ, trivial_fs ? 1 : 0, (void*)fs,
+                     it != g.pipelines.end() ? 1 : 0);
+        }
+    }
     /* COMPOSITE MODULE BIND PROBE (log only). The compiled GLSL for fp
      * d962a5a2… emits vec4(0) on both targets, yet the published frames are
      * magenta (measured in 0.8.40.0). This prints, at the moment the fragment
