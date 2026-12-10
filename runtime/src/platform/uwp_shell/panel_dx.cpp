@@ -167,10 +167,13 @@ bool make_swapchain(void* panel_unknown) {
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
             /* 0.8.123.0: VB explicite (3 sommets, positions NDC + uv) - le
              * triangle SV_VertexID 0.8.122 rendait du noir sur console. */
+            /* 0.8.125.0: sommets en ordre ANTI-horaire vu ecran (Y vers le bas):
+             * (-1,-1) -> (-1,3) -> (3,-1). L ordre horaire precedent etait
+             * culle par la regle par defaut (front CCW, cul_back) -> noir. */
             static const float FS_VERTS[18] = {
                 -1.0f,-1.0f,0.0f, 0.0f,1.0f,
-                 3.0f,-1.0f,0.0f, 2.0f,1.0f,
                 -1.0f, 3.0f,0.0f, 0.0f,-1.0f,
+                 3.0f,-1.0f,0.0f, 2.0f,1.0f,
             };
             {
                 D3D11_BUFFER_DESC bd{};
