@@ -313,11 +313,27 @@ LV2_SYSCALL(182, sys_spu_thread_read_ls) {
     return CELL_OK;
 }
 
+namespace {
+/* Measurement only (SSX round 59): env-gated bounded log of the PPU->SPU
+ * link calls (write_snr/write_mb/connect_event/bind_queue) with thread,
+ * SPU id and queue/value, so "no SPU ever gets work or a queue" is proven
+ * instead of inferred. Nothing else changes. */
+inline void spu_link_trace(const char* what, ppu::Context& ctx, uint32_t a, uint32_t b) {
+    static const bool on = std::getenv("PS3BASE_SPU_LINK_TRACE") != nullptr;
+    if (!on) return;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) >= 80) return;
+    LOG_INFO("spulink", "%s spu=0x%x arg=0x%x by th=0x%x lr=0x%08x", what, a, b,
+             ctx.thread_id, static_cast<uint32_t>(ctx.lr));
+}
+}  // namespace
+
 LV2_SYSCALL(184, sys_spu_thread_write_snr) {
     auto t = find_thread(u32arg(ctx, 0));
     if (!t) return CELL_ESRCH;
     if (u32arg(ctx, 1) > 1) return CELL_EINVAL;
     t->push_snr(u32arg(ctx, 1), u32arg(ctx, 2));
+    spu_link_trace("write_snr", ctx, u32arg(ctx, 0), u32arg(ctx, 2));
     return CELL_OK;
 }
 
@@ -365,6 +381,7 @@ LV2_SYSCALL(190, sys_spu_thread_write_spu_mb) {
     auto t = find_thread(u32arg(ctx, 0));
     if (!t) return CELL_ESRCH;
     t->push_in_mbox(u32arg(ctx, 1));
+    spu_link_trace("write_mb", ctx, u32arg(ctx, 0), u32arg(ctx, 1));
     return CELL_OK;
 }
 
@@ -375,6 +392,7 @@ LV2_SYSCALL(191, sys_spu_thread_connect_event) {
     if (et != 1 || port > 63) return CELL_EINVAL;
     if (t->spup[port]) return CELL_EISCONN;
     t->spup[port] = u32arg(ctx, 1);
+    spu_link_trace("connect_event", ctx, u32arg(ctx, 0), u32arg(ctx, 1));
     return CELL_OK;
 }
 
@@ -401,6 +419,7 @@ LV2_SYSCALL(193, sys_spu_thread_bind_queue) {
         if (!qid) {
             n = num;
             qid = u32arg(ctx, 1);
+            spu_link_trace("bind_queue", ctx, u32arg(ctx, 0), u32arg(ctx, 1));
             return CELL_OK;
         }
     }
