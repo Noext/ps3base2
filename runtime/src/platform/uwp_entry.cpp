@@ -152,6 +152,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.116.0 MESURE PURE (temporaire): echantillonnage thread RSX/FIFO
+     * (parts DestroyAllocation2). A retirer apres mesure. */
+    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
+    _putenv_s("GOWA_PROFILE_FIFO", "1");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     ps3base::uwp::set_swapchain_panel(panel_native);
@@ -264,6 +268,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.116.0 MESURE PURE (temporaire): echantillonnage thread RSX/FIFO
+     * (parts DestroyAllocation2). A retirer apres mesure. */
+    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
+    _putenv_s("GOWA_PROFILE_FIFO", "1");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     /* the magenta self-test is over: the game draws now */
