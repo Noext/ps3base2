@@ -115,6 +115,7 @@ std::atomic<uint64_t> t_bg_create_us{0}, t_bg_set_us{0}, t_bg_poll_us{0}, t_bg_s
  * remainder must add up to the window. */
 std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0}, lg_n{0};
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
+std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
  * draw in SetBindGroup; that run also returned BEFORE the per-draw poll, so the
  * D3D12 queue was no longer throttled. This flag keeps the reuse AND the poll so
@@ -4148,6 +4149,11 @@ void draw(const DrawInputs& in) {
                      pre / 1000.0, 100.0 * pre / 1000.0 / wall_ms, prof / 1000.0, 100.0 * prof / 1000.0 / wall_ms,
                      tail / 1000.0, 100.0 * tail / 1000.0 / wall_ms, post / 1000.0, 100.0 * post / 1000.0 / wall_ms,
                      chunk_us / 1000.0, wall_ms - draws_ms, 100.0 * (wall_ms - draws_ms) / wall_ms);
+            {  /* 0.8.169.0 ventilation interne du chunk (fenetre ledger) */
+                const uint64_t ckf = lg_ck_flush_us.exchange(0), cke = lg_ck_endpass_us.exchange(0), ckfi = lg_ck_finish_us.exchange(0), cks = lg_ck_submit_us.exchange(0), ckn = lg_ck_note_us.exchange(0);
+                LOG_INFO("wgpu", "chunk detail: flush %.2f endpass %.2f finish %.2f submit %.2f note %.2f (ms/1000 draws)",
+                         ckf / 1000.0, cke / 1000.0, ckfi / 1000.0, cks / 1000.0, ckn / 1000.0);
+            }
             win_start = lg_exit;
             nwin.store(n);
         }
@@ -4184,15 +4190,16 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
-                stageu_flush();  /* 0.8.157.0: le tampon part avant le submit du chunk */
+                { const auto _ck0 = std::chrono::steady_clock::now(); stageu_flush(); lg_ck_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck0).count()), std::memory_order_relaxed); }  /* 0.8.157.0 */
                 if (g.encoder) {
-                    end_pass();
-                    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
+                    { const auto _ck1 = std::chrono::steady_clock::now(); end_pass(); lg_ck_endpass_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck1).count()), std::memory_order_relaxed); }
+                    WGPUCommandBuffer cb = nullptr;
+                    { const auto _ck2 = std::chrono::steady_clock::now(); cb = wgpuCommandEncoderFinish(g.encoder, nullptr); lg_ck_finish_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck2).count()), std::memory_order_relaxed); }
                     wgpuCommandEncoderRelease(g.encoder);
                     g.encoder = nullptr;
                     if (cb) {
-                        { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
-                        ring_note_submit();
+                        { const auto _ck3 = std::chrono::steady_clock::now(); c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); lg_ck_submit_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck3).count()), std::memory_order_relaxed); }  /* 0.8.151.0 */
+                        { const auto _ck4 = std::chrono::steady_clock::now(); ring_note_submit(); lg_ck_note_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck4).count()), std::memory_order_relaxed); }
                         wgpuCommandBufferRelease(cb);
                     }
                 }
