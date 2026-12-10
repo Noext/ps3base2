@@ -626,6 +626,10 @@ struct CBTTarget {
     WGPUTexture depth = nullptr;
     WGPUTextureView color_view = nullptr;
     WGPUTextureView depth_view = nullptr;
+    /* 0.8.158.0: vue 2D explicite pour les unites adossees a cette surface
+     * (target_view_for_unit). Creee une fois, reutilisee: avant, chaque draw
+     * creait une vue neuve, donc une cle de cache BG neuve a chaque draw. */
+    WGPUTextureView unit_view = nullptr;
 };
 struct TargetKey {
     uint32_t offset;
@@ -655,16 +659,21 @@ WGPURenderPipeline g_cur_pipeline = nullptr;
 std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
 WGPUTextureView target_view_for_unit(uint32_t off, bool main, uint32_t fmt) {
+    (void)fmt;
     for (auto& kv : g_targets) {
         const TargetKey& k = kv.first;
         if (k.offset == off && k.main == main && kv.second.color) {
-            WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-            vd.format = WGPUTextureFormat(k.color_format);
-            vd.dimension = WGPUTextureViewDimension_2D;
-            vd.mipLevelCount = 1;
-            vd.arrayLayerCount = 1;
-            (void)fmt;
-            return wgpuTextureCreateView(kv.second.color, &vd);
+            /* 0.8.158.0: meme descripteur qu avant (format de la surface,
+             * 2D, 1 niveau), cree UNE fois et memorise dans la cible. */
+            if (!kv.second.unit_view) {
+                WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+                vd.format = WGPUTextureFormat(k.color_format);
+                vd.dimension = WGPUTextureViewDimension_2D;
+                vd.mipLevelCount = 1;
+                vd.arrayLayerCount = 1;
+                kv.second.unit_view = wgpuTextureCreateView(kv.second.color, &vd);
+            }
+            return kv.second.unit_view;
         }
     }
     return nullptr;
@@ -4994,6 +5003,7 @@ void shutdown() {
     for (int gi = 0; gi < 3; gi++) { for (WGPUBindGroup bg : g.bg_retiring[gi]) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); g.m_bg_destroyed.fetch_add(1, std::memory_order_relaxed); } g.bg_retiring[gi].clear(); }
     clear_bind_cache("shutdown");
     for (auto& kv : g_targets) {
+        if (kv.second.unit_view) wgpuTextureViewRelease(kv.second.unit_view);  /* 0.8.158.0 */
         if (kv.second.color_view) wgpuTextureViewRelease(kv.second.color_view);
         if (kv.second.color) wgpuTextureRelease(kv.second.color);
         if (kv.second.depth_view) wgpuTextureViewRelease(kv.second.depth_view);
