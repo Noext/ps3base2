@@ -1052,15 +1052,35 @@ static bool loop_flag_probe(ppu::Context& ctx) {
     return false;
 }
 
-/* PS3BASE_COPIER_PROBE=1: SSX EA thread entries, observation only.
+/* PS3BASE_COPIER_PROBE=1: SSX FileCopier true entry, observation only.
  *
- * f_001a7594 (ssx_023.cpp) creates the EA work thread: it calls the event
- * queue helper f_00762b68, then f_00815cb4/f_0021cea0 to post an event, and
- * registers two fields (0x1a96d38+3000) through f_00761798. f_001a76c8 is
- * the thread entry: it pops one event through f_001aed38. On SSX the
- * FileCopier thread (entry 0x1a76d90, object 0x1be55b0) exits in ~3 ms
- * without any file call, so log args at creator and entry, the queue head
- * fields the helpers use (+0/+4/+8), and the popped event type. */
+ * The journal entry 0x1a76d90 is an OPD slot: call_opd reads code+TOC and
+ * dispatches to 0xa7f944 (measured in the EBOOT). f_00a7f944 reads the
+ * work object r3 fields +16/+20/+24/+36, branches on the +24 byte, calls a
+ * +36/vtable pointer, decrements +40, then f_00028518 (call_import 318).
+ * The earlier guards on 0x1a7594/0x1a76c8/0x1aed38 were generic EA helpers
+ * (run17-18: filtered, zero hits on FileCopier); they are kept filtered
+ * below only as a cross-check and must stay silent on this thread. */
+static bool copier_true_entry_probe(ppu::Context& ctx) {
+    /* f_00a7f944(work object in r3): log every field it branches on. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    auto rb = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 1)) ? vm::ptr(obj + off)[0] : 0xffu; };
+    const uint32_t p36 = rd(36);
+    const uint32_t p16 = rd(16);
+    LOG_INFO("copierprobe", "true-entry #%d th=0x%x '%s' lr=0x%08x obj=0x%08x [+8]=0x%08x [+12]=0x%08x [+16]=0x%08x [+20]=0x%08x [+24]=0x%02x [+32]=0x%08x [+36]=0x%08x [+40]=0x%08x [+44]=0x%08x p36[+0]=0x%08x p16[+0]=0x%08x p16[+8]=0x%08x",
+             k, ctx.thread_id, self->name.c_str(), static_cast<uint32_t>(ctx.lr), obj,
+             rd(8), rd(12), p16, rd(20), rb(24), rd(32), p36, rd(40), rd(44),
+             (p36 && vm::range_mapped(p36, 4)) ? vm::read32(p36) : 0xdeadbeefu,
+             (p16 && vm::range_mapped(p16, 4)) ? vm::read32(p16) : 0xdeadbeefu,
+             (p16 && vm::range_mapped(p16 + 8, 4)) ? vm::read32(p16 + 8) : 0xdeadbeefu);
+    return false;
+}
 static bool copier_creator_probe(ppu::Context& ctx) {
     /* Filter first, count second: run17 showed f_001a7594 is a generic EA
      * spawner called in a loop by LoopSimulation (obj 0x407ff438); the
@@ -1414,10 +1434,11 @@ void init() {
      * Assign it again after the guard is registered. */
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
     if (std::getenv("PS3BASE_COPIER_PROBE")) {
+        add_guard(0xa7f944, copier_true_entry_probe);
         add_guard(0x1a7594, copier_creator_probe);
         add_guard(0x1a76c8, copier_entry_probe);
         add_guard(0x1aed38, copier_pop_probe);
-        LOG_INFO("copierprobe", "guards installed: f_001a7594 (creator), f_001a76c8 (thread entry), f_001aed38 (event pop)");
+        LOG_INFO("copierprobe", "guards installed: f_00a7f944 (true FileCopier entry), f_001a7594 (creator xcheck), f_001a76c8 (entry xcheck), f_001aed38 (pop xcheck)");
     }
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
