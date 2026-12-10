@@ -479,6 +479,13 @@ struct LineReader {
 void fifo_thread() {
     host::set_thread_name("RSX FIFO");
     placement::apply("fifo");
+    /* 0.8.145.0 ENV CONSOLE: placement epingle etait coupe (GOWA_PLACE=off)
+     * par crainte d epingler hors du conteneur -- ce qui laisse le thread
+     * FIFO a priorite normale, en concurrence avec tout le reste sur les
+     * coeurs limites. Priorite haute posee directement (mesure avant/apres
+     * ledger/drawprof en jeu). Sans affinite: le masque du conteneur reste
+     * libre de placer. */
+    host::set_priority(THREAD_PRIORITY_HIGHEST);
     g_fifo_handle = host::current_native();
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
     LOG_INFO("rsx", "null RSX FIFO thread started");
