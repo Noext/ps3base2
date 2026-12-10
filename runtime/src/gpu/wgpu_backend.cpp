@@ -1984,6 +1984,22 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
     td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     td.dimension = dim;
+    /* COPY DECODE PROBE (log only). The published colour has G exactly 0; the
+     * copy texture is BC3 (fmt 137). Print the first decoded texels of THIS
+     * exact texture (1024x576) at upload time, after the general decode probe
+     * above (which only covers 1024x1024/1280x960). */
+    if (t.vk_format == 137 && t.width == 1024 && t.height == 576) {
+        static std::atomic<uint32_t> ncd{0};
+        if (ncd.fetch_add(1, std::memory_order_relaxed) < 4 && rgba.size() >= 64) {
+            const uint8_t* src = t.pixels;
+            LOG_INFO("wgpu", "copy decode %ux%u fmt %d bytes %llu: src16 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x | texel0-3 %u,%u,%u,%u %u,%u,%u,%u %u,%u,%u,%u %u,%u,%u,%u",
+                     t.width, t.height, int(t.vk_format), (unsigned long long)t.bytes,
+                     src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7],
+                     src[8], src[9], src[10], src[11], src[12], src[13], src[14], src[15],
+                     rgba[0], rgba[1], rgba[2], rgba[3], rgba[4], rgba[5], rgba[6], rgba[7],
+                     rgba[8], rgba[9], rgba[10], rgba[11], rgba[12], rgba[13], rgba[14], rgba[15]);
+        }
+    }
     td.size = dim == WGPUTextureDimension_1D ? WGPUExtent3D{t.width, 1, 1} : WGPUExtent3D{t.width, t.height, 1};
     /* PS3BASE_WGPU_TEX_SRGB=1 uploads the mirror's textures as
      * RGBA8UnormSrgb, i.e. requests the same automatic linearisation the Vulkan
