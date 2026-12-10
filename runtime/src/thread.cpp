@@ -45,10 +45,21 @@ void body(std::shared_ptr<Thread> t) {
     t->native = host::current_native();
     host::set_thread_name("PPU " + t->name);
     placement::apply("ppu:" + t->name);
+    /* 0.8.99.0 MESURE: GOWA_PROFILE_PPU accepte une LISTE separee par virgules
+     * (RenderQueue,main_thread,...); nom vide = tous les threads PPU. Avant:
+     * un seul nom exact, donc un seul thread profile par run. */
     if (const char* e = std::getenv("GOWA_PROFILE_PPU")) {
-        if (t->name == e) {
-            crash::profile_thread(host::current_native(), e);
+        bool match = !e[0];
+        std::string list(e);
+        size_t pos = 0;
+        while (!match && pos < list.size()) {
+            size_t comma = list.find(',', pos);
+            std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            if (one == t->name) match = true;
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
         }
+        if (match) crash::profile_thread(host::current_native(), t->name.c_str());
     }
     LOG_INFO("ppu", "thread 0x%x '%s' start entry opd 0x%08x", t->id, t->name.c_str(), t->entry_opd);
     /* PS3BASE_THREAD_ARG_TRACE=1: the argument buffer AS THE THREAD SEES IT. The create-time dump
