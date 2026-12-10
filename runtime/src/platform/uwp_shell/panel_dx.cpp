@@ -34,6 +34,7 @@ ComPtr<ID3D11PixelShader> g_fs_ps;
 ComPtr<ID3D11SamplerState> g_fs_samp;
 ComPtr<ID3D11Buffer> g_fs_vb;
 ComPtr<ID3D11BlendState> g_fs_blend;
+ComPtr<ID3D11InputLayout> g_fs_layout;  /* 0.8.123.0 */
 bool g_fs_ready = false;  /* 0.8.122.0 */
 UINT g_w = 0, g_h = 0;
 bool g_ready = false;
@@ -149,15 +150,35 @@ bool make_swapchain(void* panel_unknown) {
         if (SUCCEEDED(g_dev->CreateShaderResourceView(g_src_tex.Get(), nullptr, &g_src_srv))) {
             static const char* VS =
                 "struct O{float4 p:SV_POSITION; float2 uv:TEXCOORD0;};"
-                "O main(uint id:SV_VertexID){O o;"
-                "float2 pos = id==1 ? float2(3.0,-1.0) : (id==2 ? float2(-1.0,3.0) : float2(-1.0,-1.0));"
-                "o.p = float4(pos,0.0,1.0); o.uv = float2(pos.x*0.5+0.5, 1.0-(pos.y*0.5+0.5)); return o;}";
+                "O main(float4 p:POSITION, float2 uv:TEXCOORD0):O{O o;"
+                "o.p = p; o.uv = uv; return o;}";
             static const char* PS =
                 "Texture2D t; SamplerState s;"
                 "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return t.Sample(s,uv);}";
             ComPtr<ID3DBlob> vsb, psb, err;
             const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
+            /* 0.8.123.0: VB explicite (3 sommets, positions NDC + uv) - le
+             * triangle SV_VertexID 0.8.122 rendait du noir sur console. */
+            static const float FS_VERTS[18] = {
+                -1.0f,-1.0f,0.0f, 0.0f,1.0f,
+                 3.0f,-1.0f,0.0f, 2.0f,1.0f,
+                -1.0f, 3.0f,0.0f, 0.0f,-1.0f,
+            };
+            {
+                D3D11_BUFFER_DESC bd{};
+                bd.ByteWidth = sizeof(FS_VERTS); bd.Usage = D3D11_USAGE_IMMUTABLE;
+                bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+                D3D11_SUBRESOURCE_DATA idd{}; idd.pSysMem = FS_VERTS;
+                g_dev->CreateBuffer(&bd, &idd, &g_fs_vb);
+                const D3D11_INPUT_ELEMENT_DESC layout[] = {
+                    {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                    {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                };
+                ComPtr<ID3D11InputLayout> il;
+                if (SUCCEEDED(g_dev->CreateInputLayout(layout, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &il)))
+                    g_fs_layout = il;
+            }
             if (SUCCEEDED(hvs) && SUCCEEDED(hps) &&
                 SUCCEEDED(g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_fs_vs)) &&
                 SUCCEEDED(g_dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_fs_ps))) {
@@ -284,6 +305,8 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                         g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
                         g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
                         g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        if (g_fs_vb) { UINT stride = 20, off = 0; g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &off); }
+                        if (g_fs_layout) g_ctx->IASetInputLayout(g_fs_layout.Get());
                         g_ctx->Draw(3, 0);
                         ID3D11ShaderResourceView* nul = nullptr;
                         g_ctx->PSSetShaderResources(0, 1, &nul);
