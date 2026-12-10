@@ -253,6 +253,34 @@ std::shared_ptr<Thread> create(const std::string& name, uint32_t entry_opd, uint
     t->prio = prio;
     t->joinable = joinable;
     t->ctx.gpr[1] = stack + stack_size - 0x70;
+    /* TLS allocation (SSX round 97, faithful to RPCS3 sysPrxForUser):
+     * sys_ppu_thread_create (userspace) allocates one TLS block per thread
+     * (ppu_alloc_tls) and passes block+0x7030 in param.tls; the main thread
+     * gets its own block from sys_initialize_tls. This runtime has neither
+     * userspace wrapper, and its syscall formerly passed the caller's tls
+     * word through untouched (0 for the main thread), so several threads
+     * could share one r13 or none at all -- an EA owner-lock keyed on r13
+     * then reads its own thread pointer as another thread's. When no tls
+     * was supplied, allocate the same block here: system area zeroed, the
+     * process .tdata image copied at +0x30, .tbss zeroed, r13 = block+0x7030.
+     * A caller-supplied tls (the userspace wrapper's block) is kept as is. */
+    if (!tls) {
+        const loader::ProcessInfo& pi = loader::g_process;
+        const uint32_t block_size = pi.tls_memsz + 0x30;
+        uint32_t blk = block_size ? vm::alloc(vm::Region::Main, block_size, 0x1000) : 0;
+        if (blk) {
+            std::memset(vm::ptr(blk), 0, 0x30);
+            if (pi.tls_filesz && pi.tls_vaddr && vm::range_mapped(pi.tls_vaddr, pi.tls_filesz))
+                std::memcpy(vm::ptr(blk + 0x30), vm::ptr(pi.tls_vaddr), pi.tls_filesz);
+            if (pi.tls_memsz > pi.tls_filesz)
+                std::memset(vm::ptr(blk + 0x30 + pi.tls_filesz), 0, pi.tls_memsz - pi.tls_filesz);
+            tls = blk + 0x7030;
+            static std::atomic<int> tls_seen{0};
+            if (tls_seen.fetch_add(1) < 40)
+                LOG_INFO("tls", "thread '%s' allocated TLS block 0x%08x -> r13 0x%08x (size 0x%x)",
+                         name.c_str(), blk, tls, block_size);
+        }
+    }
     t->ctx.gpr[13] = tls;
     /* Record the stack and put an inaccessible 64 KB page below it, so a
      * downward overflow faults on the guard instead of silently corrupting a
