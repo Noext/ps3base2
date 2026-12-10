@@ -326,7 +326,11 @@ int main(int argc, char** argv) {
     case 0x70: stack_size = 1024 * 1024; break;
     default: stack_size = std::max<uint32_t>(0x10000, (stack_size + 0xFFF) & ~0xFFFu); break;
     }
-    auto main_thread = guest::create("main_thread", image::images[lv2].entry, 0, 0, pi.primary_prio, stack_size, 0, true);
+    /* Boot TLS (RPCS3 PPUModule.cpp:2902-2907): the loader allocates the
+     * main thread's TLS block before the entry point, with the ELF TLS
+     * segment's address/sizes. The block address rides in r13 via create. */
+    const uint32_t main_tls = pi.tls_memsz ? hle::tls_initialize_main(pi.tls_vaddr, pi.tls_filesz, pi.tls_memsz) : 0;
+    auto main_thread = guest::create("main_thread", image::images[lv2].entry, 0, 0, pi.primary_prio, stack_size, main_tls, true);
     if (!main_thread) return 1;
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     /* argv[0] for the CRT. A profile may override it; otherwise it is derived
