@@ -1141,6 +1141,26 @@ static bool npgate_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 125: entry of f_00c32ccc, the function whose cascade calls
+ * sys_net_initialize_network_ex on our FGGameSim and is never entered on
+ * RPCS3's FGGameSim (rounds 121-124). At entry lr names the caller among
+ * 0x5a309c / 0x9ef960 / 0xb75bdc. Filter FGGameSim only, emit on lr change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool netchain_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    static uint32_t last_lr = 0xffffffffu;
+    if (lr == last_lr) return false;
+    last_lr = lr;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t glob = vm::range_mapped(0x1af0f68u, 4) ? vm::read32(0x1af0f68u) : 0xdeadbeefu;
+    LOG_INFO("netchain", "#%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x glob3944=0x%08x",
+             k, ctx.thread_id, lr, static_cast<uint32_t>(ctx.gpr[3]),
+             static_cast<uint32_t>(ctx.gpr[4]), glob);
+    return false;
+}
+
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1603,7 +1623,10 @@ void init() {
         add_guard(0x30004278, tls_pool_entry_probe);
         add_guard(0x00a6b7e0, arg40_probe);
     }
-    if (std::getenv("PS3BASE_NPGATE_PROBE")) add_guard(0x005a2a14, npgate_probe);
+    if (std::getenv("PS3BASE_NPGATE_PROBE")) {
+        add_guard(0x005a2a14, npgate_probe);
+        add_guard(0x00c32ccc, netchain_probe);
+    }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
         add_guard(0x5331e0, thread_exit_probe);
