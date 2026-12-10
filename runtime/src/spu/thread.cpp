@@ -1781,6 +1781,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
         raddr = line;
         rtime = ver;
         std::memcpy(rdata, snap, 128);
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "GETLLAR thread 0x%x pc 0x%05x line 0x%08x ver=%llu lost=%d", id, ctx.pc, line, static_cast<unsigned long long>(ver), lost_lr?1:0); }
         std::memcpy(ls + (lsa & 0x3FF80), snap, 128);
         if (dma_watched(line, 128)) log_watched_dma("GETLLAR", 0xD0, line, lsa & 0x3FF80, 128, snap);
         forget_ls(lsa & 0x3FF80, 128);
@@ -1826,7 +1827,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
             if (line == want_line) {
                 const bool same = std::memcmp(ls + (lsa & 0x3FF80), rdata, 128) == 0;
                 const uint64_t cur = rsv::version(line).load();
-                LOG_INFO("putllcline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
+                LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
                          ok ? "OK" : "FAIL", id, ctx.pc, line, same ? 1 : 0,
                          static_cast<unsigned long long>(rtime), static_cast<unsigned long long>(cur),
                          raddr);
@@ -1848,6 +1849,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
     case 0xB0:
     case 0xB8: {
         uint32_t line = ea & ~127u;
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x", cmd==0xB0?"PUTLLUC":"PUTQLLUC", id, ctx.pc, line); }
         rsv::store_unconditional(line, ls + (lsa & 0x3FF80));
         critpath::spu_stored(cp, slot, line, 128);
         if (trace::on(trace::ATOMIC)) trace::emit(trace::T_ATOMIC, slot | (cmd << 16), line, lsa & 0x3FF80, 128, ctx.pc, id);
