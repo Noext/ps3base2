@@ -138,16 +138,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
      * where the time went (draw / textures / hash / present / fence). The game clock
      * is the authority on speed -- one game minute is one real second. */
-    /* 0.8.87.0 MESURE SEULE (aucun changement de comportement): allumer
-     * l'echantillonneur de piles existant (crash::profile_thread) sur le
-     * thread FIFO (GOWA_PROFILE_FIFO) et sur les deux threads PPU de jeu.
-     * GOWA_PROFILE_PPU ne prend qu'un nom: deux forcages successifs ne
-     * laissent que le second -- main_thread d'abord, RenderQueue ensuite
-     * ecrase la variable avant la creation des threads; on profile donc
-     * RenderQueue, le thread qui alimente la FIFO, et main_thread sera
-     * mesure dans un second passage si besoin. */
-    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
-    SetEnvironmentVariableW(L"GOWA_PROFILE_PPU", L"RenderQueue");
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
@@ -256,16 +246,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
      * where the time went (draw / textures / hash / present / fence). The game clock
      * is the authority on speed -- one game minute is one real second. */
-    /* 0.8.87.0 MESURE SEULE (aucun changement de comportement): allumer
-     * l'echantillonneur de piles existant (crash::profile_thread) sur le
-     * thread FIFO (GOWA_PROFILE_FIFO) et sur les deux threads PPU de jeu.
-     * GOWA_PROFILE_PPU ne prend qu'un nom: deux forcages successifs ne
-     * laissent que le second -- main_thread d'abord, RenderQueue ensuite
-     * ecrase la variable avant la creation des threads; on profile donc
-     * RenderQueue, le thread qui alimente la FIFO, et main_thread sera
-     * mesure dans un second passage si besoin. */
-    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
-    SetEnvironmentVariableW(L"GOWA_PROFILE_PPU", L"RenderQueue");
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
