@@ -509,9 +509,31 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         g.ring_size = want;
         g.ring_used = 0;
     }
-    if (data && size) { c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g.ring, g.ring_used, data, size_t(size)); }  /* 0.8.151.0 */
+    /* 0.8.157.0: vertex/index passes par le MEME tampon CPU que les
+     * uniforms (0.8.153): copie ici, UN write_buffer au flush
+     * (stageu_flush, avant submit). Copies contigues: ce slot-ci
+     * suit le precedent (ring avance sequentiellement), donc rel =
+     * taille courante du tampon tant qu aucun trou d alignement
+     * n est insere par ring_reserve -- verifier l ecart et, s il
+     * existe, combler (zero) jusqu a l offset relatif demande. */
     buf = g.ring;
     offset = g.ring_used;
+    if (data && size) {
+        if (!g_stageu.active || g_stageu.ring != g.ring) {
+            stageu_flush();
+            g_stageu.base = g.ring_used;
+            g_stageu.ring = g.ring;
+            g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
+            g_stageu.active = true;
+            g_stageu.buf.clear();
+        }
+        {
+            const uint64_t rel = g.ring_used - g_stageu.base;
+            if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
+            if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+            std::memcpy(g_stageu.buf.data() + rel, data, size_t(size));
+        }
+    }
     g.ring_used += aligned;
     return true;
 }
@@ -2840,6 +2862,10 @@ bool bind_for(const DrawInputs& in) {
         static uint8_t zeros[8192] = {};
         /* 0.8.153.0: flush du tampon uniforms si trame/ring changes. */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
+        /* 0.8.157.0: si la trame ou le ring a change depuis les uploads
+         * tamponnes, les verser AVANT de continuer (ils appartiennent a
+         * l ancienne trame, deja soumise en chunks ou en fin de trame). */
+        if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         std::vector<uint32_t> dyn(4, 0);
         for (uint32_t bi = 0; bi < 4; bi++) {
@@ -2916,7 +2942,6 @@ bool bind_for(const DrawInputs& in) {
             e.size = bgc ? kWindow : size;
             be.push_back(e);
         }
-        stageu_flush();  /* 0.8.153.0: UN write_buffer par draw pour les uniforms */
         { const auto bf_tu = std::chrono::steady_clock::now();
           t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
@@ -4140,6 +4165,7 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
+                stageu_flush();  /* 0.8.157.0: le tampon part avant le submit du chunk */
                 if (g.encoder) {
                     end_pass();
                     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
@@ -4290,6 +4316,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
     wgpuCommandEncoderRelease(g.encoder);
     g.encoder = nullptr;
+    stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de lecture */
     { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
     /* The frame is closed. A new one starts at the next clear(). */
@@ -4379,6 +4406,7 @@ void present_frame() {
         wgpuCommandEncoderRelease(g.encoder);
         g.encoder = nullptr;
         if (cb) {
+            stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
             { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
             ring_note_submit();
