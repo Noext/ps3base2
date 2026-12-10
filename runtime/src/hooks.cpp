@@ -1319,6 +1319,26 @@ static bool condpred_probe(ppu::Context& ctx) {
     LOG_INFO("condpred", "#%d th=0x%x lr=0x%08x src=0x%08x desc16=0x%08x attendu=0x%08x drapeau=0x%02x actuel=0x%08x r3=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), src, d16, attendu, flag, actuel, static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[5]));
     return false;
 }
+/* SSX manche 178: compte les entrees des deux wrappers du compteur
+ * de la cond des anonymes : f_003f3c08 (0->1, lr du store 003f3c5c)
+ * et f_003acb10 (1->0 a l entree de f_003ac97c). Tous threads, cap
+ * par fonction, pour comparer le nombre d appels avant chaque
+ * entree d anonyme a RPCS3 (2 paires 0->1->0 avant les stats).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool ctrwrap_inc_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 60)
+        LOG_INFO("ctrwrap", "inc #%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
+static bool ctrwrap_dec_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 60)
+        LOG_INFO("ctrwrap", "dec #%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1791,6 +1811,8 @@ void init() {
         add_guard(0x00f6bc80, luaentry_probe);
         add_guard(0x003ad748, anondesc_probe);
         add_guard(0x003ac97c, condpred_probe);
+        add_guard(0x003f3c08, ctrwrap_inc_probe);
+        add_guard(0x003acb10, ctrwrap_dec_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
