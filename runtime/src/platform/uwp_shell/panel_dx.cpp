@@ -43,7 +43,13 @@ double g_last_copy_ms = 0.0, g_last_pres_ms = 0.0;  /* 0.8.120.0 etapes */
 double g_ov_pres = 0.0, g_ov_nouv = 0.0, g_ov_ms = 0.0;  /* 0.8.121.0 texte compteur */
 
 bool make_swapchain(void* panel_unknown) {
+    /* 0.8.127.0 ISOLATION NOIR: device debug pour attraper l erreur draw
+     * silencieuse (format RTV/refus lie au swapchain de composition). */
+#ifndef NDEBUG
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_DEBUG;
+#else
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+#endif
     D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
     D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_11_0;
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, want, 3,
@@ -319,7 +325,13 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                  * Repli CPU historique si le pipeline n est pas pret. */
                 if (g_fs_ready && g_src_srv) {
                     ComPtr<ID3D11RenderTargetView> rtv;
-                    if (SUCCEEDED(g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv)) && rtv) {
+                    const HRESULT hrtv = g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv);
+                    if (FAILED(hrtv) || !rtv) {
+                        char mm[96];
+                        snprintf(mm, sizeof mm, "dx: RTV refused 0x%08lx", (unsigned long)hrtv);
+                        grove_log_appdata(mm);
+                    }
+                    if (SUCCEEDED(hrtv) && rtv) {
                         D3D11_VIEWPORT vp{};
                         vp.Width = 1920.0f; vp.Height = 1080.0f; vp.MaxDepth = 1.0f;
                         g_ctx->RSSetViewports(1, &vp);
@@ -333,11 +345,25 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                         if (g_fs_vb) { UINT stride = 20, off = 0; g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &off); }
                         if (g_fs_layout) g_ctx->IASetInputLayout(g_fs_layout.Get());
                         g_ctx->Draw(3, 0);
+                        /* 0.8.127.0 ISOLATION: forcer l execution et compter. */
+                        g_ctx->Flush();
+                        {
+                            static uint64_t iso_n = 0;
+                            if ((++iso_n % 60) == 0) {
+                                char mm[96];
+                                snprintf(mm, sizeof mm, "dx: iso draws=%llu rtv_ok=1 fs_ready=1", (unsigned long long)iso_n);
+                                grove_log_appdata(mm);
+                            }
+                        }
                         ID3D11ShaderResourceView* nul = nullptr;
                         g_ctx->PSSetShaderResources(0, 1, &nul);
                     }
                 } else {
-                    g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                    /* 0.8.127.0 ISOLATION: plus de repli silencieux - on
+                     * journalise pourquoi le draw ne tourne pas. */
+                    if (!g_fs_ready) grove_log_appdata("dx: draw skipped fs_not_ready");
+                    else if (!g_src_srv) grove_log_appdata("dx: draw skipped no_srv");
+                    else grove_log_appdata("dx: draw skipped unknown");
                 }
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
