@@ -366,6 +366,12 @@ void virtual_pad_axis(int sdl_axis, int value) {
     if (raw < -32768) raw = -32768;
     SDL_SetJoystickVirtualAxis(g_vpad, sdl_axis, static_cast<Sint16>(raw));
     SDL_UpdateJoysticks();
+    /* Env-gated immediate readback: separates a lost write (value already gone
+     * on the next line) from a later reset by another thread pumping events. */
+    if (std::getenv("PS3BASE_PAD_TRACE")) {
+        SDL_Gamepad* gp = SDL_GetGamepadFromID(SDL_GetJoystickID(g_vpad));
+        LOG_INFO("padlog", "vwrite axis %d raw %d readback joy %d gp %d", sdl_axis, raw, SDL_GetJoystickAxis(g_vpad, sdl_axis), gp ? SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(sdl_axis)) : 9999);
+    }
     if (input_log()) LOG_INFO("input", "vpad axis %d = %d (raw %d) t=%.3f", sdl_axis, value, raw, now_s());
 }
 
