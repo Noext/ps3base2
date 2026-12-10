@@ -1091,12 +1091,16 @@ static bool tls_pool_entry_probe(ppu::Context& ctx) {
  * first hits per thread name only, so the first moment the field becomes
  * 2 (if any) is identifiable. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
 static bool arg40_probe(ppu::Context& ctx) {
+    /* SSX FGGameSim is thread 0x1000014 in this runtime (stable since the
+     * first census). Count only its hits, so the main thread's lock traffic
+     * cannot consume the cap before FGGameSim is observed. */
+    if (ctx.thread_id != 0x1000014u) return false;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
     const uint32_t field = (v40 >> 4) & 0xf;
-    if (k < 2000 || field == 2) {
+    if (k < 200 || field == 2) {
         LOG_INFO("arg40", "#%d th=0x%x lr=0x%08x arg=0x%08x [arg+40]=0x%08x field=%u", k, ctx.thread_id,
                  static_cast<uint32_t>(ctx.lr), arg, v40, field);
     }
