@@ -1242,6 +1242,29 @@ static void netstack_tap(const uint64_t* args, uint64_t result) {
              static_cast<unsigned long long>(result), bt.c_str());
 }
 static hle::TapReg netstack_reg("sys_net", "sys_net_initialize_network_ex", netstack_tap);
+
+/* SSX round 139: entries of the linear chain in f_00f62310 (lock ->
+ * f_00f6ba90 -> fs parent f_00f6bc80, rounds 137-138). Name which link
+ * never runs or returns without calling on our FGGameSim. Filter
+ * FGGameSim only, emit on (site,args) change, capped.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool luaentry_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    static uint32_t last3 = 0xffffffffu, last4 = 0xffffffffu, last5 = 0xffffffffu, last6 = 0xffffffffu;
+    const uint32_t a3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[4]);
+    const uint32_t a5 = static_cast<uint32_t>(ctx.gpr[5]);
+    const uint32_t a6 = static_cast<uint32_t>(ctx.gpr[6]);
+    if (a3 == last3 && a4 == last4 && a5 == last5 && a6 == last6) return false;
+    last3 = a3; last4 = a4; last5 = a5; last6 = a6;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 40) return false;
+    LOG_INFO("luaentry", "#%d th=0x%x pc=0x%08x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x",
+             k, ctx.thread_id, pc, static_cast<uint32_t>(ctx.lr), a3, a4, a5, a6);
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1709,6 +1732,9 @@ void init() {
         add_guard(0x00c32ccc, netchain_probe);
         add_guard(0x00f87cd4, lualock_probe);
         add_guard(0x00f87cd4, lualock_stack_probe);
+        add_guard(0x00f62310, luaentry_probe);
+        add_guard(0x00f6ba90, luaentry_probe);
+        add_guard(0x00f6bc80, luaentry_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
