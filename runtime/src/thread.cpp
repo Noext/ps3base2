@@ -87,6 +87,20 @@ void body(std::shared_ptr<Thread> t) {
         }
     }
     LOG_INFO("ppu", "thread 0x%x '%s' start entry opd 0x%08x", t->id, t->name.c_str(), t->entry_opd);
+    if (std::getenv("PS3BASE_OPD_PROBE")) {
+        LOG_INFO("opd", "pre-call_opd '%s' r3=0x%llx r4=0x%llx r5=0x%llx r6=0x%llx r7=0x%llx r8=0x%llx r9=0x%llx r10=0x%llx r11=0x%llx r12=0x%llx",
+                 t->name.c_str(),
+                 static_cast<unsigned long long>(t->ctx.gpr[3]),
+                 static_cast<unsigned long long>(t->ctx.gpr[4]),
+                 static_cast<unsigned long long>(t->ctx.gpr[5]),
+                 static_cast<unsigned long long>(t->ctx.gpr[6]),
+                 static_cast<unsigned long long>(t->ctx.gpr[7]),
+                 static_cast<unsigned long long>(t->ctx.gpr[8]),
+                 static_cast<unsigned long long>(t->ctx.gpr[9]),
+                 static_cast<unsigned long long>(t->ctx.gpr[10]),
+                 static_cast<unsigned long long>(t->ctx.gpr[11]),
+                 static_cast<unsigned long long>(t->ctx.gpr[12]));
+    }
     /* A thread that starts and immediately exits has stopped running too, so a
      * creator waiting on it is released rather than parked for the whole budget. */
     uint64_t status = 0;
