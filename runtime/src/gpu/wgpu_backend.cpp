@@ -494,6 +494,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * (pool qui grandit, plafond 6 -- au-dela on cree quand meme plutot
          * que d attendre: jamais de fence dans le chemin chaud). */
         WGPUBuffer nb = ring_take_pooled();
+        const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0: reprise pool = meme buffer */
         if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
         if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
@@ -503,9 +504,11 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }
         /* The previous ring is still referenced by commands already recorded in
          * this frame, so it is retired and released with the frame, not now. */
-        /* Cached bind groups name the previous ring buffer, which is retired and
-         * released with this frame: they must be rebuilt against the new one. */
-        if (bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
+        /* 0.8.160.0: les groupes caches nomment le buffer ring. Si le ring
+         * repris est le MEME buffer (pool, GPU termine via le fence), sa
+         * vue reste valide: ne pas vider. Vidage seulement pour un buffer
+         * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
+        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
@@ -560,6 +563,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
         d.mappedAtCreation = false;
         const int before = g.errors;
         WGPUBuffer nb = ring_take_pooled();
+        const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0 */
         if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
         if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
@@ -567,7 +571,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
-        if (bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
+        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
