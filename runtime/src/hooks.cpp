@@ -1280,10 +1280,14 @@ static bool anondesc_probe(ppu::Context& ctx) {
         return (arg && vm::range_mapped(arg + off, 4)) ? vm::read32(arg + off) : 0xdeadbeefu;
     };
     const uint32_t v0 = rd(0), v4 = rd(4), v16 = rd(16), v24 = rd(24), v28 = rd(28);
-    static uint32_t last[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    /* Etat separe par thread (manche 163) : le tuple global masquait le
+     * second anonyme derriere le premier. */
+    static uint32_t last18[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    static uint32_t last19[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    uint32_t* last = (ctx.thread_id == 0x1000018u) ? last18 : last19;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
-    if (k >= 20) return false;
+    if (k >= 40) return false;
     if (v0 == last[0] && v4 == last[1] && v16 == last[2] && v24 == last[3] && v28 == last[4]) return false;
     last[0] = v0; last[1] = v4; last[2] = v16; last[3] = v24; last[4] = v28;
     LOG_INFO("anondesc", "#%d th=0x%x lr=0x%08x arg=0x%08x [+0]=0x%08x [+4]=0x%08x [+16]=0x%08x [+24]=0x%08x [+28]=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), arg, v0, v4, v16, v24, v28);
