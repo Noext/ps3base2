@@ -3418,6 +3418,39 @@ void draw(const DrawInputs& in) {
                      double(in.blend_constant[2]), double(in.blend_constant[3]), in.write_mask);
         }
     }
+    /* NDC QUAD PROBE (log only). A 4-vertex draw with bbox -1..1 in
+     * surface space (vp 42a3764e… / fp 9db5d20f…), no texture, blend off:
+     * the only other fullscreen candidate. Print its vertex inputs, the
+     * fragment constants block and the blend constant as sent. */
+    if (in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
+        static std::atomic<uint64_t> nnd{0};
+        const uint64_t occ = nnd.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 200 && occ < 206) {
+            auto v4 = [&](uint32_t slot, uint32_t v) {
+                if (!in.vertex[slot] || v >= in.vertex_count) return std::string(" none");
+                char b[96];
+                std::snprintf(b, sizeof b, " %.3f %.3f %.3f %.3f",
+                                double(in.vertex[slot][v*4+0]), double(in.vertex[slot][v*4+1]),
+                                double(in.vertex[slot][v*4+2]), double(in.vertex[slot][v*4+3]));
+                return std::string(b);
+            };
+            std::string fc;
+            if (in.uniform[2] && in.uniform_size[2] >= 16) {
+                const float* f = static_cast<const float*>(in.uniform[2]);
+                char b[160];
+                std::snprintf(b, sizeof b, " fc0 %.4f %.4f %.4f %.4f | fc1 %.4f %.4f %.4f %.4f",
+                                double(f[0]), double(f[1]), double(f[2]), double(f[3]),
+                                double(f[4]), double(f[5]), double(f[6]), double(f[7]));
+                fc = b;
+            }
+            LOG_INFO("wgpu", "ndc quad occ %llu inputs 0x%x verts %u idx %u base %d blend %u/%u/%u const %.4f %.4f %.4f %.4f wm 0x%x | s0:%s%s%s%s | s3:%s%s%s%s%s",
+                     (unsigned long long)occ, in.vertex_inputs, in.vertex_count, in.index_count, in.base_vertex,
+                     in.blend_enable, in.sfactor, in.dfactor,
+                     double(in.blend_constant[0]), double(in.blend_constant[1]), double(in.blend_constant[2]), double(in.blend_constant[3]), in.write_mask,
+                     v4(0,0).c_str(), v4(0,1).c_str(), v4(0,2).c_str(), v4(0,3).c_str(),
+                     v4(3,0).c_str(), v4(3,1).c_str(), v4(3,2).c_str(), v4(3,3).c_str(), fc.c_str());
+        }
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
