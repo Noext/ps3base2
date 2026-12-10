@@ -1081,6 +1081,23 @@ static bool copier_true_entry_probe(ppu::Context& ctx) {
              (p16 && vm::range_mapped(p16 + 8, 4)) ? vm::read32(p16 + 8) : 0xdeadbeefu);
     return false;
 }
+static bool copier_vtable_probe(ppu::Context& ctx) {
+    /* f_00f236ac(r3=p16): r31=[r3+4] decides early return L_f236fc. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t base, uint32_t off) { return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu; };
+    const uint32_t field4 = rd(obj, 4);
+    LOG_INFO("copierprobe", "vtable236 #%d th=0x%x lr=0x%08x r3(p16)=0x%08x r4=0x%08x r5=0x%08x [+0]=0x%08x [+4]=0x%08x %s [+8]=0x%08x [+12]=0x%08x [+16]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]),
+             rd(obj, 0), field4, field4 == 0 ? "EARLY-RETURN" : "WORK",
+             rd(obj, 8), rd(obj, 12), rd(obj, 16));
+    return false;
+}
 static bool copier_creator_probe(ppu::Context& ctx) {
     /* Filter first, count second: run17 showed f_001a7594 is a generic EA
      * spawner called in a loop by LoopSimulation (obj 0x407ff438); the
@@ -1435,6 +1452,7 @@ void init() {
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
     if (std::getenv("PS3BASE_COPIER_PROBE")) {
         add_guard(0xa7f944, copier_true_entry_probe);
+        add_guard(0xf236ac, copier_vtable_probe);
         add_guard(0x1a7594, copier_creator_probe);
         add_guard(0x1a76c8, copier_entry_probe);
         add_guard(0x1aed38, copier_pop_probe);
