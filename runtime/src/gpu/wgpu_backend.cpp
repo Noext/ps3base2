@@ -3053,15 +3053,12 @@ bool bind_for(const DrawInputs& in) {
          * i.e. about half a millisecond per draw on the CPU, while the same code
          * on Vulkan ran at 60. The error scope still reports; it is drained by
          * the polls that happen once per frame and at submit. */
-        /* 0.8.78.0: UN SEUL changement vs 0.8.73.0 -- plus de poll par bind
-         * group. Le device n'est polle qu'a chaque SOUMISSION (chunk de
-         * CHUNK_DRAWS dessins, et present_frame), voir les deux appels
-         * ajoutes la-bas. Reste inchanges: error scope par tirage (push/pop/
-         * refus), creation de bind group par tirage, ring. 0.8.74.0 (les
-         * trois retires) avait regresse l'image; 0.8.76.0 (poll seul retire,
-         * sans poll aux soumissions) deplacait l'attente dans le drain du
-         * scope. Ici le poll existe toujours, mais borne au rythme des
-         * soumissions. */
+        {
+            StageTimer _sp(&t_poll_us);
+            const auto p0 = std::chrono::steady_clock::now();
+            wgpuDevicePoll(g.device, false, nullptr);
+            t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
+        }
         /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
          * and the wait that follows is what makes it fire. */
         WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
@@ -3812,8 +3809,6 @@ void draw(const DrawInputs& in) {
                     if (cb) {
                         wgpuQueueSubmit(g.queue, 1, &cb);
                         wgpuCommandBufferRelease(cb);
-                        /* 0.8.78.0: le poll de trame, une fois par soumission. */
-                        { StageTimer _sp(&t_poll_us); wgpuDevicePoll(g.device, false, nullptr); }
                     }
                 }
             }
@@ -4046,8 +4041,6 @@ void present_frame() {
         if (cb) {
             LOG_INFO("wgpu", "submit(frame): enter");
             wgpuQueueSubmit(g.queue, 1, &cb);
-            /* 0.8.78.0: poll de fin de trame, apres la soumission. */
-            { StageTimer _sp(&t_poll_us); wgpuDevicePoll(g.device, false, nullptr); }
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
