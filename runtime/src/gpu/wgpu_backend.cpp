@@ -2720,12 +2720,12 @@ bool bind_for(const DrawInputs& in) {
         /* NDC BIND PROBE (log only). The NDC fullscreen quad samples unit 0
          * (fptex 0x1) with omask 0x34020. Print the FINAL view state for
          * unit 0 at this draw's bind, past the first occurrences. */
-        {
+        if (in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
             static std::atomic<uint64_t> nndb{0};
             static WGPUTextureView const dd2 = dummy_view(WGPUTextureViewDimension_2D);
             static WGPUTextureView const dd1 = dummy_view(WGPUTextureViewDimension_1D);
             const uint64_t occ = nndb.fetch_add(1, std::memory_order_relaxed);
-            if (occ >= 5000 && occ < 5005) {
+            if (occ >= 5 && occ < 10) {
                 for (const auto& e : be) {
                     if (e.binding != 32) continue;
                     const char* st = !e.textureView ? "null" : (e.textureView == dd2 ? "D2" : (e.textureView == dd1 ? "D1" : "real"));
