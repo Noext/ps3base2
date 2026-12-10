@@ -1052,6 +1052,53 @@ static bool loop_flag_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* PS3BASE_COPIER_PROBE=1: SSX EA thread entries, observation only.
+ *
+ * f_001a7594 (ssx_023.cpp) creates the EA work thread: it calls the event
+ * queue helper f_00762b68, then f_00815cb4/f_0021cea0 to post an event, and
+ * registers two fields (0x1a96d38+3000) through f_00761798. f_001a76c8 is
+ * the thread entry: it pops one event through f_001aed38. On SSX the
+ * FileCopier thread (entry 0x1a76d90, object 0x1be55b0) exits in ~3 ms
+ * without any file call, so log args at creator and entry, the queue head
+ * fields the helpers use (+0/+4/+8), and the popped event type. */
+static bool copier_creator_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "creator #%d th=0x%x lr=0x%08x r3(obj)=0x%08x r4=0x%08x r5=0x%08x obj[+0]=0x%08x [+4]=0x%08x [+8]=0x%08x [+16]=0x%08x [+20]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]),
+             rd(0), rd(4), rd(8), rd(16), rd(20));
+    return false;
+}
+
+static bool copier_entry_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "entry #%d th=0x%x lr=0x%08x r3(obj)=0x%08x obj[+0]=0x%08x [+4]=0x%08x [+8]=0x%08x [+16]=0x%08x [+20]=0x%08x [+24]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             rd(0), rd(4), rd(8), rd(16), rd(20), rd(24));
+    return false;
+}
+
+static bool copier_pop_probe(ppu::Context& ctx) {
+    /* f_001aed38(obj, queue, timeout=0): r3=object, r4=queue ptr, r5=timeout. */
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 32) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t q = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd = [&](uint32_t base, uint32_t off) { return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "pop #%d th=0x%x lr=0x%08x obj=0x%08x q=0x%08x timeout=%lld obj[+20]=0x%08x q[+20]=0x%08x q[+24]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, q,
+             static_cast<long long>(ctx.gpr[5]), rd(obj, 20), rd(q, 20), rd(q, 24));
+    return false;
+}
 static bool cache_build_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1352,6 +1399,12 @@ void init() {
      * That is why earlier runs reported "0 false alarms": it was not watching.
      * Assign it again after the guard is registered. */
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
+    if (std::getenv("PS3BASE_COPIER_PROBE")) {
+        add_guard(0x1a7594, copier_creator_probe);
+        add_guard(0x1a76c8, copier_entry_probe);
+        add_guard(0x1aed38, copier_pop_probe);
+        LOG_INFO("copierprobe", "guards installed: f_001a7594 (creator), f_001a76c8 (thread entry), f_001aed38 (event pop)");
+    }
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
