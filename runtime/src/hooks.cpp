@@ -1164,16 +1164,27 @@ static bool waitloop_probe(ppu::Context& ctx) {
     static const bool on = std::getenv("PS3BASE_WAITLOOP_PROBE") != nullptr;
     if (!on) return false;
     static std::atomic<int> n{0};
+    static std::atomic<int> since{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
-    if (k >= 60) return false;
+    /* The first calls are boot noise; keep a sparse sample across the whole
+     * run so gameplay-time table contents are measured too. */
+    const int s = since.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 2000 || (k >= 60 && (s % 500) != 0)) return false;
     const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t w0 = (g3 && vm::range_mapped(g3, 4)) ? vm::read32(g3) : 0xDEADBEEFu;
     const uint32_t derived = ((3u << 4) & 0xFFFFFFF0u) + w0 + 64u;
     const uint32_t tgt = (g3 && vm::range_mapped(g3 + 42, 2)) ? (vm::ptr(g3 + 42)[0] << 8) | vm::ptr(g3 + 43)[0] : 0xFFFFu;
+    uint16_t h[7] = {0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu};
+    if (derived && vm::range_mapped(derived + 2, 14)) {
+        const uint8_t* p = vm::ptr(derived + 2);
+        for (int i = 0; i < 7; i++) h[i] = static_cast<uint16_t>((p[2 * i] << 8) | p[2 * i + 1]);
+    }
     const guest::Thread* t = guest::current();
-    LOG_INFO("waitloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x word=0x%08x derived=0x%08x target[-42]=%u",
+    LOG_INFO("waitloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x word=0x%08x derived=0x%08x target[-42]=%u h=%u,%u,%u,%u,%u,%u,%u",
              k, logging::uptime(), t ? t->id : 0u, t ? t->name.c_str() : "?",
-             static_cast<uint32_t>(ctx.lr), g3, w0, derived, tgt);
+             static_cast<uint32_t>(ctx.lr), g3, w0, derived, tgt,
+             unsigned(h[0]), unsigned(h[1]), unsigned(h[2]), unsigned(h[3]),
+             unsigned(h[4]), unsigned(h[5]), unsigned(h[6]));
     return false;
 }
 
