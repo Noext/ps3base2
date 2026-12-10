@@ -1096,7 +1096,7 @@ static bool arg40_probe(ppu::Context& ctx) {
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
     const uint32_t field = (v40 >> 4) & 0xf;
-    if (k < 40 || field == 2) {
+    if (k < 2000 || field == 2) {
         LOG_INFO("arg40", "#%d th=0x%x lr=0x%08x arg=0x%08x [arg+40]=0x%08x field=%u", k, ctx.thread_id,
                  static_cast<uint32_t>(ctx.lr), arg, v40, field);
     }
