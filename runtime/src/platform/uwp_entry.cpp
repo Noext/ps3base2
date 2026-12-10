@@ -146,8 +146,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"100");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "100");
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
-    _putenv_s("PS3BASE_WGPU_RING_MB", "16");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     ps3base::uwp::set_swapchain_panel(panel_native);
@@ -254,8 +254,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"100");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "100");
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"16");
-    _putenv_s("PS3BASE_WGPU_RING_MB", "16");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
     /* the magenta self-test is over: the game draws now */
