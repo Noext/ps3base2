@@ -681,7 +681,7 @@ HLE_FUNC(cellAudio, cellAudioSetPortLevel) {
 /* cellAudioAddData(portNum, src, samples, volume) -- refs/.../cellAudio.cpp:2287-2318.
  * Only gta-sa imports this of the three titles here; before this it resolved
  * nowhere and the dispatcher answered a silent 0. */
-static void audio_add_trace(const char* what, const ppu::Context& ctx, int32_t rc) {
+static void audio_add_trace(const char* what, ppu::Context& ctx, int32_t rc) {
     /* Measurement only (SSX round 56): env-gated count of successful
      * AddData-family calls by calling thread, so a fill the game performs
      * through these imports is named instead of inferred from the buffer.
