@@ -1101,6 +1101,19 @@ static bool copier_branch_probe(ppu::Context& ctx) {
              rd(obj, 24), rd(obj, 36), rd(p16, 0), rd(p16, 4), rd(p16, 8));
     return false;
 }
+static bool sysutil_dispatch_probe(ppu::Context& ctx) {
+    /* f_00028340 entry: log ctr/r3 so the bo=12 branch truth table is measured,
+     * not assumed. Unfiltered but capped: this callback may be entered often. */
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 32) return false;
+    const guest::Thread* self = guest::current();
+    LOG_INFO("sysdispatch", "entry #%d th=0x%x '%s' lr=0x%08x ctr=0x%08x r3=%llu r4=0x%x",
+             k, ctx.thread_id, self ? self->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.ctr),
+             static_cast<unsigned long long>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
 static bool copier_vtable_probe(ppu::Context& ctx) {
     /* f_00f236ac(r3=p16): r31=[r3+4] decides early return L_f236fc. */
     const guest::Thread* self = guest::current();
@@ -1470,6 +1483,7 @@ void init() {
      * That is why earlier runs reported "0 false alarms": it was not watching.
      * Assign it again after the guard is registered. */
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
+    if (std::getenv("PS3BASE_SYSDISPATCH_PROBE")) add_guard(0x28340, sysutil_dispatch_probe);
     if (std::getenv("PS3BASE_COPIER_PROBE")) {
         add_guard(0xa7f944, copier_true_entry_probe);
         add_guard(0xa7f9a8, copier_branch_probe);
