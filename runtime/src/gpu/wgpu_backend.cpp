@@ -3183,22 +3183,14 @@ bool bind_for(const DrawInputs& in) {
                                                  : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
                 bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
             }
-            /* 0.8.139.0: les offsets dynamiques font partie de l identite du
-             * groupe desormais (cache uniforms reutilise des slots: deux
-             * draws de memes textures mais d offsets differents ne doivent
-             * pas partager un groupe). dyn[] = offsets reels des bindings 0..3. */
-            for (uint32_t di = 0; di < 4; di++) {
-                const uint64_t h = uint64_t(dyn[di]);
-                bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
-            }
-            /* 0.8.140.0: le POINTEUR du buffer ring fait aussi partie de l
-             * identite (le ring peut changer de buffer en cours de trame;
-             * dyn seul ne distingue pas deux buffers differents aux memes
-             * offsets). be[0..3].buffer = le ring de chaque binding. */
-            for (uint32_t di = 0; di < 4 && di < be.size(); di++) {
-                const uint64_t h = uint64_t(reinterpret_cast<uintptr_t>(be[di].buffer));
-                bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
-            }
+            /* 0.8.154.0: SANS dyn ni pointeur ring dans la cle. Le cache de
+             * reutilisation d offsets est DESACTIVE depuis 0.8.142 et le
+             * tampon 0.8.153 ecrit chaque bloc a un offset neuf: deux draws
+             * de memes textures ne peuvent plus partager un offset grille.
+             * La cle redevient textures/samplers seuls; les offsets reels
+             * passent au SetBindGroup du hit (dyn.data()). Le ring reste
+             * invalide par clear_bind_cache a chaque remplacement. */
+            (void)dyn;
             const auto bf_ck0 = std::chrono::steady_clock::now();
             auto cit = g_bg_cache.find(bkey);
             t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);
