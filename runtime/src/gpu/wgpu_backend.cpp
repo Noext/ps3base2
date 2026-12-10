@@ -427,7 +427,14 @@ void release_frame_buffers() {
     const auto rb_begin = std::chrono::steady_clock::now();
     for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
-    /* The frame that used the ring has been submitted: start the next one. */
+    /* 0.8.84.0 FREIN PAR ALLOCATION: le buffer de ring de cette trame est RETIRE,
+     * jamais reutilise par la trame suivante (ring_used remis a 0 sur le meme
+     * buffer autorisait la trame N+1 a ecraser les slots -- dont le binding 0
+     * des constantes VP -- encore lus par N; mesure: CJ tete en bas des que le
+     * poll par tirage disparaissait, 0.8.74.0/0.8.78.0/0.8.82.0). ring_upload
+     * allouera un buffer neuf au prochain tirage; le retrait relache la
+     * reference host, wgpu garde la ressource tant que le GPU la lit. */
+    if (g.ring) { g.ring_retired.push_back(g.ring); g.ring = nullptr; }
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
@@ -2897,7 +2904,8 @@ bool bind_for(const DrawInputs& in) {
          * setBindGroup. An invalid bind group is created successfully and only
          * fails when it is used, so the check has to be around creation. */
         const int before = g.errors;
-        wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
+        /* 0.8.84.0: error scope par tirage retire (diagnostic du 2026-12-08);
+         * le callback d'erreur non capturee, toujours installe, rapporte. */
         /* wgpu-native PANICS on an invalid entry ("invalid bind group entry for
          * bind group descriptor", conv.rs) and the panic aborts the process. A
          * null view or sampler is the usual cause, so check before asking: a draw
@@ -3053,38 +3061,9 @@ bool bind_for(const DrawInputs& in) {
          * i.e. about half a millisecond per draw on the CPU, while the same code
          * on Vulkan ran at 60. The error scope still reports; it is drained by
          * the polls that happen once per frame and at submit. */
-        {
-            StageTimer _sp(&t_poll_us);
-            const auto p0 = std::chrono::steady_clock::now();
-            wgpuDevicePoll(g.device, false, nullptr);
-            t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
-        }
-        /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
-         * and the wait that follows is what makes it fire. */
-        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-        pci.mode = WGPUCallbackMode_AllowProcessEvents;
-        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
-            auto* out = static_cast<std::pair<int, std::string>*>(u1);
-            out->first = int(type);
-            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
-                out->second.assign(msg.data ? msg.data : "", size_t(msg.length));
-            }
-        };
-        std::pair<int, std::string> scope{WGPUErrorType_NoError, {}};
-        pci.userdata1 = &scope;
-        const auto sc0 = std::chrono::steady_clock::now();
-        wgpuDevicePopErrorScope(g.device, pci);
-        for (int i = 0; i < 200 && scope.first == WGPUErrorType_NoError && scope.second.empty(); i++) {
-            wgpuInstanceProcessEvents(g.instance);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-        t_bg_scope_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sc0).count()), std::memory_order_relaxed);
-        if (!scope.second.empty()) {
-            static int logged = 0;
-            if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
-            s.skipped++;
-            return false;
-        }
+        /* 0.8.84.0: poll par tirage retire -- la protection est l'allocation
+         * fraiche par trame ci-dessus, pas un aller-retour device par tirage. */
+        /* 0.8.84.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
         wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
