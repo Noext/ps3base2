@@ -431,6 +431,10 @@ typedef int (*read_frame_fn)(unsigned char*, int, int*, int*);
 
 namespace {
 DWORD WINAPI present_loop(LPVOID param) {
+    /* 0.8.143.0 MESURE ENV CONSOLE: priorite basse de la coquille. Le
+     * polling hash (~330 lectures/s) ne doit pas concurrencer le
+     * thread RSX sur les coeurs limites du mode dev. */
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     auto fn = reinterpret_cast<read_frame_fn>(param);
     if (!fn) { grove_log_appdata("dx: no read_frame"); return 0; }
     unsigned char* buf = static_cast<unsigned char*>(
