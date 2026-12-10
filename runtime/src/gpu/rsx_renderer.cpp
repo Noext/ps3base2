@@ -4221,6 +4221,20 @@ bool draw() {
                          g_last_bound_texture ? "texture" : "null");
             }
         }
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> nmt{0};
+            const uint64_t occ3 = nmt.fetch_add(1, std::memory_order_relaxed);
+            if (occ3 >= 5 && occ3 < 10) {
+                const TextureRegs tr0 = texture_regs(0);
+                TextureLayout lay{};
+                const bool okd = describe_texture(tr0, lay);
+                LOG_INFO("rsx", "ndc describe occ %llu ok %d ea 0x%x readable %d srcsize 0x%x decsize 0x%x fmt %d %ux%u levels %u regions %zu viewtype %d",
+                         (unsigned long long)occ3, okd ? 1 : 0,
+                         lv2::rsx_address(tr0.offset, (tr0.format & 3) - 1),
+                         readable(lv2::rsx_address(tr0.offset, (tr0.format & 3) - 1), lay.source_size) ? 1 : 0,
+                         lay.source_size, lay.decoded_size, int(lay.format), lay.width, lay.height, lay.levels, lay.regions.size(), int(lay.view_type));
+            }
+        }
         win.fp_hash = fp->hash;
         /* The SPIR-V compiled for wgpu-native, not the Vulkan one: SPIR-V 1.5 with
          * split samplers. If either is missing the mirror skips this draw rather
