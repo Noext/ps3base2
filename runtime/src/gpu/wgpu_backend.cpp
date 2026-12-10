@@ -213,6 +213,17 @@ struct Device {
     WGPUBuffer ring = nullptr;
     uint64_t ring_size = 0, ring_used = 0;
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
+    /* 0.8.117.0 POOL SANS PARI: rings reutilisables, liberes SEULEMENT quand
+     * le callback OnSubmittedWorkDone de leur derniere soumission est passe
+     * (poll non bloquant en tete de trame). Aucun libre -> on en cree un de
+     * plus (plafond 6), jamais d attente de fence. Contre-mesure du piege
+     * 0.8.95.0: ring_wait_done bornee posait un poll dans le chemin chaud. */
+    struct RingSlot { WGPUBuffer buf = nullptr; uint64_t last_submit = 0; };
+    std::vector<RingSlot> ring_pool;
+    std::atomic<uint64_t> submits_done = 0;
+    uint64_t submits_issued = 0;
+    uint64_t ring_cur_submit = 0;   /* derniere soumission ayant lu g.ring */
+    uint64_t ring_created_total = 0, ring_destroyed_total = 0, ring_grown_total = 0;
     int errors = 0;
     char first_error[512] = {0};
 };
@@ -385,6 +396,40 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
     return b;
 }
 
+/* 0.8.117.0: callback d une soumission terminee (userdata1 = compteur). */
+void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void*) {
+    if (u1) static_cast<std::atomic<uint64_t>*>(u1)->fetch_add(1, std::memory_order_relaxed);
+}
+/* 0.8.117.0: UN poll non bloquant -- fait avancer les callbacks deja
+ * completes, ne bloque jamais. Appele en tete de trame seulement. */
+void ring_poll_done_once() {
+    wgpuDevicePoll(g.device, false, nullptr);
+    wgpuInstanceProcessEvents(g.instance);
+}
+/* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
+ * terminee (compteur passe). Aucun -> nullptr (l appelant cree). */
+WGPUBuffer ring_take_pooled() {
+    const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < g.ring_pool.size(); i++) {
+        Device::RingSlot& slot = g.ring_pool[i];
+        if (!slot.buf) continue;
+        if (slot.last_submit && slot.last_submit > done) continue;
+        WGPUBuffer b = slot.buf;
+        slot.buf = nullptr;
+        return b;
+    }
+    return nullptr;
+}
+/* 0.8.117.0: pose le fence de la soumission qui vient de lire g.ring. */
+void ring_note_submit() {
+    g.ring_cur_submit = ++g.submits_issued;
+    WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    wi.mode = WGPUCallbackMode_AllowProcessEvents;
+    wi.callback = ring_submit_done_cb;
+    wi.userdata1 = &g.submits_done;
+    wgpuQueueOnSubmittedWorkDone(g.queue, wi);
+}
+
 /* Copy `size` bytes into this frame's ring and hand back the buffer and the
  * offset to bind. `data` may be null (only the space is reserved). */
 bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& offset, uint64_t reserve = 0) {
@@ -412,7 +457,11 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         d.size = want;
         d.mappedAtCreation = false;
         const int before = g.errors;
-        WGPUBuffer nb = wgpuDeviceCreateBuffer(g.device, &d);
+        /* 0.8.117.0: reprise d un ring livre par le GPU; sinon creation
+         * (pool qui grandit, plafond 6 -- au-dela on cree quand meme plutot
+         * que d attendre: jamais de fence dans le chemin chaud). */
+        WGPUBuffer nb = ring_take_pooled();
+        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
         if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
@@ -424,7 +473,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         /* Cached bind groups name the previous ring buffer, which is retired and
          * released with this frame: they must be rebuilt against the new one. */
         if (bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
-        if (g.ring) g.ring_retired.push_back(g.ring);
+        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
@@ -446,7 +495,7 @@ void release_frame_buffers() {
      * n'est reecrit tant qu'une soumission le lit: ni le recyclage inter-trame
      * (0.8.84.0) ni le wrap intra-trame ne peuvent ecraser le binding 0 VP
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
-    if (g.ring) { g.ring_retired.push_back(g.ring); g.ring = nullptr; }
+    if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
@@ -3304,6 +3353,10 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
+    /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
+     * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
+     * Appele seulement quand aucun ring n est alloue (premier tirage). */
+    if (!g.ring) ring_poll_done_once();
     const auto lg_entry = std::chrono::steady_clock::now();   /* closed ledger, see lg_* */
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = std::chrono::steady_clock::now();
@@ -3842,6 +3895,7 @@ void draw(const DrawInputs& in) {
                     g.encoder = nullptr;
                     if (cb) {
                         wgpuQueueSubmit(g.queue, 1, &cb);
+                        ring_note_submit();
                         wgpuCommandBufferRelease(cb);
                     }
                 }
@@ -4075,6 +4129,7 @@ void present_frame() {
         if (cb) {
             LOG_INFO("wgpu", "submit(frame): enter");
             wgpuQueueSubmit(g.queue, 1, &cb);
+            ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
@@ -4152,7 +4207,7 @@ void present_frame() {
     release_frame_buffers();
     { static uint64_t p_bg=0, p_ring=0, pn=0;
       const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
-      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size());
+      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu | ring pool %zu (crees %llu detruits %llu grandis %llu)", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size(), g.ring_pool.size() + (g.ring?1:0), (unsigned long long)g.ring_created_total, (unsigned long long)g.ring_destroyed_total, (unsigned long long)g.ring_grown_total);
       p_bg=bd; p_ring=rd; pn++; }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
