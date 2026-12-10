@@ -306,9 +306,28 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
             done += chunk;
         }
     }
+    /* RPCS3 compares contents before invalidating a reservation
+     * (cmp_rdata in do_putllc): a store rewriting identical bytes does not
+     * break a reservation, and unchanged-data PUTLLC succeeds despite drift.
+     * Here every store_range bumped the line version by 128 unconditionally,
+     * so any PPU store touching a reserved line -- even with the same values
+     * -- failed the SPU completion PUTLLC forever. Compare each touched line
+     * segment with memcmp before writing; advance the version only where
+     * bytes really change, otherwise restore the pre-mark version. */
+    uint64_t changed[256];
+    {
+        uint32_t done = 0;
+        for (uint32_t k = 0; k < n; k++) {
+            const uint32_t a = addr + done;
+            const uint32_t chunk = (std::min)(size - done, 128 - (a & 127u));
+            const bool diff = std::memcmp(vm::ptr(a), data + done, chunk) != 0;
+            changed[k] = diff ? saved[k] + 128 : saved[k];
+            done += chunk;
+        }
+    }
     std::memcpy(vm::ptr(addr), data, size);
     Cursor u(addr);
-    for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(saved[k] + 128, std::memory_order_release);
+    for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(changed[k], std::memory_order_release);
     for (uint32_t k = 0; k < ng - split; k++) unlock_group(g_groups[k]);
     for (uint32_t k = 0; k < split; k++) unlock_group(g_groups[gi0 + k]);
     if (sleepers())
