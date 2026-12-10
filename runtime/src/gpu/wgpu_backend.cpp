@@ -2633,9 +2633,19 @@ bool bind_for(const DrawInputs& in) {
                     WGPUTextureView tview = nullptr;
                     static std::atomic<uint64_t> ntgt{0};
                     if (src_tex == g.color && g.pass) {
-                        /* Reading the attachment being written: copy it into a
-                         * scratch texture outside the pass, then reopen. */
+                        /* Reading the attachment being written. The copy must NOT
+                         * be recorded in the encoder that holds the open pass:
+                         * wgpu-native then wedges the next QueueSubmit (measured:
+                         * thread stops inside submit(frame) of 0.8.66, no error).
+                         * Finish and submit that encoder first, copy in a fresh
+                         * encoder, submit it too, then reopen the pass. */
                         end_pass();
+                        if (g.encoder) {
+                            WGPUCommandBuffer cb0 = wgpuCommandEncoderFinish(g.encoder, nullptr);
+                            wgpuCommandEncoderRelease(g.encoder);
+                            g.encoder = nullptr;
+                            if (cb0) { wgpuQueueSubmit(g.queue, 1, &cb0); wgpuCommandBufferRelease(cb0); }
+                        }
                         WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
                         td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
                         td.dimension = WGPUTextureDimension_2D;
@@ -4032,6 +4042,12 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    /* Scratch copies of a live target (bind_for) are read by the frame just
+     * submitted; release them at the frame boundary, like the frame buffers. */
+    for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);
+    g_scratch_views.clear();
+    for (WGPUTexture st : g_scratch_textures) wgpuTextureRelease(st);
+    g_scratch_textures.clear();
     /* Split the frame: the CPU cost of a draw is 0,05 ms (drawprof), so if the
      * frame is 250 ms the time is either here (finish + submit) or in the surface
      * present below -- and those two have opposite fixes. */
