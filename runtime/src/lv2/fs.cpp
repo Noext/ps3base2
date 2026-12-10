@@ -331,10 +331,19 @@ LV2_SYSCALL(804, sys_fs_close) {
 
 LV2_SYSCALL(805, sys_fs_opendir) {
     std::string guest, host;
-    if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
+    if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) {
+        LOG_INFO("fsdir", "opendir unresolved -> 0x%llx arg0=0x%x", (unsigned long long)e, u32arg(ctx, 0));
+        return e;
+    }
     std::error_code ec;
-    if (!fsys::exists(host, ec)) return CELL_ENOENT;
-    if (!fsys::is_directory(host, ec)) return CELL_ENOTDIR;
+    if (!fsys::exists(host, ec)) {
+        LOG_INFO("fsdir", "opendir '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
+        return CELL_ENOENT;
+    }
+    if (!fsys::is_directory(host, ec)) {
+        LOG_INFO("fsdir", "opendir '%s' -> ENOTDIR (host '%s')", guest.c_str(), host.c_str());
+        return CELL_ENOTDIR;
+    }
     auto fd = std::make_shared<Fd>();
     fd->is_dir = true;
     fd->guest = guest;
@@ -355,6 +364,17 @@ LV2_SYSCALL(805, sys_fs_opendir) {
     uint32_t id = alloc_fd(fd);
     if (!id) return CELL_EMFILE;
     vm::write32(u32arg(ctx, 1), id);
+    {
+        /* Bounded probe for the SSX cache copier: name the directory and
+         * its first entries so an empty/wrong listing is visible at once. */
+        std::string names;
+        for (size_t i = 0; i < list.size() && i < 12; i++) {
+            if (i) names += ",";
+            names += list[i].name;
+            names += list[i].dir ? "/" : "";
+        }
+        LOG_INFO("fsdir", "opendir '%s' -> fd %u entries=%zu [%s%s]", guest.c_str(), id, list.size(), names.c_str(), list.size() > 12 ? ",..." : "");
+    }
     return CELL_OK;
 }
 
@@ -366,10 +386,13 @@ LV2_SYSCALL(806, sys_fs_readdir) {
     if (fd->dir_pos >= fd->entries.size()) {
         pgw::fill(dir, 0, 3);
         vm::write64(nread, 0);
+        LOG_INFO("fsdir", "readdir fd %u '%s' -> EOF pos=%zu total=%zu", u32arg(ctx, 0), fd->guest.c_str(), fd->dir_pos, fd->entries.size());
         return CELL_OK;
     }
-    fill_dirent(dir, fd->entries[fd->dir_pos++]);
+    const DirEntry& ent = fd->entries[fd->dir_pos++];
+    fill_dirent(dir, ent);
     vm::write64(nread, 0x102);
+    LOG_INFO("fsdir", "readdir fd %u '%s' -> '%s'%s size=%llu", u32arg(ctx, 0), fd->guest.c_str(), ent.name.c_str(), ent.dir ? "/" : "", (unsigned long long)ent.size);
     return CELL_OK;
 }
 
@@ -398,11 +421,11 @@ LV2_SYSCALL(808, sys_fs_stat) {
         if (n.fetch_add(1) < 25)
             LOG_WARN("fsprobe", "stat '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
 #endif
-        LOG_DEBUG("fs", "stat '%s' -> ENOENT", guest.c_str());
+        LOG_INFO("fsstat", "stat '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
         return CELL_ENOENT;
     }
     write_stat(u32arg(ctx, 1), (st.st_mode & _S_IFDIR) != 0, static_cast<uint64_t>(st.st_size), st.st_atime, st.st_mtime, st.st_ctime, guest);
-    LOG_DEBUG("fs", "stat '%s' -> size %llu mtime %lld", guest.c_str(), static_cast<unsigned long long>(st.st_size), static_cast<long long>(st.st_mtime));
+    LOG_INFO("fsstat", "stat '%s' -> %s size=%llu", guest.c_str(), (st.st_mode & _S_IFDIR) ? "dir" : "file", (unsigned long long)st.st_size);
     return CELL_OK;
 }
 
@@ -528,6 +551,15 @@ LV2_SYSCALL(814, sys_fs_unlink) {
 }
 
 LV2_SYSCALL(816, sys_fs_access) {
+    /* Observation only: the verdict stays CELL_OK (existing behaviour).
+     * Nodes are logged so a caller probing source files is visible. */
+    std::string guest, host;
+    if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) {
+        LOG_INFO("fsdir", "access arg0=0x%x unresolved -> 0x%llx", u32arg(ctx, 0), (unsigned long long)e);
+    } else {
+        std::error_code ec;
+        LOG_INFO("fsdir", "access '%s' exists=%d (host '%s')", guest.c_str(), fsys::exists(host, ec) ? 1 : 0, host.c_str());
+    }
     return CELL_OK;
 }
 
