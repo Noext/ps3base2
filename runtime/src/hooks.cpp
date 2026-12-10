@@ -1195,6 +1195,34 @@ static bool waitloop_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* PS3BASE_AFTERLOOP_PROBE=1: what happens right after f_010c9190 exits?
+ * f_010c6988 loops while word [gpr3+4] == 0 (bc_cond 12,30 at L_10c69a8),
+ * then calls import 153 twice. Sample entries sparsely by uptime with the
+ * header words it waits on, so the post-loop wait is measured. */
+static bool afterloop_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_AFTERLOOP_PROBE") != nullptr;
+    if (!on) return false;
+    static std::atomic<int> n{0};
+    static std::atomic<int> logged{0};
+    static std::atomic<double> next_due{0.0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    const double now = logging::uptime();
+    if (logged.load(std::memory_order_relaxed) >= 6) {
+        double due = next_due.load(std::memory_order_relaxed);
+        if (now < due) return false;
+        if (!next_due.compare_exchange_weak(due, now + 20.0, std::memory_order_relaxed)) return false;
+    }
+    logged.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t w4 = (g3 && vm::range_mapped(g3 + 4, 4)) ? vm::read32(g3 + 4) : 0xDEADBEEFu;
+    const uint32_t w8 = (g3 && vm::range_mapped(g3 + 8, 4)) ? vm::read32(g3 + 8) : 0xDEADBEEFu;
+    const guest::Thread* t = guest::current();
+    LOG_INFO("afterloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x w4=0x%08x w8=0x%08x calls=%d",
+             k, now, t ? t->id : 0u, t ? t->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), g3, w4, w8, k);
+    return false;
+}
+
 static bool usleep_probe(ppu::Context& ctx) {
     static const bool on = std::getenv("PS3BASE_USLEEP_PROBE") != nullptr;
     if (!on) return false;
@@ -1426,6 +1454,14 @@ void init() {
         LOG_INFO("waitloop", "guard installed on f_010c9190: hook_impl=%s flag=%u",
                  ppu::hook_impl ? "set" : "NULL",
                  unsigned(ppu::hook_flag_for(0x10c9190) ? *ppu::hook_flag_for(0x10c9190) : 0));
+    }
+    if (std::getenv("PS3BASE_AFTERLOOP_PROBE")) {
+        add_guard(0x10c6988, afterloop_probe);
+        if (!ppu::hook_impl) ppu::hook_impl = impl;
+        set_hook_flag(0x10c6988);
+        LOG_INFO("afterloop", "guard installed on f_010c6988: hook_impl=%s flag=%u",
+                 ppu::hook_impl ? "set" : "NULL",
+                 unsigned(ppu::hook_flag_for(0x10c6988) ? *ppu::hook_flag_for(0x10c6988) : 0));
     }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by
