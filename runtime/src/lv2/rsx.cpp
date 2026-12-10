@@ -467,15 +467,7 @@ struct LineReader {
     uint32_t read(uint32_t ea) {
         uint32_t l = ea & ~127u;
         if (l != line) {
-            /* 0.8.164.0: lecture directe de la ligne FIFO (memcpy 128 o)
-             * au lieu du snapshot reservation (copie + 2 atomiques +
-             * fence a chaque ligne de paquet). Le producteur guest a
-             * deja publie put apres ses ecritures; le FIFO est a sens
-             * unique guest->hote, aucun store concurrent legitime sur
-             * une ligne deja publiee pendant sa lecture (meme contrat
-             * que l ancien snapshot, qui ne protegeait que contre un
-             * store en vol pendant la copie). Valeurs lues identiques. */
-            std::memcpy(buf, vm::ptr(l), 128);
+            rsv::snapshot(l, buf);
             line = l;
         }
         uint32_t v;
