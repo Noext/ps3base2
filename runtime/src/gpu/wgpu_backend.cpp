@@ -3425,7 +3425,7 @@ void draw(const DrawInputs& in) {
     if (in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
         static std::atomic<uint64_t> nnd{0};
         const uint64_t occ = nnd.fetch_add(1, std::memory_order_relaxed);
-        if (occ >= 200 && occ < 206) {
+        if (occ >= 5 && occ < 11) {
             auto v4 = [&](uint32_t slot, uint32_t v) {
                 if (!in.vertex[slot] || v >= in.vertex_count) return std::string(" none");
                 char b[96];
