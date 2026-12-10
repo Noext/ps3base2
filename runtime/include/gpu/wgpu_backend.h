@@ -218,9 +218,14 @@ struct DrawInputs {
      * sampling a render target can bind the GPU texture directly instead of
      * the magenta dummy. */
     uint32_t target_offset = 0;
+    /* Localisation of the target surface (Surface::main): the same guest
+     * offset in local and main memory are different surfaces. */
+    bool target_main = false;
     /* Per-unit guest offset of the texture the sampler points at. Same use:
      * a unit whose texture IS a render target is resolved on the GPU. */
     uint32_t texture_offset[16] = {};
+    /* Per-unit localisation of that texture (format bits 0..1 decoded). */
+    bool texture_main[16] = {};
     float viewport[4] = {0, 0, 0, 0};
     int32_t scissor[4] = {0, 0, 0, 0};
 };

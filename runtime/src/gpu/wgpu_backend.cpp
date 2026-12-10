@@ -443,20 +443,37 @@ void release_frame_buffers() {
 
 void end_pass();
 
-/* One render target per size, kept for the session (see make_targets). */
+/* One render target per GUEST SURFACE, kept for the session (see
+ * make_targets). Keyed by (offset, localisation, colour format, depth
+ * format, width, height): two guest surfaces of the same size are distinct
+ * memories on PS3 and must stay distinct textures here. Indexing by size
+ * alone (the A optimisation) aliased 0xdc8000 and 0xa44000 (both 1280x720)
+ * onto one wgpu texture, so a draw sampling 0xdc8000 read the target it was
+ * itself writing (measured in 0.8.69.0: texoff0 == g.color). */
 struct CBTTarget {
     WGPUTexture color = nullptr;
     WGPUTexture depth = nullptr;
     WGPUTextureView color_view = nullptr;
     WGPUTextureView depth_view = nullptr;
 };
-std::map<uint64_t, CBTTarget> g_targets;
-/* Guest offset -> colour texture of the mirror target written for that
- * surface. A draw sampling a render target (feedback) binds this GPU texture
- * directly; decoding guest memory would read stale bytes, because the mirror
- * never writes the frame back there. Keyed by surface offset; the view is
- * created lazily and cached for the session. */
-std::map<uint32_t, WGPUTexture> g_target_tex_by_offset;
+struct TargetKey {
+    uint32_t offset;
+    bool main;
+    uint32_t color_format;
+    uint32_t depth_format;
+    uint32_t width;
+    uint32_t height;
+    bool operator<(const TargetKey& o) const {
+        if (offset != o.offset) return offset < o.offset;
+        if (main != o.main) return main < o.main;
+        if (color_format != o.color_format) return color_format < o.color_format;
+        if (depth_format != o.depth_format) return depth_format < o.depth_format;
+        if (width != o.width) return width < o.width;
+        return height < o.height;
+    }
+};
+std::map<TargetKey, CBTTarget> g_targets;
+const TargetKey* g_cur_target_key = nullptr;
 /* Pipeline last set on the open pass. Re-setting it is MANDATORY after a
  * pass is closed and reopened (bind_for's scratch copy): a fresh pass has
  * no pipeline, and the next DrawIndexed then fails validation with
@@ -466,15 +483,20 @@ WGPURenderPipeline g_cur_pipeline = nullptr;
 /* Scratch copies of the live target, kept until the frame is submitted. */
 std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
-WGPUTextureView target_view_for_offset(uint32_t off) {
-    auto it = g_target_tex_by_offset.find(off);
-    if (it == g_target_tex_by_offset.end() || !it->second) return nullptr;
-    WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-    vd.format = g.color_format;
-    vd.dimension = WGPUTextureViewDimension_2D;
-    vd.mipLevelCount = 1;
-    vd.arrayLayerCount = 1;
-    return wgpuTextureCreateView(it->second, &vd);
+WGPUTextureView target_view_for_unit(uint32_t off, bool main, uint32_t fmt) {
+    for (auto& kv : g_targets) {
+        const TargetKey& k = kv.first;
+        if (k.offset == off && k.main == main && kv.second.color) {
+            WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+            vd.format = WGPUTextureFormat(k.color_format);
+            vd.dimension = WGPUTextureViewDimension_2D;
+            vd.mipLevelCount = 1;
+            vd.arrayLayerCount = 1;
+            (void)fmt;
+            return wgpuTextureCreateView(kv.second.color, &vd);
+        }
+    }
+    return nullptr;
 }
 
 /* Resize decomposition (microseconds, accumulated): submit of the open encoder,
@@ -489,20 +511,18 @@ std::atomic<uint64_t> t_rsz_flush_us{0}, t_rsz_release_us{0}, t_rsz_create_us{0}
 std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{0}, t_rsz_clearrec_us{0}, t_rsz_clearsub_us{0};
 /* The relbuf subdivision accumulators are declared near the top of the file. */
 
-void make_targets(uint32_t width, uint32_t height) {
+void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
     static int resizes = 0;
     const auto make_all_begin = std::chrono::steady_clock::now();
     auto seg_us = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
         return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
     };
-    /* ONE TARGET PER SIZE, kept for the session. Measured reason: the old code
-     * destroyed the current target and submitted the whole accumulated frame at
-     * EVERY size change (flush 6,4 s and clear 7,9 s cumulative on 89 resizes,
-     * i.e. ~2-5 s per resize once in game), and the ledger showed 68-85% of the
-     * RSX thread's time in that segment. Switching to a target that already
-     * exists costs neither a submit nor a texture. */
-    const uint64_t tkey = (uint64_t(width) << 32) | height;
-    auto tit = g_targets.find(tkey);
+    /* ONE TARGET PER GUEST SURFACE, kept for the session. Measured reason
+     * for keeping targets: the old code destroyed the current target and
+     * submitted the whole accumulated frame at EVERY target change. Keying
+     * by size alone was a fidelity defect (two guest surfaces of one size
+     * aliased, 0.8.69.0 sonde); keying by surface keeps the saving. */
+    auto tit = g_targets.find(key);
     if (tit != g_targets.end()) {
         end_pass();   /* closes the pass on the previous target; encoder stays open */
         g.color = tit->second.color;
@@ -511,10 +531,11 @@ void make_targets(uint32_t width, uint32_t height) {
         g.depth_view = tit->second.depth_view;
         g.width = width;
         g.height = height;
+        if (g_cur_target_key != &tit->first) g_cur_target_key = &tit->first;
         return;
     }
-    if (resizes++ < 6) std::fprintf(stderr, "wgpu: new target %d -> %ux%u (encoder %p)\n",
-                             resizes, width, height, (void*)g.encoder);
+    if (resizes++ < 8) std::fprintf(stderr, "wgpu: new target %d -> %ux%u off 0x%x main %d cf %u df %u (encoder %p)\n",
+                             resizes, width, height, key.offset, key.main ? 1 : 0, key.color_format, key.depth_format, (void*)g.encoder);
     /* A new size: close the pass, keep the encoder, and record the clear into it
      * so nothing has to be submitted. */
     end_pass();
@@ -526,7 +547,7 @@ void make_targets(uint32_t width, uint32_t height) {
     td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding;
     td.dimension = WGPUTextureDimension_2D;
     td.size = {width, height, 1};
-    td.format = g.color_format;
+    td.format = WGPUTextureFormat(key.color_format ? key.color_format : uint32_t(g.color_format));
     td.mipLevelCount = 1;
     td.sampleCount = 1;
     g.color = wgpuDeviceCreateTexture(g.device, &td);
@@ -536,7 +557,7 @@ void make_targets(uint32_t width, uint32_t height) {
     dz.usage = WGPUTextureUsage_RenderAttachment;
     dz.dimension = WGPUTextureDimension_2D;
     dz.size = {width, height, 1};
-    dz.format = g.depth_format;
+    dz.format = WGPUTextureFormat(key.depth_format ? key.depth_format : uint32_t(g.depth_format));
     dz.mipLevelCount = 1;
     dz.sampleCount = 1;
     g.depth = wgpuDeviceCreateTexture(g.device, &dz);
@@ -589,7 +610,8 @@ void make_targets(uint32_t width, uint32_t height) {
         t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
     }
     /* Remember the target so the next change back to this size is free. */
-    g_targets[tkey] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
+    g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
+    g_cur_target_key = &g_targets.find(key)->first;
     const auto make_end = std::chrono::steady_clock::now();
     {
         const uint64_t clear_us = seg_us(clear_begin, make_end);
@@ -2422,7 +2444,10 @@ bool init(uint32_t width, uint32_t height) {
     pl.bindGroupLayouts = &g.bind_layout;
     g.pipe_layout = wgpuDeviceCreatePipelineLayout(g.device, &pl);
 
-    make_targets(width, height);
+    {
+        TargetKey ik{0u, false, uint32_t(g.color_format), uint32_t(g.depth_format), width, height};
+        make_targets(width, height, ik);
+    }
 
     if (g.surface) {
         WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
@@ -2631,41 +2656,14 @@ bool bind_for(const DrawInputs& in) {
              * mirror already drew. Bind that GPU texture (copying it out of
              * the live pass first when it is the current target), never the
              * magenta dummy and never stale guest bytes. */
-                    {
-                        static std::atomic<uint64_t> ndcv{0};
-                        if (in.fp_hash == 0x9db5d20f92f6796cull) {
-                            const uint64_t o = ndcv.fetch_add(1, std::memory_order_relaxed);
-                            if (o >= 5 && o < 10)
-                                LOG_INFO("wgpu", "ndc targetvars occ %llu texoff0 0x%x targetoff 0x%x curcolor %p inmap %zu live %p",
-                                         (unsigned long long)o, in.texture_offset[0], in.target_offset,
-                                         (void*)g.color, g_target_tex_by_offset.size(),
-                                         (void*)(g_target_tex_by_offset.count(0xdc8000) ? g_target_tex_by_offset[0xdc8000] : nullptr));
-                        }
-                    }
             if (unit < 16 && in.texture_offset[unit] && !(dummy_units & (1u << unit))) {
                 const uint32_t toff = in.texture_offset[unit];
-                auto tit = g_target_tex_by_offset.find(toff);
-                if (tit != g_target_tex_by_offset.end() && tit->second) {
-                    WGPUTexture src_tex = tit->second;
-                    WGPUTextureView tview = nullptr;
-                    static std::atomic<uint64_t> ntgt{0};
-                    if (src_tex == g.color && g.pass) {
-                        /* Reading the attachment being written, in the middle of
-                         * a draw whose pipeline/vertex/index state lives in
-                         * draw(). Closing and reopening the pass here loses all
-                         * of it: measured MissingPipeline panic in QueueSubmit
-                         * (stderr.log of 0.8.67.0), thread dead. Do NOT copy
-                         * here; count it. The copy belongs at a frame boundary,
-                         * not inside bind_for. */
-                        if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
-                            LOG_INFO("wgpu", "mirror unit %u targets live pass target 0x%x (no mid-draw copy)", unit, toff);
-                        tview = nullptr;
-                    } else {
-                        tview = target_view_for_offset(toff);
-                        if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
-                            LOG_INFO("wgpu", "mirror unit %u from target 0x%x directly", unit, toff);
-                    }
-                    if (tview) {
+                const bool tmain = in.texture_main[unit];
+                WGPUTextureView tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
+                static std::atomic<uint64_t> ntgt{0};
+                if (tview) {
+                    if (ntgt.fetch_add(1, std::memory_order_relaxed) < 8)
+                        LOG_INFO("wgpu", "mirror unit %u from surface target 0x%x main %d directly", unit, toff, tmain ? 1 : 0);
                         view = tview;
                         ust[unit] = 2;
                         WGPUBindGroupEntry te2 = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -2677,7 +2675,6 @@ bool bind_for(const DrawInputs& in) {
                         se2.sampler = dsampler;
                         be.push_back(se2);
                         return;
-                    }
                 }
             }
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
@@ -3376,17 +3373,19 @@ void draw(const DrawInputs& in) {
      * The size is the target the DRAW names. When the renderer does not supply
      * one (target_width 0), the init size stands. */
     static const bool no_resize = std::getenv("PS3BASE_WGPU_NO_RESIZE") != nullptr;
-    const bool resizing = !no_resize && in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height);
+    const TargetKey want_key{in.target_offset, in.target_main,
+                             in.color_format ? in.color_format : uint32_t(g.color_format),
+                             in.depth_format ? in.depth_format : uint32_t(g.depth_format),
+                             in.target_width, in.target_height};
+    const bool surface_changed = in.target_offset != 0 &&
+        (!g_cur_target_key || *g_cur_target_key < want_key || want_key < *g_cur_target_key);
+    const bool resizing = !no_resize && in.target_width && in.target_height &&
+        (in.target_width != g.width || in.target_height != g.height || surface_changed);
     const auto resize_begin = std::chrono::steady_clock::now();
     const auto flush_begin = resize_begin;
-    if (resizing) {
-        /* No submit here any more: make_targets() ends the pass and either
-         * switches to a target that already exists or records the clear of a new
-         * one into the SAME encoder. Measured before this change: submitting the
-         * accumulated frame at every size change cost ~2-5 s per resize in game
-         * and accounted for 68-85% of the RSX thread's time. */
+    if (resizing && in.target_width && in.target_height) {
         const auto make_begin = std::chrono::steady_clock::now();
-        make_targets(in.target_width, in.target_height);
+        make_targets(in.target_width, in.target_height, want_key);
         const auto make_end = std::chrono::steady_clock::now();
         if (!g.encoder) {
             g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -3394,7 +3393,6 @@ void draw(const DrawInputs& in) {
         }
         t_rsz_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(make_end - make_begin).count()), std::memory_order_relaxed);
     }
-    if (in.target_offset && g.color) g_target_tex_by_offset[in.target_offset] = g.color;
     {
         const auto pre_t0_end = std::chrono::steady_clock::now();
         auto us_between = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {

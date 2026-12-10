@@ -4195,8 +4195,13 @@ bool draw() {
         win.target_width = up(w, ps);
         win.target_height = up(h, ps);
         win.target_offset = colors.empty() ? 0 : colors[0]->offset;
+        win.target_main = !colors.empty() && colors[0]->main;
         for (uint32_t tu = 0; tu < 16; tu++) {
-            if (fp->textures & (1u << tu)) win.texture_offset[tu] = texture_regs(tu).offset;
+            if (fp->textures & (1u << tu)) {
+                const TextureRegs tr = texture_regs(tu);
+                win.texture_offset[tu] = tr.offset;
+                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
+            }
         }
         /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so
          * the viewport stays positive-Y-down exactly as the Vulkan one. */
