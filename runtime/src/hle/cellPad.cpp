@@ -104,7 +104,15 @@ bool button_of(const std::string& name, uint32_t& offset, uint16_t& mask, uint32
 }
 
 void load_script() {
+    /* GOWA_AUTOPAD and PS3BASE_VPAD_SCRIPT share this parser and the direct
+     * fill() application below: scripted axes land on button[4..7] through
+     * the same path as scripted buttons, NOT through the SDL virtual pad
+     * (whose SDL_SetJoystickVirtualAxis writes read back 0 on SDL3 -- proven
+     * by readback; buttons via the SDL virtual pad happen to stick). The
+     * virtual pad remains for a human controller; test scripts must not
+     * depend on its axis path. */
     const char* env = std::getenv("GOWA_AUTOPAD");
+    if (!env) env = std::getenv("PS3BASE_VPAD_SCRIPT");
     if (!env) return;
     std::string s = env;
     size_t pos = 0;
