@@ -140,9 +140,16 @@ bool make_swapchain(void* panel_unknown) {
         D3D11_TEXTURE2D_DESC sd{};
         sd.Width = 1280; sd.Height = 720; sd.MipLevels = 1; sd.ArraySize = 1;
         sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
-        sd.Usage = D3D11_USAGE_DYNAMIC; sd.BindFlags = D3D11_BIND_SHADER_RESOURCE; sd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex)))
-            grove_log_appdata("dx: src texture refused (copie GPU indisponible)");
+        /* 0.8.124.0: DEFAULT sans CPU access - DYNAMIC+WRITE est refuse sur
+         * console ("src texture refused" au journal 0.8.122/123, ecran noir).
+         * L upload passe par UpdateSubresource sur la texture DEFAULT. */
+        sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = D3D11_BIND_SHADER_RESOURCE; sd.CPUAccessFlags = 0;
+        const HRESULT hrs = g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex);
+        if (FAILED(hrs)) {
+            char mm[96];
+            snprintf(mm, sizeof mm, "dx: src texture refused 0x%08lx (copie GPU indisponible)", (unsigned long)hrs);
+            grove_log_appdata(mm);
+        }
     }
     /* 0.8.122.0 pipeline dessin plein ecran: SRV source + VS/PS triangle
      * couvrant l ecran (positions NDC, uv), sampler lineaire, blend opaque. */
@@ -216,10 +223,16 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
     /* 0.8.121.0 TEXTE COMPTEUR (coin haut-gauche, dessin dans la texture
      * presentee): valeurs de la derniere fenetre de 1 s, rafraichies par la
      * boucle present_loop via g_overlay_*. Police 5x7 grossie x3. */
-    if (g_src_tex && src_w == 1280 && src_h == 720) {
+    if (g_src_tex) /* 0.8.124.0: plus de test dimension stricte, toute trame runtime fait 1280x720 */ {
         const auto t0 = std::chrono::steady_clock::now();
-        D3D11_MAPPED_SUBRESOURCE m{};
-        if (SUCCEEDED(g_ctx->Map(g_src_tex.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        /* 0.8.124.0 upload: copie ligne a ligne dans un tampon CPU local
+         * (BGRA natif + texte), puis UpdateSubresource (texture DEFAULT). */
+        {
+            static unsigned char* up = nullptr;
+            if (!up) up = (unsigned char*)malloc(size_t(src_w) * size_t(src_h) * 4 + 64);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            m.pData = up; m.RowPitch = UINT(1280) * 4;
+            if (true) {
             /* Upload BGRA natif: le runtime livre le readback BGRA tel quel
              * (cible BGRA8Unorm) depuis 0.8.121.0: memcpy ligne a ligne,
              * AUCUN swap de canal des deux cotes. */
@@ -286,7 +299,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                     cx += cw;
                 }
             }
-            g_ctx->Unmap(g_src_tex.Get(), 0);
+            g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
                 /* 0.8.122.0: dessin plein ecran GPU de la texture source
@@ -322,6 +335,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                 g_last_pres_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
                 return FAILED(hrp) ? 4 : 0;
             }
+            }  /* 0.8.124.0 ferme le if(true) d upload */
         }
     }
     /* The runtime's own frame is full and centred (measured: PPM 1280x720, content
