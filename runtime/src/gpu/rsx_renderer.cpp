@@ -430,8 +430,13 @@ std::vector<uint32_t> g_elements;
  * hardware uses. Measured: prim 8 with 4 vertices of SET_VERTEX_DATA3F_M +
  * SET_VERTEX_DATA2F_M and no DRAW_ARRAYS, which drew nothing at all. */
 struct ImmVertex {
-    float attr[16][4];
-    bool have[16];
+    /* Unwritten components default to (0,0,0,1), as in RPCS3 fetch_attribute:
+     * attribute_size < 4 fills w with the type scale, hence w = 1 after the
+     * division. A 2S position therefore reads w = 1 in the vertex program
+     * (R&C2's movie VP does o[0].w = v0.w); zero made the quad degenerate. */
+    float attr[16][4] = {};
+    bool have[16] = {};
+    ImmVertex() { for (auto& a : attr) a[3] = 1.0f; }
 };
 std::vector<ImmVertex> g_imv;
 uint32_t g_imv_count[16];
