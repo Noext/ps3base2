@@ -2785,6 +2785,15 @@ bool bind_for(const DrawInputs& in) {
             thread_local static uint8_t stage[4 * 8192];
             static uint64_t stage_base = 0;
             static uint64_t stage_span_end = 0;
+            /* 0.8.136.0 Tampon d et accueil (d accueil): ecrire tout tampon
+             * en attente AVANT de reutiliser un slot - sinon le tampon
+             * staged du draw courant n est jamais vide entre deux draws. */
+            auto stage_flush = [&]() {
+                const uint64_t total = stage_span_end - stage_base;
+                if (total && stage_span_end <= stage_base + sizeof(stage))
+                    wgpuQueueWriteBuffer(g.queue, g.ring, stage_base, stage, size_t(total));
+                stage_span_end = stage_base;
+            };
             {
                 UniCache& uc = g_uni_cache[bi];
                 if (g_uni_cache_frame != g_frame_no.load(std::memory_order_relaxed)) {
@@ -2793,6 +2802,7 @@ bool bind_for(const DrawInputs& in) {
                 }
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
+                    stage_flush();
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -2815,16 +2825,10 @@ bool bind_for(const DrawInputs& in) {
                 uc.bytes.assign(srcp2, srcp2 + size);
                 uc.buf = b; uc.off = boff; uc.valid = true;
             }
-            /* 0.8.135.0 FIX NOIR: ecrire des qu un bloc est reserve. Avant,
-             * seuls les blocs reserves apres le dernier hit (bi passant par
-             * bi==3) etaient ecrits; un hit sur bi==3 laissait les blocs
-             * reserves avant lui jamais ecrits -> VP zero -> image noire. */
-            {
-                const uint64_t total = stage_span_end - stage_base;
-                if (total && stage_span_end <= stage_base + sizeof(stage))
-                    wgpuQueueWriteBuffer(g.queue, b, stage_base, stage, size_t(total));
-                stage_span_end = stage_base;
-            }
+            /* 0.8.136.0: ecrire immediatement (tampon d accueil vide entre
+             * draws). Le regroupement inter-blocs reste: les blocs reserves
+             * consecutifs sans hit entre eux partagent un seul appel. */
+            stage_flush();
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
