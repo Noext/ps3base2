@@ -2793,7 +2793,7 @@ bool bind_for(const DrawInputs& in) {
                  * memorises (ils reference l ancien buffer). */
                 if (!g.ring || uc.buf != g.ring) { uc.bytes.clear(); uc.buf = nullptr; uc.off = 0; uc.valid = false; }
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
+                if (false && uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {  /* 0.8.142.0 TEST isolation noir */
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
