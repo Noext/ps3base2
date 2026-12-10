@@ -2779,23 +2779,10 @@ bool bind_for(const DrawInputs& in) {
                          occ, in.uniform_size[3], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11]);
             }
         }
-            /* 0.8.134.0: UNE seule ecriture pour les 4 blocs (avant: 4x
-             * queue.write_buffer = 129 us/draw mesures en jeu). Les slots
-             * restent contigus et alignes 256; seul le transport change. */
-            thread_local static uint8_t stage[4 * 8192];
-            static uint64_t stage_base = 0;
-            static uint64_t stage_span_end = 0;
-            static bool stage_active = false;  /* 0.8.138.0 */
-            /* 0.8.136.0 Tampon d et accueil (d accueil): ecrire tout tampon
-             * en attente AVANT de reutiliser un slot - sinon le tampon
-             * staged du draw courant n est jamais vide entre deux draws. */
-            auto stage_flush = [&](WGPUBuffer buf) {
-                const uint64_t total = stage_span_end - stage_base;
-                if (total && buf && stage_span_end <= stage_base + sizeof(stage))
-                    wgpuQueueWriteBuffer(g.queue, buf, stage_base, stage, size_t(total));
-                stage_span_end = stage_base;
-                stage_active = false;  /* 0.8.138.0 */
-            };
+            /* 0.8.141.0: ecriture DIRECTE par bloc reserve (le tampon
+             * stage des 0.8.134-140 laissait l ecran noir: chaque bloc
+             * reserve est ecrit a son offset exact, comme ring_upload
+             * d origine. Seul le cache de reutilisation change la donne). */
             {
                 UniCache& uc = g_uni_cache[bi];
                 if (g_uni_cache_frame != g_frame_no.load(std::memory_order_relaxed)) {
@@ -2807,7 +2794,6 @@ bool bind_for(const DrawInputs& in) {
                 if (!g.ring || uc.buf != g.ring) { uc.bytes.clear(); uc.buf = nullptr; uc.off = 0; uc.valid = false; }
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
-                    stage_flush(g.ring);
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -2817,12 +2803,9 @@ bool bind_for(const DrawInputs& in) {
                 }
             }
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
-            if (!stage_active) { stage_base = boff; stage_span_end = boff; stage_active = true; }  /* 0.8.138.0 */
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (boff >= stage_base && boff + size <= stage_base + sizeof(stage) && srcp && size)
-                    std::memcpy(stage + (boff - stage_base), srcp, size);
-                if (boff + size > stage_span_end) stage_span_end = boff + size;
+                if (srcp && size) wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
             }
             {
                 UniCache& uc = g_uni_cache[bi];
@@ -2830,10 +2813,7 @@ bool bind_for(const DrawInputs& in) {
                 uc.bytes.assign(srcp2, srcp2 + size);
                 uc.buf = b; uc.off = boff; uc.valid = true;
             }
-            /* 0.8.136.0: ecrire immediatement (tampon d accueil vide entre
-             * draws). Le regroupement inter-blocs reste: les blocs reserves
-             * consecutifs sans hit entre eux partagent un seul appel. */
-            stage_flush(b);
+
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
