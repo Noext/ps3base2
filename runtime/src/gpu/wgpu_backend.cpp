@@ -114,6 +114,7 @@ std::atomic<uint64_t> t_bg_create_us{0}, t_bg_set_us{0}, t_bg_poll_us{0}, t_bg_s
  * four slices, and the remainder outside draw() -- the four slices plus that
  * remainder must add up to the window. */
 std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0}, lg_n{0};
+std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
  * draw in SetBindGroup; that run also returned BEFORE the per-draw poll, so the
  * D3D12 queue was no longer throttled. This flag keeps the reuse AND the poll so
@@ -4141,15 +4142,17 @@ void draw(const DrawInputs& in) {
             const double wall_ms = std::chrono::duration<double, std::milli>(lg_exit - win_start).count();
             const uint64_t pre = lg_pre_us.exchange(0), prof = lg_prof_us.exchange(0), tail = lg_tail_us.exchange(0), post = lg_post_us.exchange(0);
             const double draws_ms = double(pre + prof + tail + post) / 1000.0;
-            LOG_INFO("wgpu", "ledger: window %.1f ms for %llu draws | in draw %.1f ms (%.2f%%) = pre %.1f (%.1f%%) + prof %.1f (%.1f%%) + tail %.1f (%.1f%%) + post %.1f (%.1f%%) | outside draw %.1f ms (%.2f%%)",
+            const uint64_t chunk_us = lg_chunk_us.exchange(0);  /* 0.8.168.0 */
+            LOG_INFO("wgpu", "ledger: window %.1f ms for %llu draws | in draw %.1f ms (%.2f%%) = pre %.1f (%.1f%%) + prof %.1f (%.1f%%) + tail %.1f (%.1f%%) + post %.1f (%.1f%%) + chunkpost %.1f | outside draw %.1f ms (%.2f%%)",
                      wall_ms, (unsigned long long)(n - nwin.load()), draws_ms, 100.0 * draws_ms / wall_ms,
                      pre / 1000.0, 100.0 * pre / 1000.0 / wall_ms, prof / 1000.0, 100.0 * prof / 1000.0 / wall_ms,
                      tail / 1000.0, 100.0 * tail / 1000.0 / wall_ms, post / 1000.0, 100.0 * post / 1000.0 / wall_ms,
-                     wall_ms - draws_ms, 100.0 * (wall_ms - draws_ms) / wall_ms);
+                     chunk_us / 1000.0, wall_ms - draws_ms, 100.0 * (wall_ms - draws_ms) / wall_ms);
             win_start = lg_exit;
             nwin.store(n);
         }
     }
+    const auto lg_chunk_begin = std::chrono::steady_clock::now();  /* 0.8.168.0 sonde post-ledger */
     /* CHUNKED SUBMIT. Measured 0.8.20.0: with no intermediate submit the whole
      * frame becomes ONE command list, and recording a draw inside it costs 20x
      * more (tail 437 ms -> 9 859 ms per 1 000 draws), while the fence probe shows
@@ -4196,6 +4199,10 @@ void draw(const DrawInputs& in) {
             }
         }
     }
+    /* 0.8.168.0 SONDE POST-LEDGER (mesure seule): temps du bloc chunk
+     * attribue a ce draw. Explique l ecart drawprof2 (~31 us/draw)
+     * vs ledger in-draw (~13,6 ms/1000 draws). */
+    lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);
     s.draws++;
     s.last_fp = in.fp_hash;
     s.last_mask = in.texture_mask;
