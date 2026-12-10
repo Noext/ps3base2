@@ -1293,6 +1293,32 @@ static bool anondesc_probe(ppu::Context& ctx) {
     LOG_INFO("anondesc", "#%d th=0x%x lr=0x%08x arg=0x%08x [+0]=0x%08x [+4]=0x%08x [+16]=0x%08x [+24]=0x%08x [+28]=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), arg, v0, v4, v16, v24, v28);
     return false;
 }
+/* SSX manche 172: predicat de l attente des anonymes (f_003ac97c,
+ * syscall 107, lr 3aca20). A son entree, r4 pointe le descripteur
+ * source : compteurs lus par le lift = attendu = [[r4+16]+16],
+ * drapeau = octet [[[r4+16]+16]+4], actuel = [[[r4+16]+16]+8]
+ * (+ le compteur [desc+16] lui-meme). Filtre : seuls les anonymes
+ * (ids 0x1000018/19), emission sur changement, cap 30.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool condpred_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000018u && ctx.thread_id != 0x1000019u) return false;
+    const uint32_t src = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    auto rd8 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 1)) ? vm::ptr(ea)[0] : 0xffu;
+    };
+    const uint32_t d16 = rd32(src + 16);
+    const uint32_t attendu = d16 ? rd32(d16 + 16) : 0xdeadbeefu;
+    const uint32_t flag = d16 ? rd8(d16 + 20) : 0xffu;
+    const uint32_t actuel = d16 ? rd32(d16 + 24) : 0xdeadbeefu;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 30) return false;
+    LOG_INFO("condpred", "#%d th=0x%x lr=0x%08x src=0x%08x desc16=0x%08x attendu=0x%08x drapeau=0x%02x actuel=0x%08x r3=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), src, d16, attendu, flag, actuel, static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1764,6 +1790,7 @@ void init() {
         add_guard(0x00f6ba90, luaentry_probe);
         add_guard(0x00f6bc80, luaentry_probe);
         add_guard(0x003ad748, anondesc_probe);
+        add_guard(0x003ac97c, condpred_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
