@@ -1,5 +1,7 @@
 #include "event.h"
 
+#include "runtime/log.h"
+
 #include <cstdlib>
 #include <map>
 
@@ -53,7 +55,10 @@ int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e) {
      * Delivery itself is unchanged. */
     if (std::getenv("PS3BASE_Q14300_SEND_TRACE") && is_jobmgr_queue(q.get())) {
         static std::atomic<int> logged{0};
-        if (logged.fetch_add(1) < 60) {
+        /* SSX round 67: after 80 s, log every 200th send so a late-window
+         * re-emission (if any) is visible without flooding the journal. */
+        const long n = logged.fetch_add(1);
+        if (n < 60 || (logging::uptime() > 80.0 && (n % 200) == 0)) {
             LOG_INFO("qsend", "send key=0x%llx source=0x%llx d1=0x%llx d2=0x%llx d3=0x%llx delivered=%llu",
                      (unsigned long long)q->key, (unsigned long long)e.source, (unsigned long long)e.data1,
                      (unsigned long long)e.data2, (unsigned long long)e.data3,
