@@ -2326,19 +2326,19 @@ void dump_texture(const TextureRegs& t, uint32_t ea) {
 
 Binding bind_texture(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth) {
     g_bind_kind = "dummy";
-    /* NDC PATH PROBE (log only). Which branch of bind_texture_impl serves
-     * this draw's unit 0: surface-feedback, color-surface, or memory? */
+    Binding b = bind_texture_impl(unit, dim, colors, depth);
+    /* NDC PATH PROBE (log only, AFTER the bind). Which branch served this
+     * draw's unit 0: surface-feedback, color-surface, or memory? */
     if (unit == 0) {
         TextureRegs tt = texture_regs(0);
         if (tt.offset == 0xdc8000) {
             static std::atomic<uint64_t> npath{0};
             const uint64_t occ5 = npath.fetch_add(1, std::memory_order_relaxed);
-            if (occ5 >= 5 && occ5 < 10) LOG_INFO("rsx", "ndc path occ %llu dim %u ctrl31 %u kind %s bound %s",
+            if (occ5 >= 5 && occ5 < 10) LOG_INFO("rsx", "ndc path occ %llu dim %u ctrl31 %u kind %s bound %s view %p",
                                              (unsigned long long)occ5, dim, (tt.control0 >> 31) & 1, g_bind_kind,
-                                             g_last_bound_texture ? "texture" : "null");
+                                             g_last_bound_texture ? "texture" : "null", (void*)b.view);
         }
     }
-    Binding b = bind_texture_impl(unit, dim, colors, depth);
     if (!b.sampler) b.sampler = sampler(texture_regs(unit), 1, false);
     {
         static const char* kinds[] = {"dummy", "memory", "depth redirect", "feedback copy", "surface region", "depth surface", "color surface"};
