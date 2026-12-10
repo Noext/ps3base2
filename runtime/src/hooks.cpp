@@ -1114,6 +1114,33 @@ static bool arg40_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 120: entry of f_005a2a14, the caller whose indirect call
+ * (lr 0x5a2ad4) guards the sceNpLookupInit+sceNpManagerGetStatus site that
+ * our FGGameSim executes and RPCS3 never does (round 119 diff). At entry
+ * r3 is the site object; the indirect chain is read from [obj+1648] here,
+ * before f_0022e274 runs. Filter FGGameSim only, emit on chain change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool npgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t base, uint32_t off) {
+        return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu;
+    };
+    const uint32_t p1648 = rd(obj, 1648);
+    const uint32_t s0 = rd(p1648, 0);
+    const uint32_t s8 = rd(s0, 8);
+    const uint32_t ctr = rd(s8, 0);
+    static uint32_t last_obj = 0xffffffffu, last_ctr = 0xffffffffu;
+    if (obj == last_obj && ctr == last_ctr) return false;
+    last_obj = obj;
+    last_ctr = ctr;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    LOG_INFO("npgate", "#%d th=0x%x lr=0x%08x obj=0x%08x [obj+1648]=0x%08x [+0]=0x%08x [+8]=0x%08x ctr=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, p1648, s0, s8, ctr);
+    return false;
+}
+
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1576,6 +1603,7 @@ void init() {
         add_guard(0x30004278, tls_pool_entry_probe);
         add_guard(0x00a6b7e0, arg40_probe);
     }
+    if (std::getenv("PS3BASE_NPGATE_PROBE")) add_guard(0x005a2a14, npgate_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
         add_guard(0x5331e0, thread_exit_probe);
