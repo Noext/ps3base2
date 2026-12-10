@@ -234,6 +234,28 @@ struct Device {
 
 Device g;
 
+/* 0.8.153.0 TAMPON UNIFORMS PAR TRAME: les blocs reserves sont copies
+ * dans un tampon CPU contigu (offsets relatifs a la base du premier
+ * slot de la trame) et verses par UN wgpuQueueWriteBuffer a la fin
+ * du draw (flush_stageu), avant tout submit. Aucun write pendant
+ * bind_for. Le tampon est reinitialise des que la trame change OU
+ * que le ring change (base relative, offsets absolus recalcules). */
+struct StageU {
+    std::vector<uint8_t> buf;
+    WGPUBuffer ring = nullptr;
+    uint64_t base = 0;
+    uint64_t frame = ~0ull;
+    bool active = false;
+};
+static StageU g_stageu;
+inline void stageu_flush() {
+    if (!g_stageu.active || !g_stageu.ring) return;
+    const uint64_t total = g_stageu.buf.size();
+    if (total) { c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+    g_stageu.buf.clear();
+    g_stageu.active = false;
+}
+
 /* Set by the host before init(); see set_panel(). */
 void* g_host_panel = nullptr;
 StatsStore s;
@@ -2816,6 +2838,8 @@ bool bind_for(const DrawInputs& in) {
         std::vector<WGPUBindGroupEntry> be;
         be.reserve(4 + 8 + 32);
         static uint8_t zeros[8192] = {};
+        /* 0.8.153.0: flush du tampon uniforms si trame/ring changes. */
+        if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         std::vector<uint32_t> dyn(4, 0);
         for (uint32_t bi = 0; bi < 4; bi++) {
@@ -2862,7 +2886,20 @@ bool bind_for(const DrawInputs& in) {
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (srcp && size) { c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size)); }  /* 0.8.151.0 */
+                if (!g_stageu.active) {
+                    g_stageu.base = boff;
+                    g_stageu.ring = b;
+                    g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
+                    g_stageu.active = true;
+                }
+                if (srcp && size && b == g_stageu.ring) {
+                    const uint64_t rel = boff - g_stageu.base;
+                    if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+                    std::memcpy(g_stageu.buf.data() + rel, srcp, size);
+                } else if (srcp && size) {
+                    c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                    wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                }
             }
             {
                 UniCache& uc = g_uni_cache[bi];
@@ -2879,6 +2916,7 @@ bool bind_for(const DrawInputs& in) {
             e.size = bgc ? kWindow : size;
             be.push_back(e);
         }
+        stageu_flush();  /* 0.8.153.0: UN write_buffer par draw pour les uniforms */
         { const auto bf_tu = std::chrono::steady_clock::now();
           t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
