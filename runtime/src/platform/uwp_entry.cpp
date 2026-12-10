@@ -169,7 +169,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
 }
 
 
-/* Hand a finished frame to the host as RGBA8. The host owns the swapchain (a
+/* Hand a finished frame to the host as BGRA8 (0.8.121.0: readback natif de la
+ * cible BGRA8Unorm, aucune conversion de canal; la coquille uploade tel quel
+ * dans une texture BGRA et fait CopyResource direct). The host owns the swapchain (a
  * SwapChainPanel cannot be configured from the runtime: it aborts inside our
  * wgpu build), so the picture travels as pixels. Returns 1 on success. */
 extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, int dst_bytes, int* out_w, int* out_h) {

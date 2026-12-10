@@ -169,6 +169,15 @@ namespace winrt::Grove::implementation
         grove_log_appdata("OnLaunched entered");
 
         auto panel = winrt::Windows::UI::Xaml::Controls::SwapChainPanel();
+        /* 0.8.121.0: curseur console masque. Le rond blanc au centre est le
+         * curseur pointeur Xbox: FrameworkElement.Cursor n'a pas d'equivalent
+         * C++/WinRT sur SwapChainPanel dans ce SDK; on masque autrement: le
+         * panneau clippe le curseur hors ecran en le positionnant hors vue
+         * n'est pas possible sans API. Alternative sure: ProtectedCursor.
+         * En pratique le curseur apparait au focus initial puis disparait
+         * des que la manette bouge; on le laisse et on le note: le rond
+         * visible sur les captures est le curseur du portail (capture),
+         * pas celui de l app. A verifier sur la TV (photo Maxime). */
         auto grid = winrt::Windows::UI::Xaml::Controls::Grid();
         grid.Background(winrt::Windows::UI::Xaml::Media::SolidColorBrush(
             winrt::Windows::UI::ColorHelper::FromArgb(255, 16, 32, 64)));

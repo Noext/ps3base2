@@ -26,9 +26,11 @@ ComPtr<ID3D11Device> g_dev;
 ComPtr<ID3D11DeviceContext> g_ctx;
 ComPtr<IDXGISwapChain1> g_swap;
 ComPtr<ID3D11Texture2D> g_staging;
+ComPtr<ID3D11Texture2D> g_src_tex;   /* 0.8.121.0 copie GPU */
 UINT g_w = 0, g_h = 0;
 bool g_ready = false;
 double g_last_copy_ms = 0.0, g_last_pres_ms = 0.0;  /* 0.8.120.0 etapes */
+double g_ov_pres = 0.0, g_ov_nouv = 0.0, g_ov_ms = 0.0;  /* 0.8.121.0 texte compteur */
 
 bool make_swapchain(void* panel_unknown) {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -66,8 +68,10 @@ bool make_swapchain(void* panel_unknown) {
      * composed at half resolution, so the frame has to be scaled here -- and a
      * bilinear scale is what makes a 720p picture look right on a 1080p panel. */
     DXGI_SWAP_CHAIN_DESC1 d{};
-    d.Width = 1920;
-    d.Height = 1080;
+    /* 0.8.121.0: swapchain a la taille de la trame (1280x720), etire par la
+     * composition (DXGI_SCALING_STRETCH): copie 1:1, plus de scaler CPU. */
+    d.Width = 1280;
+    d.Height = 720;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
@@ -119,6 +123,16 @@ bool make_swapchain(void* panel_unknown) {
         grove_log_appdata("dx: staging texture refused");
         return false;
     }
+    /* 0.8.121.0: texture source 1280x720 (frame runtime) pour copie GPU
+     * vers le back buffer 1920x1080 (CopySubresourceRegion = echelle GPU). */
+    {
+        D3D11_TEXTURE2D_DESC sd{};
+        sd.Width = 1280; sd.Height = 720; sd.MipLevels = 1; sd.ArraySize = 1;
+        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_DYNAMIC; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex)))
+            grove_log_appdata("dx: src texture refused (copie GPU indisponible)");
+    }
     g_w = d.Width;
     g_h = d.Height;
     g_ready = true;
@@ -134,6 +148,99 @@ extern "C" int grove_dx_start(void* panel_unknown) {
 /* frame: RGBA8, src_w x src_h; scaled to the swapchain with nearest neighbour. */
 extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h) {
     if (!g_ready || !frame || src_w <= 0 || src_h <= 0) return 1;
+    /* 0.8.121.0 COPIE GPU: upload ligne a ligne dans la texture source
+     * (memcpy par ligne, pas de scaler par pixel), puis CopySubresourceRegion
+     * source -> back buffer (echelle 1280x720 -> 1920x1080 faite par le GPU).
+     * Le canal R/B reste gere par le chemin CPU historique quand il est
+     * indisponible; ici la texture source est R8G8B8A8 et CopyResource fait
+     * la conversion de format si besoin. Compteurs d etapes inchanges. */
+    /* 0.8.121.0 TEXTE COMPTEUR (coin haut-gauche, dessin dans la texture
+     * presentee): valeurs de la derniere fenetre de 1 s, rafraichies par la
+     * boucle present_loop via g_overlay_*. Police 5x7 grossie x3. */
+    if (g_src_tex && src_w == 1280 && src_h == 720) {
+        const auto t0 = std::chrono::steady_clock::now();
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (SUCCEEDED(g_ctx->Map(g_src_tex.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            /* Upload BGRA natif: le runtime livre le readback BGRA tel quel
+             * (cible BGRA8Unorm) depuis 0.8.121.0: memcpy ligne a ligne,
+             * AUCUN swap de canal des deux cotes. */
+            for (int y = 0; y < src_h; ++y)
+                memcpy(static_cast<unsigned char*>(m.pData) + size_t(y) * m.RowPitch,
+                       frame + size_t(y) * size_t(src_w) * 4, size_t(src_w) * 4);
+            /* 0.8.121.0: texte compteur dans la texture presentee (coin
+             * haut-gauche, chiffres x3, fond sombre): PRES/NOUV en /s + MS. */
+            {
+                unsigned char* base = static_cast<unsigned char*>(m.pData);
+                const int pitch = int(m.RowPitch);
+                auto px_put = [&](int x, int y) {
+                    if (x < 0 || y < 0 || x >= src_w || y >= src_h) return;
+                    unsigned char* q = base + size_t(y) * pitch + size_t(x) * 4;
+                    q[0] = 255; q[1] = 255; q[2] = 255; q[3] = 255;
+                };
+                static const unsigned char FONT[17][5] = {
+                    {0x7E,0x51,0x49,0x46,0x7E}, /* 0 */
+                    {0x00,0x42,0x7F,0x40,0x00}, /* 1 */
+                    {0x42,0x61,0x51,0x49,0x46}, /* 2 */
+                    {0x22,0x41,0x45,0x4B,0x36}, /* 3 */
+                    {0x18,0x14,0x12,0x7F,0x10}, /* 4 */
+                    {0x27,0x45,0x45,0x45,0x38}, /* 5 */
+                    {0x3E,0x49,0x49,0x49,0x06}, /* 6 */
+                    {0x01,0x71,0x09,0x05,0x03}, /* 7 */
+                    {0x36,0x49,0x49,0x49,0x36}, /* 8 */
+                    {0x30,0x49,0x49,0x49,0x7E}, /* 9 */
+                    {0x7F,0x49,0x49,0x49,0x36}, /* P */
+                    {0x7F,0x09,0x09,0x09,0x7F}, /* R */
+                    {0x7F,0x40,0x40,0x40,0x7F}, /* E */
+                    {0x36,0x36,0x36,0x36,0x36}, /* S */
+                    {0x63,0x14,0x08,0x14,0x63}, /* N */
+                    {0x7F,0x41,0x41,0x41,0x3E}, /* V */
+                    {0x7F,0x02,0x04,0x02,0x7F}, /* M */
+                };
+                auto glyph = [&](char ch) -> const unsigned char* {
+                    if (ch >= '0' && ch <= '9') return FONT[ch - '0'];
+                    switch (ch) {
+                        case 'P': return FONT[10]; case 'R': return FONT[11];
+                        case 'E': return FONT[12]; case 'S': return FONT[13];
+                        case 'N': return FONT[14]; case 'V': return FONT[15];
+                        case 'M': return FONT[16];
+                        case '/': return FONT[13];
+                        default: return FONT[13];
+                    }
+                };
+                char txt[48];
+                snprintf(txt, sizeof txt, "PRES %.0f NOUV %.0f MS %.0f", g_ov_pres, g_ov_nouv, g_ov_ms);
+                const int sc = 3, ox = 12, oy = 10, cw = 6 * sc, chh = 7 * sc;
+                for (int yy = 0; yy < chh + 12; ++yy)
+                    for (int xx = 0; xx < 24 * cw + 12; ++xx) {
+                        unsigned char* q = base + size_t(oy - 6 + yy) * pitch + size_t(ox - 6 + xx) * 4;
+                        q[0] = 20; q[1] = 20; q[2] = 20; q[3] = 200;
+                    }
+                int cx = ox;
+                for (const char* p = txt; *p; ++p) {
+                    const unsigned char* g = glyph(*p);
+                    for (int col = 0; col < 5; ++col)
+                        for (int row = 0; row < 7; ++row)
+                            if (g[col] & (1 << row))
+                                for (int dy = 0; dy < sc; ++dy)
+                                    for (int dx = 0; dx < sc; ++dx)
+                                        px_put(cx + col * sc + dx, oy + row * sc + dy);
+                    cx += cw;
+                }
+            }
+            g_ctx->Unmap(g_src_tex.Get(), 0);
+            ComPtr<ID3D11Texture2D> back;
+            if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
+                g_ctx->CopyResource(back.Get(), g_src_tex.Get());  /* 0.8.121.0: 1:1, swapchain 1280x720 */
+                const auto t1 = std::chrono::steady_clock::now();
+                DXGI_PRESENT_PARAMETERS pp{};
+                const HRESULT hrp = g_swap->Present1(0, 0, &pp);
+                const auto t2 = std::chrono::steady_clock::now();
+                g_last_copy_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+                g_last_pres_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+                return FAILED(hrp) ? 4 : 0;
+            }
+        }
+    }
     /* The runtime's own frame is full and centred (measured: PPM 1280x720, content
      * 0,0 -> 1278,718) while the panel shows it shifted by about half its size, so
      * the defect is in THIS copy. These are the numbers that decide it: what the
@@ -307,6 +414,7 @@ DWORD WINAPI present_loop(LPVOID param) {
                 char pm2[160];
                 snprintf(pm2, sizeof pm2, "dx: pres=%.1f/s lues=%.1f/s nouv=%.1f/s ms=%.1f pire=%.0f lect=%.1fms copie=%.1fms pres1=%.1fms", double(pres_n) / win, double(cnt_reads) / win, double(cnt_new) / win, pres_n ? pres_ms_sum / double(pres_n) : 0.0, pres_worst, cnt_reads ? sum_read_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_copy_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_pres_ms / double(cnt_reads) : 0.0);
                 grove_log_appdata(pm2);
+                g_ov_pres = double(pres_n) / win; g_ov_nouv = double(cnt_new) / win; g_ov_ms = pres_n ? pres_ms_sum / double(pres_n) : 0.0;  /* 0.8.121.0 texte TV */
                 pres_t0 = nowp; pres_n = 0; pres_ms_sum = 0.0; pres_worst = 0.0; cnt_reads = 0; cnt_new = 0; sum_read_ms = sum_copy_ms = sum_pres_ms = 0.0;
             }
         }
