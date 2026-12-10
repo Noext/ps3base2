@@ -2192,6 +2192,16 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
             }
             bool depth_copy = src != redirect && src->depth();
             if (depth_copy) m = VkComponentMapping{};
+            if (std::getenv("PS3BASE_TEMPDUMP") && !redirect) {
+                static std::atomic<uint32_t> td_seen{0};
+                uint32_t tn = td_seen.fetch_add(1);
+                if (tn < 6 || (tn % 2000) == 0) {
+                    char tname[128];
+                    std::snprintf(tname, sizeof tname, "/tmp/tempdump_%04u_%08x_%ux%u_g%llu.ppm", tn, src->offset, cw, ch, (unsigned long long)src->generation);
+                    LOG_INFO("tempdump", "n %u off 0x%x cw %ux%u srcgen %llu tmpgen %llu tmp %ux%u scale %f -> %s", tn, src->offset, cw, ch, (unsigned long long)src->generation, (unsigned long long)tmp->generation, tmp->iw, tmp->ih, tmp->scale, tname);
+                    schedule_image_snapshot(tmp->image, tmp->iw, tmp->ih, tname, tmp->format);
+                }
+            }
             b.view = temp_view(tmp, m, !depth_copy && src != redirect && texture_srgb(t));
             b.scale = tmp->scale;
             uint32_t tzf = (t.address >> 28) & 7;
