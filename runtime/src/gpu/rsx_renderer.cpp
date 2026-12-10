@@ -4272,32 +4272,50 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
         imm_attr_store(a, c, f);
         return true;
     }
+    /* RPCS3 nv4097 set_vertex_data*_m -> util::push_vertex_data: EVERY immediate
+     * format feeds BOTH the per-attribute register (constant path) AND the push
+     * buffer when in_begin_end, where a write of component 0 opens a new vertex.
+     * Conversions match decode_attribute (vertex arrays): 2S/4S are big-endian
+     * int16 pairs, SCALED4S_M is normalised s16, 4UB is bytes/255. The film quad
+     * (R&C2) is submitted as 2S_M vertices only, so the 2S path must store into
+     * g_imv like 3F/2F/4F already do, or the draw is skipped with 0 vertices. */
     if (reg >= 0x1E40 && reg < 0x1E80) {
+        uint32_t a = (reg - 0x1E40) / 4;
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, f); }
         float v[1] = {f};
-        set_immediate((reg - 0x1E40) / 4, v, 1);
+        set_immediate(a, v, 1);
         return true;
     }
     if (reg >= 0x1940 && reg < 0x1980) {
+        uint32_t a = (reg - 0x1940) / 4;
         float v[4] = {(arg & 0xFF) / 255.0f, ((arg >> 8) & 0xFF) / 255.0f, ((arg >> 16) & 0xFF) / 255.0f, (arg >> 24) / 255.0f};
-        set_immediate((reg - 0x1940) / 4, v, 4);
+        if (a < 16) { imm_attr_begin(a); for (uint32_t c = 0; c < 4; c++) imm_attr_store(a, c, v[c]); }
+        set_immediate(a, v, 4);
         return true;
     }
     if (reg >= 0x1900 && reg < 0x1940) {
-        float v[2] = {float(int16_t(arg & 0xFFFF)), float(int16_t(arg >> 16))};
-        set_immediate((reg - 0x1900) / 4, v, 2);
+        uint32_t a = (reg - 0x1900) / 4;
+        uint32_t be = __builtin_bswap32(arg);
+        float v[2] = {float(int16_t(be >> 16)), float(int16_t(be & 0xFFFF))};
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, v[0]); imm_attr_store(a, 1, v[1]); }
+        set_immediate(a, v, 2);
         return true;
     }
     if ((reg >= 0x1980 && reg < 0x1A00) || (reg >= 0x0A80 && reg < 0x0B00)) {
         bool scaled = reg < 0x1000;
         uint32_t b = scaled ? 0x0A80 : 0x1980;
         uint32_t a = (reg - b) / 8, c = ((reg - b) / 4) & 1;
-        float x = float(int16_t(arg & 0xFFFF)), y = float(int16_t(arg >> 16));
+        uint32_t be = __builtin_bswap32(arg);
+        float x = float(int16_t(be >> 16)), y = float(int16_t(be & 0xFFFF));
         if (scaled) {
             x = (x + 0.5f) / 32767.5f;
             y = (y + 0.5f) / 32767.5f;
         }
+        if (c == 0 && a < 16) imm_attr_begin(a);
+        if (a < 16) { imm_attr_store(a, c * 2, x); imm_attr_store(a, c * 2 + 1, y); }
         g_imm[a][c * 2] = x;
         g_imm[a][c * 2 + 1] = y;
+        g_imm_set[a] = true;
         return true;
     }
     return false;
