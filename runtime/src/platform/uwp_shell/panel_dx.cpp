@@ -35,6 +35,7 @@ ComPtr<ID3D11SamplerState> g_fs_samp;
 ComPtr<ID3D11Buffer> g_fs_vb;
 ComPtr<ID3D11BlendState> g_fs_blend;
 ComPtr<ID3D11InputLayout> g_fs_layout;  /* 0.8.123.0 */
+ComPtr<ID3D11RasterizerState> g_fs_rs;    /* 0.8.126.0 anti-cull */
 bool g_fs_ready = false;  /* 0.8.122.0 */
 UINT g_w = 0, g_h = 0;
 bool g_ready = false;
@@ -192,6 +193,13 @@ bool make_swapchain(void* panel_unknown) {
             if (SUCCEEDED(hvs) && SUCCEEDED(hps) &&
                 SUCCEEDED(g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_fs_vs)) &&
                 SUCCEEDED(g_dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_fs_ps))) {
+                D3D11_RASTERIZER_DESC rs{};
+                rs.FillMode = D3D11_FILL_SOLID;
+                rs.CullMode = D3D11_CULL_NONE;
+                rs.FrontCounterClockwise = TRUE;
+                rs.DepthClipEnable = TRUE;
+                g_dev->CreateRasterizerState(&rs, &g_fs_rs);  /* 0.8.126.0 */
+                if (!g_fs_rs) grove_log_appdata("dx: rasterizer fullscreen refused");
                 D3D11_SAMPLER_DESC smp{};
                 smp.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
                 smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -316,6 +324,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                         vp.Width = 1920.0f; vp.Height = 1080.0f; vp.MaxDepth = 1.0f;
                         g_ctx->RSSetViewports(1, &vp);
                         g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+                        if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());  /* 0.8.126.0 */
                         g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
                         g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
                         g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
