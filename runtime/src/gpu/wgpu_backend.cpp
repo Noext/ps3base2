@@ -162,6 +162,9 @@ struct Device {
 
     WGPUCommandEncoder encoder = nullptr;
     WGPURenderPassEncoder pass = nullptr;
+    /* 0.8.161.0: command buffers termines des chunks, retenus et soumis en
+     * UNE fois a la fin de la trame (au lieu d un submit par chunk). */
+    std::vector<WGPUCommandBuffer> chunk_buffers;
 
     WGPUBindGroupLayout bind_layout = nullptr;
     WGPUPipelineLayout pipe_layout = nullptr;
@@ -4181,17 +4184,16 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
-                stageu_flush();  /* 0.8.157.0: le tampon part avant le submit du chunk */
+                stageu_flush();  /* 0.8.157.0: le tampon part avant la fin du chunk */
                 if (g.encoder) {
                     end_pass();
                     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
                     wgpuCommandEncoderRelease(g.encoder);
                     g.encoder = nullptr;
-                    if (cb) {
-                        { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
-                        ring_note_submit();
-                        wgpuCommandBufferRelease(cb);
-                    }
+                    /* 0.8.161.0: RETENIR le command buffer. L encodage reste
+                     * par tranches de 100 draws (borne mesuree 0.8.20), mais
+                     * la soumission part en une fois a la fin de la trame. */
+                    if (cb) g.chunk_buffers.push_back(cb);
                 }
             }
         }
@@ -4417,18 +4419,23 @@ void present_frame() {
     }
     end_pass();
     const auto tp0 = std::chrono::steady_clock::now();
+    /* 0.8.161.0: flush AVANT la soumission unique de fin de trame; le
+     * dernier command buffer (queue du chunk en cours) rejoint ceux
+     * retenus des chunks precedents, tous soumis en une fois. */
+    stageu_flush();
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
         wgpuCommandEncoderRelease(g.encoder);
         g.encoder = nullptr;
-        if (cb) {
-            stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
-            LOG_INFO("wgpu", "submit(frame): enter");
-            { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
-            ring_note_submit();
-            LOG_INFO("wgpu", "submit(frame): exit");
-            wgpuCommandBufferRelease(cb);
-        }
+        if (cb) g.chunk_buffers.push_back(cb);
+    }
+    if (!g.chunk_buffers.empty()) {
+        LOG_INFO("wgpu", "submit(frame): enter");
+        { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, uint32_t(g.chunk_buffers.size()), g.chunk_buffers.data()); }  /* 0.8.161.0: UN submit par trame */
+        ring_note_submit();
+        LOG_INFO("wgpu", "submit(frame): exit");
+        for (WGPUCommandBuffer cb : g.chunk_buffers) wgpuCommandBufferRelease(cb);
+        g.chunk_buffers.clear();
     }
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
