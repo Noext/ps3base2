@@ -1086,6 +1086,23 @@ static bool tls_pool_entry_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 114: entry of f_00a6b7e0, the EA lock tail that tests
+ * ([arg+40]>>4)&0xf against 2. Log the arg object and the field it reads,
+ * first hits per thread name only, so the first moment the field becomes
+ * 2 (if any) is identifiable. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool arg40_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
+    const uint32_t field = (v40 >> 4) & 0xf;
+    if (k < 40 || field == 2) {
+        LOG_INFO("arg40", "#%d th=0x%x lr=0x%08x arg=0x%08x [arg+40]=0x%08x field=%u", k, ctx.thread_id,
+                 static_cast<uint32_t>(ctx.lr), arg, v40, field);
+    }
+    return false;
+}
+
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1546,6 +1563,7 @@ void init() {
     if (std::getenv("PS3BASE_TLS_ENTRY_PROBE")) {
         add_guard(0x300043c4, tls_entry_probe);
         add_guard(0x30004278, tls_pool_entry_probe);
+        add_guard(0x00a6b7e0, arg40_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
