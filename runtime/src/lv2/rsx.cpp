@@ -462,16 +462,15 @@ void execute(uint32_t reg, uint32_t arg) {
 void* g_fifo_handle = nullptr;
 
 struct LineReader {
-    uint32_t line = ~0u;
-    alignas(16) uint8_t buf[128];
+    /* 0.8.166.0: lecture mot a mot via vm::ptr (g_base + ea, une addition)
+     * au lieu d une copie de ligne de 128 o a chaque changement de ligne.
+     * vm::ptr est deja utilise partout dans le renderer pour lire la
+     * memoire guest; la FIFO est publiee par put apres ecriture, meme
+     * contrat que la lecture directe 0.8.164 (retiree sans gain car elle
+     * gardait la copie de 128 o). Valeurs lues identiques. */
     uint32_t read(uint32_t ea) {
-        uint32_t l = ea & ~127u;
-        if (l != line) {
-            rsv::snapshot(l, buf);
-            line = l;
-        }
         uint32_t v;
-        std::memcpy(&v, buf + (ea & 127u), 4);
+        std::memcpy(&v, vm::ptr(ea), 4);
         return __builtin_bswap32(v);
     }
 };
