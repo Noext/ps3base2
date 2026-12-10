@@ -1154,6 +1154,29 @@ static uint32_t usleep_ea() {
     return ea;
 }
 
+/* PS3BASE_WAITLOOP_PROBE=1: what does the main thread's f_010c9190 loop
+ * actually read? f_010c9190 saves gpr3, reads the halfword at [gpr3+42]
+ * into gpr31 (the target), then loops f_010c5cf8: word=[gpr3],
+ * table = ((3<<4)&~15) + word + 64, seven halfwords at table+2..14 must
+ * climb to the target for the loop to exit. Log the REAL registers at loop
+ * entry so the waited addresses are measured, not derived from constants. */
+static bool waitloop_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_WAITLOOP_PROBE") != nullptr;
+    if (!on) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 60) return false;
+    const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t w0 = (g3 && vm::range_mapped(g3, 4)) ? vm::read32(g3) : 0xDEADBEEFu;
+    const uint32_t derived = ((3u << 4) & 0xFFFFFFF0u) + w0 + 64u;
+    const uint32_t tgt = (g3 && vm::range_mapped(g3 + 42, 2)) ? (vm::ptr(g3 + 42)[0] << 8) | vm::ptr(g3 + 43)[0] : 0xFFFFu;
+    const guest::Thread* t = guest::current();
+    LOG_INFO("waitloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x word=0x%08x derived=0x%08x target[-42]=%u",
+             k, logging::uptime(), t ? t->id : 0u, t ? t->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), g3, w0, derived, tgt);
+    return false;
+}
+
 static bool usleep_probe(ppu::Context& ctx) {
     static const bool on = std::getenv("PS3BASE_USLEEP_PROBE") != nullptr;
     if (!on) return false;
@@ -1377,6 +1400,14 @@ void init() {
         add_guard(0x2ea564, load_advance_probe);
         set_hook_flag(0x2ea564);
         LOG_INFO("loadprobe", "probes installed: f_002eee64 (arbiter), f_002e4120 (arm), f_002eeb78 (setter), f_002ea564 (state-5 writer)");
+    }
+    if (std::getenv("PS3BASE_WAITLOOP_PROBE")) {
+        add_guard(0x10c9190, waitloop_probe);
+        if (!ppu::hook_impl) ppu::hook_impl = impl;
+        set_hook_flag(0x10c9190);
+        LOG_INFO("waitloop", "guard installed on f_010c9190: hook_impl=%s flag=%u",
+                 ppu::hook_impl ? "set" : "NULL",
+                 unsigned(ppu::hook_flag_for(0x10c9190) ? *ppu::hook_flag_for(0x10c9190) : 0));
     }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by
