@@ -1164,12 +1164,19 @@ static bool waitloop_probe(ppu::Context& ctx) {
     static const bool on = std::getenv("PS3BASE_WAITLOOP_PROBE") != nullptr;
     if (!on) return false;
     static std::atomic<int> n{0};
-    static std::atomic<int> since{0};
+    static std::atomic<int> logged{0};
+    static std::atomic<double> next_due{0.0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
-    /* The first calls are boot noise; keep a sparse sample across the whole
-     * run so gameplay-time table contents are measured too. */
-    const int s = since.fetch_add(1, std::memory_order_relaxed);
-    if (k >= 2000 || (k >= 60 && (s % 500) != 0)) return false;
+    /* Sample by uptime, not call count: the loop runs per frame, so a call
+     * cap is spent in the first seconds. Keep the first few boot samples,
+     * then one sample every ~20 s of uptime across the whole run. */
+    const double now = logging::uptime();
+    if (logged.load(std::memory_order_relaxed) >= 6) {
+        double due = next_due.load(std::memory_order_relaxed);
+        if (now < due) return false;
+        if (!next_due.compare_exchange_weak(due, now + 20.0, std::memory_order_relaxed)) return false;
+    }
+    logged.fetch_add(1, std::memory_order_relaxed);
     const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t w0 = (g3 && vm::range_mapped(g3, 4)) ? vm::read32(g3) : 0xDEADBEEFu;
     const uint32_t derived = ((3u << 4) & 0xFFFFFFF0u) + w0 + 64u;
