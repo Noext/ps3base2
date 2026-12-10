@@ -240,9 +240,16 @@ void attach_virtual_pad() {
         LOG_WARN("input", "SDL_AttachVirtualJoystick failed: %s", SDL_GetError());
         return;
     }
-    g_vpad = SDL_OpenJoystick(id);
-    if (!g_vpad) LOG_WARN("input", "virtual pad attached but SDL_OpenJoystick failed: %s", SDL_GetError());
-    else LOG_INFO("input", "virtual gamepad attached: %s (id %u)", SDL_GetJoystickName(g_vpad), unsigned(id));
+    /* Open as a GAMEPAD, not a bare joystick: with SDL_OpenJoystick the
+     * virtual axes written via SDL_SetJoystickVirtualAxis read back 0
+     * immediately (raw and gamepad views), while buttons stick -- the
+     * gamepad mapping is never bound to that handle. SDL_OpenGamepad binds
+     * it, and SDL_GetJoystickFromID(id) then resolves to the same device
+     * the virtual writers act on. */
+    SDL_Gamepad* gp = SDL_OpenGamepad(id);
+    g_vpad = gp ? SDL_GetJoystickFromID(id) : SDL_OpenJoystick(id);
+    if (!g_vpad) LOG_WARN("input", "virtual pad attached but open failed: %s", SDL_GetError());
+    else LOG_INFO("input", "virtual gamepad attached: %s (id %u, gamepad %s)", SDL_GetJoystickName(g_vpad), unsigned(id), gp ? "yes" : "no");
     if (!g_vpad) return;
     /* Centre the sticks and release the triggers, so the first poll is neutral
      * instead of whatever a zeroed descriptor reports. Goes through
@@ -364,8 +371,17 @@ void virtual_pad_axis(int sdl_axis, int value) {
     if (trigger) raw = value <= 0 ? SDL_JOYSTICK_AXIS_MIN : (value * 2 - 32768);
     else raw = value;
     if (raw < -32768) raw = -32768;
-    SDL_SetJoystickVirtualAxis(g_vpad, sdl_axis, static_cast<Sint16>(raw));
+    const bool wrote = SDL_SetJoystickVirtualAxis(g_vpad, sdl_axis, static_cast<Sint16>(raw));
     SDL_UpdateJoysticks();
+    static std::atomic<uint32_t> wlog{0};
+    if (!wrote && wlog.fetch_add(1) < 4)
+        LOG_WARN("input", "SDL_SetJoystickVirtualAxis(axis %d) failed: %s", sdl_axis, SDL_GetError());
+    /* Env-gated immediate readback: separates a lost write (value already gone
+     * on the next line) from a later reset by another thread pumping events. */
+    if (std::getenv("PS3BASE_PAD_TRACE")) {
+        SDL_Gamepad* gp = SDL_GetGamepadFromID(SDL_GetJoystickID(g_vpad));
+        LOG_INFO("padlog", "vwrite axis %d raw %d readback joy %d gp %d", sdl_axis, raw, SDL_GetJoystickAxis(g_vpad, sdl_axis), gp ? SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(sdl_axis)) : 9999);
+    }
     if (input_log()) LOG_INFO("input", "vpad axis %d = %d (raw %d) t=%.3f", sdl_axis, value, raw, now_s());
 }
 
