@@ -271,3 +271,40 @@ Les paquets de flip FIFO 0xE920/0xE924 (package 0x102) sont deja decodes
 vers `present()` ; aucun paquet de contexte inconnu dans le log. Les
 images de jeu presentees regulierement restent a confirmer apres la
 fenetre de chargement (fps a mesurer ensuite, sans dumps).
+## 18. Film noir : deux causes mesurees (2026-12-11)
+
+Le film d'attract restait noir alors que le draw s'executait (0 skip ligne 3092 apres
+27585d18). Deux defauts distincts, mesures separement :
+
+1. **2S_M jamais stocke** : le quad film est soumis en SET_VERTEX_DATA2S_M seul
+   (0x1900/0x1904 entre BEGIN 0x1808=8 et END). Avant 27585d18, seuls 3F/2F/4F
+   alimentaient g_imv ; le draw etait saute (skip 3092:1299 a 47 s). Correctif
+   fidele RPCS3 (push_vertex_data) : tout format immediat alimente le push buffer.
+   Ordre des mots : LineReader echange deja les mots FIFO, arg est en ordre hote
+   (220acc9c) ; le bswap supplementaire inversait les composantes.
+2. **Defaut w=0** : un sommet 2S ne stocke que x,y ; ImmVertex naissait a zero,
+   donc w=0. Le VP film fait o[0].w = v0.w -> quad degenere. RPCS3
+   fetch_attribute (RSXVertexFetch.glsl) remplit w = echelle pour
+   attribute_size < 4, donc w = 1 apres division. Correctif b0d18900 :
+   defaut (0,0,0,1) pour tout sommet immediat generique.
+
+Preuve : surface 0x800000 presentee, salon avec Ratchet/Clank devant l'ecran de
+jeux (moy 34,6 max 252), identique a la reference RPCS3. Les presented_*.ppm
+lisent le buffer invite (noir par construction) : la preuve est le dump de
+surface schedule_dumps.
+
+## 19. Sol atteint : chaine complete prouvee (2026-12-11)
+
+Trajectoire : Cross repetes (ferme le dialogue PSN a ~50 s quand le jeu poll
+le pad), Start/Cross alternes toutes les 2 s (67 -> 77 -> AutoSave -> 43),
+LOADs g_wad.space, engine.ps3, vram.ps3 (~275 s), LOADs g_wad.level
+(~576 s), cinematique vaisseau, finished cutscene (897 s dans sol2),
+AutoSave, puis sol libre : Ratchet debout sur la passerelle turquoise,
+HUD visible (scene f014430 t1073, md5 bcf72579...). ly- maintenu
+(PS3BASE_INPUT_CMD, chemin direct fill()). Flips sol en deplacement
+continu : 4,93 a 5,38 flips/s sur les fenetres de 30 s 920-1070 s
+(la mesure historique propre sans dumps donnait 6,31-6,58 ; les dumps
+EDITE=30 ralentissent). Le titre et le menu principal n'ont pas ete
+photographies : la chaine passe directement du film a la sauvegarde puis
+au niveau.
+
