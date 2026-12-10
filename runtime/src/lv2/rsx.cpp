@@ -496,6 +496,10 @@ void fifo_thread() {
     uint64_t window_tsc = __rdtsc(), exec_tsc = 0, methods = 0;
     uint64_t store_last = 0;
     uint64_t kind_tsc[5] = {}, kind_n[5] = {};
+    /* 0.8.163.0 SONDE RESIDU (3): temps FIFO hors execution de paquets
+     * (boucle, lectures, classement) et boucles sans paquet. Permet de
+     * nommer le residu slowframe ~=36 ms/trame hors draw/fence/present. */
+    uint64_t loop_tsc = 0, loop_n = 0, empty_n = 0;
     auto idle_wait = [&](uint32_t spins) {
         if (!idle_since) idle_since = host::qpc();
         if (++idle < spins) {
@@ -532,6 +536,12 @@ void fifo_thread() {
                 kind_tsc[k] = kind_n[k] = 0;
             }
             LOG_INFO("rsx", "fifo 5s packets:%s", split.c_str());
+            /* 0.8.163.0 SONDE RESIDU: part hors paquets = 100 - methods - idle - sema. */
+            {
+                const double dtsc = double(tsc - window_tsc);
+                LOG_INFO("rsx", "fifo residu 5s: horspaquets %.1f%% boucles %.0fk/s vides %.0fk/s", 100.0 - 100.0 * double(exec_tsc) / dtsc - 100.0 * idle_ticks / span - 100.0 * g_sema_ticks / span, loop_n * double(host::qpf()) / span / 1000.0, empty_n * double(host::qpf()) / span / 1000.0);
+                loop_tsc = loop_n = empty_n = 0;
+            }
             if (const char* sp = std::getenv("GOWA_STORE_PROBE"); sp && *sp && std::string(sp) != "0") {
                 const uint64_t calls = rsv::store_calls();
                 LOG_INFO("rsx", "store 5s: %llu calls total, %.0fk/s in this window",
@@ -565,6 +575,7 @@ void fifo_thread() {
     uint32_t put = vm::read32(ctrl + 0x40);
         uint32_t get = vm::read32(ctrl + 0x44);
         if (get == put) {
+            empty_n++;  /* 0.8.163.0 */
             idle_wait(256);
             continue;
         }
@@ -573,6 +584,7 @@ void fifo_thread() {
             idle_since = 0;
         }
         idle = 0;
+        const uint64_t seg_t0 = __rdtsc();  /* 0.8.163.0: borne segment hors exec */
         static uint32_t hist_get[64], hist_cmd[64], hist_put[64];
         static uint32_t hist_n = 0;
         uint32_t ea = io_to_ea(get);
@@ -710,6 +722,8 @@ void fifo_thread() {
             }
         }
         uint64_t dx = __rdtsc() - x0;
+        loop_tsc += (__rdtsc() - seg_t0) - dx;  /* 0.8.163.0: temps hors execution de cette iteration */
+        loop_n++;
         exec_tsc += dx;
         methods += count;
         uint32_t end = noninc ? method + 4 : method + count * 4;
