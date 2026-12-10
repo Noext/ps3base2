@@ -1444,6 +1444,34 @@ void SpuThread::note_dma_refusal(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32
     }
 }
 
+namespace {
+/* Measurement only (SSX round 60): after the copy, bounded side-by-side
+ * check of the bytes an SPU GET/GETLLAR just landed in LS against guest
+ * memory at the same instant, for the work queue the SPUs poll. Reports
+ * the two queue words the PPU bumps (+0x234 flag, +0x238 counter) in both
+ * copies. Copies nothing, changes nothing. */
+inline void queue_read_check(uint32_t id, uint32_t pc, uint32_t ea, const uint8_t* ls_dst) {
+    static const bool on = std::getenv("PS3BASE_QUEUE_READ_CHECK") != nullptr;
+    if (!on) return;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) >= 24) return;
+    const uint8_t* mem = vm::ptr(ea);
+    bool same = std::memcmp(ls_dst, mem, 128) == 0;
+    auto w32 = [](const uint8_t* b) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(b)); };
+    /* The words the PPU bumps sit at base+0x234/+0x238 (base 0x41dfe600),
+     * i.e. offsets 0x34/0x38 inside line 0x41dfe800; for the other polled
+     * lines report the same in-line offsets so the comparison is uniform. */
+    LOG_INFO("qread", "spu=0x%x pc=0x%05x ea=0x%08x same=%d ls34=%08x mem34=%08x ls38=%08x mem38=%08x",
+             id, pc, ea, int(same), w32(ls_dst + 0x34), w32(mem + 0x34),
+             w32(ls_dst + 0x38), w32(mem + 0x38));
+}
+inline bool queue_line(uint32_t ea) {
+    const uint32_t line = ea & ~127u;
+    return line == 0x41dfe600u || line == 0x41dfe680u || line == 0x41dfe800u || line == 0x41dfe880u;
+}
+}  // namespace
+
+
 void SpuThread::dma(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, uint32_t list_element, uint32_t list_pos) {
     if (!size) return;
     if (dma_in_range(ea, size)) {
@@ -1700,33 +1728,6 @@ bool SpuThread::run_list(uint32_t tag, uint32_t cmd, uint32_t lsa, uint32_t list
     }
     return true;
 }
-
-namespace {
-/* Measurement only (SSX round 60): after the copy, bounded side-by-side
- * check of the bytes an SPU GET/GETLLAR just landed in LS against guest
- * memory at the same instant, for the work queue the SPUs poll. Reports
- * the two queue words the PPU bumps (+0x234 flag, +0x238 counter) in both
- * copies. Copies nothing, changes nothing. */
-inline void queue_read_check(uint32_t id, uint32_t pc, uint32_t ea, const uint8_t* ls_dst) {
-    static const bool on = std::getenv("PS3BASE_QUEUE_READ_CHECK") != nullptr;
-    if (!on) return;
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) >= 24) return;
-    const uint8_t* mem = vm::ptr(ea);
-    bool same = std::memcmp(ls_dst, mem, 128) == 0;
-    auto w32 = [](const uint8_t* b) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(b)); };
-    /* The words the PPU bumps sit at base+0x234/+0x238 (base 0x41dfe600),
-     * i.e. offsets 0x34/0x38 inside line 0x41dfe800; for the other polled
-     * lines report the same in-line offsets so the comparison is uniform. */
-    LOG_INFO("qread", "spu=0x%x pc=0x%05x ea=0x%08x same=%d ls34=%08x mem34=%08x ls38=%08x mem38=%08x",
-             id, pc, ea, int(same), w32(ls_dst + 0x34), w32(mem + 0x34),
-             w32(ls_dst + 0x38), w32(mem + 0x38));
-}
-inline bool queue_line(uint32_t ea) {
-    const uint32_t line = ea & ~127u;
-    return line == 0x41dfe600u || line == 0x41dfe680u || line == 0x41dfe800u || line == 0x41dfe880u;
-}
-}  // namespace
 
 void SpuThread::process_mfc(uint32_t cmd) {
     uint32_t lsa = mfc_lsa, ea = mfc_eal, size = mfc_size, tag = mfc_tag;
