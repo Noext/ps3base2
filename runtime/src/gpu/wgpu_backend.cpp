@@ -91,8 +91,10 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * targets that SetBindGroup cost in wgpu-hal dx12; this cache is where the reuse
  * would come back from once it is fixed. */
 std::map<std::string, WGPUBindGroup> g_bg_cache;
+std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 void clear_bind_cache(const char* why) {
     if (g_bg_cache.empty()) return;
+    g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
     for (auto& kv : g_bg_cache) { wgpuBindGroupRelease(kv.second); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
     g_bg_cache.clear();
@@ -3393,7 +3395,7 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)n_obj_encoder.load(std::memory_order_relaxed),
                          g.frame_bind_groups.size(), g.frame_buffers.size(), g.ring_retired.size(), g_views.size(),
                          (unsigned long long)g_texture_cache_bytes.load(std::memory_order_relaxed));
-                LOG_INFO("wgpu", "bind_for detail: uniform %llu us, units %llu us (dont upload %llu us / %llu appels), cachekey %llu us, set %llu us | bg hits %llu miss %llu (per draw: uniform %llu, units %llu, upload/%llu, cachekey %llu, set %llu)",
+                LOG_INFO("wgpu", "bind_for detail: uniform %llu us, units %llu us (dont upload %llu us / %llu appels), cachekey %llu us, set %llu us | bg hits %llu miss %llu (per draw: uniform %llu, units %llu, upload/%llu, cachekey %llu, set %llu) clears=%llu",
                          (unsigned long long)t_bf_uniform_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bf_units_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bf_upload_us.load(std::memory_order_relaxed),
@@ -3406,7 +3408,8 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)(t_bf_units_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)(n_bf_upload_calls.load(std::memory_order_relaxed) ? t_bf_upload_us.load(std::memory_order_relaxed) / n_bf_upload_calls.load(std::memory_order_relaxed) : 0),
                          (unsigned long long)(t_bf_cachekey_us.load(std::memory_order_relaxed) / nd),
-                         (unsigned long long)(t_bf_set_us.load(std::memory_order_relaxed) / nd));
+                         (unsigned long long)(t_bf_set_us.load(std::memory_order_relaxed) / nd),
+                         (unsigned long long)g_bg_clear_count.load(std::memory_order_relaxed));  /* 0.8.159.0 */
                 LOG_INFO("wgpu", "bind cost: create %llu us, set %llu us, poll %llu us, scope %llu us (per draw: create %llu, set %llu, scope %llu)",
                          (unsigned long long)t_bg_create_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bg_set_us.load(std::memory_order_relaxed),
