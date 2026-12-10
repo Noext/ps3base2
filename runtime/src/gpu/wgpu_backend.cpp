@@ -2515,7 +2515,35 @@ bool init(uint32_t width, uint32_t height) {
     if (wgpuAdapterGetInfo(g.adapter, &info) == WGPUStatus_Success) {
         std::fprintf(stderr, "wgpu: adapter '%.*s' vendor '%.*s' arch '%.*s'\n", int(info.device.length), info.device.data ? info.device.data : "", int(info.vendor.length),
                      info.vendor.data ? info.vendor.data : "", int(info.architecture.length), info.architecture.data ? info.architecture.data : "");
+        /* 0.8.147.0 SONDE WARP/MODE (log gowa, lu sur console): l adaptateur
+         * REELLEMENT choisi -- nom, backend, type, ids -- pour trancher
+         * materiel (SraKmd_arden) contre WARP logiciel (Basic Render Driver),
+         * piege documente du Developer Mode hors mode Game. */
+        LOG_INFO("wgpu", "adapter choisi: device='%.*s' vendor='%.*s' arch='%.*s' backend=%d type=%d deviceID=0x%x vendorID=0x%x",
+                 int(info.device.length), info.device.data ? info.device.data : "",
+                 int(info.vendor.length), info.vendor.data ? info.vendor.data : "",
+                 int(info.architecture.length), info.architecture.data ? info.architecture.data : "",
+                 int(info.backendType), int(info.adapterType),
+                 unsigned(info.deviceID), unsigned(info.vendorID));
         wgpuAdapterInfoFreeMembers(info);
+    }
+    /* 0.8.147.0: droits reels du processus (mode Game?) + coeurs visibles.
+     * HasExpandedResources exige expandedresources.h; GetActiveProcessorCount
+     * compte les processeurs accordes au conteneur. */
+    {
+        BOOL exp_res = FALSE;
+        HMODULE hre = LoadLibraryW(L"expandedresources.dll");
+        if (hre) {
+            typedef BOOL(WINAPI* HasFn)(void);
+            HasFn hf = reinterpret_cast<HasFn>(GetProcAddress(hre, "HasExpandedResources"));
+            if (hf) exp_res = hf();
+        }
+#ifdef _WIN32
+        const WORD ncpu = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        const WORD ngrp = GetActiveProcessorGroupCount();
+        LOG_INFO("wgpu", "mode processus: HasExpandedResources=%d GetActiveProcessorCount=%u groupes=%u", int(exp_res), unsigned(ncpu), unsigned(ngrp));
+#endif
+        (void)exp_res;
     }
 
     DeviceResult dr;
