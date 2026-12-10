@@ -3297,14 +3297,31 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)t_rsz_clear_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_rsz_other_us.load(std::memory_order_relaxed),
                          (unsigned long long)n_resize.load(std::memory_order_relaxed));
-                LOG_INFO("wgpu", "appels/trame: wbuf=%llu wtex=%llu bgcrea=%llu texcrea=%llu viewcrea=%llu bufcrea=%llu sampcrea=%llu submit=%llu poll=%llu enccrea=%llu passcrea=%llu (fenetre 5000 draws, frame courante %llu)",
-                         (unsigned long long)(c_wbuf.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_wtex.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)(c_bgcrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_texcrea.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)(c_viewcrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_bufcrea.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)(c_samplercrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_submit.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)(c_poll.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_enccrea.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)(c_passcrea.load(std::memory_order_relaxed) / 5000),
-                         (unsigned long long)g_frame_no.load(std::memory_order_relaxed));
+                {
+                    static uint64_t p_wbuf, p_wtex, p_bg, p_tex, p_view, p_buf, p_samp, p_sub, p_poll, p_enc, p_pass;
+                    static uint64_t p_frame;
+                    const uint64_t fr_now = g_frame_no.load(std::memory_order_relaxed);
+                    const uint64_t dfr = fr_now > p_frame ? fr_now - p_frame : 1;
+                    const uint64_t cw = c_wbuf.load(std::memory_order_relaxed), ct = c_wtex.load(std::memory_order_relaxed);
+                    const uint64_t cb = c_bgcrea.load(std::memory_order_relaxed), cx = c_texcrea.load(std::memory_order_relaxed);
+                    const uint64_t cv = c_viewcrea.load(std::memory_order_relaxed), cf = c_bufcrea.load(std::memory_order_relaxed);
+                    const uint64_t cs = c_samplercrea.load(std::memory_order_relaxed), cu = c_submit.load(std::memory_order_relaxed);
+                    const uint64_t cp = c_poll.load(std::memory_order_relaxed), ce = c_enccrea.load(std::memory_order_relaxed);
+                    const uint64_t ca = c_passcrea.load(std::memory_order_relaxed);
+                    /* 0.8.152.0: VRAI par trame = delta de la fenetre divise
+                     * par le nombre de trames de la fenetre (le /5000 de
+                     * 0.8.151 donnait des appels par 5000 draws). */
+                    LOG_INFO("wgpu", "appels/trame: wbuf=%llu wtex=%llu bgcrea=%llu texcrea=%llu viewcrea=%llu bufcrea=%llu sampcrea=%llu submit=%llu poll=%llu enccrea=%llu passcrea=%llu (delta fenetre 5000 draws / %llu trames, frame %llu)",
+                             (unsigned long long)((cw - p_wbuf) / dfr), (unsigned long long)((ct - p_wtex) / dfr),
+                             (unsigned long long)((cb - p_bg) / dfr), (unsigned long long)((cx - p_tex) / dfr),
+                             (unsigned long long)((cv - p_view) / dfr), (unsigned long long)((cf - p_buf) / dfr),
+                             (unsigned long long)((cs - p_samp) / dfr), (unsigned long long)((cu - p_sub) / dfr),
+                             (unsigned long long)((cp - p_poll) / dfr), (unsigned long long)((ce - p_enc) / dfr),
+                             (unsigned long long)((ca - p_pass) / dfr),
+                             (unsigned long long)dfr, (unsigned long long)fr_now);
+                    p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
+                    p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
+                }
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
                          (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
