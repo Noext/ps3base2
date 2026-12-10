@@ -2670,6 +2670,24 @@ bool bind_for(const DrawInputs& in) {
             be.push_back(se);
         }
         for (uint32_t tu = 0; tu < 16; tu++) add_pair(32 + tu, tu);
+        /* COPY MAPPING PROBE (log only). The fullscreen copy samples unit 0
+         * (real view, healthy decode) and multiplies by in_col0 = 1: the
+         * published colour has G exactly 0 with R/B high, the signature of
+         * a component mapping that zeroes G (apply_mapping ZERO). Print the
+         * mapping folded into this draw's texels for unit 0, plus the
+         * sampled state the mirror was given. */
+        if (in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
+            static std::atomic<uint64_t> ncm{0};
+            const uint64_t occ = ncm.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 5000 && occ < 5005) {
+                const auto& tx = in.texture[0];
+                LOG_INFO("wgpu", "copy mapping occ %llu u0 %ux%u fmt %d bytes %llu bpt %u mipcnt %u | mapping %d %d %d %d | sampler addr 0x%x c0 0x%x filt 0x%x levels %u shadow %d",
+                         (unsigned long long)occ, tx.width, tx.height, int(tx.vk_format),
+                         (unsigned long long)tx.bytes, tx.bytes_per_texel, tx.mip_count,
+                         tx.mapping[0], tx.mapping[1], tx.mapping[2], tx.mapping[3],
+                         tx.sampler.address, tx.sampler.control0, tx.sampler.filter, tx.sampler.levels, tx.sampler.shadow ? 1 : 0);
+            }
+        }
         /* FINAL BIND PROBE (log only). dummy_view() is created by default for
          * every unit and only counted at boot, so it never shows the in-game
          * decision. Here, at the end of bind_for, print for the fragment units
