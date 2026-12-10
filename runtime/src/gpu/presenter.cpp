@@ -610,6 +610,46 @@ bool init() {
     if (std::getenv("PS3BASE_NO_VK")) {
         LOG_WARN("gpu", "Vulkan disabled on request, running the wgpu path");
         install_vk_nops();
+        /* 0.8.105.0 FENETRE D3D12-SEUL: PS3BASE_NO_VK coupait aussi la creation
+         * de la fenetre Win32, donc PS3BASE_WGPU_PRESENT n avait aucune surface
+         * a presenter (mesure run12/run13: 'present requested but no surface',
+         * aucune fenetre dans la session). Meme classe/titre/thread que le
+         * chemin Vulkan ci-dessous, appele AVANT wgpu::init (main.cpp: gpu::init
+         * puis wgpu::init) pour que native_window() rende le HWND a la surface
+         * wgpu. Aucun swapchain Vulkan cree: g_enabled reste faux. */
+#ifdef _WIN32
+        if (std::getenv("PS3BASE_WGPU_PRESENT")) {
+            std::mutex wm2; std::condition_variable wcv2;
+            std::thread([&] {
+                host::set_thread_name("Window");
+                placement::apply("window");
+                WNDCLASSW wc{};
+                wc.lpfnWndProc = wnd_proc;
+                wc.hInstance = GetModuleHandleW(nullptr);
+                wc.lpszClassName = L"GOWA";
+                wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+                RegisterClassW(&wc);
+                float ws = window_scale();
+                int cw = int(1280 * ws), ch = int(720 * ws);
+                RECT work{};
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+                RECT frame{0, 0, 0, 0};
+                AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+                fit_window(cw, ch, (work.right - work.left) - (frame.right - frame.left), (work.bottom - work.top) - (frame.bottom - frame.top));
+                RECT r{0, 0, cw, ch};
+                AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+                HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+                if (h && want_fullscreen()) toggle_fullscreen(h);
+                { std::lock_guard lk(wm2); g.hwnd = h; }
+                wcv2.notify_all();
+                MSG msg;
+                while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            }).detach();
+            std::unique_lock lk(wm2);
+            wcv2.wait(lk, [&] { return g.hwnd != nullptr; });
+            LOG_INFO("gpu", "window for wgpu surface: hwnd %p (Win32, PS3BASE_NO_VK)", (void*)g.hwnd);
+        }
+#endif
         return false;
     }
     if (!dlssg::load_vulkan() && volkInitialize() != VK_SUCCESS) {

@@ -4064,6 +4064,10 @@ void present_frame() {
      * picture). Capturing on every flip would put a 3.7 MB readback on the thread
      * that also feeds the game, and the host only ever wants the newest frame, so
      * the read happens when a read has been requested. */
+    {
+        static const bool hash_frames = std::getenv("PS3BASE_HASH_FRAMES") != nullptr;
+        if (hash_frames) { g_frame_want.store(true, std::memory_order_relaxed); }
+    }
     if (g_frame_want.exchange(false, std::memory_order_relaxed)) capture_frame_for_host();
     /* The frame is finished and submitted: this is the boundary a console never
      * reached, because the Vulkan present is where the runtime normally ends a
@@ -4385,7 +4389,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
         for (uint8_t b : rgba) { hh ^= b; hh *= 1099511628211ull; }
         if (tot && hh != ph) diff++;
         ph = hh; tot++;
-        if ((tot % 1000) == 0)
+        if ((tot % 300) == 0)
             LOG_INFO("wgpu", "frame hash: captures %llu distinctes %llu", (unsigned long long)tot, (unsigned long long)diff);
     }
     return true;
