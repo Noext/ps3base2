@@ -28,6 +28,16 @@ void register_for_report(uint32_t id, const std::shared_ptr<EventQueue>& q) {
     g_report[id] = q;
 }
 
+/* SSX round 66 measurement: is this the Job Manager queue (guest id
+ * 0x8d014300)? Pointer identity against the registry. */
+bool is_jobmgr_queue(const EventQueue* q) {
+    std::lock_guard lk(g_report_lock);
+    auto it = g_report.find(0x8d014300u);
+    if (it == g_report.end()) return false;
+    auto locked = it->second.lock();
+    return locked && locked.get() == q;
+}
+
 }
 
 int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e) {
@@ -37,6 +47,19 @@ int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e) {
     q->events.push_back(e);
     q->delivered++;
     q->cv.notify_all();
+    /* Measurement only (SSX round 66): env-gated bounded count of sends to
+     * the Job Manager queue (guest id 0x8d014300, resolved by pointer
+     * identity against the registry), sender (event source) in the log.
+     * Delivery itself is unchanged. */
+    if (std::getenv("PS3BASE_Q14300_SEND_TRACE") && is_jobmgr_queue(q.get())) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 60) {
+            LOG_INFO("qsend", "send key=0x%llx source=0x%llx d1=0x%llx d2=0x%llx d3=0x%llx delivered=%llu",
+                     (unsigned long long)q->key, (unsigned long long)e.source, (unsigned long long)e.data1,
+                     (unsigned long long)e.data2, (unsigned long long)e.data3,
+                     (unsigned long long)q->delivered);
+        }
+    }
     return CELL_OK;
 }
 
