@@ -2815,7 +2815,11 @@ bool bind_for(const DrawInputs& in) {
                 uc.bytes.assign(srcp2, srcp2 + size);
                 uc.buf = b; uc.off = boff; uc.valid = true;
             }
-            if (bi == 3) {
+            /* 0.8.135.0 FIX NOIR: ecrire des qu un bloc est reserve. Avant,
+             * seuls les blocs reserves apres le dernier hit (bi passant par
+             * bi==3) etaient ecrits; un hit sur bi==3 laissait les blocs
+             * reserves avant lui jamais ecrits -> VP zero -> image noire. */
+            {
                 const uint64_t total = stage_span_end - stage_base;
                 if (total && stage_span_end <= stage_base + sizeof(stage))
                     wgpuQueueWriteBuffer(g.queue, b, stage_base, stage, size_t(total));
