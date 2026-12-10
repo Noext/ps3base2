@@ -979,16 +979,15 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     WGPUPrimitiveState ps = WGPU_PRIMITIVE_STATE_INIT;
     ps.topology = k.topology == 0 ? WGPUPrimitiveTopology_PointList : k.topology == 1 ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_TriangleList;
     ps.cullMode = WGPUCullMode(k.cull);
-    /* Front face stays as the Vulkan path computed it.
-     *
-     * The mirror flips NDC Y for WebGPU, which does reverse winding, so the
-     * opposite front face was the obvious next step -- and it is WRONG, measured:
-     * inverting it took the RMS from 10.57 to 38.02. These draws cull NOTHING
-     * (cull_for returns None for VK_CULL_MODE_NONE and for FRONT_AND_BACK, both
-     * of which the title uses), so winding never decides a pixel here. Leaving
-     * the value identical to Vulkan's is the honest choice: the flip only
-     * matters if a future title actually culls. */
-    ps.frontFace = k.cw ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
+    /* Front face is INVERTED vs the Vulkan value, because the mirror flips
+     * NDC Y for WebGPU (measured in 0.8.71.0: with the Vulkan value kept, the
+     * horizontal ground triangles are culled away in play and the sky clear
+     * shows through the lower half, while walls/trees with cull=None draw).
+     * The old note said inverting it was wrong on the title -- there cull was
+     * None everywhere, so frontFace decided nothing and the RMS change came
+     * from something else riding along. In play cull is active; the flip is
+     * the geometrically correct compensation for the Y flip. */
+    ps.frontFace = k.cw ? WGPUFrontFace_CCW : WGPUFrontFace_CW;
 
     static const bool no_depth = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     WGPUDepthStencilState ds = WGPU_DEPTH_STENCIL_STATE_INIT;
