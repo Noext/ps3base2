@@ -1311,8 +1311,8 @@ static bool condpred_probe(ppu::Context& ctx) {
     };
     const uint32_t d16 = rd32(src + 16);
     const uint32_t attendu = d16 ? rd32(d16 + 16) : 0xdeadbeefu;
-    const uint32_t flag = d16 ? rd8(d16 + 20) : 0xffu;
-    const uint32_t actuel = d16 ? rd32(d16 + 24) : 0xdeadbeefu;
+    const uint32_t flag = d16 ? rd8(d16 + 4) : 0xffu;
+    const uint32_t actuel = d16 ? rd32(d16 + 16) : 0xdeadbeefu;
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     if (k >= 30) return false;
