@@ -2000,6 +2000,25 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
                      rgba[8], rgba[9], rgba[10], rgba[11], rgba[12], rgba[13], rgba[14], rgba[15]);
         }
     }
+    /* COPY TEXEL PROBE (log only). The published frame's G byte is exactly 0
+     * everywhere in the copy region. Print texels at the four corners and
+     * centre of the decoded copy texture, so a zero-G decode is attributed
+     * to the block walk or to the mapping, not guessed. */
+    if (t.vk_format == 137 && t.width == 1024 && t.height == 576) {
+        static std::atomic<uint32_t> nct{0};
+        if (nct.fetch_add(1, std::memory_order_relaxed) < 3 && rgba.size() >= size_t(1024) * 576 * 4) {
+            auto px = [&](uint32_t x, uint32_t y) {
+                const size_t o = (size_t(y) * t.width + x) * 4;
+                return std::string(std::to_string(rgba[o]) + "," + std::to_string(rgba[o+1]) + "," + std::to_string(rgba[o+2]) + "," + std::to_string(rgba[o+3]));
+            };
+            uint64_t gz = 0, n = 0;
+            for (size_t i = 1; i + 3 < rgba.size(); i += 4 * 1024) { if (!rgba[i]) gz++; n++; }
+            LOG_INFO("wgpu", "copy texels %ux%u: (0,0)=%s centre=%s (max,0)=%s (0,max)=%s (max,max)=%s | Gzero %llu/%llu sampled",
+                     t.width, t.height, px(0,0).c_str(), px(t.width/2, t.height/2).c_str(),
+                     px(t.width-1, 0).c_str(), px(0, t.height-1).c_str(), px(t.width-1, t.height-1).c_str(),
+                     (unsigned long long)gz, (unsigned long long)n);
+        }
+    }
     td.size = dim == WGPUTextureDimension_1D ? WGPUExtent3D{t.width, 1, 1} : WGPUExtent3D{t.width, t.height, 1};
     /* PS3BASE_WGPU_TEX_SRGB=1 uploads the mirror's textures as
      * RGBA8UnormSrgb, i.e. requests the same automatic linearisation the Vulkan
