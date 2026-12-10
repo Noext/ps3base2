@@ -1185,6 +1185,33 @@ static bool lualock_probe(ppu::Context& ctx) {
              static_cast<uint32_t>(ctx.gpr[4]));
     return false;
 }
+
+/* SSX round 137: same gate, also walk the full guest stack at the first
+ * lualock entries so the looping caller above f_00f775f4 is named (the
+ * fs parent f_00f6bc80 is never entered on our FGGameSim, rounds 135-136).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool lualock_stack_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 4) return false;
+    std::string bt;
+    char b[40];
+    std::snprintf(b, sizeof b, "lr %08x", static_cast<uint32_t>(ctx.lr));
+    bt += b;
+    uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
+    for (int i = 0; i < 48 && sp && vm::range_mapped(sp, 24); i++) {
+        const uint32_t next = static_cast<uint32_t>(vm::read64(sp));
+        if (!next || next <= sp || !vm::range_mapped(next, 24)) break;
+        const uint32_t flr = static_cast<uint32_t>(vm::read64(next + 16));
+        std::snprintf(b, sizeof b, " %08x", flr);
+        bt += b;
+        sp = next;
+    }
+    LOG_INFO("lualockstack", "#%d th=0x%x r3=0x%08x stack:%s", k, ctx.thread_id,
+             static_cast<uint32_t>(ctx.gpr[3]), bt.c_str());
+    return false;
+}
 /* SSX round 126: full guest stack at the sys_net_initialize_network_ex
  * import, captured through its tap (args + result, live thread context).
  * The back-chain walk ([r1] next frame, LR at [next+16]) is the same walk
@@ -1681,6 +1708,7 @@ void init() {
         add_guard(0x005a2a14, npgate_probe);
         add_guard(0x00c32ccc, netchain_probe);
         add_guard(0x00f87cd4, lualock_probe);
+        add_guard(0x00f87cd4, lualock_stack_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
