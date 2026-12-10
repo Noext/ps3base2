@@ -138,8 +138,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
      * where the time went (draw / textures / hash / present / fence). The game clock
      * is the authority on speed -- one game minute is one real second. */
-    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
-    SetEnvironmentVariableW(L"GOWA_PROFILE_PPU", L"RenderQueue");
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
@@ -248,8 +246,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
      * where the time went (draw / textures / hash / present / fence). The game clock
      * is the authority on speed -- one game minute is one real second. */
-    SetEnvironmentVariableW(L"GOWA_PROFILE_FIFO", L"1");
-    SetEnvironmentVariableW(L"GOWA_PROFILE_PPU", L"RenderQueue");
     SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
     _putenv_s("GOWA_SLOW_FRAME_MS", "50");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
