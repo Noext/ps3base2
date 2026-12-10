@@ -4698,6 +4698,34 @@ bool present(uint32_t buffer_id) {
         }
     }
     schedule_writebacks();
+    /* PS3BASE_SCENE_DUMP_FROM=<sec> PS3BASE_SCENE_DUMP_EVERY=<flips>: write a
+     * NEW timestamped file per sampled flip of the scene surface, instead of
+     * the fixed-name surface_local_*.ppm that schedule_dumps rewrites in place
+     * (a watcher copying that file races the rewrite and can grab stale or
+     * torn frames). Env-gated diagnostic only; names carry flip + uptime so
+     * every file is a distinct, dated frame. */
+    {
+        static const double sd_from = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_FROM"); return e ? std::atof(e) : -1.0; }();
+        static const uint64_t sd_every = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_EVERY"); return e ? std::strtoull(e, nullptr, 0) : 0; }();
+        if (sd_from >= 0.0 && sd_every > 0) {
+            static std::atomic<uint64_t> sd_seq{0};
+            const uint64_t fk = sd_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+            const double now_sd = logging::uptime();
+            if (now_sd >= sd_from && (fk % sd_every) == 0) {
+                static const uint32_t sd_want = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_OFF"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x800000u; }();
+                static const std::string sd_dir = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_DIR"); return e ? std::string(e) : std::string("/tmp/scenedump"); }();
+                for (auto& [key, sp] : g_surfaces) {
+                    if (sp->offset == sd_want && !sp->depth()) {
+                        std::error_code ec; std::filesystem::create_directories(sd_dir, ec);
+                        char nm[256];
+                        std::snprintf(nm, sizeof nm, "%s/scene_f%06llu_t%07.1f.ppm", sd_dir.c_str(), (unsigned long long)fk, now_sd);
+                        schedule_snapshot(sp.get(), sp->width, sp->height, nm);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     static uint64_t presents = 0;
     static const double slow_ms = std::getenv("GOWA_SLOW_FRAME_MS") ? std::atof(std::getenv("GOWA_SLOW_FRAME_MS")) : 0.0;
     static FILE* frames_out = [] {
