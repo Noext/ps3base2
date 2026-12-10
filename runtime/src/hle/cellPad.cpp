@@ -392,6 +392,30 @@ void fill(uint32_t out) {
      * caller did not ask for (:577-581). Header word 1 is
      * "(0x7 << 4) | min(len / 2, 15)" (:570-571). Reporting 24 to a title that
      * never asked for sensor data hands it fields it does not expect. */
+    /* PS3BASE_PAD_TRACE=<from-sec>: env-gated journal of pad reads in the
+     * window that matters (in-game): call count, port_setting/length the
+     * title asked for, and the raw bytes it receives. Answers "does the game
+     * still poll cellPadGetData in gameplay, and does the held button/stick
+     * reach button[]?" without touching the nominal path. */
+    {
+        static const double pt_from = [] { const char* e = std::getenv("PS3BASE_PAD_TRACE"); return e ? std::atof(e) : -1.0; }();
+        if (pt_from >= 0.0) {
+            static std::atomic<uint64_t> calls{0};
+            static std::atomic<double> win_start{0.0};
+            const uint64_t c = calls.fetch_add(1, std::memory_order_relaxed) + 1;
+            const double tnow = double(ppu::timebase() - g_start) / 80000000.0;
+            double ws = win_start.load(std::memory_order_relaxed);
+            if (ws == 0.0) { win_start.store(tnow, std::memory_order_relaxed); ws = tnow; }
+            if (tnow >= pt_from && (c & 0x1F) == 0) {
+                const uint32_t plen = sysio::PadState::data_len(g_pad.port_setting[0]);
+                LOG_INFO("padlog", "call %llu t=%.2f len %u b2 %02x b3 %02x ax %02x %02x %02x %02x", (unsigned long long)c, tnow, plen, b[2] & 0xFF, b[3] & 0xFF, b[4] & 0xFF, b[5] & 0xFF, b[6] & 0xFF, b[7] & 0xFF);
+            }
+            if (tnow - ws >= 10.0) {
+                if (tnow >= pt_from) LOG_INFO("padlog", "rate %.1f calls/s (total %llu) t=%.2f", double(c) / (tnow - ws), (unsigned long long)c, tnow);
+                win_start.store(tnow, std::memory_order_relaxed);
+            }
+        }
+    }
     const uint32_t len = sysio::PadState::data_len(g_pad.port_setting[0]);
     b[0] = 0;
     b[1] = static_cast<uint16_t>((0x7 << 4) | (len / 2 < 15 ? len / 2 : 15));
