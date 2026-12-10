@@ -1039,6 +1039,30 @@ static bool thread_exit_probe(ppu::Context& ctx) {
  *
  * The fcntl fix opened this path once; it came back through a different caller
  * (f_005544d0 -> f_00550b34), so the flag is what to watch, not the caller. */
+/* SSX round 105: registers at the entry of f_300043c4 (liblv2
+ * sys_initialize_tls body). The boot registers are proven intact at
+ * call_opd and the remap in f_30000088_body is sound in the disassembly,
+ * yet f_300043c4 writes zeros into the TLS descriptor. This guard
+ * separates "entered with zeros" from "zeroed in the prologue".
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool tls_entry_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 8) {
+        LOG_INFO("tlsentry", "#%d th=0x%x lr=0x%08x r3=0x%llx r4=0x%llx r5=0x%llx r6=0x%llx r7=0x%llx r8=0x%llx r9=0x%llx r10=0x%llx",
+                 k, ctx.thread_id, static_cast<uint32_t>(ctx.lr),
+                 static_cast<unsigned long long>(ctx.gpr[3]),
+                 static_cast<unsigned long long>(ctx.gpr[4]),
+                 static_cast<unsigned long long>(ctx.gpr[5]),
+                 static_cast<unsigned long long>(ctx.gpr[6]),
+                 static_cast<unsigned long long>(ctx.gpr[7]),
+                 static_cast<unsigned long long>(ctx.gpr[8]),
+                 static_cast<unsigned long long>(ctx.gpr[9]),
+                 static_cast<unsigned long long>(ctx.gpr[10]));
+    }
+    return false;
+}
+
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1496,6 +1520,7 @@ void init() {
         LOG_INFO("copierprobe", "guards installed: f_00a7f944 (true FileCopier entry), f_001a7594 (creator xcheck), f_001a76c8 (entry xcheck), f_001aed38 (pop xcheck)");
     }
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
+    if (std::getenv("PS3BASE_TLS_ENTRY_PROBE")) add_guard(0x300043c4, tls_entry_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
         add_guard(0x5331e0, thread_exit_probe);
