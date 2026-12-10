@@ -3325,6 +3325,30 @@ void draw(const DrawInputs& in) {
                      in.blend_enable, in.sfactor, in.dfactor, in.write_mask);
         }
     }
+    /* FULLSCREEN COPY PROBE (log only). The 1280x720 quad vp 1123da4b… /
+     * fp 88f36af8… samples unit 0 (real view, healthy decode) and outputs
+     * sample(in_tex0) * in_col0. Read its slot 3 (colour route) and slot 8
+     * (texcoord route) vertices in play, so a magenta input is attributed
+     * to the multiplier or to the coordinates, not guessed. */
+    if (in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
+        static std::atomic<uint64_t> nfc{0};
+        const uint64_t occ = nfc.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5005) {
+            auto v4 = [&](uint32_t slot, uint32_t v) {
+                if (!in.vertex[slot] || v >= in.vertex_count) return std::string(" none");
+                char b[96];
+                std::snprintf(b, sizeof b, " %.3f %.3f %.3f %.3f",
+                                double(in.vertex[slot][v*4+0]), double(in.vertex[slot][v*4+1]),
+                                double(in.vertex[slot][v*4+2]), double(in.vertex[slot][v*4+3]));
+                return std::string(b);
+            };
+            LOG_INFO("wgpu", "fullscreen copy draw occ %llu inputs 0x%x verts %u idx %u base %d blend %u/%u/%u wm 0x%x texmask 0x%x | s3:%s%s%s%s | s8:%s%s%s%s",
+                     (unsigned long long)occ, in.vertex_inputs, in.vertex_count, in.index_count, in.base_vertex,
+                     in.blend_enable, in.sfactor, in.dfactor, in.write_mask, in.texture_mask,
+                     v4(3,0).c_str(), v4(3,1).c_str(), v4(3,2).c_str(), v4(3,3).c_str(),
+                     v4(8,0).c_str(), v4(8,1).c_str(), v4(8,2).c_str(), v4(8,3).c_str());
+        }
+    }
     const auto t1 = std::chrono::steady_clock::now();
     begin_pass();
     if (!g.pass) return;
