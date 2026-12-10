@@ -1339,6 +1339,35 @@ static bool ctrwrap_dec_probe(ppu::Context& ctx) {
         LOG_INFO("ctrwrap", "dec #%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]));
     return false;
 }
+/* SSX manche 182: entrees de l emetteur FG (f_003f2a40) et de son
+ * appelant (f_003f2bd0), filtree FGGameSim seulement. Logge les
+ * conditions lues dans le lift : pour f_003f2bd0 r4arg et
+ * [[r3+12]+44] ; pour f_003f2a40 octet [r3+60], [r3+16], tete de
+ * file [r3+24]. Cap 80 par fonction.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool emitgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 80) return false;
+    const uint32_t r3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t r4 = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    auto rd8 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 1)) ? vm::ptr(ea)[0] : 0xffu;
+    };
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    if (pc == 0x003f2a40u) {
+        LOG_INFO("emitgate", "in #%d lr=0x%08x obj=0x%08x b60=0x%02x c16=0x%08x tete24=0x%08x arg4=0x%08x", k, static_cast<uint32_t>(ctx.lr), r3, rd8(r3 + 60), rd32(r3 + 16), rd32(r3 + 24), r4);
+    } else {
+        const uint32_t o12 = rd32(r3 + 12);
+        const uint32_t c44 = o12 ? rd32(o12 + 44) : 0xdeadbeefu;
+        LOG_INFO("emitgate", "bd0 #%d lr=0x%08x obj=0x%08x r4=0x%08x plus12=0x%08x plus44=0x%08x b60=0x%02x", k, static_cast<uint32_t>(ctx.lr), r3, r4, o12, c44, rd8(r3 + 60));
+    }
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1813,6 +1842,8 @@ void init() {
         add_guard(0x003ac97c, condpred_probe);
         add_guard(0x003f3c08, ctrwrap_inc_probe);
         add_guard(0x003acb10, ctrwrap_dec_probe);
+        add_guard(0x003f2a40, emitgate_probe);
+        add_guard(0x003f2bd0, emitgate_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
