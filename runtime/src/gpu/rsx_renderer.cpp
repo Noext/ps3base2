@@ -4190,6 +4190,27 @@ bool draw() {
         win.scissor[0] = scissor.offset.x; win.scissor[1] = scissor.offset.y;
         win.scissor[2] = int32_t(scissor.extent.width); win.scissor[3] = int32_t(scissor.extent.height);
         win.vp_hash = vp->hash;
+        /* NDC QUAD RENDERER PROBE (log only). This fullscreen quad has no
+         * slot-3 array: the mirror binds a zero stand-in for a declared slot
+         * with no data. Print, for fp 9db5d20f…, the declared inputs, which
+         * slots carry host data, and the immediate attribute values. */
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> nndr{0};
+            const uint64_t occ = nndr.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 5 && occ < 10) {
+                std::string dm;
+                for (uint32_t bi = 0; bi < 16; bi++) if ((vp->inputs & (1u << bi)) || bi == 0) {
+                    char b[64];
+                    std::snprintf(b, sizeof b, " s%u:%s(imm%d %.3f %.3f %.3f %.3f)", bi,
+                                    vdata[bi] ? "data" : "none", g_imm_set[bi] ? 1 : 0,
+                                    vdata[bi] ? vdata[bi][0] : 0.0f, vdata[bi] ? vdata[bi][1] : 0.0f,
+                                    vdata[bi] ? vdata[bi][2] : 0.0f, vdata[bi] ? vdata[bi][3] : 0.0f);
+                    dm += b;
+                }
+                LOG_INFO("rsx", "ndc renderer occ %llu vpinputs 0x%x vcount %u |%s | fptex 0x%x omask 0x%x",
+                         (unsigned long long)occ, vp->inputs, vcount, dm.c_str(), fp->textures, R(OUTPUT_MASK));
+            }
+        }
         win.fp_hash = fp->hash;
         /* The SPIR-V compiled for wgpu-native, not the Vulkan one: SPIR-V 1.5 with
          * split samplers. If either is missing the mirror skips this draw rather
