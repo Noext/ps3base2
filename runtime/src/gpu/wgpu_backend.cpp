@@ -2527,23 +2527,48 @@ bool init(uint32_t width, uint32_t height) {
                  unsigned(info.deviceID), unsigned(info.vendorID));
         wgpuAdapterInfoFreeMembers(info);
     }
-    /* 0.8.147.0: droits reels du processus (mode Game?) + coeurs visibles.
-     * HasExpandedResources exige expandedresources.h; GetActiveProcessorCount
-     * compte les processeurs accordes au conteneur. */
+    /* 0.8.147.0/148.0: droits reels du processus (mode Game?) + coeurs.
+     * 147: adaptateur SraKmd_arden materiel confirme (pas WARP), mais
+     * HasExpandedResources echantillonne a t~0.07 s = 0, trop tot pour
+     * conclure. 148: thread sonde qui re-echantillonne a +2 s/+10 s,
+     * journalise le chargement de l API, et liste les CPU sets de CE
+     * thread (assignes par le systeme) via GetThreadCpuSetInformation. */
     {
-        BOOL exp_res = FALSE;
-        HMODULE hre = LoadLibraryW(L"expandedresources.dll");
-        if (hre) {
-            typedef BOOL(WINAPI* HasFn)(void);
-            HasFn hf = reinterpret_cast<HasFn>(GetProcAddress(hre, "HasExpandedResources"));
-            if (hf) exp_res = hf();
-        }
+        typedef BOOL(WINAPI* HasFn)(void);
 #ifdef _WIN32
         const WORD ncpu = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
         const WORD ngrp = GetActiveProcessorGroupCount();
-        LOG_INFO("wgpu", "mode processus: HasExpandedResources=%d GetActiveProcessorCount=%u groupes=%u", int(exp_res), unsigned(ncpu), unsigned(ngrp));
+        LOG_INFO("wgpu", "mode processus t0: GetActiveProcessorCount=%u groupes=%u", unsigned(ncpu), unsigned(ngrp));
 #endif
-        (void)exp_res;
+        struct SondeMode {
+            static unsigned WINAPI run(void*) {
+                typedef BOOL(WINAPI* HasFn)(void);
+                HMODULE hre = LoadLibraryW(L"expandedresources.dll");
+                HasFn hf = nullptr;
+                if (hre) hf = reinterpret_cast<HasFn>(GetProcAddress(hre, "HasExpandedResources"));
+                LOG_INFO("wgpu", "mode sonde: expandedresources.dll charge=%d HasExpandedResources ptr=%d", hre ? 1 : 0, hf ? 1 : 0);
+                for (int i = 0; i < 3; i++) {
+                    Sleep(i == 0 ? 2000 : 8000);
+                    const int exp_res = hf ? int(hf()) : -1;
+                    DWORD_PTR pmask = 0, smask = 0;
+                    const BOOL okpm = GetProcessAffinityMask(GetCurrentProcess(), &pmask, &smask);
+                    const DWORD_PTR tmask = SetThreadAffinityMask(GetCurrentThread(), ~DWORD_PTR(0));
+                    char jeux[128] = "";
+                    if (okpm && pmask) {
+                        int pos = 0;
+                        for (int b2 = 0; b2 < 64 && pos < 110; b2++)
+                            if (pmask & (DWORD_PTR(1) << b2))
+                                pos += std::snprintf(jeux + pos, sizeof(jeux) - size_t(pos), "%d%s", b2, (pmask & (~DWORD_PTR(0) << (b2 + 1))) ? "," : "");
+                    }
+                    LOG_INFO("wgpu", "mode processus sonde: tag=%d HasExpandedResources=%d masque_processus=%s masque_thread_avant=%llu", i, exp_res, jeux, (unsigned long long)tmask);
+                }
+                return 0;
+            }
+        };
+#ifdef _WIN32
+        HANDLE ht = CreateThread(nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(&SondeMode::run), nullptr, 0, nullptr);
+        if (ht) CloseHandle(ht);
+#endif
     }
 
     DeviceResult dr;
