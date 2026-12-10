@@ -2788,10 +2788,10 @@ bool bind_for(const DrawInputs& in) {
             /* 0.8.136.0 Tampon d et accueil (d accueil): ecrire tout tampon
              * en attente AVANT de reutiliser un slot - sinon le tampon
              * staged du draw courant n est jamais vide entre deux draws. */
-            auto stage_flush = [&]() {
+            auto stage_flush = [&](WGPUBuffer buf) {
                 const uint64_t total = stage_span_end - stage_base;
-                if (total && stage_span_end <= stage_base + sizeof(stage))
-                    wgpuQueueWriteBuffer(g.queue, g.ring, stage_base, stage, size_t(total));
+                if (total && buf && stage_span_end <= stage_base + sizeof(stage))
+                    wgpuQueueWriteBuffer(g.queue, buf, stage_base, stage, size_t(total));
                 stage_span_end = stage_base;
             };
             {
@@ -2802,7 +2802,7 @@ bool bind_for(const DrawInputs& in) {
                 }
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {
-                    stage_flush();
+                    stage_flush(g.ring);
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -2828,7 +2828,7 @@ bool bind_for(const DrawInputs& in) {
             /* 0.8.136.0: ecrire immediatement (tampon d accueil vide entre
              * draws). Le regroupement inter-blocs reste: les blocs reserves
              * consecutifs sans hit entre eux partagent un seul appel. */
-            stage_flush();
+            stage_flush(b);
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
