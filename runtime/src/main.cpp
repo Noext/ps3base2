@@ -331,7 +331,11 @@ int main(int argc, char** argv) {
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     /* argv[0] for the CRT. A profile may override it; otherwise it is derived
      * from the disc metadata, which is what a generic boot wants. */
-    std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    /* Match cellGameBootCheck choice of SFO: a PSN/HDD title has no disc SFO. */
+    std::string title_id = vfs::disc_sfo().str("CATEGORY") == "DG" || vfs::patch_sfo().strings.empty()
+        ? vfs::disc_sfo().str("TITLE_ID")
+        : vfs::patch_sfo().str("TITLE_ID");
+    if (title_id.empty()) title_id = vfs::disc_sfo().str("TITLE_ID");
     std::string self_path = profile.self_path(title_id);
     if (self_path.empty()) {
         const std::string dir = vfs::patch_sfo().strings.empty()
