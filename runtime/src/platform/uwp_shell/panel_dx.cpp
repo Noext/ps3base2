@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 #include <cstring>
 #include <cstdio>
+#include <chrono>
 
 extern "C" void grove_log_appdata(const char* text);
 
@@ -27,6 +28,7 @@ ComPtr<IDXGISwapChain1> g_swap;
 ComPtr<ID3D11Texture2D> g_staging;
 UINT g_w = 0, g_h = 0;
 bool g_ready = false;
+double g_last_copy_ms = 0.0, g_last_pres_ms = 0.0;  /* 0.8.120.0 etapes */
 
 bool make_swapchain(void* panel_unknown) {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -158,6 +160,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             grove_log_appdata(m);
         }
     }
+    const auto t_copy0 = std::chrono::steady_clock::now();
     D3D11_MAPPED_SUBRESOURCE map{};
     if (FAILED(g_ctx->Map(g_staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return 2;
     unsigned char* dst = static_cast<unsigned char*>(map.pData);
@@ -204,7 +207,13 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
     /* sync interval 0: Present1(1, ...) waits for a vblank that a composition
      * swapchain on a panel does not always deliver -- measured: three frames
      * presented, then the loop stopped without a single log line. */
-    return FAILED(g_swap->Present1(0, 0, &pp)) ? 4 : 0;
+    const auto t_copy1 = std::chrono::steady_clock::now();
+    const HRESULT hrp = g_swap->Present1(0, 0, &pp);
+    const auto t_pres1 = std::chrono::steady_clock::now();
+    /* 0.8.120.0: durees d etapes de la derniere presentation (boucle present_loop). */
+    g_last_copy_ms = std::chrono::duration<double, std::milli>(t_copy1 - t_copy0).count();
+    g_last_pres_ms = std::chrono::duration<double, std::milli>(t_pres1 - t_copy1).count();
+    return FAILED(hrp) ? 4 : 0;
 }
 /* The present loop: ask the runtime for a finished frame, copy it into the
  * swapchain, present. One thread, no wgpu, no shader. */
@@ -223,7 +232,10 @@ DWORD WINAPI present_loop(LPVOID param) {
     int reads = 0;
     for (;;) {
         int w = 0, h = 0;
-        if (!fn(buf, int(size_t(1920) * 1080 * 4), &w, &h) || w <= 0 || h <= 0) {
+        const auto t_read0 = std::chrono::steady_clock::now();
+        const bool read_ok = fn(buf, int(size_t(1920) * 1080 * 4), &w, &h) != 0 && w > 0 && h > 0;
+        const double read_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_read0).count();
+        if (!read_ok) {
             static int fails = 0;
             if (++fails % 300 == 0) {
                 char fm[96];
@@ -261,7 +273,43 @@ DWORD WINAPI present_loop(LPVOID param) {
         if (reads % 60 == 0) {
             char rm[64]; snprintf(rm, sizeof rm, "dx: read %d", reads); grove_log_appdata(rm);
         }
+        /* 0.8.120.0 COMPTEUR COMPLET (coquille): lectures/s, NOUVELLES/s (hash FNV different), Present1/s + ms/pire, durees moyennes lecture/copie/Present. */
+        static uint64_t prev_hash = 0;
+        static uint64_t cnt_reads = 0, cnt_new = 0;
+        static double sum_read_ms = 0.0, sum_copy_ms = 0.0, sum_pres_ms = 0.0;
+        {
+            uint64_t hh = 1469598103934665603ull;
+            const size_t nb = size_t(w) * size_t(h) * 4;
+            const unsigned char* pp = buf;
+            for (size_t i = 0; i < nb; i += 4096) { hh ^= pp[i]; hh *= 1099511628211ull; }
+            for (size_t i = 0; i < 64 && i < nb; i++) { hh ^= pp[nb - 1 - i]; hh *= 1099511628211ull; }
+            cnt_reads++;
+            if (reads > 1 && hh != prev_hash) cnt_new++;
+            prev_hash = hh;
+            sum_read_ms += read_ms; sum_copy_ms += g_last_copy_ms; sum_pres_ms += g_last_pres_ms;
+        }
+        /* 0.8.120.0 COMPTEUR PRESENT REEL (coquille): Present1 D3D11 reussis/s
+         * + ms + pire intervalle, journalises 1x/s dans grove.log. Sur console
+         * le compteur wgpu ne tourne jamais (pas de surface): celui-ci est
+         * l arbitre Present/s face aux flips RSX/s du runtime. */
+        static auto pres_t0 = std::chrono::steady_clock::now();
+        static auto pres_last = pres_t0;
+        static uint64_t pres_n = 0;
+        static double pres_ms_sum = 0.0, pres_worst = 0.0;
         const int rc = grove_dx_present(buf, w, h);
+        if (rc == 0) {
+            const auto nowp = std::chrono::steady_clock::now();
+            const double dtp = std::chrono::duration<double, std::milli>(nowp - pres_last).count();
+            pres_last = nowp; pres_ms_sum += dtp; pres_n++;
+            if (dtp > pres_worst) pres_worst = dtp;
+            const double win = std::chrono::duration<double>(nowp - pres_t0).count();
+            if (win >= 1.0) {
+                char pm2[160];
+                snprintf(pm2, sizeof pm2, "dx: pres=%.1f/s lues=%.1f/s nouv=%.1f/s ms=%.1f pire=%.0f lect=%.1fms copie=%.1fms pres1=%.1fms", double(pres_n) / win, double(cnt_reads) / win, double(cnt_new) / win, pres_n ? pres_ms_sum / double(pres_n) : 0.0, pres_worst, cnt_reads ? sum_read_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_copy_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_pres_ms / double(cnt_reads) : 0.0);
+                grove_log_appdata(pm2);
+                pres_t0 = nowp; pres_n = 0; pres_ms_sum = 0.0; pres_worst = 0.0; cnt_reads = 0; cnt_new = 0; sum_read_ms = sum_copy_ms = sum_pres_ms = 0.0;
+            }
+        }
         if (rc == 0 && shown++ == 0) grove_log_appdata("dx: first present returned");
         if (rc == 0 && shown == 3) grove_log_appdata("dx: three frames presented");
         if (rc == 0 && shown % 120 == 0) {
