@@ -3746,6 +3746,7 @@ void draw(const DrawInputs& in) {
      * directly comparable with t_draw_us. Measurement only: no rendering behaviour changes. */
     struct DrawProfTailState {
         double tb = 0, tv = 0, ti = 0, ttail = 0;
+        double ttail_bind = 0, ttail_blend = 0, ttail_enc = 0;  /* 0.8.132.0 */
         uint64_t n = 0;
         std::chrono::steady_clock::time_point tlast = std::chrono::steady_clock::now();
     };
@@ -3786,6 +3787,8 @@ void draw(const DrawInputs& in) {
         StageTimer _sb(&t_bind_for_us);
         if (!bind_for(in)) return;
     }
+    const auto t_bind_end = std::chrono::steady_clock::now();  /* 0.8.132.0 sonde tail */
+    prof.ttail_bind += ms_tail(t3, t_bind_end);  /* 0.8.132.0: probe + bind_for */
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
      * has to set them per draw. None of the three was set before: the viewport
@@ -3812,6 +3815,7 @@ void draw(const DrawInputs& in) {
     }
 
     const auto t4 = std::chrono::steady_clock::now();
+    prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
     {
         static double td = 0;
@@ -3832,11 +3836,14 @@ void draw(const DrawInputs& in) {
         lg_tail_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t_end - t3).count()), std::memory_order_relaxed);
         lg_after_tail = t_end;
         prof.ttail += ms_tail(t3, t_end);
+        prof.ttail_enc += ms_tail(t4, t_end);  /* 0.8.132.0: DrawIndexed + compteurs */
         if (ms_tail(prof.tlast, t_end) > 3000.0 && prof.n) {
-            LOG_INFO("wgpu", "drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms, tail-after-index %.3f ms (per draw)",
+            LOG_INFO("wgpu", "drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms, tail-after-index %.3f ms (per draw) [tail: bind %.3f blend %.3f enc %.3f]",
                      (unsigned long long)prof.n, prof.tb / double(prof.n), prof.tv / double(prof.n),
-                     prof.ti / double(prof.n), prof.ttail / double(prof.n));
+                     prof.ti / double(prof.n), prof.ttail / double(prof.n),
+                     prof.ttail_bind / double(prof.n), prof.ttail_blend / double(prof.n), prof.ttail_enc / double(prof.n));
             prof.tb = prof.tv = prof.ti = prof.ttail = 0;
+            prof.ttail_bind = prof.ttail_blend = prof.ttail_enc = 0;  /* 0.8.132.0 */
             prof.n = 0;
             prof.tlast = t_end;
         }
