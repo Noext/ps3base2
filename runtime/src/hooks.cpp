@@ -1265,6 +1265,30 @@ static bool luaentry_probe(ppu::Context& ctx) {
              k, ctx.thread_id, pc, static_cast<uint32_t>(ctx.lr), a3, a4, a5, a6);
     return false;
 }
+/* SSX manche 160: entree de f_003ad748, corps des deux threads anonymes
+ * crees par FGGameSim. Logge les champs du descripteur (r3=arg) que le
+ * corps lit : [arg+0] (objet des deux appels indirects), [arg+4] (file
+ * passee a l attente syscall 107 dans f_0045c9a4), [arg+16]/[arg+28]
+ * (pairesse OPD des appels lr 3ad7dc/3ad808), [arg+24] (bit arme au
+ * demarrage). Filtre : seulement ces deux threads (ids 0x1000018/19),
+ * emission sur changement du tuple, cap 20.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as luaentry above) */
+static bool anondesc_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000018u && ctx.thread_id != 0x1000019u) return false;
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) {
+        return (arg && vm::range_mapped(arg + off, 4)) ? vm::read32(arg + off) : 0xdeadbeefu;
+    };
+    const uint32_t v0 = rd(0), v4 = rd(4), v16 = rd(16), v24 = rd(24), v28 = rd(28);
+    static uint32_t last[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 20) return false;
+    if (v0 == last[0] && v4 == last[1] && v16 == last[2] && v24 == last[3] && v28 == last[4]) return false;
+    last[0] = v0; last[1] = v4; last[2] = v16; last[3] = v24; last[4] = v28;
+    LOG_INFO("anondesc", "#%d th=0x%x lr=0x%08x arg=0x%08x [+0]=0x%08x [+4]=0x%08x [+16]=0x%08x [+24]=0x%08x [+28]=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), arg, v0, v4, v16, v24, v28);
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1735,6 +1759,7 @@ void init() {
         add_guard(0x00f62310, luaentry_probe);
         add_guard(0x00f6ba90, luaentry_probe);
         add_guard(0x00f6bc80, luaentry_probe);
+        add_guard(0x003ad748, anondesc_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
