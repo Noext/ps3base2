@@ -2785,6 +2785,7 @@ bool bind_for(const DrawInputs& in) {
             thread_local static uint8_t stage[4 * 8192];
             static uint64_t stage_base = 0;
             static uint64_t stage_span_end = 0;
+            static bool stage_active = false;  /* 0.8.138.0 */
             /* 0.8.136.0 Tampon d et accueil (d accueil): ecrire tout tampon
              * en attente AVANT de reutiliser un slot - sinon le tampon
              * staged du draw courant n est jamais vide entre deux draws. */
@@ -2793,6 +2794,7 @@ bool bind_for(const DrawInputs& in) {
                 if (total && buf && stage_span_end <= stage_base + sizeof(stage))
                     wgpuQueueWriteBuffer(g.queue, buf, stage_base, stage, size_t(total));
                 stage_span_end = stage_base;
+                stage_active = false;  /* 0.8.138.0 */
             };
             {
                 UniCache& uc = g_uni_cache[bi];
@@ -2812,10 +2814,10 @@ bool bind_for(const DrawInputs& in) {
                 }
             }
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
-            if (bi == 0) { stage_base = boff; stage_span_end = boff; }
+            if (!stage_active) { stage_base = boff; stage_span_end = boff; stage_active = true; }  /* 0.8.138.0 */
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (boff + size <= stage_base + sizeof(stage) && srcp && size)
+                if (boff >= stage_base && boff + size <= stage_base + sizeof(stage) && srcp && size)
                     std::memcpy(stage + (boff - stage_base), srcp, size);
                 if (boff + size > stage_span_end) stage_span_end = boff + size;
             }
