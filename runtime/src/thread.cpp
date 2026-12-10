@@ -196,7 +196,6 @@ void tls_census(const char* why) {
 }
 
 void status_dump() {
-    if (std::getenv("PS3BASE_TLS_CENSUS")) tls_census("status dump");
     stacks::dump();
     lv2::lwmutex_probe_report("status dump");
     lv2::syscall_error_report("status dump");
