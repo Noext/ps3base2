@@ -152,6 +152,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
+    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
+    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
@@ -265,6 +268,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
+    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
+    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");

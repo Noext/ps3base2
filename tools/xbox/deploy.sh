@@ -213,19 +213,12 @@ if [ "$LAUNCH" = "1" ]; then
     appid=$(printf '%s' "$entry" | base64 -w0 | sed 's/+/%2B/g;s|/|%2F|g;s/=/%3D/g')
     echo "== launching $entry"
     if ! gw_post "/api/taskmanager/app?appid=$appid" -d ''; then
-        # E_ABORT with NO process alive means the console still believes the app is
-        # running; nothing on the API side clears it (DELETE taskmanager/process has
-        # no target, applications/terminate answers 404). The last resort is a reboot,
-        # which needs an empty body WITH Content-Length: 0 (a bare POST answers 411).
-        echo "== launch refused; checking for a live process before the last resort"
-        alive=$(curl -sS -k -m 15 "$BASE/api/resourcemanager/processes" | tr ',' '\n' | grep -c "$name" || true)
-        if [ "${alive:-0}" -eq 0 ]; then
-            echo "== no process alive: restarting the console (POST /api/control/restart)"
-            curl -sS -k -m 120 -X POST -H "Cookie: CSRF-Token=$csrf" -H "X-CSRF-Token: $csrf"                 -H 'Content-Length: 0' -o /dev/null -w 'restart http %{http_code}\n'                 "$BASE/api/control/restart" || die "restart request failed"
-            echo "== console restarting; wait for the portal, then launch again"
-            exit 0
-        fi
-        die "launch refused while the app is alive: close it on the console"
+        # NE JAMAIS redemarrer la console sans demande explicite (mesure
+        # 2026-12-10: trois reboots en boucle sur un lancement refuse, IP
+        # changee a chaque fois). On rapporte et on s arrete ; le redemarrage
+        # reste possible a la main via POST /api/control/restart si demande.
+        echo "== launch refused (no restart will be attempted)" >&2
+        die "launch refused by the console: check the package/process state, then retry by hand"
     fi
     echo "== launch request accepted"
     exit 0
