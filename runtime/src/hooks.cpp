@@ -1063,6 +1063,29 @@ static bool tls_entry_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX round 111: entry of f_30004278 (pool creation). Its header store
+ * writes a byte-swapped word into the descriptor head; read desc+16
+ * (the TLS memsz field the header is computed from) before the body runs.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 (same guard env as above) */
+static bool tls_pool_entry_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 8) {
+        const uint32_t toc_desc = vm::range_mapped(static_cast<uint32_t>(ctx.gpr[2]) - 32620u, 4)
+            ? vm::read32(static_cast<uint32_t>(ctx.gpr[2]) - 32620u) : 0;
+        const uint64_t d16 = (toc_desc && vm::range_mapped(toc_desc + 16, 8)) ? vm::read64(toc_desc + 16) : 0;
+        const uint64_t d0 = (toc_desc && vm::range_mapped(toc_desc, 8)) ? vm::read64(toc_desc) : 0;
+        LOG_INFO("tlspool", "#%d th=0x%x lr=0x%08x r2=0x%llx desc=0x%08x desc+0=0x%llx desc+16=0x%llx r3=0x%llx r4=0x%llx",
+                 k, ctx.thread_id, static_cast<uint32_t>(ctx.lr),
+                 static_cast<unsigned long long>(ctx.gpr[2]), toc_desc,
+                 static_cast<unsigned long long>(d0),
+                 static_cast<unsigned long long>(d16),
+                 static_cast<unsigned long long>(ctx.gpr[3]),
+                 static_cast<unsigned long long>(ctx.gpr[4]));
+    }
+    return false;
+}
+
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1520,7 +1543,10 @@ void init() {
         LOG_INFO("copierprobe", "guards installed: f_00a7f944 (true FileCopier entry), f_001a7594 (creator xcheck), f_001a76c8 (entry xcheck), f_001aed38 (pop xcheck)");
     }
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
-    if (std::getenv("PS3BASE_TLS_ENTRY_PROBE")) add_guard(0x300043c4, tls_entry_probe);
+    if (std::getenv("PS3BASE_TLS_ENTRY_PROBE")) {
+        add_guard(0x300043c4, tls_entry_probe);
+        add_guard(0x30004278, tls_pool_entry_probe);
+    }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
         add_guard(0x5331e0, thread_exit_probe);
