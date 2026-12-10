@@ -4207,8 +4207,18 @@ bool draw() {
                                     vdata[bi] ? vdata[bi][2] : 0.0f, vdata[bi] ? vdata[bi][3] : 0.0f);
                     dm += b;
                 }
-                LOG_INFO("rsx", "ndc renderer occ %llu vpinputs 0x%x vcount %u |%s | fptex 0x%x omask 0x%x",
-                         (unsigned long long)occ, vp->inputs, vcount, dm.c_str(), fp->textures, R(OUTPUT_MASK));
+                LOG_INFO("rsx", "ndc454 occ %llu |%s",
+                         (unsigned long long)occ, dm.c_str());
+            }
+        }
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> n454{0};
+            const uint64_t occ2 = n454.fetch_add(1, std::memory_order_relaxed);
+            if (occ2 >= 5 && occ2 < 10) {
+                const TextureRegs tr0 = texture_regs(0);
+                LOG_INFO("rsx", "ndc texregs occ %llu u0 ctrl0 0x%x fmt 0x%x off 0x%x rect 0x%x ctrl1 0x%x addr 0x%x fptex 0x%x bound %s",
+                         (unsigned long long)occ2, tr0.control0, tr0.format, tr0.offset, tr0.rect, tr0.control1, tr0.address, fp->textures,
+                         g_last_bound_texture ? "texture" : "null");
             }
         }
         win.fp_hash = fp->hash;
