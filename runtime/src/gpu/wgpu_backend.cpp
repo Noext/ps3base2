@@ -80,6 +80,10 @@ std::atomic<bool> g_frame_want{false};
 std::atomic<uint64_t> g_pipe_created{0};
 /* Live wgpu object counts (created minus released, per-draw objects only). */
 std::atomic<uint64_t> n_obj_bindgroup{0}, n_obj_buffer{0}, n_obj_sampler{0}, n_obj_encoder{0};
+/* 0.8.151.0 COMPTEURS D APPELS par trame (hypothese SRA: chaque appel
+ * wgpu devient un appel D3D12 paravirtualise; compter AVANT de
+ * regrouper). Incrementes aux sites d emission reels seulement. */
+std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcrea{0}, c_bufcrea{0}, c_samplercrea{0}, c_submit{0}, c_poll{0}, c_enccrea{0}, c_passcrea{0};
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -403,7 +407,7 @@ void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void
 /* 0.8.117.0: UN poll non bloquant -- fait avancer les callbacks deja
  * completes, ne bloque jamais. Appele en tete de trame seulement. */
 void ring_poll_done_once() {
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     wgpuInstanceProcessEvents(g.instance);
 }
 /* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
@@ -483,7 +487,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         g.ring_size = want;
         g.ring_used = 0;
     }
-    if (data && size) wgpuQueueWriteBuffer(g.queue, g.ring, g.ring_used, data, size_t(size));
+    if (data && size) { c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g.ring, g.ring_used, data, size_t(size)); }  /* 0.8.151.0 */
     buf = g.ring;
     offset = g.ring_used;
     g.ring_used += aligned;
@@ -888,7 +892,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
             sd.nextInChain = &wg.chain;
             module = wgpuDeviceCreateShaderModule(g.device, &sd);
-            wgpuDevicePoll(g.device, false, nullptr);
+            { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         }
         vs = module;
     } else if (vit != g.vs_modules.end()) {
@@ -896,7 +900,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     } else {
         const int before = g.errors;
         vs = module_from_spirv(in.vs_spirv, in.vs_words);
-        wgpuDevicePoll(g.device, false, nullptr);
+        { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         if (!vs || g.errors != before) {
             s.skipped++;
             return nullptr;
@@ -939,7 +943,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         } else {
             const int before = g.errors;
             fs = module_from_spirv(in.fs_spirv, in.fs_words);
-            wgpuDevicePoll(g.device, false, nullptr);
+            { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
             if (!fs || g.errors != before) {
                 if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
                     LOG_INFO("wgpu", "composite module CREATE FAILED: fs %p errors %d -> %d first: %s",
@@ -1138,7 +1142,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     rp.fragment = &fstate;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     /* The console reported "0 pipelines" while still drawing thousands of times,
      * which cannot both be true: log the first creations so the run says whether
      * D3D12 refuses them, and with which message. */
@@ -1415,7 +1419,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     layout.bytesPerRow = 4;
     layout.rowsPerImage = 1;
     WGPUExtent3D size = {1, 1, 1};
-    wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size);
+    { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 */
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = WGPUTextureFormat_RGBA8Unorm;
     vd.dimension = dim;
@@ -1653,7 +1657,7 @@ WGPUSampler sampler_for(const DrawInputs::Texture::RsxSampler& rs, uint32_t unit
         return m.s;
     }
     const SamplerDesc d = derive_sampler(rs);
-    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd);
+    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd); c_samplercrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
     if (s) n_obj_sampler.fetch_add(1, std::memory_order_relaxed);
     if (!s) {
         std::fprintf(stderr, "wgpu: sampler rejected for unit %u (addr 0x%x c0 0x%x filter 0x%x levels %u shadow %d)\n", unit, rs.address, rs.control0, rs.filter, rs.levels,
@@ -1946,7 +1950,7 @@ WGPUTexture fallback_texture(const char* why) {
         lay.bytesPerRow = 4;
         lay.rowsPerImage = 1;
         WGPUExtent3D sz = {1, 1, 1};
-        wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz);
+        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 */
     }
     return t;
 }
@@ -2260,7 +2264,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * image worse than the dummy it replaced. */
     td.mipLevelCount = levels;
     td.sampleCount = 1;
-    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td);
+    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); c_texcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
     if (!tex) {
         /* The device refused another texture (measured on the console: a Dev Mode
          * UWP APP gets 1 GB of memory and a share of the GPU, and
@@ -2289,7 +2293,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         layout.rowsPerImage = one_d ? 1 : lh;
         WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
         const size_t bytes = size_t(lw) * lh * 4;
-        wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size);
+        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
         level_off += bytes;
     }
     s.upload_bytes += rgba.size();
@@ -2783,7 +2787,7 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
     rp.depthStencil = &pds;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (p && g.errors == before) {
         cache[in.vp_hash] = p;
         return p;
@@ -2858,7 +2862,7 @@ bool bind_for(const DrawInputs& in) {
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (srcp && size) wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                if (srcp && size) { c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size)); }  /* 0.8.151.0 */
             }
             {
                 UniCache& uc = g_uni_cache[bi];
@@ -3293,6 +3297,14 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)t_rsz_clear_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_rsz_other_us.load(std::memory_order_relaxed),
                          (unsigned long long)n_resize.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "appels/trame: wbuf=%llu wtex=%llu bgcrea=%llu texcrea=%llu viewcrea=%llu bufcrea=%llu sampcrea=%llu submit=%llu poll=%llu enccrea=%llu passcrea=%llu (fenetre 5000 draws, frame courante %llu)",
+                         (unsigned long long)(c_wbuf.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_wtex.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)(c_bgcrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_texcrea.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)(c_viewcrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_bufcrea.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)(c_samplercrea.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_submit.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)(c_poll.load(std::memory_order_relaxed) / 5000), (unsigned long long)(c_enccrea.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)(c_passcrea.load(std::memory_order_relaxed) / 5000),
+                         (unsigned long long)g_frame_no.load(std::memory_order_relaxed));
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
                          (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
@@ -3337,7 +3349,7 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         const auto bg_t0 = std::chrono::steady_clock::now();
-        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
             if (bgc) g_bg_cache.emplace(bkey, group);
@@ -3402,7 +3414,7 @@ WGPURenderPipeline simple_pipeline() {
     pds.depthCompare = WGPUCompareFunction_Always;
     rp.depthStencil = &pds;
     cached = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     return cached;
 }
 
@@ -3444,7 +3456,7 @@ void self_test() {
     rp.fragment = &fs;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (!p || g.errors != before) { std::fprintf(stderr, "wgpu: self-test pipeline refused: %s\n", g.first_error); return; }
 
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -3464,9 +3476,9 @@ void self_test() {
     wgpuRenderPassEncoderRelease(pe);
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
-    wgpuQueueSubmit(g.queue, 1, &cb);
+    { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
-    wgpuDevicePoll(g.device, false, nullptr);
+    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     std::fprintf(stderr, "wgpu: self-test drew a GREEN full-screen triangle (by design) (errors %d)\n", g.errors);
     /* Read the target back with a copy of its own, on a fresh encoder: this runs
      * before any renderer code and is the only way to tell a broken readback from
@@ -3490,7 +3502,7 @@ void self_test() {
         wgpuCommandEncoderCopyTextureToBuffer(e2, &src, &dstb, &csz);
         WGPUCommandBuffer cb2 = wgpuCommandEncoderFinish(e2, nullptr);
         wgpuCommandEncoderRelease(e2);
-        wgpuQueueSubmit(g.queue, 1, &cb2);
+        { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb2); }  /* 0.8.151.0 */
         wgpuCommandBufferRelease(cb2);
         bool mapped = false;
         WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
@@ -4087,7 +4099,7 @@ void draw(const DrawInputs& in) {
                     wgpuCommandEncoderRelease(g.encoder);
                     g.encoder = nullptr;
                     if (cb) {
-                        wgpuQueueSubmit(g.queue, 1, &cb);
+                        { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
                         ring_note_submit();
                         wgpuCommandBufferRelease(cb);
                     }
@@ -4231,7 +4243,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
     wgpuCommandEncoderRelease(g.encoder);
     g.encoder = nullptr;
-    wgpuQueueSubmit(g.queue, 1, &cb);
+    { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
     /* The frame is closed. A new one starts at the next clear(). */
 
@@ -4246,7 +4258,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     /* Same reason as poll_until: WaitAny does not work in this wgpu-native, so
      * the map completion is awaited by driving ProcessEvents. */
     poll_until(ok);
-    if (ok) wgpuDevicePoll(g.device, false, nullptr);
+    if (ok) { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (!ok) { std::fprintf(stderr, "wgpu: readback: map failed\n"); wgpuBufferRelease(rb); return false; }
     const uint8_t* p = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(rb, 0, pitch * height));
     if (!p) { std::fprintf(stderr, "wgpu: readback: no mapped range\n");
@@ -4321,7 +4333,7 @@ void present_frame() {
         g.encoder = nullptr;
         if (cb) {
             LOG_INFO("wgpu", "submit(frame): enter");
-            wgpuQueueSubmit(g.queue, 1, &cb);
+            { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
@@ -4517,7 +4529,7 @@ void present_frame() {
                     rpd.vertex = vst; rpd.fragment = &fst;
                     rpd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
                     fps_pipe = wgpuDeviceCreateRenderPipeline(g.device, &rpd);
-                    wgpuDevicePoll(g.device, false, nullptr);
+                    { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
                 }
                 WGPUTextureDescriptor td2 = WGPU_TEXTURE_DESCRIPTOR_INIT;
                 td2.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
@@ -4561,7 +4573,7 @@ void present_frame() {
                 WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
                 lay.bytesPerRow = 240 * 4; lay.rowsPerImage = 80;
                 WGPUExtent3D sz2 = {240, 80, 1};
-                wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2);
+                { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2); }  /* 0.8.151.0 */
                 WGPURenderPassColorAttachment ca2 = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
                 ca2.view = wgpuTextureCreateView(st.texture, nullptr);
                 ca2.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
@@ -4588,7 +4600,7 @@ void present_frame() {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(e, nullptr);
         wgpuCommandEncoderRelease(e);
         if (cb) {
-            wgpuQueueSubmit(g.queue, 1, &cb);
+            { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
             wgpuCommandBufferRelease(cb);
         }
     } else {
@@ -4815,7 +4827,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &sz);
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
-    if (cb) { wgpuQueueSubmit(g.queue, 1, &cb); wgpuCommandBufferRelease(cb); }
+    if (cb) { { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */ wgpuCommandBufferRelease(cb); }
     /* The map has to be REQUESTED and completed before the range can be read:
      * asking for the mapped range without it PANICS ("Buffer is not mapped"),
      * and a panic here aborts the process. wgpu-native delivers the callback
@@ -4836,7 +4848,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     /* DO NOT SKIP FRAMES: every image the game produces must reach the screen, so the
      * copy is always waited for. What may change is HOW the copy is taken (contiguous
      * memcpy, double-buffered or asynchronous readback), never whether it is taken. */
-    for (int i = 0; i < 50 && !map_cb.done; i++) { wgpuDevicePoll(g.device, false, nullptr);
+    for (int i = 0; i < 50 && !map_cb.done; i++) { { c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         std::this_thread::sleep_for(std::chrono::milliseconds(1)); }   /* 2000 polls froze the game thread: one frame published in 35 s */
     if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
     const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
