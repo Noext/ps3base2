@@ -2897,7 +2897,17 @@ bool bind_for(const DrawInputs& in) {
          * setBindGroup. An invalid bind group is created successfully and only
          * fails when it is used, so the check has to be around creation. */
         const int before = g.errors;
-        wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
+        /* 0.8.77.0: UN SEUL changement vs 0.8.73.0 -- l'error scope par tirage
+         * (outil de diagnostic de 2026-12-08) n'est ouvert en fonctionnement
+         * normal que si PS3BASE_WGPU_BG_SCOPE=1. Sans lui, pas de pop ni
+         * d'attente par tirage ensuite. Le poll par tirage est CONSERVE
+         * (0.8.76.0 a montre que le retirer seul deplace l'attente dans le
+         * drain sans rien gagner), et le callback d'erreur non capturee,
+         * toujours installe, rapporte les erreurs de validation au lieu de
+         * les perdre. Le refus de groupe rejete reste actif quand le scope
+         * est ouvert. */
+        static const bool bg_scope = std::getenv("PS3BASE_WGPU_BG_SCOPE") != nullptr;
+        if (bg_scope) wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
         /* wgpu-native PANICS on an invalid entry ("invalid bind group entry for
          * bind group descriptor", conv.rs) and the panic aborts the process. A
          * null view or sampler is the usual cause, so check before asking: a draw
@@ -3059,31 +3069,33 @@ bool bind_for(const DrawInputs& in) {
             wgpuDevicePoll(g.device, false, nullptr);
             t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
         }
-        /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
-         * and the wait that follows is what makes it fire. */
-        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-        pci.mode = WGPUCallbackMode_AllowProcessEvents;
-        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
-            auto* out = static_cast<std::pair<int, std::string>*>(u1);
-            out->first = int(type);
-            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
-                out->second.assign(msg.data ? msg.data : "", size_t(msg.length));
+        if (bg_scope) {
+            /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
+             * and the wait that follows is what makes it fire. */
+            WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+            pci.mode = WGPUCallbackMode_AllowProcessEvents;
+            pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
+                auto* out = static_cast<std::pair<int, std::string>*>(u1);
+                out->first = int(type);
+                if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
+                    out->second.assign(msg.data ? msg.data : "", size_t(msg.length));
+                }
+            };
+            std::pair<int, std::string> scope{WGPUErrorType_NoError, {}};
+            pci.userdata1 = &scope;
+            const auto sc0 = std::chrono::steady_clock::now();
+            wgpuDevicePopErrorScope(g.device, pci);
+            for (int i = 0; i < 200 && scope.first == WGPUErrorType_NoError && scope.second.empty(); i++) {
+                wgpuInstanceProcessEvents(g.instance);
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
             }
-        };
-        std::pair<int, std::string> scope{WGPUErrorType_NoError, {}};
-        pci.userdata1 = &scope;
-        const auto sc0 = std::chrono::steady_clock::now();
-        wgpuDevicePopErrorScope(g.device, pci);
-        for (int i = 0; i < 200 && scope.first == WGPUErrorType_NoError && scope.second.empty(); i++) {
-            wgpuInstanceProcessEvents(g.instance);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-        t_bg_scope_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sc0).count()), std::memory_order_relaxed);
-        if (!scope.second.empty()) {
-            static int logged = 0;
-            if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
-            s.skipped++;
-            return false;
+            t_bg_scope_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sc0).count()), std::memory_order_relaxed);
+            if (!scope.second.empty()) {
+                static int logged = 0;
+                if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
+                s.skipped++;
+                return false;
+            }
         }
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
