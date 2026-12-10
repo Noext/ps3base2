@@ -200,6 +200,14 @@ struct Device {
     WGPUBuffer ring = nullptr;
     uint64_t ring_size = 0, ring_used = 0;
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
+    /* 0.8.80.0 FREIN DE RECYCLAGE: generations du ring. release_frame_buffers
+     * remet ring_used a 0 sans changer de buffer; la trame N+1 ecrase donc
+     * les offsets de la trame N. Garde: derniere soumission ayant lu chaque
+     * generation + compteur de callbacks onSubmittedWorkDone recus. */
+    uint64_t ring_gen = 0;
+    std::map<uint64_t, uint64_t> gen_last_submit;
+    std::atomic<uint64_t> submits_done = 0;
+    uint64_t submits_issued = 0;
     int errors = 0;
     char first_error[512] = {0};
 };
@@ -413,6 +421,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         if (bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
         if (g.ring) g.ring_retired.push_back(g.ring);
         g.ring = nb;
+        g.ring_gen++;
         g.ring_size = want;
         g.ring_used = 0;
     }
@@ -423,12 +432,33 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
     return true;
 }
 
+void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void*) {
+    if (u1) static_cast<std::atomic<uint64_t>*>(u1)->fetch_add(1, std::memory_order_relaxed);
+}
+
+/* Attend (borne) que la soumission `need` ait rappele son callback. */
+bool ring_wait_done(uint64_t need) {
+    for (int i = 0; i < 20000; i++) {
+        if (g.submits_done.load(std::memory_order_relaxed) >= need) return true;
+        wgpuDevicePoll(g.device, false, nullptr);
+        wgpuInstanceProcessEvents(g.instance);
+    }
+    return g.submits_done.load(std::memory_order_relaxed) >= need;
+}
+
 void release_frame_buffers() {
     const auto rb_begin = std::chrono::steady_clock::now();
     for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
-    /* The frame that used the ring has been submitted: start the next one. */
+    /* 0.8.80.0 FREIN: recyclage seulement si la derniere soumission ayant lu
+     * la generation courante est terminee. Une fois par trame, pas par tirage. */
+    {
+        auto git = g.gen_last_submit.find(g.ring_gen);
+        if (git != g.gen_last_submit.end() && !ring_wait_done(git->second))
+            LOG_WARN("wgpu", "ring recycle: generation %llu terminee apres borne (submit %llu done %llu)", (unsigned long long)g.ring_gen, (unsigned long long)git->second, (unsigned long long)g.submits_done.load(std::memory_order_relaxed));
+    }
     g.ring_used = 0;
+    g.ring_gen++;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
     for (WGPUBindGroup bg : g.frame_bind_groups) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
@@ -2897,7 +2927,8 @@ bool bind_for(const DrawInputs& in) {
          * setBindGroup. An invalid bind group is created successfully and only
          * fails when it is used, so the check has to be around creation. */
         const int before = g.errors;
-        wgpuDevicePushErrorScope(g.device, WGPUErrorFilter_Validation);
+        /* 0.8.80.0: error scope par tirage RETIRE (diagnostic du 2026-12-08);
+         * le callback d'erreur non capturee, toujours installe, rapporte. */
         /* wgpu-native PANICS on an invalid entry ("invalid bind group entry for
          * bind group descriptor", conv.rs) and the panic aborts the process. A
          * null view or sampler is the usual cause, so check before asking: a draw
@@ -3053,38 +3084,10 @@ bool bind_for(const DrawInputs& in) {
          * i.e. about half a millisecond per draw on the CPU, while the same code
          * on Vulkan ran at 60. The error scope still reports; it is drained by
          * the polls that happen once per frame and at submit. */
-        {
-            StageTimer _sp(&t_poll_us);
-            const auto p0 = std::chrono::steady_clock::now();
-            wgpuDevicePoll(g.device, false, nullptr);
-            t_bg_poll_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count()), std::memory_order_relaxed);
-        }
-        /* PopErrorScope takes a callback INFO; passing a zeroed one is an "invalid\n         * callback" panic inside wgpu. The result arrives through a real callback,
-         * and the wait that follows is what makes it fire. */
-        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-        pci.mode = WGPUCallbackMode_AllowProcessEvents;
-        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
-            auto* out = static_cast<std::pair<int, std::string>*>(u1);
-            out->first = int(type);
-            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
-                out->second.assign(msg.data ? msg.data : "", size_t(msg.length));
-            }
-        };
-        std::pair<int, std::string> scope{WGPUErrorType_NoError, {}};
-        pci.userdata1 = &scope;
-        const auto sc0 = std::chrono::steady_clock::now();
-        wgpuDevicePopErrorScope(g.device, pci);
-        for (int i = 0; i < 200 && scope.first == WGPUErrorType_NoError && scope.second.empty(); i++) {
-            wgpuInstanceProcessEvents(g.instance);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-        t_bg_scope_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sc0).count()), std::memory_order_relaxed);
-        if (!scope.second.empty()) {
-            static int logged = 0;
-            if (logged++ < 3) std::fprintf(stderr, "wgpu: bind group rejected: %s\n", scope.second.c_str());
-            s.skipped++;
-            return false;
-        }
+        /* 0.8.80.0: poll par tirage RETIRE -- le frein de recyclage du ring
+         * (ring_wait_done dans release_frame_buffers) poll a la place, une
+         * fois par trame au moment dangereux. */
+        /* 0.8.80.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
         wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
@@ -3809,6 +3812,8 @@ void draw(const DrawInputs& in) {
                     if (cb) {
                         wgpuQueueSubmit(g.queue, 1, &cb);
                         wgpuCommandBufferRelease(cb);
+                        g.gen_last_submit[g.ring_gen] = ++g.submits_issued;
+                        { WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT; wi.mode = WGPUCallbackMode_AllowProcessEvents; wi.callback = ring_submit_done_cb; wi.userdata1 = &g.submits_done; wgpuQueueOnSubmittedWorkDone(g.queue, wi); }
                     }
                 }
             }
@@ -4041,6 +4046,8 @@ void present_frame() {
         if (cb) {
             LOG_INFO("wgpu", "submit(frame): enter");
             wgpuQueueSubmit(g.queue, 1, &cb);
+            g.gen_last_submit[g.ring_gen] = ++g.submits_issued;
+            { WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT; wi.mode = WGPUCallbackMode_AllowProcessEvents; wi.callback = ring_submit_done_cb; wi.userdata1 = &g.submits_done; wgpuQueueOnSubmittedWorkDone(g.queue, wi); }
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
