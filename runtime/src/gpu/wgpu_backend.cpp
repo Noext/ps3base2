@@ -457,6 +457,12 @@ std::map<uint64_t, CBTTarget> g_targets;
  * never writes the frame back there. Keyed by surface offset; the view is
  * created lazily and cached for the session. */
 std::map<uint32_t, WGPUTexture> g_target_tex_by_offset;
+/* Pipeline last set on the open pass. Re-setting it is MANDATORY after a
+ * pass is closed and reopened (bind_for's scratch copy): a fresh pass has
+ * no pipeline, and the next DrawIndexed then fails validation with
+ * MissingPipeline and wgpu-native panics inside QueueSubmit (measured in
+ * stderr.log of 0.8.67.0: thread stops, panel frozen). */
+WGPURenderPipeline g_cur_pipeline = nullptr;
 /* Scratch copies of the live target, kept until the frame is submitted. */
 std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
@@ -2633,47 +2639,16 @@ bool bind_for(const DrawInputs& in) {
                     WGPUTextureView tview = nullptr;
                     static std::atomic<uint64_t> ntgt{0};
                     if (src_tex == g.color && g.pass) {
-                        /* Reading the attachment being written. The copy must NOT
-                         * be recorded in the encoder that holds the open pass:
-                         * wgpu-native then wedges the next QueueSubmit (measured:
-                         * thread stops inside submit(frame) of 0.8.66, no error).
-                         * Finish and submit that encoder first, copy in a fresh
-                         * encoder, submit it too, then reopen the pass. */
-                        end_pass();
-                        if (g.encoder) {
-                            WGPUCommandBuffer cb0 = wgpuCommandEncoderFinish(g.encoder, nullptr);
-                            wgpuCommandEncoderRelease(g.encoder);
-                            g.encoder = nullptr;
-                            if (cb0) { wgpuQueueSubmit(g.queue, 1, &cb0); wgpuCommandBufferRelease(cb0); }
-                        }
-                        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-                        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-                        td.dimension = WGPUTextureDimension_2D;
-                        td.size = {g.width, g.height, 1};
-                        td.format = g.color_format;
-                        td.mipLevelCount = 1;
-                        td.sampleCount = 1;
-                        WGPUTexture scratch = wgpuDeviceCreateTexture(g.device, &td);
-                        if (scratch) {
-                            if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
-                            WGPUTexelCopyTextureInfo s1 = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-                            s1.texture = src_tex; s1.aspect = WGPUTextureAspect_All;
-                            WGPUTexelCopyTextureInfo d1 = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-                            d1.texture = scratch; d1.aspect = WGPUTextureAspect_All;
-                            WGPUExtent3D cpsz = {g.width, g.height, 1};
-                            if (g.encoder) wgpuCommandEncoderCopyTextureToTexture(g.encoder, &s1, &d1, &cpsz);
-                            WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-                            vd.format = g.color_format;
-                            vd.dimension = WGPUTextureViewDimension_2D;
-                            vd.mipLevelCount = 1;
-                            vd.arrayLayerCount = 1;
-                            tview = wgpuTextureCreateView(scratch, &vd);
-                            g_scratch_textures.push_back(scratch);
-                            if (tview) g_scratch_views.push_back(tview);
-                            if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
-                                LOG_INFO("wgpu", "mirror unit %u from live target 0x%x via scratch %ux%u", unit, toff, g.width, g.height);
-                        }
-                        begin_pass();
+                        /* Reading the attachment being written, in the middle of
+                         * a draw whose pipeline/vertex/index state lives in
+                         * draw(). Closing and reopening the pass here loses all
+                         * of it: measured MissingPipeline panic in QueueSubmit
+                         * (stderr.log of 0.8.67.0), thread dead. Do NOT copy
+                         * here; count it. The copy belongs at a frame boundary,
+                         * not inside bind_for. */
+                        if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
+                            LOG_INFO("wgpu", "mirror unit %u targets live pass target 0x%x (no mid-draw copy)", unit, toff);
+                        tview = nullptr;
                     } else {
                         tview = target_view_for_offset(toff);
                         if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
@@ -3578,6 +3553,7 @@ void draw(const DrawInputs& in) {
     begin_pass();
     if (!g.pass) return;
     wgpuRenderPassEncoderSetPipeline(g.pass, p);
+    g_cur_pipeline = p;
 
     /* EVERY slot the pipeline declares is bound, with a stand-in when the draw
      * carries no data for it.
