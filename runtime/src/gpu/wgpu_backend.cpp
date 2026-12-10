@@ -190,6 +190,14 @@ struct Device {
      * failed with "Not enough memory left", the device was lost and the process
      * panicked in wgpuQueueSubmit. */
     std::vector<WGPUBindGroup> frame_bind_groups;
+    /* 0.8.101.0 DESTRUCTION DIFFEREE: les bind groups de la trame partent dans
+     * une file de generations; seule la plus ancienne (3 trames) est detruite
+     * a chaque frontiere. Sous Windows, detruire une allocation que le GPU
+     * vient d utiliser peut attendre le noyau; 3 trames plus tard elle est
+     * terminee. Compteurs de mesure par trame dans le meme run. */
+    std::vector<WGPUBindGroup> bg_retiring[3];
+    uint32_t bg_gen = 0;
+    std::atomic<uint64_t> m_bg_destroyed{0}, m_ring_destroyed{0};
     /* One ring per frame for vertex, index and uniform data. Measured reason: the
      * mirror created a NEW wgpu buffer per draw (three or four per draw, mapped
      * and unmapped each time), and in the loaded phase that cost enough to hold
@@ -425,7 +433,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
 
 void release_frame_buffers() {
     const auto rb_begin = std::chrono::steady_clock::now();
-    for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
+    for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); g.m_ring_destroyed.fetch_add(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
     /* 0.8.86.0 FREIN: buffer de ring retire a chaque trame, jamais reutilise
      * par la suivante. Avec le ring dimensionne pour ne jamais wrapper dans
@@ -437,8 +445,19 @@ void release_frame_buffers() {
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
-    for (WGPUBindGroup bg : g.frame_bind_groups) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
-    g.frame_bind_groups.clear();
+    /* 0.8.101.0: la generation courante rejoint la file; on detruit la plus
+     * ancienne (gc = gen-2, anneau de 3). t_rb_bg mesure donc le cout reel
+     * de la destruction differee (~1000/trame, mais hors chemin chaud). */
+    {
+        const uint32_t gc = (g.bg_gen + 1) % 3;
+        if (gc != g.bg_gen && !g.bg_retiring[gc].empty()) {
+            for (WGPUBindGroup bg : g.bg_retiring[gc]) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); g.m_bg_destroyed.fetch_add(1, std::memory_order_relaxed); }
+            g.bg_retiring[gc].clear();
+        }
+        g.bg_retiring[g.bg_gen].swap(g.frame_bind_groups);
+        g.frame_bind_groups.clear();
+        g.bg_gen = (g.bg_gen + 1) % 3;
+    }
     const auto rb_after_bg = std::chrono::steady_clock::now();
     t_rb_bg_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_bg - rb_after_ring).count()), std::memory_order_relaxed);
     for (WGPUBuffer b : g.frame_buffers) { wgpuBufferRelease(b); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); }
@@ -4091,6 +4110,10 @@ void present_frame() {
      * at 77 s with the process at 0 % CPU. The encoder above has been submitted, so
      * releasing now is safe: a submitted command buffer keeps its own reference. */
     release_frame_buffers();
+    { static uint64_t p_bg=0, p_ring=0, pn=0;
+      const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
+      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size());
+      p_bg=bd; p_ring=rd; pn++; }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
@@ -4396,6 +4419,8 @@ void shutdown() {
     report_at_exit();
     end_pass();
     release_frame_buffers();
+    /* 0.8.101.0: vider les generations en attente a l arret. */
+    for (int gi = 0; gi < 3; gi++) { for (WGPUBindGroup bg : g.bg_retiring[gi]) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); g.m_bg_destroyed.fetch_add(1, std::memory_order_relaxed); } g.bg_retiring[gi].clear(); }
     clear_bind_cache("shutdown");
     for (auto& kv : g_targets) {
         if (kv.second.color_view) wgpuTextureViewRelease(kv.second.color_view);
