@@ -826,10 +826,41 @@ void vblank_thread() {
     const auto probe_t0 = std::chrono::steady_clock::now();
     auto probe_next = probe_t0;
     uint64_t probe_last_flips = 0;
+    /* 0.8.172.0 SONDE VBLANK (mesure seule): intervalles reels entre
+     * emissions vblank (min/moy/max) + retard au reveil, fenetre 5 s.
+     * Ne change ni la cadence (59,94 Hz) ni l attente du flip. */
+    auto vb_t0 = std::chrono::steady_clock::now();
+    uint64_t vb_n = 0, vb_flips0 = 0;
+    double vb_min = 1e9, vb_max = 0.0, vb_sum = 0.0;
+    uint64_t vb_late_n = 0; double vb_late_max = 0.0;
+    auto vb_win = std::chrono::steady_clock::now();
+    uint64_t vb_win_n = 0, vb_win_flips = 0;
     auto next = std::chrono::steady_clock::now();
     while (g_rsx.running) {
         next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        {  /* 0.8.172.0 sonde intervalles vblank */
+            const auto _now = std::chrono::steady_clock::now();
+            const double _dt = std::chrono::duration<double, std::milli>(_now - vb_t0).count();
+            if (vb_n) { vb_min = std::min(vb_min, _dt); vb_max = std::max(vb_max, _dt); vb_sum += _dt; }
+            vb_t0 = _now; vb_n++;
+            const double _late = std::chrono::duration<double, std::milli>(_now - next).count();
+            if (_late > 0.1) { vb_late_n++; vb_late_max = std::max(vb_late_max, _late); }
+            vb_win_n++;
+            if (_now - vb_win >= std::chrono::seconds(5)) {
+                const uint64_t _fl = std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed);
+                const uint64_t _dfl = _fl >= vb_win_flips ? _fl - vb_win_flips : 0;
+                if (vb_n > 2) {
+                    LOG_INFO("rsx", "vblank sonde 5s: n=%llu flips=%llu vblanks/flip=%.2f intervalle ms min %.2f moy %.2f max %.2f | reveils en retard %llu max %.2f ms",
+                             (unsigned long long)vb_win_n, (unsigned long long)_dfl,
+                             _dfl ? double(vb_win_n) / double(_dfl) : 0.0,
+                             vb_min, vb_sum / double(vb_n - 1), vb_max,
+                             (unsigned long long)vb_late_n, vb_late_max);
+                }
+                vb_win_flips = _fl; vb_win = _now; vb_win_n = 0;
+                vb_min = 1e9; vb_max = 0.0; vb_sum = 0.0; vb_n = 0; vb_late_n = 0; vb_late_max = 0.0; vb_t0 = _now;
+            }
+        }
         if (cadence_probe) {
             auto now = std::chrono::steady_clock::now();
             if (now >= probe_next) {
