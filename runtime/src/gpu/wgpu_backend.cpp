@@ -2631,6 +2631,17 @@ bool bind_for(const DrawInputs& in) {
              * mirror already drew. Bind that GPU texture (copying it out of
              * the live pass first when it is the current target), never the
              * magenta dummy and never stale guest bytes. */
+                    {
+                        static std::atomic<uint64_t> ndcv{0};
+                        if (in.fp_hash == 0x9db5d20f92f6796cull) {
+                            const uint64_t o = ndcv.fetch_add(1, std::memory_order_relaxed);
+                            if (o >= 5 && o < 10)
+                                LOG_INFO("wgpu", "ndc targetvars occ %llu texoff0 0x%x targetoff 0x%x curcolor %p inmap %zu live %p",
+                                         (unsigned long long)o, in.texture_offset[0], in.target_offset,
+                                         (void*)g.color, g_target_tex_by_offset.size(),
+                                         (void*)(g_target_tex_by_offset.count(0xdc8000) ? g_target_tex_by_offset[0xdc8000] : nullptr));
+                        }
+                    }
             if (unit < 16 && in.texture_offset[unit] && !(dummy_units & (1u << unit))) {
                 const uint32_t toff = in.texture_offset[unit];
                 auto tit = g_target_tex_by_offset.find(toff);
