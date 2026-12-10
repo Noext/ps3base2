@@ -4185,8 +4185,9 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
     }
     if (reg >= 0x1900 && reg < 0x1940) {
         uint32_t a = (reg - 0x1900) / 4;
-        uint32_t be = __builtin_bswap32(arg);
-        float v[2] = {float(int16_t(be >> 16)), float(int16_t(be & 0xFFFF))};
+        /* arg is already host-order (LineReader byte-swaps FIFO words); the two
+         * s16 components are the high then low halves, as in decode_attribute. */
+        float v[2] = {float(int16_t(arg >> 16)), float(int16_t(arg & 0xFFFF))};
         if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, v[0]); imm_attr_store(a, 1, v[1]); }
         set_immediate(a, v, 2);
         return true;
@@ -4195,8 +4196,7 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
         bool scaled = reg < 0x1000;
         uint32_t b = scaled ? 0x0A80 : 0x1980;
         uint32_t a = (reg - b) / 8, c = ((reg - b) / 4) & 1;
-        uint32_t be = __builtin_bswap32(arg);
-        float x = float(int16_t(be >> 16)), y = float(int16_t(be & 0xFFFF));
+        float x = float(int16_t(arg >> 16)), y = float(int16_t(arg & 0xFFFF));
         if (scaled) {
             x = (x + 0.5f) / 32767.5f;
             y = (y + 0.5f) / 32767.5f;
