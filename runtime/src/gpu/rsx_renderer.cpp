@@ -2196,7 +2196,11 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
                 static std::atomic<uint32_t> td_seen{0};
                 uint32_t tn = td_seen.fetch_add(1);
                 static const double td_from = [] { const char* e = std::getenv("PS3BASE_TEMPDUMP_FROM"); return e ? std::atof(e) : 0.0; }();
-                if ((tn < 6 || (tn % 2000) == 0) && logging::uptime() >= td_from) {
+                static std::atomic<double> td_next{0.0};
+                double now_td = logging::uptime();
+                bool td_due = now_td >= td_from && now_td >= td_next.load(std::memory_order_relaxed);
+                if (tn < 6 || td_due) {
+                    if (td_due) td_next.store(now_td + 10.0, std::memory_order_relaxed);
                     char tname[128];
                     std::snprintf(tname, sizeof tname, "/tmp/tempdump_%04u_%08x_%ux%u_g%llu.ppm", tn, src->offset, cw, ch, (unsigned long long)src->generation);
                     LOG_INFO("tempdump", "n %u off 0x%x cw %ux%u srcgen %llu tmpgen %llu tmp %ux%u scale %f -> %s", tn, src->offset, cw, ch, (unsigned long long)src->generation, (unsigned long long)tmp->generation, tmp->iw, tmp->ih, tmp->scale, tname);
