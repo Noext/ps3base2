@@ -1101,7 +1101,7 @@ static bool arg40_probe(ppu::Context& ctx) {
     const int k = n.fetch_add(1, std::memory_order_relaxed);
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
-    const uint32_t field = (v40 >> 4) & 0xf;
+    const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
     static uint32_t last_arg = 0xffffffffu;
     static uint32_t last_v40 = 0xffffffffu;
     const bool changed = (arg != last_arg || v40 != last_v40);
