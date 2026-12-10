@@ -13,6 +13,7 @@
 #include <dxgi1_2.h>
 #include <windows.ui.xaml.media.dxinterop.h>
 #include <wrl/client.h>
+#include <d3dcompiler.h>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -27,6 +28,13 @@ ComPtr<ID3D11DeviceContext> g_ctx;
 ComPtr<IDXGISwapChain1> g_swap;
 ComPtr<ID3D11Texture2D> g_staging;
 ComPtr<ID3D11Texture2D> g_src_tex;   /* 0.8.121.0 copie GPU */
+ComPtr<ID3D11ShaderResourceView> g_src_srv;   /* 0.8.122.0 dessin plein ecran */
+ComPtr<ID3D11VertexShader> g_fs_vs;
+ComPtr<ID3D11PixelShader> g_fs_ps;
+ComPtr<ID3D11SamplerState> g_fs_samp;
+ComPtr<ID3D11Buffer> g_fs_vb;
+ComPtr<ID3D11BlendState> g_fs_blend;
+bool g_fs_ready = false;  /* 0.8.122.0 */
 UINT g_w = 0, g_h = 0;
 bool g_ready = false;
 double g_last_copy_ms = 0.0, g_last_pres_ms = 0.0;  /* 0.8.120.0 etapes */
@@ -68,10 +76,12 @@ bool make_swapchain(void* panel_unknown) {
      * composed at half resolution, so the frame has to be scaled here -- and a
      * bilinear scale is what makes a 720p picture look right on a 1080p panel. */
     DXGI_SWAP_CHAIN_DESC1 d{};
-    /* 0.8.121.0: swapchain a la taille de la trame (1280x720), etire par la
-     * composition (DXGI_SCALING_STRETCH): copie 1:1, plus de scaler CPU. */
-    d.Width = 1280;
-    d.Height = 720;
+    /* 0.8.122.0: swapchain 1920x1080; l image 1280x720 est dessinee plein
+     * ecran par un draw GPU (texture source echantillonnee lineairement).
+     * Rejet 0.8.121: swapchain 1280x720 affiche en coin haut-gauche non
+     * etire (composition sans scaling sur cette console). */
+    d.Width = 1920;
+    d.Height = 1080;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
@@ -129,9 +139,37 @@ bool make_swapchain(void* panel_unknown) {
         D3D11_TEXTURE2D_DESC sd{};
         sd.Width = 1280; sd.Height = 720; sd.MipLevels = 1; sd.ArraySize = 1;
         sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
-        sd.Usage = D3D11_USAGE_DYNAMIC; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        sd.Usage = D3D11_USAGE_DYNAMIC; sd.BindFlags = D3D11_BIND_SHADER_RESOURCE; sd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex)))
             grove_log_appdata("dx: src texture refused (copie GPU indisponible)");
+    }
+    /* 0.8.122.0 pipeline dessin plein ecran: SRV source + VS/PS triangle
+     * couvrant l ecran (positions NDC, uv), sampler lineaire, blend opaque. */
+    if (g_src_tex) {
+        if (SUCCEEDED(g_dev->CreateShaderResourceView(g_src_tex.Get(), nullptr, &g_src_srv))) {
+            static const char* VS =
+                "struct O{float4 p:SV_POSITION; float2 uv:TEXCOORD0;};"
+                "O main(uint id:SV_VertexID){O o;"
+                "float2 pos = id==1 ? float2(3.0,-1.0) : (id==2 ? float2(-1.0,3.0) : float2(-1.0,-1.0));"
+                "o.p = float4(pos,0.0,1.0); o.uv = float2(pos.x*0.5+0.5, 1.0-(pos.y*0.5+0.5)); return o;}";
+            static const char* PS =
+                "Texture2D t; SamplerState s;"
+                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return t.Sample(s,uv);}";
+            ComPtr<ID3DBlob> vsb, psb, err;
+            const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
+            const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
+            if (SUCCEEDED(hvs) && SUCCEEDED(hps) &&
+                SUCCEEDED(g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_fs_vs)) &&
+                SUCCEEDED(g_dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_fs_ps))) {
+                D3D11_SAMPLER_DESC smp{};
+                smp.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+                smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+                if (SUCCEEDED(g_dev->CreateSamplerState(&smp, &g_fs_samp))) g_fs_ready = true;
+                else grove_log_appdata("dx: sampler fullscreen refused");
+            } else {
+                grove_log_appdata("dx: shaders fullscreen refuses");
+            }
+        } else grove_log_appdata("dx: SRV source refused");
     }
     g_w = d.Width;
     g_h = d.Height;
@@ -230,7 +268,29 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             g_ctx->Unmap(g_src_tex.Get(), 0);
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
-                g_ctx->CopyResource(back.Get(), g_src_tex.Get());  /* 0.8.121.0: 1:1, swapchain 1280x720 */
+                /* 0.8.122.0: dessin plein ecran GPU de la texture source
+                 * (1280x720) sur le back buffer 1920x1080, sampler lineaire:
+                 * remplace le CopyResource 1:1 0.8.121 (image en coin).
+                 * Repli CPU historique si le pipeline n est pas pret. */
+                if (g_fs_ready && g_src_srv) {
+                    ComPtr<ID3D11RenderTargetView> rtv;
+                    if (SUCCEEDED(g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv)) && rtv) {
+                        D3D11_VIEWPORT vp{};
+                        vp.Width = 1920.0f; vp.Height = 1080.0f; vp.MaxDepth = 1.0f;
+                        g_ctx->RSSetViewports(1, &vp);
+                        g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+                        g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
+                        g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
+                        g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
+                        g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
+                        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        g_ctx->Draw(3, 0);
+                        ID3D11ShaderResourceView* nul = nullptr;
+                        g_ctx->PSSetShaderResources(0, 1, &nul);
+                    }
+                } else {
+                    g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                }
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
                 const HRESULT hrp = g_swap->Present1(0, 0, &pp);
