@@ -4426,7 +4426,10 @@ uint32_t method_run(uint32_t reg, const uint32_t* args, uint32_t n) {
     if (reg == 0x0100) return 1;
     if (reg >= TRANSFORM_CONSTANT && reg < TRANSFORM_CONSTANT + 128) {
         uint32_t k = std::min<uint32_t>(n, (TRANSFORM_CONSTANT + 128 - reg) >> 2);
-        uint32_t idx = R(TRANSFORM_CONSTANT_LOAD) * 4 + ((reg - TRANSFORM_CONSTANT) >> 2);
+        uint32_t load = R(TRANSFORM_CONSTANT_LOAD);
+        /* RPCS3 nv4097.cpp compute_write_range: first_word = load*4 + (reg-base),
+         * no >>2 on the register term (the /4 happens in the vec4 access). */
+        uint32_t idx = load < 468 ? load * 4 + (reg - TRANSFORM_CONSTANT) : 468 * 4;
         uint32_t m = idx < 468 * 4 ? std::min<uint32_t>(k, 468 * 4 - idx) : 0;
         if (m && std::memcmp(&g_vp_constants[idx], args, m * 4) != 0) {
             std::memcpy(&g_vp_constants[idx], args, m * 4);
@@ -4454,7 +4457,8 @@ void method(uint32_t reg, uint32_t arg) {
     }
     if (g_trace && reg == TRANSFORM_CONSTANT_LOAD) LOG_INFO("rsx", "  const load %u", arg);
     if (reg >= TRANSFORM_CONSTANT && reg < TRANSFORM_CONSTANT + 128) {
-        uint32_t idx = R(TRANSFORM_CONSTANT_LOAD) * 4 + ((reg - TRANSFORM_CONSTANT) >> 2);
+        uint32_t load = R(TRANSFORM_CONSTANT_LOAD);
+        uint32_t idx = load < 468 ? load * 4 + (reg - TRANSFORM_CONSTANT) : 468 * 4;
         if (g_trace && idx < 8) LOG_INFO("rsx", "  const write idx %u reg 0x%x load %u arg 0x%08x", idx, reg, R(TRANSFORM_CONSTANT_LOAD), arg);
         if (idx < 468 * 4 && std::memcmp(&g_vp_constants[idx], &arg, 4) != 0) {
             std::memcpy(&g_vp_constants[idx], &arg, 4);
