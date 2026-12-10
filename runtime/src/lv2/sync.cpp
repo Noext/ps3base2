@@ -446,6 +446,18 @@ LV2_SYSCALL(94, sys_semaphore_post) {
     if (s->value + n > s->max) return CELL_EBUSY;
     s->value += n;
     for (int32_t k = 0; k < n; k++) syncwatch::pop(syncwatch::K_SEMAPHORE, u32arg(ctx, 0));
+    /* Measurement only (SSX round 56): env-gated bounded count of posts by
+     * id and calling thread, so a semaphore nobody posts is proven, not
+     * inferred from the waiter staying blocked. No value or wakeup changes. */
+    if (std::getenv("PS3BASE_SEM_POST_TRACE")) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 60) {
+            const guest::Thread* self = guest::current();
+            LOG_INFO("sempost", "post id=0x%x n=%d value=%d by th=0x%x '%s' lr=0x%08x",
+                     u32arg(ctx, 0), n, s->value, ctx.thread_id,
+                     self ? self->name.c_str() : "?", static_cast<uint32_t>(ctx.lr));
+        }
+    }
     s->cv.notify_all();
     return CELL_OK;
 }
