@@ -451,6 +451,25 @@ struct CBTTarget {
     WGPUTextureView depth_view = nullptr;
 };
 std::map<uint64_t, CBTTarget> g_targets;
+/* Guest offset -> colour texture of the mirror target written for that
+ * surface. A draw sampling a render target (feedback) binds this GPU texture
+ * directly; decoding guest memory would read stale bytes, because the mirror
+ * never writes the frame back there. Keyed by surface offset; the view is
+ * created lazily and cached for the session. */
+std::map<uint32_t, WGPUTexture> g_target_tex_by_offset;
+/* Scratch copies of the live target, kept until the frame is submitted. */
+std::vector<WGPUTexture> g_scratch_textures;
+std::vector<WGPUTextureView> g_scratch_views;
+WGPUTextureView target_view_for_offset(uint32_t off) {
+    auto it = g_target_tex_by_offset.find(off);
+    if (it == g_target_tex_by_offset.end() || !it->second) return nullptr;
+    WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    vd.format = g.color_format;
+    vd.dimension = WGPUTextureViewDimension_2D;
+    vd.mipLevelCount = 1;
+    vd.arrayLayerCount = 1;
+    return wgpuTextureCreateView(it->second, &vd);
+}
 
 /* Resize decomposition (microseconds, accumulated): submit of the open encoder,
  * release of the old targets, creation of the new ones, and the clear-pass submit.
@@ -2602,6 +2621,69 @@ bool bind_for(const DrawInputs& in) {
                 }
                 return m;
             }();
+            /* TARGET-BACKED UNIT: the sampler points at a render target the
+             * mirror already drew. Bind that GPU texture (copying it out of
+             * the live pass first when it is the current target), never the
+             * magenta dummy and never stale guest bytes. */
+            if (unit < 16 && in.texture_offset[unit] && !(dummy_units & (1u << unit))) {
+                const uint32_t toff = in.texture_offset[unit];
+                auto tit = g_target_tex_by_offset.find(toff);
+                if (tit != g_target_tex_by_offset.end() && tit->second) {
+                    WGPUTexture src_tex = tit->second;
+                    WGPUTextureView tview = nullptr;
+                    static std::atomic<uint64_t> ntgt{0};
+                    if (src_tex == g.color && g.pass) {
+                        /* Reading the attachment being written: copy it into a
+                         * scratch texture outside the pass, then reopen. */
+                        end_pass();
+                        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+                        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+                        td.dimension = WGPUTextureDimension_2D;
+                        td.size = {g.width, g.height, 1};
+                        td.format = g.color_format;
+                        td.mipLevelCount = 1;
+                        td.sampleCount = 1;
+                        WGPUTexture scratch = wgpuDeviceCreateTexture(g.device, &td);
+                        if (scratch) {
+                            if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+                            WGPUTexelCopyTextureInfo s1 = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                            s1.texture = src_tex; s1.aspect = WGPUTextureAspect_All;
+                            WGPUTexelCopyTextureInfo d1 = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                            d1.texture = scratch; d1.aspect = WGPUTextureAspect_All;
+                            WGPUExtent3D cpsz = {g.width, g.height, 1};
+                            if (g.encoder) wgpuCommandEncoderCopyTextureToTexture(g.encoder, &s1, &d1, &cpsz);
+                            WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+                            vd.format = g.color_format;
+                            vd.dimension = WGPUTextureViewDimension_2D;
+                            vd.mipLevelCount = 1;
+                            vd.arrayLayerCount = 1;
+                            tview = wgpuTextureCreateView(scratch, &vd);
+                            g_scratch_textures.push_back(scratch);
+                            if (tview) g_scratch_views.push_back(tview);
+                            if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
+                                LOG_INFO("wgpu", "mirror unit %u from live target 0x%x via scratch %ux%u", unit, toff, g.width, g.height);
+                        }
+                        begin_pass();
+                    } else {
+                        tview = target_view_for_offset(toff);
+                        if (ntgt.fetch_add(1, std::memory_order_relaxed) < 6)
+                            LOG_INFO("wgpu", "mirror unit %u from target 0x%x directly", unit, toff);
+                    }
+                    if (tview) {
+                        view = tview;
+                        ust[unit] = 2;
+                        WGPUBindGroupEntry te2 = WGPU_BIND_GROUP_ENTRY_INIT;
+                        te2.binding = binding;
+                        te2.textureView = view;
+                        be.push_back(te2);
+                        WGPUBindGroupEntry se2 = WGPU_BIND_GROUP_ENTRY_INIT;
+                        se2.binding = binding + 64;
+                        se2.sampler = dsampler;
+                        be.push_back(se2);
+                        return;
+                    }
+                }
+            }
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
                 if (unit < 16) { ust[unit] = 1; ufmt[unit] = in.texture[unit].vk_format; uw[unit] = in.texture[unit].width; uh[unit] = in.texture[unit].height; }
                 WGPUTexture uploaded = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D);
@@ -3316,6 +3398,7 @@ void draw(const DrawInputs& in) {
         }
         t_rsz_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(make_end - make_begin).count()), std::memory_order_relaxed);
     }
+    if (in.target_offset && g.color) g_target_tex_by_offset[in.target_offset] = g.color;
     {
         const auto pre_t0_end = std::chrono::steady_clock::now();
         auto us_between = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {

@@ -213,6 +213,14 @@ struct DrawInputs {
      * is passed here because the renderer only knows its size at draw time. */
     uint32_t target_width = 0;
     uint32_t target_height = 0;
+    /* Guest offset of the colour target this pass draws into (0 = unknown).
+     * The mirror keys its cached target textures by this address so a draw
+     * sampling a render target can bind the GPU texture directly instead of
+     * the magenta dummy. */
+    uint32_t target_offset = 0;
+    /* Per-unit guest offset of the texture the sampler points at. Same use:
+     * a unit whose texture IS a render target is resolved on the GPU. */
+    uint32_t texture_offset[16] = {};
     float viewport[4] = {0, 0, 0, 0};
     int32_t scissor[4] = {0, 0, 0, 0};
 };

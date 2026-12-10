@@ -4194,6 +4194,10 @@ bool draw() {
          * is (0, 0, w*ps, h*ps) and the scissor is the sub-rectangle. */
         win.target_width = up(w, ps);
         win.target_height = up(h, ps);
+        win.target_offset = colors.empty() ? 0 : colors[0]->offset;
+        for (uint32_t tu = 0; tu < 16; tu++) {
+            if (fp->textures & (1u << tu)) win.texture_offset[tu] = texture_regs(tu).offset;
+        }
         /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so
          * the viewport stays positive-Y-down exactly as the Vulkan one. */
         win.viewport[0] = 0.0f; win.viewport[1] = 0.0f;
