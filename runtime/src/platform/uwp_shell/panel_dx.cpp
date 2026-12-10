@@ -335,7 +335,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                 g_ctx->CopyResource(back.Get(), g_src_tex.Get());
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
-                const HRESULT hrp = g_swap->Present1(0, 0, &pp);
+                const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
                 const auto t2 = std::chrono::steady_clock::now();
                 g_last_copy_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
                 g_last_pres_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
@@ -418,7 +418,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
      * swapchain on a panel does not always deliver -- measured: three frames
      * presented, then the loop stopped without a single log line. */
     const auto t_copy1 = std::chrono::steady_clock::now();
-    const HRESULT hrp = g_swap->Present1(0, 0, &pp);
+    const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
     const auto t_pres1 = std::chrono::steady_clock::now();
     /* 0.8.120.0: durees d etapes de la derniere presentation (boucle present_loop). */
     g_last_copy_ms = std::chrono::duration<double, std::milli>(t_copy1 - t_copy0).count();
@@ -494,8 +494,13 @@ DWORD WINAPI present_loop(LPVOID param) {
             for (size_t i = 0; i < nb; i += 4096) { hh ^= pp[i]; hh *= 1099511628211ull; }
             for (size_t i = 0; i < 64 && i < nb; i++) { hh ^= pp[nb - 1 - i]; hh *= 1099511628211ull; }
             cnt_reads++;
-            if (reads > 1 && hh != prev_hash) cnt_new++;
+            const bool is_new = (reads > 1 && hh != prev_hash);
+            if (is_new) cnt_new++;
             prev_hash = hh;
+            /* 0.8.131.0: pas de trame nouvelle = pas de presentation (fin de
+             * la boucle libre 255/s qui volait un coeur au runtime).
+             * L attente se fait sur Sleep(2) par tour; le hash coute ~0. */
+            if (!is_new) { Sleep(2); continue; }
             sum_read_ms += read_ms; sum_copy_ms += g_last_copy_ms; sum_pres_ms += g_last_pres_ms;
         }
         /* 0.8.120.0 COMPTEUR PRESENT REEL (coquille): Present1 D3D11 reussis/s
@@ -534,7 +539,6 @@ DWORD WINAPI present_loop(LPVOID param) {
             grove_log_appdata(m);
             return 0;
         }
-        Sleep(1);
     }
 }
 }  // namespace
