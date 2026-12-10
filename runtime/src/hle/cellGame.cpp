@@ -189,6 +189,20 @@ HLE_FUNC(cellGame, cellGameDataCheck) {
     const bool have_sfo = load_sfo(dir, sfo);
     const bool file_present = host_file_exists(dir + "/PARAM.SFO");
 
+    /* Establish permission state BEFORE the category verdict, exactly as
+     * RPCS3 does (cellGame.cpp:945-963): dir/can_create/mode/exists/sfo are
+     * set even when the category mismatches, and only the return code is
+     * BROKEN. A following cellGameContentPermit must therefore still hand
+     * back this directory's paths. Measured on SSX: DataCheck(GAMEDATA,
+     * own install dir) -> BROKEN (CATEGORY HG), then ContentPermit must
+     * yield /dev_hdd0/game/NPUB30892(+/USRDIR), not empty paths. */
+    p.dir_name = name;
+    p.can_create = type == GAMETYPE_GAMEDATA;
+    p.mode = CheckMode::GameData;
+    p.guest_dir = dir;
+    p.exists = have_sfo;
+    if (have_sfo) p.sfo = sfo;
+
     /* cellGame.cpp:914-933. */
     const CategoryMatch match = check_category(type, sfo.str("CATEGORY"), have_sfo && file_present);
     if (match == CategoryMatch::Mismatch) {
@@ -199,17 +213,10 @@ HLE_FUNC(cellGame, cellGameDataCheck) {
 
     write_size(size_ea, HDD_FREE_SIZE_KB, have_sfo ? SIZEKB_NOTCALC : 0, 0);
 
-    p.dir_name = name;
-    p.can_create = type == GAMETYPE_GAMEDATA;
-    p.mode = CheckMode::GameData;
-    p.guest_dir = dir;
-
     if (!have_sfo) {
         LOG_INFO("cellGame", "cellGameDataCheck(%u, '%s') -> none", type, name.c_str());
         return ret(ctx, RET_NONE);
     }
-    p.exists = true;
-    p.sfo = sfo;
     LOG_INFO("cellGame", "cellGameDataCheck(%u, '%s') -> '%s' (CATEGORY '%s')",
              type, name.c_str(), dir.c_str(), sfo.str("CATEGORY").c_str());
     ret(ctx, RET_OK);
