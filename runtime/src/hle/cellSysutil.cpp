@@ -495,10 +495,15 @@ HLE_FUNC(cellSysutil, cellSysutilDisableBgmPlayback) {
  * returned 0 for every id without ever reporting RELAYED, so a title could not
  * tell a fresh cache from a reused one.
  *
- * What this runtime cannot do: RPCS3 mounts /dev_hdd1 onto that directory. The
- * VFS here has one fixed mapping for /dev_hdd1 (runtime/src/vfs.cpp:101-110)
- * and no mount call, so the directory is created inside the shared /dev_hdd1
- * tree and the log says so. The guest still gets a valid, writable path.
+ * RPCS3 mounts /dev_hdd1 onto <cache_root>/<TITLE_ID>_<id>/ (cellSysCache.cpp
+ * :217-228 relayed, :262 cleared): the cache dir starts EMPTY and the title
+ * copies its own files there before reading them back under /dev_hdd1.
+ * Measured on SSX (NPUB30892): one mount at 3.1 s, then /dev_hdd1 reads of
+ * data/... all ENOENT and no copy writes (FileCopier exits at once, only
+ * 450994.ver was written) while the EA boot logo loops -- the VFS never
+ * remounted /dev_hdd1, so the game's own writes and reads went to the
+ * scratch root instead of its cache dir. Remount /dev_hdd1 onto the cache
+ * dir's host path; nothing is mapped onto USRDIR.
  */
 HLE_FUNC(cellSysutil, cellSysCacheMount) {
     const uint32_t param = a32(ctx, 0);
@@ -509,7 +514,8 @@ HLE_FUNC(cellSysutil, cellSysCacheMount) {
     /* The title id is the disc's, read from PARAM.SFO by the VFS -- never a
      * value baked into this source, which would make one disc's cache every
      * disc's cache. */
-    const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    if (title_id.empty()) title_id = vfs::patch_sfo().str("TITLE_ID");
     const int32_t rc = su::cache_mount(id, title_id, dir);
     if (rc < 0) {
         LOG_WARN("sysutil", "cellSysCacheMount('%s') -> 0x%x", id.c_str(), static_cast<unsigned>(rc));
@@ -517,12 +523,13 @@ HLE_FUNC(cellSysutil, cellSysCacheMount) {
     }
     const std::string host = "/dev_hdd1/caches";
     std::error_code ec;
-    std::filesystem::create_directories(vfs::host_path(host + "/" + dir), ec);
+    const std::string cache_host = vfs::host_path(host + "/" + dir);
+    std::filesystem::create_directories(cache_host, ec);
+    vfs::remount("/dev_hdd1", cache_host);
     put_str(param + su::SYSCACHE_PARAM_PATH_OFFSET, "/dev_hdd1", su::SYSCACHE_PATH_MAX);
     LOG_INFO("sysutil",
-             "cellSysCacheMount('%s'): cache id '%s' created under /dev_hdd1/caches; "
-             "the VFS mapping of /dev_hdd1 is fixed, so the guest path stays /dev_hdd1",
-             id.c_str(), dir.c_str());
+             "cellSysCacheMount('%s'): /dev_hdd1 remounted on '%s' (dir '%s', ret %d)",
+             id.c_str(), cache_host.c_str(), dir.c_str(), rc);
     ret(ctx, rc);
 }
 
