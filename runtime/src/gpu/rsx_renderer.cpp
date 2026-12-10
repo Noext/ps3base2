@@ -2110,6 +2110,11 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
     uint32_t loc = (t.format & 3) - 1;
     uint32_t code = ((t.format >> 8) & 0xFF) & ~0x60u;
     bool depth_fmt = code >= 0x90 && code <= 0x93;
+    if (std::getenv("PS3BASE_BIND_DEBUG") && t.offset == 0x800000u) {
+        static std::atomic<uint32_t> dbg0{0};
+        if (dbg0.fetch_add(1) < 4000)
+            LOG_INFO("binddbg", "enter unit %u off 0x%x rect %ux%u dim %u loc %u c0en %d ncand %zu", unit, t.offset, t.rect >> 16, t.rect & 0xFFFF, dim, loc, (t.control0 >> 31) ? 1 : 0, surfaces_at(t.offset).size());
+    }
     if ((loc == 0 || loc == 1) && dim == 1) {
         uint32_t w = t.rect >> 16, h = t.rect & 0xFFFF;
         Surface* exact = nullptr;
@@ -2144,6 +2149,11 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
                     if (s->width && pw > s->width && pw % s->width == 0 && pw / s->width <= 4) memw = pw;
                 }
                 bool aa_match = !s->depth() && memw > w && h == s->height && memw % w == 0;
+                if (std::getenv("PS3BASE_BIND_DEBUG")) {
+                    static std::atomic<uint32_t> dbg_seen{0};
+                    if (dbg_seen.fetch_add(1) < 4000)
+                        LOG_INFO("binddbg", "unit %u off 0x%x rect %ux%u dim %u fmt 0x%x -> cand pitch 0x%x w %ux%u memw %u aa %d depth %d", unit, t.offset, w, h, dim, t.format, s->pitch, s->width, s->height, memw, aa_match ? 1 : 0, s->depth() ? 1 : 0);
+                }
                 if (!aa_match && (s->width < w || s->height < h)) continue;
                 if (aa_match && !exact && !larger) larger = s;
             }
