@@ -410,12 +410,17 @@ void ring_poll_done_once() {
  * terminee (compteur passe). Aucun -> nullptr (l appelant cree). */
 WGPUBuffer ring_take_pooled() {
     const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
+    /* 0.8.118.0: purge les slots vides a chaque prise -- sinon le vecteur
+     * grandit d une entree par trame (mesure 0.8.117: pool 2047 -> 2187)
+     * alors que les buffers vivants sont stables (crees 2 plats). */
+    g.ring_pool.erase(std::remove_if(g.ring_pool.begin(), g.ring_pool.end(),
+                                     [](const Device::RingSlot& sl) { return !sl.buf; }),
+                      g.ring_pool.end());
     for (size_t i = 0; i < g.ring_pool.size(); i++) {
         Device::RingSlot& slot = g.ring_pool[i];
-        if (!slot.buf) continue;
         if (slot.last_submit && slot.last_submit > done) continue;
         WGPUBuffer b = slot.buf;
-        slot.buf = nullptr;
+        g.ring_pool.erase(g.ring_pool.begin() + i);
         return b;
     }
     return nullptr;
