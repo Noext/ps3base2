@@ -4277,6 +4277,19 @@ void capture_frame_for_host() {
             }
         }
     }
+    /* 0.8.102.0 MESURE images differentes: hash FNV-1a du contenu capture
+     * (px deja lu pour l hote); compte les captures dont le hash differe du
+     * precedent. Fenetre publiee toutes les 300 captures. Sur le PC en
+     * D3D12 seul ce chemin est celui de la console (!g_enabled). */
+    {
+        static uint64_t ph = 0, tot = 0, diff = 0;
+        uint64_t hh = 1469598103934665603ull;
+        for (uint8_t b : px) { hh ^= b; hh *= 1099511628211ull; }
+        if (tot && hh != ph) diff++;
+        ph = hh; tot++;
+        if ((tot % 300) == 0)
+            LOG_INFO("wgpu", "frame hash: captures %llu distinctes %llu", (unsigned long long)tot, (unsigned long long)diff);
+    }
     std::lock_guard<std::mutex> lk(g_frame_mu);
     g_frame_buf.swap(px);
     g_frame_w = w;
