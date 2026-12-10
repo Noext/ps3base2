@@ -371,47 +371,6 @@ int main(int argc, char** argv) {
     c.gpr[10] = pi.tls_memsz;
     c.gpr[11] = pi.entry_opd;
     c.gpr[12] = pi.malloc_pagesize;
-    /* Boot TLS, LLE mode (SSX round 98): liblv2 runs as real lifted code
-     * here, exactly as in the measured RPCS3 run (0 HLE sysPrxForUser
-     * wrapper lines, liblv2.sprx compiled by LLVM). Its own
-     * sys_initialize_tls (export OPD resolved in the lift table) is what
-     * allocates per-thread TLS blocks for later syscall-52 creations;
-     * on a console the crt0/loader calls it before the entry point with
-     * the ELF TLS segment. Do the same here, on the main thread's context
-     * with the process TLS parameters, before starting it. Syscall 52 is
-     * unchanged: it still sets gpr[13] = param.tls, now supplied by
-     * liblv2's own allocation. No HLE wrapper is registered. */
-    if (pi.tls_memsz) {
-        uint32_t init_opd = 0;
-        for (uint32_t i = 0; i < image::export_count; i++) {
-            const image::ExportEntry& e = image::exports[i];
-            if (e.nid == 0x744680A2u && std::strcmp(e.module, "sysPrxForUser") == 0 &&
-                loader::image_loaded(static_cast<int>(e.image))) { init_opd = e.opd; break; }
-        }
-        if (init_opd) {
-            c.gpr[3] = main_thread->id;
-            c.gpr[4] = pi.tls_vaddr;
-            c.gpr[5] = pi.tls_filesz;
-            c.gpr[6] = pi.tls_memsz;
-            guest::call_opd(c, vm::g_base, init_opd);
-            LOG_INFO("tls", "liblv2 sys_initialize_tls (opd 0x%08x) -> main r13 0x%08x",
-                     init_opd, static_cast<uint32_t>(c.gpr[13]));
-            /* call_opd restored lr=0 and clobbered the boot arguments the
-             * entry expects in r3-r12 -- reload them exactly as above. */
-            c.gpr[3] = args.size();
-            c.gpr[4] = argv_addr;
-            c.gpr[5] = envp_addr;
-            c.gpr[6] = 0;
-            c.gpr[7] = main_thread->id;
-            c.gpr[8] = pi.tls_vaddr;
-            c.gpr[9] = pi.tls_filesz;
-            c.gpr[10] = pi.tls_memsz;
-            c.gpr[11] = pi.entry_opd;
-            c.gpr[12] = pi.malloc_pagesize;
-        } else {
-            LOG_WARN("tls", "liblv2 sys_initialize_tls export not resolved; main thread keeps r13=0");
-        }
-    }
     int watch_delay = std::getenv("GOWA_TRAP_AT") ? std::atoi(std::getenv("GOWA_TRAP_AT")) : std::getenv("GOWA_WATCH_DELAY") ? std::atoi(std::getenv("GOWA_WATCH_DELAY")) : 0;
     if (!watch_delay) crash::arm_watch();
     guest::start(main_thread);
