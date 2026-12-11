@@ -1567,7 +1567,8 @@ void clear(uint32_t mask) {
             wgpu::clear(mask, cc, dz, z & 0xFF, c0->offset, c0->main,
                         up(w, c0->scale), up(h, c0->scale),
                         uint32_t(wgpu::format_for(int(c0->format))),
-                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0);
+                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0,
+                        depth ? depth->offset : 0xFFFFFFFFu, depth && depth->main);
         } else {
             wgpu::clear(mask, cc, dz, z & 0xFF);
         }

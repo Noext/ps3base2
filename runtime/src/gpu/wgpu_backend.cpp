@@ -714,6 +714,33 @@ struct TargetKey {
     }
 };
 std::map<TargetKey, CBTTarget> g_targets;
+/* 0.8.284.0 DEPTH PAR ZETA: la cle de cible ne contient que la couleur; deux
+ * draws de meme couleur et de zeta RSX differents partageaient la meme image
+ * depth. Le jeu utilise DEUX zeta 1280x720 (0x300000 scene, 0x114c000 passe
+ * des ombres/transparents) : le clear du second effacait la profondeur de la
+ * scene dans le miroir, et les quads d'ombre passaient devant les objets.
+ * Cle de profondeur separee: couleur + zeta + format + taille. */
+struct DepthKey {
+    uint32_t offset;
+    bool main;
+    uint32_t zeta_offset;
+    bool zeta_main;
+    uint32_t depth_format;
+    uint32_t width;
+    uint32_t height;
+    bool operator<(const DepthKey& o) const {
+        if (offset != o.offset) return offset < o.offset;
+        if (main != o.main) return main < o.main;
+        if (zeta_offset != o.zeta_offset) return zeta_offset < o.zeta_offset;
+        if (zeta_main != o.zeta_main) return zeta_main < o.zeta_main;
+        if (depth_format != o.depth_format) return depth_format < o.depth_format;
+        if (width != o.width) return width < o.width;
+        return height < o.height;
+    }
+};
+struct DepthImage { WGPUTexture texture = nullptr; WGPUTextureView view = nullptr; };
+std::map<DepthKey, DepthImage> g_depths;
+const DepthKey* g_cur_depth_key = nullptr;
 /* 0.8.202.0 INDEX OFFSET: recherche directe (offset,main) -> entree cible
  * pour target_view_for_unit, au lieu du scan lineaire de g_targets a chaque
  * unite adossee. Maintenu a chaque insertion (make_targets), vide au clear
@@ -786,7 +813,60 @@ std::atomic<uint64_t> t_rsz_flush_us{0}, t_rsz_release_us{0}, t_rsz_create_us{0}
 std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{0}, t_rsz_clearrec_us{0}, t_rsz_clearsub_us{0};
 /* The relbuf subdivision accumulators are declared near the top of the file. */
 
-void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
+/* 0.8.284.0: retrouve/cree l image depth du zeta et l installe dans g.depth.
+ * clear_if_new: nouvelle image -> passe Load couleur / Clear depth 1.0 (ne
+ * detruit pas la couleur). En creation de cible, clear_if_new=false: la passe
+ * de clear combinee couleur+depth qui suit s en charge. */
+void make_depth(const DepthKey& key, bool clear_if_new) {
+    auto it = g_depths.find(key);
+    if (it != g_depths.end()) {
+        g.depth = it->second.texture;
+        g.depth_view = it->second.view;
+        g_cur_depth_key = &it->first;
+        return;
+    }
+    end_pass();
+    if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    WGPUTextureDescriptor dz = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    dz.usage = WGPUTextureUsage_RenderAttachment;
+    dz.dimension = WGPUTextureDimension_2D;
+    dz.size = {key.width, key.height, 1};
+    dz.format = WGPUTextureFormat(key.depth_format ? key.depth_format : uint32_t(g.depth_format));
+    dz.mipLevelCount = 1;
+    dz.sampleCount = 1;
+    DepthImage img;
+    img.texture = wgpuDeviceCreateTexture(g.device, &dz);
+    if (img.texture) img.view = wgpuTextureCreateView(img.texture, nullptr);
+    auto ins = g_depths.emplace(key, img);
+    g.depth = ins.first->second.texture;
+    g.depth_view = ins.first->second.view;
+    g_cur_depth_key = &ins.first->first;
+    if (clear_if_new && g.color_view && g.depth_view) {
+        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        ca.view = g.color_view;
+        ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        ca.loadOp = WGPULoadOp_Load;
+        ca.storeOp = WGPUStoreOp_Store;
+        WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+        da.view = g.depth_view;
+        da.depthLoadOp = WGPULoadOp_Clear;
+        da.depthStoreOp = WGPUStoreOp_Store;
+        da.stencilLoadOp = WGPULoadOp_Clear;
+        da.stencilStoreOp = WGPUStoreOp_Store;
+        da.stencilClearValue = 0;
+        da.depthClearValue = 1.0f;
+        WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rp.colorAttachmentCount = 1;
+        rp.colorAttachments = &ca;
+        rp.depthStencilAttachment = &da;
+        WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
+        wgpuRenderPassEncoderEnd(p);
+        wgpuRenderPassEncoderRelease(p);
+    }
+}
+
+void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
+                  uint32_t zeta_offset = 0, bool zeta_main = false) {
     static int resizes = 0;
     const auto make_all_begin = std::chrono::steady_clock::now();
     auto seg_us = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
@@ -802,8 +882,11 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
         end_pass();   /* closes the pass on the previous target; encoder stays open */
         g.color = tit->second.color;
         g.color_view = tit->second.color_view;
-        g.depth = tit->second.depth;
-        g.depth_view = tit->second.depth_view;
+        make_depth(DepthKey{key.offset, key.main, zeta_offset, zeta_main,
+                            key.depth_format ? key.depth_format : uint32_t(g.depth_format),
+                            width, height}, true);
+        tit->second.depth = g.depth;
+        tit->second.depth_view = g.depth_view;
         g.width = width;
         g.height = height;
         if (g_cur_target_key != &tit->first) g_cur_target_key = &tit->first;
@@ -828,15 +911,11 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
     g.color = wgpuDeviceCreateTexture(g.device, &td);
     if (g.color) g.color_view = wgpuTextureCreateView(g.color, nullptr);
 
-    WGPUTextureDescriptor dz = WGPU_TEXTURE_DESCRIPTOR_INIT;
-    dz.usage = WGPUTextureUsage_RenderAttachment;
-    dz.dimension = WGPUTextureDimension_2D;
-    dz.size = {width, height, 1};
-    dz.format = WGPUTextureFormat(key.depth_format ? key.depth_format : uint32_t(g.depth_format));
-    dz.mipLevelCount = 1;
-    dz.sampleCount = 1;
-    g.depth = wgpuDeviceCreateTexture(g.device, &dz);
-    if (g.depth) g.depth_view = wgpuTextureCreateView(g.depth, nullptr);
+    /* 0.8.284.0: l image depth vient de make_depth (clee par le zeta); la
+     * passe de clear combinee ci-dessous l efface avec la couleur. */
+    make_depth(DepthKey{key.offset, key.main, zeta_offset, zeta_main,
+                        key.depth_format ? key.depth_format : uint32_t(g.depth_format),
+                        width, height}, false);
     const auto clear_begin = std::chrono::steady_clock::now();
     t_rsz_create_us.fetch_add(seg_us(create_begin, clear_begin), std::memory_order_relaxed);
     g.width = width;
@@ -3882,8 +3961,14 @@ void draw(const DrawInputs& in) {
                              in.target_width, in.target_height};
     const bool surface_changed = in.target_offset != 0 &&
         (!g_cur_target_key || *g_cur_target_key < want_key || want_key < *g_cur_target_key);
+    /* 0.8.284.0: un zeta different doit rouvrir la passe sur SON image depth. */
+    const DepthKey want_depth{in.target_offset, in.target_main,
+                              in.zeta_offset, in.zeta_main,
+                              in.depth_format ? in.depth_format : uint32_t(g.depth_format),
+                              in.target_width, in.target_height};
+    const bool depth_changed = !g_cur_depth_key || *g_cur_depth_key < want_depth || want_depth < *g_cur_depth_key;
     const bool resizing = !no_resize && in.target_width && in.target_height &&
-        (in.target_width != g.width || in.target_height != g.height || surface_changed);
+        (in.target_width != g.width || in.target_height != g.height || surface_changed || depth_changed);
     const auto resize_begin = std::chrono::steady_clock::now();
     const auto flush_begin = resize_begin;
     if (resizing && in.target_width && in.target_height) {
@@ -3895,7 +3980,7 @@ void draw(const DrawInputs& in) {
                      unsigned(in.target_width), unsigned(in.target_height));
         }
         const auto make_begin = std::chrono::steady_clock::now();
-        make_targets(in.target_width, in.target_height, want_key);
+        make_targets(in.target_width, in.target_height, want_key, in.zeta_offset, in.zeta_main);
         const auto make_end = std::chrono::steady_clock::now();
         if (!g.encoder) {
             g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -4476,7 +4561,8 @@ void draw(const DrawInputs& in) {
 void clear(uint32_t mask, const float color[4], float depth, uint32_t,
            uint32_t target_offset, bool target_main,
            uint32_t width, uint32_t height,
-           uint32_t color_format, uint32_t depth_format) {
+           uint32_t color_format, uint32_t depth_format,
+           uint32_t zeta_offset, bool zeta_main) {
     static uint64_t nclears = 0;
     nclears++;
     if (nclears <= 4) std::fprintf(stderr, "wgpu: clear %llu mask 0x%x color %.2f %.2f %.2f %.2f depth %.2f (draws %llu)\n",
@@ -4507,8 +4593,14 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
                        depth_format ? depth_format : uint32_t(g.depth_format),
                        width, height};
         const bool changed = !g_cur_target_key || *g_cur_target_key < want || want < *g_cur_target_key;
-        if (changed || width != g.width || height != g.height)
-            make_targets(width, height, want);
+        /* 0.8.284.0: un clear sur un AUTRE zeta doit viser SON image depth;
+         * avant, il effacait la profondeur de la scene dans l image partagee. */
+        const DepthKey want_depth{target_offset, target_main, zeta_offset, zeta_main,
+                                  depth_format ? depth_format : uint32_t(g.depth_format),
+                                  width, height};
+        const bool depth_changed = !g_cur_depth_key || *g_cur_depth_key < want_depth || want_depth < *g_cur_depth_key;
+        if (changed || depth_changed || width != g.width || height != g.height)
+            make_targets(width, height, want, zeta_offset, zeta_main);
     }
     if (!g.color_view) return;
     end_pass();
@@ -5308,9 +5400,16 @@ void shutdown() {
         if (kv.second.unit_view) wgpuTextureViewRelease(kv.second.unit_view);  /* 0.8.158.0 */
         if (kv.second.color_view) wgpuTextureViewRelease(kv.second.color_view);
         if (kv.second.color) wgpuTextureRelease(kv.second.color);
-        if (kv.second.depth_view) wgpuTextureViewRelease(kv.second.depth_view);
-        if (kv.second.depth) wgpuTextureRelease(kv.second.depth);
+        /* 0.8.284.0: les depths appartiennent a g_depths, liberees ci-dessous. */
     }
+    for (auto& kv : g_depths) {
+        if (kv.second.view) wgpuTextureViewRelease(kv.second.view);
+        if (kv.second.texture) wgpuTextureRelease(kv.second.texture);
+    }
+    g_depths.clear();
+    g_cur_depth_key = nullptr;
+    g.depth = nullptr;
+    g.depth_view = nullptr;
     g_targets.clear();
     g_target_index.clear();  /* 0.8.202.0 */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);

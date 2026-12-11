@@ -258,7 +258,11 @@ void draw(const DrawInputs& in);
 void clear(uint32_t mask, const float color[4], float depth, uint32_t stencil,
            uint32_t target_offset = 0, bool target_main = false,
            uint32_t width = 0, uint32_t height = 0,
-           uint32_t color_format = 0, uint32_t depth_format = 0);
+           uint32_t color_format = 0, uint32_t depth_format = 0,
+           /* 0.8.284.0: zeta RSX du clear (offset guest, 0xFFFFFFFF = aucun).
+            * Sans lui, un clear sur le 2e zeta effacait la profondeur de la
+            * scene dans l image partagee et les ombres passaient devant. */
+           uint32_t zeta_offset = 0xFFFFFFFFu, bool zeta_main = false);
 
 /* Read the current colour target back as RGBA8 and write it as a PPM. Returns
  * false on failure. This is what the comparison is computed from. */
