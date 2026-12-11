@@ -2487,7 +2487,8 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
     const VkComponentMapping want_map = texture_mapping(((t.format >> 8) & 0xFF) & ~0x60u, t.control1);
     {
         static std::atomic<uint32_t> vn{0};
-        if (std::getenv("PS3BASE_TEXDBG") && vn.fetch_add(1) < 30) {
+        static const bool texdbg = std::getenv("PS3BASE_TEXDBG") != nullptr;  /* 0.8.200.0: hoiste */
+        if (texdbg && vn.fetch_add(1) < 30) {
             LOG_INFO("vmap", "off 0x%x fmt 0x%02x c1 0x%08x -> r=%d g=%d b=%d a=%d (tex->layout.format %d)",
                      t.offset, (t.format >> 8) & 0xFF, t.control1,
                      int(want_map.r), int(want_map.g), int(want_map.b), int(want_map.a),
