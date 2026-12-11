@@ -233,9 +233,6 @@ LV2_SYSCALL(106, sys_cond_destroy) {
 static bool asset_cond(uint32_t id) {
     return id == 0x86004600u || id == 0x86004900u || id == 0x86004b00u || id == 0x8601b100u;
 }
-static std::atomic<int> g_asset_wait{0};
-static std::atomic<int> g_asset_sig{0};
-static std::atomic<int> g_asset_sigall{0};
 LV2_SYSCALL(107, sys_cond_wait) {
     auto c = get<Cond>(u32arg(ctx, 0));
     /* SSX manche 171: trace ciblee sur la cond des anonymes (id observe
@@ -243,17 +240,13 @@ LV2_SYSCALL(107, sys_cond_wait) {
      * QUE cette cond, donc pas de compteur partage avec le demarrage. */
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> nw{0};
-        const int kw = nw.fetch_add(1, std::memory_order_relaxed);
-        if (kw < 40)
-            LOG_INFO("condanon", "wait th=0x%x mutex=0x%08x timeout=%llu lr=0x%08x",
+        LOG_INFO("condanon", "wait th=0x%x mutex=0x%08x timeout=%llu lr=0x%08x",
                      current_thread_id(), u32arg(ctx, 1),
                      static_cast<unsigned long long>(u64arg(ctx, 1)),
                      static_cast<uint32_t>(ctx.lr));
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        const int k = g_asset_wait.fetch_add(1, std::memory_order_relaxed);
-        if (k < 80)
-            LOG_INFO("condasset", "wait id=0x%08x th=0x%x lr=0x%08x", u32arg(ctx, 0), current_thread_id(), static_cast<uint32_t>(ctx.lr));
+        LOG_INFO("condasset", "wait id=0x%08x th=0x%x lr=0x%08x", u32arg(ctx, 0), current_thread_id(), static_cast<uint32_t>(ctx.lr));
     }
     if (!c) return CELL_ESRCH;
     /* PS3BASE_COND_TRACE: name the cond, its mutex owner and the timeout. A
@@ -295,16 +288,12 @@ LV2_SYSCALL(108, sys_cond_signal) {
     auto c = get<Cond>(u32arg(ctx, 0));
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> ns{0};
-        const int ks = ns.fetch_add(1, std::memory_order_relaxed);
-        if (ks < 40)
-            LOG_INFO("condanon", "signal th=0x%x waiters=%zu lr=0x%08x",
+        LOG_INFO("condanon", "signal th=0x%x waiters=%zu lr=0x%08x",
                      current_thread_id(), c ? c->waiters.size() : 0,
                      static_cast<uint32_t>(ctx.lr));
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        const int k = g_asset_sig.fetch_add(1, std::memory_order_relaxed);
-        if (k < 80)
-            LOG_INFO("condasset", "signal id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
+        LOG_INFO("condasset", "signal id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
     }
     if (!c) return CELL_ESRCH;
     if (std::getenv("PS3BASE_COND_TRACE")) {
@@ -324,16 +313,12 @@ LV2_SYSCALL(109, sys_cond_signal_all) {
     auto c = get<Cond>(u32arg(ctx, 0));
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> ns{0};
-        const int ks = ns.fetch_add(1, std::memory_order_relaxed);
-        if (ks < 40)
-            LOG_INFO("condanon", "signal_all th=0x%x waiters=%zu lr=0x%08x",
+        LOG_INFO("condanon", "signal_all th=0x%x waiters=%zu lr=0x%08x",
                      current_thread_id(), c ? c->waiters.size() : 0,
                      static_cast<uint32_t>(ctx.lr));
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        const int k = g_asset_sigall.fetch_add(1, std::memory_order_relaxed);
-        if (k < 80)
-            LOG_INFO("condasset", "signal_all id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
+        LOG_INFO("condasset", "signal_all id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
     }
     if (!c) return CELL_ESRCH;
     std::lock_guard lk(c->mutex->m);
