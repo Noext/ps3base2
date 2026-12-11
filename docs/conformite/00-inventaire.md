@@ -13,8 +13,8 @@ Chiffres du relevé :
 | fonctions enregistrees (REG_FUNC/REG_FNID) | 3823 |
 | dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2046 |
 | fonctions cachees (REG_HIDDEN_FUNC, sans NID) | 69 |
-| handlers HLE dans notre runtime | 561 |
-| syscalls lv2 implementes chez nous | 193/454 |
+| handlers HLE dans notre runtime | 560 |
+| syscalls lv2 implementes chez nous | 195/454 |
 
 Les etats `chez nous` comptent les fonctions que les jeux importent
 reellement, pas les exports theoriques : une fonction absente que personne
@@ -853,14 +853,14 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellPamfGetHeaderSize` | lego | implemented | implemented |
-| `cellPamfReaderGetNumberOfStreams` | lego | implemented | implemented |
-| `cellPamfReaderGetPresentationEndTime` | lego | implemented | implemented |
-| `cellPamfReaderGetStreamInfo` | lego | implemented | implemented |
-| `cellPamfReaderGetStreamTypeAndChannel` | lego | implemented | implemented |
-| `cellPamfReaderInitialize` | lego | implemented | implemented |
-| `cellPamfReaderSetStreamWithIndex` | lego | implemented | implemented |
-| `cellPamfStreamTypeToEsFilterId` | lego | implemented | implemented |
+| `cellPamfGetHeaderSize` | lego | implemented | LLE |
+| `cellPamfReaderGetNumberOfStreams` | lego | implemented | LLE |
+| `cellPamfReaderGetPresentationEndTime` | lego | implemented | LLE |
+| `cellPamfReaderGetStreamInfo` | lego | implemented | LLE |
+| `cellPamfReaderGetStreamTypeAndChannel` | lego | implemented | LLE |
+| `cellPamfReaderInitialize` | lego | implemented | LLE |
+| `cellPamfReaderSetStreamWithIndex` | lego | implemented | LLE |
+| `cellPamfStreamTypeToEsFilterId` | lego | implemented | LLE |
 
 ### `cellMusicDecodeUtility` -- 1 jeu(x) : ssx
 

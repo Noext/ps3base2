@@ -4,8 +4,8 @@
  "rpcs3_functions": 3823,
  "rpcs3_stubs": 2046,
  "rpcs3_hidden": 69,
- "ours_hle": 561,
- "ours_syscalls": 193,
+ "ours_hle": 560,
+ "ours_syscalls": 195,
  "ours_syscalls_total": 454,
  "modules": {
   "RPCS3_HLE_LIBRARY": {
@@ -34863,11 +34863,11 @@
   },
   "821": {
    "name": "sys_fs_fget_block_size",
-   "implemented": false
+   "implemented": true
   },
   "822": {
    "name": "sys_fs_get_block_size",
-   "implemented": false
+   "implemented": true
   },
   "823": {
    "name": "sys_fs_acl_read",
@@ -40116,57 +40116,57 @@
      "module": "cellPamf",
      "name": "cellPamfStreamTypeToEsFilterId",
      "nid": "01067E22",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfStreamTypeToEsFilterId"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetNumberOfStreams",
      "nid": "37F723F7",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderGetNumberOfStreams"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderSetStreamWithIndex",
      "nid": "461534B4",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderSetStreamWithIndex"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetStreamInfo",
      "nid": "67FD273B",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderGetStreamInfo"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetStreamTypeAndChannel",
      "nid": "9AB20793",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderGetStreamTypeAndChannel"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderInitialize",
      "nid": "B8436EE5",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderInitialize"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfGetHeaderSize",
      "nid": "CA8181C1",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfGetHeaderSize"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetPresentationEndTime",
      "nid": "F61609D6",
-     "ours": "implemented",
-     "where": "cellPamf::cellPamfReaderGetPresentationEndTime"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
@@ -72369,12 +72369,12 @@
    }
   }
  },
- "lle_exports": 1342,
+ "lle_exports": 1416,
  "ours_by_module": {
   "cellAdec": 10,
   "cellAudio": 23,
   "cellBGDLUtility": 1,
-  "cellCelpEnc": 11,
+  "cellCelpEnc": 10,
   "cellFiber": 48,
   "cellGame": 12,
   "cellGameExec": 1,

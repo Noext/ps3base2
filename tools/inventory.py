@@ -76,7 +76,7 @@ def imports(elf, prx, nids):
         b = elf.read(addr, 0x2C)
         size = b[0]
         num_func, num_var, num_tls = struct.unpack(">HHH", b[6:12])
-        name_p, nid_p, stub_p, vnid_p, _ = struct.unpack(">5I", b[0x10:0x24])
+        name_p, nid_p, stub_p, vnid_p, vstubs = struct.unpack(">5I", b[0x10:0x24])
         name = elf.cstr(name_p)
         table = nids.get(name, {})
         funcs = []
@@ -84,9 +84,40 @@ def imports(elf, prx, nids):
             n = elf.u32(nid_p + i * 4)
             funcs.append({"nid": f"{n:08X}", "name": table.get(f"{n:08X}"), "stub_slot": hex(stub_p + i * 4), "stub_target": hex(elf.u32(stub_p + i * 4))})
         variables = []
-        for i in range(num_var):
-            n = elf.u32(vnid_p + i * 4)
-            variables.append({"nid": f"{n:08X}", "name": table.get(f"{n:08X}")})
+        # A data import is not a stub: vstubs[i] points to a ref list, each entry
+        # a (type, address, addend) the loader patches at image load with the
+        # provider's data address. 0x20 is the field the table always carried and
+        # that nothing read -- so the variables were listed by name and had no
+        # ref, which meant no address was ever written. Read it.
+        if num_var and (not vstubs or not vnid_p):
+            # A wrong import is worse than none: name it rather than emit
+            # variables whose refs are unknown.
+            print("import %s: %d variable(s) declared but vstubs=%s vnids=%s -- not emitted"
+                  % (name, num_var, hex(vstubs), hex(vnid_p)), file=sys.stderr)
+        elif num_var:
+            for i in range(min(num_var, 64)):
+                n = elf.u32(vnid_p + i * 4)
+                key = f"{n:08X}"
+                vref = elf.u32(vstubs + i * 4)
+                refs = []
+                # Bounded at 64 entries and stopped by a short read: a truncated
+                # list must not raise (read returns None past a segment).
+                for k in range(64):
+                    raw = elf.read(vref + k * 12, 12)
+                    if raw is None or len(raw) < 12:
+                        print("import %s: variable %s ref list at %s truncated"
+                              % (name, key, hex(vref)), file=sys.stderr)
+                        break
+                    ty, raddr, addend = struct.unpack(">III", raw)
+                    if ty == 0:
+                        break
+                    refs.append({"ty": ty, "addr": raddr, "addend": addend})
+                if not refs:
+                    print("import %s: variable %s has no ref" % (name, key), file=sys.stderr)
+                variables.append({"nid": key, "name": table.get(key), "vstub": hex(vref), "refs": refs})
+            if num_var > 64:
+                print("import %s: %d variables, only the first 64 emitted"
+                      % (name, num_var), file=sys.stderr)
         out.append({"module": name, "functions": funcs, "variables": variables, "tls": num_tls})
         addr += size
     return out
