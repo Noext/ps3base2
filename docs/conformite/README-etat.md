@@ -89,3 +89,22 @@ commit suivant `1832ef1c` -- donc fusionner le bloc, pas de cherry-pick ni de
 bisect commit par commit. Les hashes cites dans certaines fiches viennent
 d'histoires reecrites (`d0d73f71`, `d4a62e5d`) ; `b5455d1` est un commit du
 port lego. Seuls `git log unifie..HEAD` font foi.
+
+## Deux commits ne construisent pas seuls, et voici la sortie
+
+`git bisect` s'arrete sur deux commits intermediaires, mesures par `g++
+-fsyntax-only` sur une archive fraiche de chacun :
+
+| commit | erreur |
+|---|---|
+| `0f9d99d0` (sceNp2 GetLocalNetInfo) | `MATCH2_SIGNALING_NETINFO_SIZE` n'est pas un membre de `hle::np` -- il arrive avec `d0c3e7cc` |
+| `2ac04ff6` (cellVdec, huit codecs) | `runtime/vdec_codec.h` n'existe pas encore -- il arrive avec `ae8de865` |
+
+Les deux blocs ont ete replies sur une branche de travail `hle-fold` (30 commits
+reecrits, chacun des deux verifie : `rc=0` sur l'archive du commit seul), mais elle
+n'a pas ete fusionnee : `unifie` contient deja ces commits, donc la replier
+demande de reecrire l'histoire de l'agent unif, ce qui est exclu.
+
+**En pratique** : `git bisect --skip` sur ces deux hashes, ou cherry-pick du bloc
+de deux commits. Le contenu du tip est correct et construit.
+
