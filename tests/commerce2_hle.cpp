@@ -218,7 +218,7 @@ int main() {
      * (same). The other 23 are named refusals. */
     /* Four more have a real body since the Finish half of an async pair only
      * validates the init state and the context (sceNpCommerce2.cpp:797-811). */
-    CHECK(refused == 14, "14 are NAMED refusals answering CELL_ENOSYS, and 12 have a real body");
+    CHECK(refused == 10, "10 are NAMED refusals answering CELL_ENOSYS, and 16 have a real body");
     {
         auto it = hle::test_registry().find("sceNpCommerce2::sceNpCommerce2DoCheckoutFinishAsync");
         CHECK(it != hle::test_registry().end(), "DoCheckoutFinishAsync is registered");
@@ -240,6 +240,84 @@ int main() {
         CHECK(low32(call(ctx, hle::hle_sceNpCommerce2_sceNpCommerce2Init))
                   == static_cast<int32_t>(0x80023002),
               "a second Init answers 0x80023002");
+
+    /* --- the four StartAsync validate, in the reference's ORDER ----------- */
+    {
+        const uint32_t ids = vm::alloc(vm::Region::Stack, 0x40, 0x8);
+        const uint32_t sku = vm::alloc(vm::Region::Stack, 0x20, 0x8);
+        const uint32_t prod = vm::alloc(vm::Region::Stack, 0x20, 0x8);
+        const uint32_t param = vm::alloc(vm::Region::Stack, 0x40, 0x8);
+        std::strcpy(reinterpret_cast<char*>(vm::ptr(sku)), "SKU-1");
+        std::strcpy(reinterpret_cast<char*>(vm::ptr(prod)), "EP0001-PRODUCT");
+        /* one entry in the table */
+        vm::write32(ids, sku);
+
+        auto call4 = [&](const char* n, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) -> uint32_t {
+            auto it = hle::test_registry().find(std::string("sceNpCommerce2::") + n);
+            if (it == hle::test_registry().end()) return static_cast<uint32_t>(0xFFFFFFFFu);
+            ctx.gpr[3] = a0; ctx.gpr[4] = a1; ctx.gpr[5] = a2; ctx.gpr[6] = a3;
+            it->second(ctx, nullptr);
+            return low32(ctx.gpr[3]);
+        };
+
+        /* Checkout: 17 skus is one past the 16 ceiling, and that is checked
+         * BEFORE the context, so a bad ctx cannot mask it. */
+        CHECK(call4("sceNpCommerce2DoCheckoutStartAsync", 0x9999, ids, 17, 0) == 0x80023008u,
+              "DoCheckoutStartAsync sku_num 17 -> INVALID_SKU_NUM (0x80023008)");
+        vm::write32(ids, 0);
+        CHECK(call4("sceNpCommerce2DoCheckoutStartAsync", 0x9999, ids, 1, 0) == 0x80023007u,
+              "a null sku entry -> INVALID_SKU_ID (0x80023007)");
+        vm::write32(ids, sku);
+        CHECK(call4("sceNpCommerce2DoCheckoutStartAsync", 0x9999, ids, 1, 0) == 0x8002300cu,
+              "a valid table with an unknown context -> CTX_NOT_FOUND (0x8002300c)");
+        CHECK(call4("sceNpCommerce2DoCheckoutStartAsync", 0x9999, 0, 0, 0) == 0x8002300cu,
+              "sku_num 0 is legal for checkout (the loop does not run)");
+
+        /* ProductBrowse: id first, then the parameter's own size. */
+        CHECK(call4("sceNpCommerce2DoProductBrowseStartAsync", 0x9999, 0, 0, 0) == 0x80023003u,
+              "a null product id -> INVALID_ARGUMENT (0x80023003)");
+        vm::write32(param, 8);   /* declares 8, the real one is 4 */
+        CHECK(call4("sceNpCommerce2DoProductBrowseStartAsync", 0x9999, prod, 0, param) ==
+                  0x8002301cu,
+              "a parameter whose size is not 4 -> INVALID_SIZE (0x8002301c)");
+        vm::write32(param, 4);
+        CHECK(call4("sceNpCommerce2DoProductBrowseStartAsync", 0x9999, prod, 0, param) ==
+                  0x8002300cu,
+              "a valid parameter with an unknown context -> CTX_NOT_FOUND");
+        CHECK(call4("sceNpCommerce2DoProductBrowseStartAsync", 0x9999, prod, 0, 0) == 0x8002300cu,
+              "a null parameter is legal: only a present one is size-checked");
+
+        /* ProductCode: 32-byte structure, mode first, then the three blocks. */
+        std::memset(vm::ptr(param), 0, 0x40);
+        vm::write32(param, 32);
+        vm::write32(param + 4, 5);   /* neither 0 nor 1 */
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002301au,
+              "an unknown input mode -> INVALID_TARGET_TYPE (0x8002301a)");
+        vm::write32(param + 4, 1);   /* CODE_SPECIFIED */
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002301bu,
+              "an empty code block -> INVALID_TARGET_ID (0x8002301b)");
+        /* four alphanumeric characters per block, then the terminator: the
+         * reference's loop runs over BLOCK_LEN = 4, not 5. */
+        std::memcpy(vm::ptr(param) + 0x08, "AB12", 4);
+        std::memcpy(vm::ptr(param) + 0x10, "CD34", 4);
+        std::memcpy(vm::ptr(param) + 0x18, "EF5!", 4);   /* the '!' is not alphanumeric */
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002301bu,
+              "a non-alphanumeric character in a block -> INVALID_TARGET_ID");
+        std::memcpy(vm::ptr(param) + 0x18, "EF56", 4);
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002300cu,
+              "three valid alphanumeric blocks reach the context check");
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, 0, 0) == 0x80023003u,
+              "a null parameter -> INVALID_ARGUMENT, before any size read");
+
+        /* DlList: sku_num 0 requires the service id; sku_num > 0 requires the
+         * table. Same 16 ceiling as checkout. */
+        CHECK(call4("sceNpCommerce2DoDlListStartAsync", 0x9999, 0, ids, 0) == 0x80023003u,
+              "DoDlListStartAsync sku_num 0 with a null service id -> INVALID_ARGUMENT");
+        CHECK(call4("sceNpCommerce2DoDlListStartAsync", 0x9999, prod, ids, 17) == 0x80023008u,
+              "sku_num 17 -> INVALID_SKU_NUM");
+        CHECK(call4("sceNpCommerce2DoDlListStartAsync", 0x9999, prod, ids, 1) == 0x8002300cu,
+              "a valid table reaches the context check");
+    }
     {
         /* The five GetProductInfoList* are bodies now. The one assertion worth
          * pinning is the ORDER: the 262144 floor is checked BEFORE the

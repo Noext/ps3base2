@@ -80,6 +80,20 @@ constexpr uint32_t RECV_BUF_SIZE = 262144;
 /* refs/.../sceNpCommerce2.h:174. */
 constexpr uint32_t GETCAT_MAX_COUNT = 60;
 
+/* refs/.../sceNpCommerce2.h:133. Checkout AND DoDlList bound the sku table by
+ * the same constant -- 16, not the 60 of the product lists. */
+constexpr uint32_t SKU_CHECKOUT_MAX = 16;
+/* refs/.../sceNpCommerce2.h:14-17, :34: the codes the four StartAsync validate. */
+constexpr int32_t ERR_INVALID_SKUID = static_cast<int32_t>(0x80023007);
+constexpr int32_t ERR_INVALID_SKU_NUM = static_cast<int32_t>(0x80023008);
+constexpr int32_t ERR_INVALID_SIZE = static_cast<int32_t>(0x8002301c);
+/* refs/.../sceNpCommerce2.h:171-173, :311-327. */
+constexpr uint32_t PRODUCT_CODE_BLOCK_LEN = 4;
+constexpr uint32_t PRODUCT_CODE_INPUT_USER = 0;
+constexpr uint32_t PRODUCT_CODE_INPUT_SPECIFIED = 1;
+constexpr uint32_t BROWSE_PARAM_SIZE = 4;     /* struct { be_t<u32> size; } */
+constexpr uint32_t CODE_PARAM_SIZE = 32;      /* 4+4 + 3 x (5 + 3)         */
+
 /* check_and_get_data's floor, sceNpCommerce2.cpp:84. */
 constexpr uint32_t RESULT_DATA_MIN = 60;
 
@@ -230,6 +244,31 @@ public:
     int32_t create_session_abort(uint32_t ctx_id) {
         if (!com2_init_) return ERR_NOT_INITIALIZED;
         if (!find_ctx(ctx_id)) return ERR_CTX_NOT_FOUND;
+        return 0;
+    }
+
+    /* The context half of the four StartAsync, exposed so a handler can run it
+     * AFTER its own guest-memory checks: the reference validates the sku table
+     * before it looks the context up, and reversing that would answer
+     * CTX_NOT_FOUND for a title whose real mistake was an empty sku id. */
+    bool has_ctx(uint32_t ctx_id) const { return find_ctx(ctx_id) != nullptr; }
+
+    /* sceNpCommerce2DoCheckoutStartAsync, sceNpCommerce2.cpp:766-795. The sku
+     * table is checked by the caller (it is guest memory); what is left here is
+     * the two state checks and their ORDER: init, then count, then context. */
+    int32_t checkout_start_precheck(uint32_t sku_num) {
+        if (!com2_init_) return ERR_NOT_INITIALIZED;
+        if (sku_num > SKU_CHECKOUT_MAX) return ERR_INVALID_SKU_NUM;
+        return 0;
+    }
+
+    /* sceNpCommerce2DoProductBrowseStartAsync, :813-839, and
+     * DoProductCodeStartAsync, :915-...: both validate a parameter structure
+     * whose first field is its own size. */
+    int32_t param_size_precheck(bool has_param, uint32_t size, uint32_t expected) {
+        if (!com2_init_) return ERR_NOT_INITIALIZED;
+        if (!has_param) return ERR_INVALID_ARGUMENT;
+        if (size != expected) return ERR_INVALID_SIZE;
         return 0;
     }
 
