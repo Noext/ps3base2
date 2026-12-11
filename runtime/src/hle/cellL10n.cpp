@@ -254,6 +254,12 @@ HLE_FUNC(cellL10n, l10n_convert_str) {
  * the reference returns for a pair it does not know -- rather than pretending a
  * conversion happened. Same page on both sides is a bounded copy.
  *
+ * Deviation, stated: with dst == nullptr the reference declares a 16-byte
+ * scratch buffer and then passes the null pointer to iconv anyway, which is a
+ * glibc abort, not a size query (scan/l10n-convert-impl.md measured exit 134).
+ * Counting the bytes is what the code above the bug intends, and a faithful
+ * copy of an abort is not a behaviour worth reproducing.
+ *
  * Pointer policy: the reference dereferences src_len and dst_len with no test.
  * An unmapped one here answers ConverterUnknown and says so, because a fault
  * inside the converter would surface far from the caller's mistake. */
