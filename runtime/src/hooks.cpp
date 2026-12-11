@@ -3,10 +3,14 @@
 #include "runtime/host.h"
 #include "runtime/force.h"
 #include "runtime/thread.h"
+#include "runtime/hle.h"
 #include "runtime/critpath.h"
 #include "runtime/hooks.h"
 #include "runtime/game_profile.h"
 #include "runtime/log.h"
+#include <map>
+#include <mutex>
+#include <tuple>
 #include "runtime/memory.h"
 #include "runtime/jobsys.h"
 #include "jobsys/jobs_graph.h"
@@ -1270,6 +1274,860 @@ static bool thread_exit_probe(ppu::Context& ctx) {
  *
  * The fcntl fix opened this path once; it came back through a different caller
  * (f_005544d0 -> f_00550b34), so the flag is what to watch, not the caller. */
+/* SSX round 105: registers at the entry of f_300043c4 (liblv2
+ * sys_initialize_tls body). The boot registers are proven intact at
+ * call_opd and the remap in f_30000088_body is sound in the disassembly,
+ * yet f_300043c4 writes zeros into the TLS descriptor. This guard
+ * separates "entered with zeros" from "zeroed in the prologue".
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool tls_entry_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 8) {
+        LOG_INFO("tlsentry", "#%d th=0x%x lr=0x%08x r3=0x%llx r4=0x%llx r5=0x%llx r6=0x%llx r7=0x%llx r8=0x%llx r9=0x%llx r10=0x%llx",
+                 k, ctx.thread_id, static_cast<uint32_t>(ctx.lr),
+                 static_cast<unsigned long long>(ctx.gpr[3]),
+                 static_cast<unsigned long long>(ctx.gpr[4]),
+                 static_cast<unsigned long long>(ctx.gpr[5]),
+                 static_cast<unsigned long long>(ctx.gpr[6]),
+                 static_cast<unsigned long long>(ctx.gpr[7]),
+                 static_cast<unsigned long long>(ctx.gpr[8]),
+                 static_cast<unsigned long long>(ctx.gpr[9]),
+                 static_cast<unsigned long long>(ctx.gpr[10]));
+    }
+    return false;
+}
+
+/* SSX round 111: entry of f_30004278 (pool creation). Its header store
+ * writes a byte-swapped word into the descriptor head; read desc+16
+ * (the TLS memsz field the header is computed from) before the body runs.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 (same guard env as above) */
+static bool tls_pool_entry_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 8) {
+        const uint32_t toc_desc = vm::range_mapped(static_cast<uint32_t>(ctx.gpr[2]) - 32620u, 4)
+            ? vm::read32(static_cast<uint32_t>(ctx.gpr[2]) - 32620u) : 0;
+        const uint64_t d16 = (toc_desc && vm::range_mapped(toc_desc + 16, 8)) ? vm::read64(toc_desc + 16) : 0;
+        const uint64_t d0 = (toc_desc && vm::range_mapped(toc_desc, 8)) ? vm::read64(toc_desc) : 0;
+        LOG_INFO("tlspool", "#%d th=0x%x lr=0x%08x r2=0x%llx desc=0x%08x desc+0=0x%llx desc+16=0x%llx r3=0x%llx r4=0x%llx",
+                 k, ctx.thread_id, static_cast<uint32_t>(ctx.lr),
+                 static_cast<unsigned long long>(ctx.gpr[2]), toc_desc,
+                 static_cast<unsigned long long>(d0),
+                 static_cast<unsigned long long>(d16),
+                 static_cast<unsigned long long>(ctx.gpr[3]),
+                 static_cast<unsigned long long>(ctx.gpr[4]));
+    }
+    return false;
+}
+
+/* SSX round 114: entry of f_00a6b7e0, the EA lock tail that tests
+ * ([arg+40]>>4)&0xf against 2. Log the arg object and the field it reads,
+ * first hits per thread name only, so the first moment the field becomes
+ * 2 (if any) is identifiable. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool arg40_probe(ppu::Context& ctx) {
+    /* SSX FGGameSim is thread 0x1000014 in this runtime (stable since the
+     * first census). Filter to it only (no global cap: the main thread's
+     * lock traffic consumed 2000 hits before FGGameSim in round 116), and
+     * emit one line only when (object, value) changes, so a single pass
+     * shows FGGameSim's object and its field evolution. */
+    /* Manche 204: elargi a main_thread (0x1000000) + FG, fenetre 0-45 s
+     * (uptime), agrege par (seconde, thread, arg, field) vide une ligne
+     * par seconde -- meme patron que condagg, aucun log par evenement. */
+    if (ctx.thread_id != 0x1000014u && ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
+    /* Manche 229: compteurs des deux pools EA lus une fois par seconde
+     * (tetes [0x1af0000-8648]=A, [0x1af0000-8644]=B ; champs +0/+4/+8).
+     * Agreges par (seconde, thread, arg, field) avec max observes. */
+    static uint32_t s_last_pool_sec = 0xffffffffu;
+    static uint32_t s_pa = 0, s_pb = 0, s_a0 = 0, s_a1 = 0, s_b0 = 0, s_b1 = 0, s_b2 = 0;
+    static uint32_t s_maxa1 = 0, s_maxb1 = 0;
+    {
+        const int psec = static_cast<int>(up);
+        static std::mutex pool_m;
+        std::lock_guard plk(pool_m);
+        if (static_cast<uint32_t>(psec) != s_last_pool_sec) {
+            if (s_last_pool_sec != 0xffffffffu)
+                LOG_INFO("poolagg", "sec=%u pa=0x%08x a0=0x%08x maxa1=0x%08x pb=0x%08x b0=0x%08x maxb1=0x%08x b2=0x%08x", s_last_pool_sec, s_pa, s_a0, s_maxa1, s_pb, s_b0, s_maxb1, s_b2);
+            s_last_pool_sec = static_cast<uint32_t>(psec);
+            s_maxa1 = 0; s_maxb1 = 0;
+            auto rd = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+            s_pa = rd(0x1aede38u); s_pb = rd(0x1aede3cu);
+            s_a0 = rd(s_pa); s_a1 = rd(s_pa + 4);
+            s_b0 = rd(s_pb); s_b1 = rd(s_pb + 4); s_b2 = rd(s_pb + 8);
+        }
+        if (s_a1 > s_maxa1) s_maxa1 = s_a1;
+        if (s_b1 > s_maxb1) s_maxb1 = s_b1;
+    }
+    /* SSX manche 292 (consigne superviseur) : le mot que la boucle d attente
+     * de main teste avant chaque usleep est [arg+40] (f_00a6b7e0 ne lit que
+     * ce mot, verifie dans le lift). On journalise une fois par seconde la
+     * DERNIERE lecture de la seconde + l etat de la file de jobs SPU autour
+     * de 0x41dfe680 (32 mots), pour comparer au poll RPCS3 seconde par
+     * seconde. Aucune remontee d appelant. */
+    if (ctx.thread_id == 0x1000000u) {
+        static int w_sec = -1;
+        static uint32_t w_arg = 0, w_word = 0;
+        static std::mutex w_m;
+        const int usec = static_cast<int>(up);
+        std::lock_guard wl(w_m);
+        if (usec != w_sec) {
+            if (w_sec >= 0) {
+                char q[32 * 9 + 8]; int p = 0; q[0] = 0;
+                for (int i = 0; i < 32; i++) {
+                    const uint32_t ea = 0x41dfe680u + 4u * static_cast<uint32_t>(i);
+                    const uint32_t v = vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu;
+                    p += std::snprintf(q + p, sizeof(q) - static_cast<size_t>(p), "%08x ", v);
+                }
+                LOG_INFO("waitword", "sec=%d arg=0x%08x word=0x%08x q=%s", w_sec, w_arg, w_word, q);
+            }
+            w_sec = usec;
+        }
+        w_arg = arg;
+        w_word = v40;
+    }
+    /* SSX manche 291: etat du singleton EA [0x1ADBF54] -> vtable -> +44
+     * (le method Update que les wrappers f_005cb5bc/f_005cb5f8 appellent,
+     * = f_006f82c0). Echantillonne par main a chaque passage (325/s) mais
+     * journalise une ligne par seconde, pour voir si le pointeur/vtable
+     * change pendant le trou sec4-17. */
+    if (ctx.thread_id == 0x1000000u) {
+        auto rd = [](uint32_t ea) { return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0u; };
+        (void)rd;
+        static int u_sec = -1;
+        static uint32_t u_ptr = 0, u_vt = 0, u_m44 = 0;
+        const int usec = static_cast<int>(up);
+        if (usec != u_sec) {
+            if (u_sec >= 0)
+                LOG_INFO("updstate", "sec=%d ptr=0x%08x vt=0x%08x m44=0x%08x", u_sec, u_ptr, u_vt, u_m44);
+            u_sec = usec;
+        }
+        u_ptr = rd(0x1ADBF54u);
+        u_vt = rd(u_ptr);
+        u_m44 = rd(u_vt ? (u_vt + 44) : 0);
+    }
+    const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
+    struct AKey { int sec; uint32_t th; uint32_t arg; uint32_t field; bool operator<(AKey const& o) const { return std::tie(sec,th,arg,field) < std::tie(o.sec,o.th,o.arg,o.field); } };
+    static std::map<AKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    {
+        std::lock_guard lk(agg_m);
+        if (last_sec < 0) last_sec = sec;
+        while (last_sec < sec) {
+            for (auto& [kk,vv] : agg) {
+                if (kk.sec == last_sec)
+                    LOG_INFO("argagg", "sec=%d th=0x%x arg=0x%08x field=%u n=%llu", kk.sec, kk.th, kk.arg, kk.field, vv);
+            }
+            for (auto it = agg.begin(); it != agg.end(); ) {
+                if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+            }
+            ++last_sec;
+        }
+        agg[{sec,ctx.thread_id,arg,field}]++;
+    }
+    return false;
+}
+
+/* SSX manche 241: entree du wrapper cond f_00a7e258 pour Translate
+ * (th 0x100000e) seul, fenetre 0-45 s, agregee par (seconde, ecart de
+ * file r29) : r29 = ([[r4arg+24]+4] - [[r4arg+24]+0])>>2 signe, lu
+ * aux registres d entree (r4 = objet file passe par l appelant).
+ * Aucun log par wake : une ligne par (seconde, r29) videe ensuite.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool transwait_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000eu) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+    /* Manche 242: l objet est en r3 a l entree de f_012eaad8 (r31=r3
+     * dans le corps) ; la file est a [obj+24]. Manche 241 lisait r4 a
+     * l entree de f_00a7e258 : artefact 0x3FF80000, seul le comptage
+     * des wakes etait valide. */
+    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t fq = rd32(a4 + 24);
+    static uint32_t s_obj = 0, s_file = 0, s_f0 = 0, s_f4 = 0;
+    s_obj = a4; s_file = fq; s_f0 = rd32(fq + 0); s_f4 = rd32(fq + 4);
+    const int32_t gap = static_cast<int32_t>((s_f4 - s_f0) >> 2);
+    struct WKey { int sec; int32_t gap; bool operator<(WKey const& o) const { return std::tie(sec,gap) < std::tie(o.sec,o.gap); } };
+    static std::map<WKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("transwait", "sec=%d gap=%d n=%llu obj=0x%08x file=0x%08x f0=0x%08x f4=0x%08x", kk.sec, kk.gap, vv, s_obj, s_file, s_f0, s_f4);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,gap}]++;
+    return false;
+}
+/* SSX manche 254: entree de f_00a6ed98 pour Unpack (th 0x100000d)
+ * seul, fenetre 0-45 s, agregee par (seconde, bit7) : bit7 = bit 7
+ * du mot lu via le pointeur global [0x1BE42F4]->[+0] (test interne
+ * de f_00a6ed98 avant insertion, manche 253). Une ligne par
+ * (seconde, bit7) videe ensuite. Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool unpackgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000du) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+    /* Manche 254 artefact corrige : base 29229056 dec (0x1BE0000) +17140 = 0x1BE42F4, pas 0x1BE42AC. */
+    /* Manche 256: chaine exacte du lift (L_a6ee48) : 4 derefs apres le global. */
+    const uint32_t d1 = rd32(0x1BE42F4u);
+    const uint32_t d2 = rd32(d1);
+    const uint32_t d3 = rd32(d2);
+    const uint32_t desc = d3;
+    const uint32_t word = rd32(d3);
+    /* word lu ci-dessus via la chaine complete. */
+    const int bit7 = static_cast<int>((word >> 7) & 1u);
+    struct GKey { int sec; int b7; bool operator<(GKey const& o) const { return std::tie(sec,b7) < std::tie(o.sec,o.b7); } };
+    static std::map<GKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("unpackgate", "sec=%d bit7=%d n=%llu desc=0x%08x word=0x%08x", kk.sec, kk.b7, vv, desc, word);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,bit7}]++;
+    return false;
+}
+/* SSX manche 259: entrees de f_00a70e98 (site d insertion lr a6f638 de
+ * f_00a6ed98, manche 253) pour Unpack (0x100000d) seul, fenetre 0-45 s,
+ * agregees par seconde : compte les passages reels au site d insertion.
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool unpackins_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000du) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    static std::map<int,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        auto it = agg.find(last_sec);
+        if (it != agg.end()) LOG_INFO("unpackins", "sec=%d n=%llu", it->first, it->second);
+        agg.erase(last_sec);
+        ++last_sec;
+    }
+    agg[sec]++;
+    return false;
+}
+/* SSX manche 262: entrees de f_00a6d2e0 (boucle EA) pour main_thread
+ * (0x1000000) seul, fenetre 0-45 s, agregees par (seconde, field) : arg
+ * en r3 a l entree (manche 261), field = ([arg+40]>>28)&0xf lu a l entree.
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+/* SSX manche 284: poses d etat de tache EA via f_00a6be54 (r4=valeur
+ * d etat, quartet haut de [r3+40]) comptees par (seconde, thread,
+ * valeur) pour Load/Translate/Unpack/main, fenetre 0-45 s, agregees :
+ * debit de production 1->2->4 (manche 283 : meme sequence des deux
+ * cotes, reste le debit global). Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool setstate_probe(ppu::Context& ctx) {
+    const uint32_t th = ctx.thread_id;
+    if (th != 0x100000cu && th != 0x100000du && th != 0x100000eu && th != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t val = static_cast<uint32_t>(ctx.gpr[4]) & 0xfu;
+    struct PKey { int sec; uint32_t th; uint32_t val; bool operator<(PKey const& o) const { return std::tie(sec,th,val) < std::tie(o.sec,o.th,o.val); } };
+    static std::map<PKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("setstate", "sec=%d th=0x%x val=%u n=%llu", kk.sec, kk.th, kk.val, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,th,val}]++;
+    return false;
+}
+static bool mainloop_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t field = (rd32(arg + 40) >> 28) & 0xfu;
+    struct MKey { int sec; uint32_t arg; uint32_t lr; bool operator<(MKey const& o) const { return std::tie(sec,arg,lr) < std::tie(o.sec,o.arg,o.lr); } };
+    static std::map<MKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("mainloop", "sec=%d arg=0x%08x lr=0x%08x n=%llu", kk.sec, kk.arg, kk.lr, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    (void)field; agg[{sec,arg,static_cast<uint32_t>(ctx.lr)}]++;
+    return false;
+}
+/* SSX manche 266: entrees de f_00a6c978 (thunk vers f_00a6d2e0) pour
+ * main_thread (0x1000000) seul, fenetre 0-45 s, agregees par (seconde,
+ * arg, lr) : nomme l appelant qui parcourt la liste des descripteurs.
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool thunkcall_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    struct TKey { int sec; uint32_t arg; uint32_t lr; bool operator<(TKey const& o) const { return std::tie(sec,arg,lr) < std::tie(o.sec,o.arg,o.lr); } };
+    static std::map<TKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("thunkcall", "sec=%d arg=0x%08x lr=0x%08x n=%llu", kk.sec, kk.arg, kk.lr, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,arg,static_cast<uint32_t>(ctx.lr)}]++;
+    return false;
+}
+/* SSX manche 270: entrees de f_00d16f64 (thunk vers f_00d17940) pour
+ * main_thread (0x1000000) seul, fenetre 0-45 s, agregees par (seconde,
+ * lr) : nomme ses appelants reels chez nous. Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool thunk2_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    struct UKey { int sec; uint32_t lr; bool operator<(UKey const& o) const { return std::tie(sec,lr) < std::tie(o.sec,o.lr); } };
+    static std::map<UKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("thunk2", "sec=%d lr=0x%08x n=%llu", kk.sec, kk.lr, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,static_cast<uint32_t>(ctx.lr)}]++;
+    return false;
+}
+/* SSX manche 273: entrees des deux boucles de parcours f_00d1645c et
+ * f_00d16668 pour main_thread (0x1000000) seul, fenetre 0-45 s, agregees
+ * par (seconde, fn) : cadence reelle des scans de liste (manche 272).
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool scanloop_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t fn = static_cast<uint32_t>(ctx.lr);
+    /* Manche 281: a lr 0x16ecc4 (site d appel direct de f_0016ec4c vers
+     * f_00d16668), [sp+304] est le lr d entree sauvegarde par le prologue
+     * de f_0016ec4c = appelant indirect reel (aucun direct, manche 276).
+     * Une seule garde par adresse (add_guard ecrase), donc ce meme garde
+     * compte ET lit la pile. */
+    if (fn == 0x0016ecc4u) {
+        const uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
+        auto rd64lo2 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 8) ? vm::read32(ea) : 0xdeadbeefu; };
+        static std::atomic<int> stk_n{0};
+        if (stk_n.fetch_add(1) < 40)
+            LOG_INFO("ec4cstack", "t=%.3f caller_lr=0x%08x arg_saved=0x%08x sp=0x%08x r3=0x%08x", up, rd64lo2(sp + 304), rd64lo2(sp + 232), sp, static_cast<uint32_t>(ctx.gpr[3]));
+    }
+    struct SKey { int sec; uint32_t fn; bool operator<(SKey const& o) const { return std::tie(sec,fn) < std::tie(o.sec,o.fn); } };
+    static std::map<SKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("scanloop", "sec=%d fn=0x%08x n=%llu", kk.sec, kk.fn, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,fn}]++;
+    return false;
+}
+/* SSX manche 277: entrees de f_0016ec4c (appelant des deux boucles de
+ * parcours, aucun appelant direct dans le lift manche 276) pour
+ * main_thread (0x1000000) seul, fenetre 0-45 s, agregees par (seconde,
+ * lr) : nomme l appel indirect reel. Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool ec4c_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    struct EKey { int sec; uint32_t lr; bool operator<(EKey const& o) const { return std::tie(sec,lr) < std::tie(o.sec,o.lr); } };
+    static std::map<EKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("ec4c", "sec=%d lr=0x%08x n=%llu", kk.sec, kk.lr, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,static_cast<uint32_t>(ctx.lr)}]++;
+    return false;
+}
+/* SSX manche 286/287: entrees des sept fonctions hotes qui appellent
+ * f_00a6c978 pour main (manche 285 : quatre s arretent apres sec4).
+ * Agregees par (seconde, fonction, thread, lr, r4) : le lr a l entree est
+ * l adresse de retour de l invocateur (appel indirect, table OPD), donc
+ * il nomme le site qui appelle ; r4 est le second argument du job/callback
+ * (identifiant de type). Flush partage entre toutes les fonctions, donc
+ * une fonction appelee une seule fois est quand meme journalisee.
+ * Les adresses sont celles des sites mesures, pas des chaines d appel.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+struct ProdKey {
+    int sec; unsigned id; uint32_t th; uint32_t lr; uint32_t r4;
+    bool operator<(ProdKey const& o) const {
+        return std::tie(sec,id,th,lr,r4) < std::tie(o.sec,o.id,o.th,o.lr,o.r4);
+    }
+};
+static std::map<ProdKey,unsigned long long> g_prod_agg;
+static std::mutex g_prod_m;
+static int g_prod_last = -1;
+template<unsigned ID>
+static bool producer_entry_probe(ppu::Context& ctx) {
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(g_prod_m);
+    if (g_prod_last < 0) g_prod_last = sec;
+    while (g_prod_last < sec) {
+        for (auto& [kk,vv] : g_prod_agg) {
+            if (kk.sec == g_prod_last)
+                LOG_INFO("producer", "sec=%d fn=%u th=0x%x lr=0x%08x r4=0x%08x n=%llu",
+                         kk.sec, kk.id, kk.th, kk.lr, kk.r4, vv);
+        }
+        for (auto it = g_prod_agg.begin(); it != g_prod_agg.end(); ) {
+            if (it->first.sec <= g_prod_last) it = g_prod_agg.erase(it); else ++it;
+        }
+        ++g_prod_last;
+    }
+    g_prod_agg[{sec,ID,ctx.thread_id,static_cast<uint32_t>(ctx.lr),static_cast<uint32_t>(ctx.gpr[4])}]++;
+    return false;
+}
+/* SSX manche 208: entrees des fonctions qui posent l etat de la tache
+ * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
+ * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
+ * (seconde, thread, fonction, argvaleur r4/r5) -- aucun log par appel.
+ * A l entree : be54 r3=objet dest, r4=valeur d etat ; b96c r3=objet,
+ * r5=valeur comparee a 5. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool taskobj_probe(ppu::Context& ctx) {
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    /* ctx.cia n est pas fiable a l entree de garde (manches 273/209 : il
+     * peut designer l appelant). Le site d appel est le lr : be54 a trois
+     * sites connus (a6d14c/a6e58c/a6ead4), b96c trois autres. */
+    const bool is_be54 = (ctx.lr == 0xa6d14cu || ctx.lr == 0xa6e58cu || ctx.lr == 0xa6ead4u);
+    const bool is_b96c = (ctx.lr == 0xa6bb34u || ctx.lr == 0xa6e528u || ctx.lr == 0xa6ed3cu);
+    const uint32_t val = is_be54 ? static_cast<uint32_t>(ctx.gpr[4]) : static_cast<uint32_t>(ctx.gpr[5]);
+    /* b96c est appelee aussi sur d autres objets (verrous/queues) : ne
+     * compter une pose 4 que si l objet porte encore l etat 2, seul cas
+     * d une vraie transition 2->4 d une tache. */
+    bool count4 = false;
+    if (is_b96c) {
+        const uint32_t ea = obj + 40;
+        if (vm::range_mapped(ea, 4))
+            count4 = (((vm::read32(ea) >> 28) & 0xfu) == 2u);
+    }
+    /* SSX manche 284/287: debit global des poses d etat (plusieurs adresses
+     * d objet, pas seulement 0x13aa3f18) pour Load/Unpack/Translate/main.
+     * be54 pose 0/1/2 (valeur en r4), b96c pose la fin de tache 4 (manche
+     * 283) : les deux sont comptes ici pour voir si le 2->4 tient le debit.
+     * add_guard n accepte qu une garde par adresse : la sonde setstate est
+     * fusionnee ici car taskobj_probe est enregistree apres elle. */
+    if (is_be54 || count4) {
+        const uint32_t th = ctx.thread_id;
+        if (th == 0x100000cu || th == 0x100000du || th == 0x100000eu || th == 0x1000000u) {
+            struct SKey { int sec; uint32_t th; uint32_t val; bool operator<(SKey const& o) const { return std::tie(sec,th,val) < std::tie(o.sec,o.th,o.val); } };
+            static std::map<SKey,unsigned long long> sagg;
+            static std::mutex sagg_m;
+            static int slast_sec = -1;
+            const int sec = static_cast<int>(up);
+            std::lock_guard slk(sagg_m);
+            if (slast_sec < 0) slast_sec = sec;
+            while (slast_sec < sec) {
+                for (auto& [kk,vv] : sagg) {
+                    if (kk.sec == slast_sec)
+                        LOG_INFO("setstate", "sec=%d th=0x%x val=%u n=%llu", kk.sec, kk.th, kk.val, vv);
+                }
+                for (auto it = sagg.begin(); it != sagg.end(); ) {
+                    if (it->first.sec <= slast_sec) it = sagg.erase(it); else ++it;
+                }
+                ++slast_sec;
+            }
+            sagg[{sec,th,count4 ? 4u : (val & 0xfu)}]++;
+        }
+    }
+    if (obj != 0x13aa3f18u) return false;
+    struct TKey { int sec; uint32_t th; uint32_t fn; uint32_t val; bool operator<(TKey const& o) const { return std::tie(sec,th,fn,val) < std::tie(o.sec,o.th,o.fn,o.val); } };
+    static std::map<TKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("taskobj", "sec=%d th=0x%x fn=0x%08x val=0x%08x n=%llu", kk.sec, kk.th, kk.fn, kk.val, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,ctx.thread_id,pc,val}]++;
+    return false;
+}
+/* SSX round 120: entry of f_005a2a14, the caller whose indirect call
+ * (lr 0x5a2ad4) guards the sceNpLookupInit+sceNpManagerGetStatus site that
+ * our FGGameSim executes and RPCS3 never does (round 119 diff). At entry
+ * r3 is the site object; the indirect chain is read from [obj+1648] here,
+ * before f_0022e274 runs. Filter FGGameSim only, emit on chain change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool npgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t base, uint32_t off) {
+        return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu;
+    };
+    const uint32_t p1648 = rd(obj, 1648);
+    const uint32_t s0 = rd(p1648, 0);
+    const uint32_t s8 = rd(s0, 8);
+    const uint32_t ctr = rd(s8, 0);
+    static uint32_t last_obj = 0xffffffffu, last_ctr = 0xffffffffu;
+    if (obj == last_obj && ctr == last_ctr) return false;
+    last_obj = obj;
+    last_ctr = ctr;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    LOG_INFO("npgate", "#%d th=0x%x lr=0x%08x obj=0x%08x [obj+1648]=0x%08x [+0]=0x%08x [+8]=0x%08x ctr=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, p1648, s0, s8, ctr);
+    return false;
+}
+
+/* SSX round 125: entry of f_00c32ccc, the function whose cascade calls
+ * sys_net_initialize_network_ex on our FGGameSim and is never entered on
+ * RPCS3's FGGameSim (rounds 121-124). At entry lr names the caller among
+ * 0x5a309c / 0x9ef960 / 0xb75bdc. Filter FGGameSim only, emit on lr change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool netchain_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    static uint32_t last_lr = 0xffffffffu;
+    if (lr == last_lr) return false;
+    last_lr = lr;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t glob = vm::range_mapped(0x1af0f68u, 4) ? vm::read32(0x1af0f68u) : 0xdeadbeefu;
+    LOG_INFO("netchain", "#%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x glob3944=0x%08x",
+             k, ctx.thread_id, lr, static_cast<uint32_t>(ctx.gpr[3]),
+             static_cast<uint32_t>(ctx.gpr[4]), glob);
+    return false;
+}
+
+/* SSX round 134: entry of f_00f87cd4, the Lua lock wrapper whose
+ * get_id/lock loop FGGameSim repeats after LoadModule(0x16) instead of
+ * reaching the Lua syscall in f_00f86f84 (rounds 132-133). At entry
+ * r3 is the lock object: [obj+0]=counter, [obj+8]=owner thread id.
+ * Filter FGGameSim only, emit on (obj,counter,owner) change.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool lualock_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd32 = [&](uint32_t ea) { return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu; };
+    auto rd64 = [&](uint32_t ea) { return (ea && vm::range_mapped(ea, 8)) ? static_cast<uint32_t>(vm::read64(ea)) : 0xdeadbeefu; };
+    const uint32_t cnt = rd32(obj);
+    const uint32_t own = rd64(obj + 8);
+    static uint32_t last_obj = 0xffffffffu, last_cnt = 0xffffffffu, last_own = 0xffffffffu;
+    if (obj == last_obj && cnt == last_cnt && own == last_own) return false;
+    last_obj = obj; last_cnt = cnt; last_own = own;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    LOG_INFO("lualock", "#%d th=0x%x lr=0x%08x obj=0x%08x [obj+0]=0x%08x [obj+8]=0x%08x r4=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, cnt, own,
+             static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
+
+/* SSX round 137: same gate, also walk the full guest stack at the first
+ * lualock entries so the looping caller above f_00f775f4 is named (the
+ * fs parent f_00f6bc80 is never entered on our FGGameSim, rounds 135-136).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool lualock_stack_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 4) return false;
+    std::string bt;
+    char b[40];
+    std::snprintf(b, sizeof b, "lr %08x", static_cast<uint32_t>(ctx.lr));
+    bt += b;
+    uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
+    for (int i = 0; i < 48 && sp && vm::range_mapped(sp, 24); i++) {
+        const uint32_t next = static_cast<uint32_t>(vm::read64(sp));
+        if (!next || next <= sp || !vm::range_mapped(next, 24)) break;
+        const uint32_t flr = static_cast<uint32_t>(vm::read64(next + 16));
+        std::snprintf(b, sizeof b, " %08x", flr);
+        bt += b;
+        sp = next;
+    }
+    LOG_INFO("lualockstack", "#%d th=0x%x r3=0x%08x stack:%s", k, ctx.thread_id,
+             static_cast<uint32_t>(ctx.gpr[3]), bt.c_str());
+    return false;
+}
+/* SSX round 126: full guest stack at the sys_net_initialize_network_ex
+ * import, captured through its tap (args + result, live thread context).
+ * The back-chain walk ([r1] next frame, LR at [next+16]) is the same walk
+ * guest_backtrace already uses; here it is taken at the exact import the
+ * round 123-125 diff isolated, so one RPCS3 pass can breakpoint every
+ * call site of the chain. Environment: PS3BASE_NETSTACK=1 */
+static void netstack_tap(const uint64_t* args, uint64_t result) {
+    (void)args; (void)result;
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) >= 4) return;
+    guest::Thread* t = guest::current();
+    if (!t || t->id != 0x1000014u) return;
+    std::string bt;
+    char b[40];
+    std::snprintf(b, sizeof b, "lr %08x", static_cast<uint32_t>(t->ctx.lr));
+    bt += b;
+    uint32_t sp = static_cast<uint32_t>(t->ctx.gpr[1]);
+    for (int i = 0; i < 48 && sp && vm::range_mapped(sp, 24); i++) {
+        const uint32_t next = static_cast<uint32_t>(vm::read64(sp));
+        if (!next || next <= sp || !vm::range_mapped(next, 24)) break;
+        const uint32_t flr = static_cast<uint32_t>(vm::read64(next + 16));
+        std::snprintf(b, sizeof b, " %08x", flr);
+        bt += b;
+        sp = next;
+    }
+    LOG_INFO("netstack", "th=0x%x r1=0x%08x ret=0x%llx stack:%s", t->id,
+             static_cast<uint32_t>(t->ctx.gpr[1]),
+             static_cast<unsigned long long>(result), bt.c_str());
+}
+static hle::TapReg netstack_reg("sys_net", "sys_net_initialize_network_ex", netstack_tap);
+
+/* SSX round 139: entries of the linear chain in f_00f62310 (lock ->
+ * f_00f6ba90 -> fs parent f_00f6bc80, rounds 137-138). Name which link
+ * never runs or returns without calling on our FGGameSim. Filter
+ * FGGameSim only, emit on (site,args) change, capped.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as npgate above) */
+static bool luaentry_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    static uint32_t last3 = 0xffffffffu, last4 = 0xffffffffu, last5 = 0xffffffffu, last6 = 0xffffffffu;
+    const uint32_t a3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[4]);
+    const uint32_t a5 = static_cast<uint32_t>(ctx.gpr[5]);
+    const uint32_t a6 = static_cast<uint32_t>(ctx.gpr[6]);
+    if (a3 == last3 && a4 == last4 && a5 == last5 && a6 == last6) return false;
+    last3 = a3; last4 = a4; last5 = a5; last6 = a6;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 40) return false;
+    LOG_INFO("luaentry", "#%d th=0x%x pc=0x%08x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x",
+             k, ctx.thread_id, pc, static_cast<uint32_t>(ctx.lr), a3, a4, a5, a6);
+    return false;
+}
+/* SSX manche 160: entree de f_003ad748, corps des deux threads anonymes
+ * crees par FGGameSim. Logge les champs du descripteur (r3=arg) que le
+ * corps lit : [arg+0] (objet des deux appels indirects), [arg+4] (file
+ * passee a l attente syscall 107 dans f_0045c9a4), [arg+16]/[arg+28]
+ * (pairesse OPD des appels lr 3ad7dc/3ad808), [arg+24] (bit arme au
+ * demarrage). Filtre : seulement ces deux threads (ids 0x1000018/19),
+ * emission sur changement du tuple, cap 20.
+ * Environment: PS3BASE_NPGATE_PROBE=1 (same gate as luaentry above) */
+static bool anondesc_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000018u && ctx.thread_id != 0x1000019u) return false;
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) {
+        return (arg && vm::range_mapped(arg + off, 4)) ? vm::read32(arg + off) : 0xdeadbeefu;
+    };
+    const uint32_t v0 = rd(0), v4 = rd(4), v16 = rd(16), v24 = rd(24), v28 = rd(28);
+    /* Etat separe par thread (manche 163) : le tuple global masquait le
+     * second anonyme derriere le premier. */
+    static uint32_t last18[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    static uint32_t last19[5] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    uint32_t* last = (ctx.thread_id == 0x1000018u) ? last18 : last19;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 40) return false;
+    if (v0 == last[0] && v4 == last[1] && v16 == last[2] && v24 == last[3] && v28 == last[4]) return false;
+    last[0] = v0; last[1] = v4; last[2] = v16; last[3] = v24; last[4] = v28;
+    LOG_INFO("anondesc", "#%d th=0x%x lr=0x%08x arg=0x%08x [+0]=0x%08x [+4]=0x%08x [+16]=0x%08x [+24]=0x%08x [+28]=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), arg, v0, v4, v16, v24, v28);
+    return false;
+}
+/* SSX manche 172: predicat de l attente des anonymes (f_003ac97c,
+ * syscall 107, lr 3aca20). A son entree, r4 pointe le descripteur
+ * source : compteurs lus par le lift = attendu = [[r4+16]+16],
+ * drapeau = octet [[[r4+16]+16]+4], actuel = [[[r4+16]+16]+8]
+ * (+ le compteur [desc+16] lui-meme). Filtre : seuls les anonymes
+ * (ids 0x1000018/19), emission sur changement, cap 30.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool condpred_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000018u && ctx.thread_id != 0x1000019u) return false;
+    const uint32_t src = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    auto rd8 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 1)) ? vm::ptr(ea)[0] : 0xffu;
+    };
+    const uint32_t d16 = rd32(src + 16);
+    const uint32_t attendu = d16 ? rd32(d16 + 16) : 0xdeadbeefu;
+    const uint32_t flag = d16 ? rd8(d16 + 4) : 0xffu;
+    const uint32_t actuel = d16 ? rd32(d16 + 16) : 0xdeadbeefu;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 30) return false;
+    LOG_INFO("condpred", "#%d th=0x%x lr=0x%08x src=0x%08x desc16=0x%08x attendu=0x%08x drapeau=0x%02x actuel=0x%08x r3=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), src, d16, attendu, flag, actuel, static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
+/* SSX manche 178: compte les entrees des deux wrappers du compteur
+ * de la cond des anonymes : f_003f3c08 (0->1, lr du store 003f3c5c)
+ * et f_003acb10 (1->0 a l entree de f_003ac97c). Tous threads, cap
+ * par fonction, pour comparer le nombre d appels avant chaque
+ * entree d anonyme a RPCS3 (2 paires 0->1->0 avant les stats).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool ctrwrap_inc_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 60)
+        LOG_INFO("ctrwrap", "inc #%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
+static bool ctrwrap_dec_probe(ppu::Context& ctx) {
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k < 60)
+        LOG_INFO("ctrwrap", "dec #%d th=0x%x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x", k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]));
+    return false;
+}
+/* SSX manche 182: entrees de l emetteur FG (f_003f2a40) et de son
+ * appelant (f_003f2bd0), filtree FGGameSim seulement. Logge les
+ * conditions lues dans le lift : pour f_003f2bd0 r4arg et
+ * [[r3+12]+44] ; pour f_003f2a40 octet [r3+60], [r3+16], tete de
+ * file [r3+24]. Cap 80 par fonction.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool emitgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 80) return false;
+    const uint32_t r3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t r4 = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    auto rd8 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 1)) ? vm::ptr(ea)[0] : 0xffu;
+    };
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    if (pc == 0x003f2a40u) {
+        LOG_INFO("emitgate", "in #%d lr=0x%08x obj=0x%08x b60=0x%02x c16=0x%08x tete24=0x%08x arg4=0x%08x", k, static_cast<uint32_t>(ctx.lr), r3, rd8(r3 + 60), rd32(r3 + 16), rd32(r3 + 24), r4);
+    } else {
+        const uint32_t o12 = rd32(r3 + 12);
+        const uint32_t c44 = o12 ? rd32(o12 + 44) : 0xdeadbeefu;
+        LOG_INFO("emitgate", "bd0 #%d lr=0x%08x obj=0x%08x r4=0x%08x plus12=0x%08x plus44=0x%08x b60=0x%02x", k, static_cast<uint32_t>(ctx.lr), r3, r4, o12, c44, rd8(r3 + 60));
+    }
+    return false;
+}
+/* SSX manche 184: entrees de f_003b5ff0 (appelant indirect de
+ * f_003f2bd0 via OPD lu dans [r3+24]), filtree FGGameSim.
+ * A l entree : obj=r3 d origine, arg=r4 d origine ; condition du
+ * lift = [obj+24] != 0, cible = [[[obj+24]+8]+0] (code),
+ * TOC = [[[obj+24]+8]+4]. Cap 500 (appels rares dans run182).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool bd0caller_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 500) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    const uint32_t f24 = rd32(obj + 24);
+    const uint32_t opd = f24 ? rd32(f24 + 8) : 0xdeadbeefu;
+    const uint32_t codeaddr = (opd && opd != 0xdeadbeefu) ? rd32(opd + 0) : 0xdeadbeefu;
+    const uint32_t tocaddr = (opd && opd != 0xdeadbeefu) ? rd32(opd + 4) : 0xdeadbeefu;
+    LOG_INFO("bd0caller", "#%d lr=0x%08x obj=0x%08x arg=0x%08x f24=0x%08x opd8=0x%08x code=0x%08x toc=0x%08x", k, static_cast<uint32_t>(ctx.lr), obj, arg, f24, opd, codeaddr, tocaddr);
+    return false;
+}
+/* SSX manche 188: entrees de la chaine stat gfx (f_003ae78c ->
+ * f_00456094 -> f_00f86b7c syscall 808), filtree FGGameSim.
+ * A l entree de 00456094/003ae78c : r3=objet dest, r4=source
+ * ([[r4+0]&~3]+8 = chemin pour 00456094). Cap 120 par site.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool statchain_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 120) return false;
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    const char* what = (pc == 0x003ae78cu) ? "ae78c" : (pc == 0x00456094u) ? "456094" : "f86b7c";
+    LOG_INFO("statchain", "%s #%d lr=0x%08x r3=0x%08x r4=0x%08x", what, k, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1283,6 +2141,137 @@ static bool loop_flag_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* PS3BASE_COPIER_PROBE=1: SSX FileCopier true entry, observation only.
+ *
+ * The journal entry 0x1a76d90 is an OPD slot: call_opd reads code+TOC and
+ * dispatches to 0xa7f944 (measured in the EBOOT). f_00a7f944 reads the
+ * work object r3 fields +16/+20/+24/+36, branches on the +24 byte, calls a
+ * +36/vtable pointer, decrements +40, then f_00028518 (call_import 318).
+ * The earlier guards on 0x1a7594/0x1a76c8/0x1aed38 were generic EA helpers
+ * (run17-18: filtered, zero hits on FileCopier); they are kept filtered
+ * below only as a cross-check and must stay silent on this thread. */
+static bool copier_true_entry_probe(ppu::Context& ctx) {
+    /* f_00a7f944(work object in r3): log every field it branches on. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    auto rb = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 1)) ? vm::ptr(obj + off)[0] : 0xffu; };
+    const uint32_t p36 = rd(36);
+    const uint32_t p16 = rd(16);
+    LOG_INFO("copierprobe", "true-entry #%d th=0x%x '%s' lr=0x%08x obj=0x%08x [+8]=0x%08x [+12]=0x%08x [+16]=0x%08x [+20]=0x%08x [+24]=0x%02x [+32]=0x%08x [+36]=0x%08x [+40]=0x%08x [+44]=0x%08x p36[+0]=0x%08x p16[+0]=0x%08x p16[+8]=0x%08x",
+             k, ctx.thread_id, self->name.c_str(), static_cast<uint32_t>(ctx.lr), obj,
+             rd(8), rd(12), p16, rd(20), rb(24), rd(32), p36, rd(40), rd(44),
+             (p36 && vm::range_mapped(p36, 4)) ? vm::read32(p36) : 0xdeadbeefu,
+             (p16 && vm::range_mapped(p16, 4)) ? vm::read32(p16) : 0xdeadbeefu,
+             (p16 && vm::range_mapped(p16 + 8, 4)) ? vm::read32(p16 + 8) : 0xdeadbeefu);
+    return false;
+}
+static bool copier_branch_probe(ppu::Context& ctx) {
+    /* Inside f_00a7f944: r30=work obj, r31=[obj+16]=p16. bc_cond(12,2) is true
+     * iff the compared field is ZERO (ops.h:130-134: EQ bit set when equal).
+     * Guards sit on the three indirect-call blocks; the one that fires names
+     * the taken branch and the ctr it dispatch­es through. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[30]);
+    const uint32_t p16 = static_cast<uint32_t>(ctx.gpr[31]);
+    auto rd = [&](uint32_t base, uint32_t off) { return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "branch #%d th=0x%x cia=0x%08x lr=0x%08x ctr=0x%08x obj(r30)=0x%08x p16(r31)=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x obj[+24]=0x%08x obj[+36]=0x%08x p16[+0]=0x%08x p16[+4]=0x%08x p16[+8]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.cia), static_cast<uint32_t>(ctx.lr),
+             static_cast<uint32_t>(ctx.ctr), obj, p16,
+             static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]),
+             rd(obj, 24), rd(obj, 36), rd(p16, 0), rd(p16, 4), rd(p16, 8));
+    return false;
+}
+static bool sysutil_dispatch_probe(ppu::Context& ctx) {
+    /* f_00028340 entry: log ctr/r3 so the bo=12 branch truth table is measured,
+     * not assumed. Unfiltered but capped: this callback may be entered often. */
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 32) return false;
+    const guest::Thread* self = guest::current();
+    LOG_INFO("sysdispatch", "entry #%d th=0x%x '%s' lr=0x%08x ctr=0x%08x r3=%llu r4=0x%x",
+             k, ctx.thread_id, self ? self->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.ctr),
+             static_cast<unsigned long long>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
+static bool copier_vtable_probe(ppu::Context& ctx) {
+    /* f_00f236ac(r3=p16): r31=[r3+4] decides early return L_f236fc. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t base, uint32_t off) { return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu; };
+    const uint32_t field4 = rd(obj, 4);
+    LOG_INFO("copierprobe", "vtable236 #%d th=0x%x lr=0x%08x r3(p16)=0x%08x r4=0x%08x r5=0x%08x [+0]=0x%08x [+4]=0x%08x %s [+8]=0x%08x [+12]=0x%08x [+16]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]),
+             rd(obj, 0), field4, field4 == 0 ? "EARLY-RETURN" : "WORK",
+             rd(obj, 8), rd(obj, 12), rd(obj, 16));
+    return false;
+}
+static bool copier_creator_probe(ppu::Context& ctx) {
+    /* Filter first, count second: run17 showed f_001a7594 is a generic EA
+     * spawner called in a loop by LoopSimulation (obj 0x407ff438); the
+     * FileCopier object is 0x1be55b0. Counting every call burned the whole
+     * budget on the wrong thread before 3 s. */
+    const uint32_t want = static_cast<uint32_t>(ctx.gpr[3]);
+    const guest::Thread* self = guest::current();
+    const bool is_copier = (want == 0x01be55b0u) || (self && self->name.find("FileCopier") != std::string::npos);
+    if (!is_copier) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "creator #%d th=0x%x lr=0x%08x r3(obj)=0x%08x r4=0x%08x r5=0x%08x obj[+0]=0x%08x [+4]=0x%08x [+8]=0x%08x [+16]=0x%08x [+20]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             static_cast<uint32_t>(ctx.gpr[4]), static_cast<uint32_t>(ctx.gpr[5]),
+             rd(0), rd(4), rd(8), rd(16), rd(20));
+    return false;
+}
+
+static bool copier_entry_probe(ppu::Context& ctx) {
+    const uint32_t want = static_cast<uint32_t>(ctx.gpr[3]);
+    const guest::Thread* self = guest::current();
+    const bool is_copier = (want == 0x01be55b0u) || (self && self->name.find("FileCopier") != std::string::npos);
+    if (!is_copier) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 16) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    auto rd = [&](uint32_t off) { return (obj && vm::range_mapped(obj + off, 4)) ? vm::read32(obj + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "entry #%d th=0x%x lr=0x%08x r3(obj)=0x%08x obj[+0]=0x%08x [+4]=0x%08x [+8]=0x%08x [+16]=0x%08x [+20]=0x%08x [+24]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj,
+             rd(0), rd(4), rd(8), rd(16), rd(20), rd(24));
+    return false;
+}
+
+static bool copier_pop_probe(ppu::Context& ctx) {
+    /* f_001aed38(obj, queue, timeout=0): r3=object, r4=queue ptr, r5=timeout. */
+    const guest::Thread* self = guest::current();
+    if (!self || self->name.find("FileCopier") == std::string::npos) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 32) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t q = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd = [&](uint32_t base, uint32_t off) { return (base && vm::range_mapped(base + off, 4)) ? vm::read32(base + off) : 0xdeadbeefu; };
+    LOG_INFO("copierprobe", "pop #%d th=0x%x lr=0x%08x obj=0x%08x q=0x%08x timeout=%lld obj[+20]=0x%08x q[+20]=0x%08x q[+24]=0x%08x",
+             k, ctx.thread_id, static_cast<uint32_t>(ctx.lr), obj, q,
+             static_cast<long long>(ctx.gpr[5]), rd(obj, 20), rd(q, 20), rd(q, 24));
+    return false;
+}
 static bool cache_build_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1640,7 +2629,66 @@ void init() {
         LOG_INFO("cadwho", "writer probes armed");
     }
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
+    if (std::getenv("PS3BASE_SYSDISPATCH_PROBE")) add_guard(0x28340, sysutil_dispatch_probe);
+    if (std::getenv("PS3BASE_COPIER_PROBE")) {
+        add_guard(0xa7f944, copier_true_entry_probe);
+        add_guard(0xa7f9a8, copier_branch_probe);
+        add_guard(0xa7f9bc, copier_branch_probe);
+        add_guard(0xa7f9e8, copier_branch_probe);
+        add_guard(0xf236ac, copier_vtable_probe);
+        add_guard(0x1a7594, copier_creator_probe);
+        add_guard(0x1a76c8, copier_entry_probe);
+        add_guard(0x1aed38, copier_pop_probe);
+        LOG_INFO("copierprobe", "guards installed: f_00a7f944 (true FileCopier entry), f_001a7594 (creator xcheck), f_001a76c8 (entry xcheck), f_001aed38 (pop xcheck)");
+    }
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
+    if (std::getenv("PS3BASE_TLS_ENTRY_PROBE")) {
+        add_guard(0x300043c4, tls_entry_probe);
+        add_guard(0x30004278, tls_pool_entry_probe);
+        add_guard(0x00a6b7e0, arg40_probe);
+        add_guard(0x00a6be54, setstate_probe);
+        add_guard(0x00a6be54, taskobj_probe);
+        add_guard(0x00a6b96c, taskobj_probe);
+        add_guard(0x012eaad8, transwait_probe);
+        add_guard(0x00a6ed98, unpackgate_probe);
+        add_guard(0x00a70e98, unpackins_probe);
+        add_guard(0x00a6d2e0, mainloop_probe);
+        add_guard(0x00a6c978, thunkcall_probe);
+        // f_XXX deduites du corps contenant le site, pas du wrapper le plus
+        // proche (manche 286 : premier essai sur f_006f8224 = 0 entree).
+        add_guard(0x006f82c0, producer_entry_probe<1>);
+        add_guard(0x006f9694, producer_entry_probe<2>);
+        add_guard(0x011cb180, producer_entry_probe<3>);
+        add_guard(0x0022d294, producer_entry_probe<4>);
+        add_guard(0x0039a894, producer_entry_probe<5>);
+        add_guard(0x006f9054, producer_entry_probe<6>);
+        add_guard(0x006f8c74, producer_entry_probe<7>);
+        add_guard(0x00d162fc, producer_entry_probe<8>);
+        LOG_INFO("producer", "guards: fn1=0x006f82c0 fn2=0x006f9694 fn3=0x011cb180 fn4=0x0022d294 fn5=0x0039a894 fn6=0x006f9054 fn7=0x006f8c74 fn8=0x00d162fc");
+        add_guard(0x00d16f64, thunk2_probe);
+        add_guard(0x00d1645c, scanloop_probe);
+        add_guard(0x00d16668, scanloop_probe);
+        add_guard(0x0016ec4c, ec4c_probe);
+    }
+    if (std::getenv("PS3BASE_NPGATE_PROBE")) {
+        add_guard(0x005a2a14, npgate_probe);
+        add_guard(0x00c32ccc, netchain_probe);
+        add_guard(0x00f87cd4, lualock_probe);
+        add_guard(0x00f87cd4, lualock_stack_probe);
+        add_guard(0x00f62310, luaentry_probe);
+        add_guard(0x00f6ba90, luaentry_probe);
+        add_guard(0x00f6bc80, luaentry_probe);
+        add_guard(0x003ad748, anondesc_probe);
+        add_guard(0x003ac97c, condpred_probe);
+        add_guard(0x003f3c08, ctrwrap_inc_probe);
+        add_guard(0x003acb10, ctrwrap_dec_probe);
+        add_guard(0x003f2a40, emitgate_probe);
+        add_guard(0x003f2bd0, emitgate_probe);
+        add_guard(0x003b5ff0, bd0caller_probe);
+        add_guard(0x003ae78c, statchain_probe);
+        add_guard(0x00456094, statchain_probe);
+        add_guard(0x00f86b7c, statchain_probe);
+    }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
         add_guard(0x5331e0, thread_exit_probe);

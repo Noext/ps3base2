@@ -2,6 +2,9 @@
 #include "waitstats.h"
 
 #include "runtime/syncwatch.h"
+#include "runtime/log.h"
+#include <map>
+#include <tuple>
 
 #include <atomic>
 #include <cstdlib>
@@ -228,9 +231,54 @@ LV2_SYSCALL(106, sys_cond_destroy) {
     return CELL_OK;
 }
 
+/* SSX manche 200: trace ciblee des conds AssetStream (86004600 Load,
+ * 86004900 Translate, 86004b00/8601b100 Unpack). Compteurs par cond,
+ * aucun plafond partage : la trace globale (cap 200) saturait des 3 s. */
+static bool asset_cond(uint32_t id) {
+    return id == 0x86004600u || id == 0x86004900u || id == 0x86004b00u || id == 0x8601b100u;
+}
+/* Manche 202: agregation fenetree 0-45 s des traces filtrees
+ * condanon+condasset. Compteurs par (seconde, cond, thread, type)
+ * vides une ligne par seconde (~25 s x poche) au lieu d ecrire
+ * chaque evenement (qui saturait avant la fenetre des trous). */
+struct AggKey { int sec; uint32_t id; uint32_t th; int kind; bool operator<(AggKey const& o) const { return std::tie(sec,id,th,kind) < std::tie(o.sec,o.id,o.th,o.kind); } };
+static std::map<AggKey,unsigned long long> g_condagg;
+static std::mutex g_condagg_m;
+static int g_agg_last_sec = -1;
+static void condagg_add(uint32_t id, uint32_t th, int kind) {
+    const double up = logging::uptime();
+    /* SSX manche 299: la fenetre 0-45 s cachait le chargement de niveau
+     * (arrive vers 130 s). Etendue a 230 s pour voir qui signale/attend
+     * 0x86004600 pendant ce chargement. */
+    if (up >= 230.0) return;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(g_condagg_m);
+    if (g_agg_last_sec < 0) g_agg_last_sec = sec;
+    while (g_agg_last_sec < sec) {
+        for (auto& [k,v] : g_condagg) {
+            if (k.sec == g_agg_last_sec)
+                LOG_INFO("condagg", "sec=%d id=0x%08x th=0x%x kind=%d n=%llu", k.sec, k.id, k.th, k.kind, v);
+        }
+        for (auto it = g_condagg.begin(); it != g_condagg.end(); ) {
+            if (it->first.sec <= g_agg_last_sec) it = g_condagg.erase(it); else ++it;
+        }
+        ++g_agg_last_sec;
+    }
+    g_condagg[{sec,id,th,kind}]++;
+}
 LV2_SYSCALL(107, sys_cond_wait) {
     waits::Timer _w(waits::COND_WAIT);
     auto c = get<Cond>(u32arg(ctx, 0));
+    /* SSX manche 171: trace ciblee sur la cond des anonymes (id observe
+     * au statut : 0x86027500). Sans plafond parasite : on ne journalise
+     * QUE cette cond, donc pas de compteur partage avec le demarrage. */
+    if (u32arg(ctx, 0) == 0x86027500u) {
+        static std::atomic<int> nw{0};
+        condagg_add(0x86027500u, current_thread_id(), 0);
+    }
+    if (asset_cond(u32arg(ctx, 0))) {
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 0);
+    }
     if (!c) return CELL_ESRCH;
     /* PS3BASE_COND_TRACE: name the cond, its mutex owner and the timeout. A
      * guest that waits forever on a cond nobody signals hangs without a crash,
@@ -238,14 +286,16 @@ LV2_SYSCALL(107, sys_cond_wait) {
      * exactly the shape of the Red Dead Redemption freeze. Counting signals and
      * waits by cond id is what tells "never signalled" from "signalled on the
      * wrong object". */
+    /* Manche 200: plafond 200 supprime (il rendait toute absence apres ~3 s
+     * non probante, deux fois). La trace globale n est active que sous
+     * PS3BASE_COND_TRACE explicite ; les traces filtrees condanon/condasset
+     * restent les voies sans plafond parasite. */
     static const bool ctrace = std::getenv("PS3BASE_COND_TRACE") != nullptr;
     if (ctrace) {
-        static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 200)
-            LOG_INFO("cond", "wait id=0x%08x mutex=0x%08x owner=0x%x timeout=%llu lr=0x%08x",
-                     u32arg(ctx, 0), u32arg(ctx, 1), c->mutex->owner,
-                     static_cast<unsigned long long>(u64arg(ctx, 1)),
-                     static_cast<uint32_t>(ctx.lr));
+        LOG_INFO("cond", "wait id=0x%08x mutex=0x%08x owner=0x%x timeout=%llu lr=0x%08x",
+                 u32arg(ctx, 0), u32arg(ctx, 1), c->mutex->owner,
+                 static_cast<unsigned long long>(u64arg(ctx, 1)),
+                 static_cast<uint32_t>(ctx.lr));
     }
     auto& m = *c->mutex;
     uint32_t me = current_thread_id();
@@ -267,12 +317,17 @@ LV2_SYSCALL(107, sys_cond_wait) {
 
 LV2_SYSCALL(108, sys_cond_signal) {
     auto c = get<Cond>(u32arg(ctx, 0));
+    if (u32arg(ctx, 0) == 0x86027500u) {
+        static std::atomic<int> ns{0};
+        condagg_add(0x86027500u, current_thread_id(), 1);
+    }
+    if (asset_cond(u32arg(ctx, 0))) {
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 1);
+    }
     if (!c) return CELL_ESRCH;
     if (std::getenv("PS3BASE_COND_TRACE")) {
-        static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 200)
-            LOG_INFO("cond", "signal id=0x%08x waiters=%zu lr=0x%08x",
-                     u32arg(ctx, 0), c->waiters.size(), static_cast<uint32_t>(ctx.lr));
+        LOG_INFO("cond", "signal id=0x%08x waiters=%zu lr=0x%08x",
+                 u32arg(ctx, 0), c->waiters.size(), static_cast<uint32_t>(ctx.lr));
     }
     std::lock_guard lk(c->mutex->m);
     if (!c->waiters.empty()) {
@@ -285,6 +340,13 @@ LV2_SYSCALL(108, sys_cond_signal) {
 
 LV2_SYSCALL(109, sys_cond_signal_all) {
     auto c = get<Cond>(u32arg(ctx, 0));
+    if (u32arg(ctx, 0) == 0x86027500u) {
+        static std::atomic<int> ns{0};
+        condagg_add(0x86027500u, current_thread_id(), 2);
+    }
+    if (asset_cond(u32arg(ctx, 0))) {
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 2);
+    }
     if (!c) return CELL_ESRCH;
     std::lock_guard lk(c->mutex->m);
     for (auto* w : c->waiters) w->woken = true;
@@ -455,6 +517,18 @@ LV2_SYSCALL(94, sys_semaphore_post) {
     if (!semaphore_post_fits(s->value, n, s->max)) return CELL_EBUSY;
     s->value += n;
     for (int32_t k = 0; k < n; k++) syncwatch::pop(syncwatch::K_SEMAPHORE, u32arg(ctx, 0));
+    /* Measurement only (SSX round 56): env-gated bounded count of posts by
+     * id and calling thread, so a semaphore nobody posts is proven, not
+     * inferred from the waiter staying blocked. No value or wakeup changes. */
+    if (std::getenv("PS3BASE_SEM_POST_TRACE")) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 60) {
+            const guest::Thread* self = guest::current();
+            LOG_INFO("sempost", "post id=0x%x n=%d value=%d by th=0x%x '%s' lr=0x%08x",
+                     u32arg(ctx, 0), n, s->value, ctx.thread_id,
+                     self ? self->name.c_str() : "?", static_cast<uint32_t>(ctx.lr));
+        }
+    }
     s->cv.notify_all();
     return CELL_OK;
 }

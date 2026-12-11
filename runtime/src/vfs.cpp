@@ -130,6 +130,13 @@ std::string host_path(const std::string& guest) {
     return {};
 }
 
+void remount(const std::string& guest_prefix, const std::string& host_dir) {
+    init();
+    for (auto& m : g_mounts) {
+        if (m.guest == guest_prefix) { m.host = host_dir; break; }
+    }
+}
+
 std::string disc_root() { init(); return g_disc; }
 std::string patch_root() { init(); return g_patch; }
 const Psf& disc_sfo() { init(); return g_disc_sfo; }

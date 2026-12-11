@@ -785,7 +785,7 @@ def looks_like_function(img, a, b):
     return all(mnemonic(w) for w in ws) and ws[-1] == 0x4E800020 and not any(((w >> 23) & 0xFF) in range(0x70, 0x90) and (w & 0xFFFF) == 0 for w in ws)
 
 
-def seeds_outside_functions(img, seeds, log=None):
+def seeds_outside_functions(img, seeds, log=None, allow_split=None):
     """Drop seeds that fall inside a function the lift already found.
 
     A seed is a claim about where a function STARTS. explore() stops at any
@@ -800,6 +800,18 @@ def seeds_outside_functions(img, seeds, log=None):
     translated, and the address is a landing pad, not an entry. Rejected seeds
     are logged, because a discovery that is silently dropped looks like the
     loop not working.
+
+    EXCEPT for a seed the runtime DISCOVERED (allow_split, from
+    gen/indirect_seeds.txt): the title was seen jumping there, so it is an
+    entry the lift missed, not a landing pad -- a computed jump lands on a
+    label, and the pass that produced the span did not know the label was an
+    entry. Those are allowed to split the function. It is safe now because
+    codegen.py refuses to emit a label it does not own: a target out of
+    f.insns goes through call_indirect (goto(), 712), through the default arm
+    of a switch (805), or through call_indirect (698). The failure that
+    motivated the rule -- `use of undeclared label L_3b0002c8` in
+    libavcdec_000.cpp -- was a STATIC seed cutting a function whose jump table
+    then pointed past the cut; static seeds are still refused here.
     """
     if not seeds:
         return set()
@@ -827,16 +839,20 @@ def seeds_outside_functions(img, seeds, log=None):
                     break
         if inside is None:
             keep.add(s)
+        elif allow_split and s in allow_split:
+            keep.add(s)
+            if log is not None:
+                log("splitting function 0x%08x at 0x%08x (discovery)" % (inside, s))
         elif log is not None:
             log("seed 0x%08x is inside function 0x%08x -- rejected (a landing pad, not an entry)" % (s, inside))
     return keep
 
 
-def discover(img, extra=(), log=None):
-    # Seeds first go through the interior test: claiming an address that is
-    # already inside a translated function splits that function and produces a
-    # label the generator never emits.
-    extra = seeds_outside_functions(img, extra, log)
+def discover(img, extra=(), log=None, allow_split=None):
+    # Seeds first go through the interior test: a static seed claiming an
+    # address inside a translated function is refused (see the docstring); a
+    # seed the runtime discovered is allowed through and splits the function.
+    extra = seeds_outside_functions(img, extra, log, allow_split)
     entries = {c for c, _ in img.opd if img.in_text(c)} | set(extra)
     funcs = {}
     pending = set(entries)

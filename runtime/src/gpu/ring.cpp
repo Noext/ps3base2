@@ -92,17 +92,34 @@ bool create() {
 
 bool ring_alloc(VkDeviceSize size, VkDeviceSize align, RingAlloc& out) {
     if (!g_ptr && !create()) return false;
-    const uint64_t serial = frame_serial();
+    uint64_t serial = frame_serial();
     if (serial != g_serial) {
         g_serial = serial;
         g_base = (serial % RING_SLOTS) * g_slot;
         g_head = 0;
     }
-    const VkDeviceSize start = (g_head + align - 1) & ~(align - 1);
+    VkDeviceSize start = (g_head + align - 1) & ~(align - 1);
     if (start + size > g_slot) {
-        LOG_WARN("gpu", "ring buffer exhausted in one frame (%llu bytes requested)",
-                 static_cast<unsigned long long>(size));
-        return false;
+        /* A guest frame that outgrows its slot must stream, not drop draws:
+         * submit what is recorded, recycle this slot, and retry once on the
+         * fresh slot. Only a request bigger than a whole slot still fails.
+         * The bound is g_slot, not RING_SIZE: the host fallback slot is 64 MiB,
+         * and a RING_SIZE test here would read 256 MiB past it. */
+        if (!ring_recycle_now()) {
+            LOG_WARN("gpu", "ring recycle failed (%llu bytes requested)", static_cast<unsigned long long>(size));
+            return false;
+        }
+        serial = frame_serial();
+        if (serial != g_serial) {
+            g_serial = serial;
+            g_base = (serial % RING_SLOTS) * g_slot;
+            g_head = 0;
+        }
+        start = (g_head + align - 1) & ~(align - 1);
+        if (start + size > g_slot) {
+            LOG_WARN("gpu", "ring request bigger than one slot (%llu bytes)", static_cast<unsigned long long>(size));
+            return false;
+        }
     }
     g_head = start + size;
     out.buffer = g_buffer;

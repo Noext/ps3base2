@@ -2,6 +2,7 @@
 #include "runtime/np_presence.h"
 #include "common.h"
 #include "runtime/pgwrite.h"
+#include "../crypto/edat.h"
 #include "commerce2_hle.h"
 #include "np_hle.h"
 
@@ -964,32 +965,85 @@ HLE_FUNC(sceNp, sceNpUtilCmpNpId) {
  * and ACCEPTED. Both encrypted forms need a licence verified against a key
  * this runtime does not hold, so they answer NO_ENTITLEMENT instead of
  * pretending the file is usable. A missing file is the lv2 open error. */
-HLE_FUNC(sceNp, sceNpDrmIsAvailable) {
-    const uint32_t k_lic = a32(ctx, 0), path = a32(ctx, 1);
-    const std::string guest = gstr(path, 0x100);
-    np::DrmVerdict verdict = np::DrmVerdict::Missing;
-    uint32_t first_word = 0;
-    if (!guest.empty()) {
-        const std::string host = vfs::host_path(guest);
-        FILE* f = host.empty() ? nullptr : std::fopen(host.c_str(), "rb");
-        if (f) {
-            uint8_t word[4] = {};
-            const bool got = std::fread(word, 1, 4, f) == 4;
-            std::fclose(f);
-            if (got) {
-                first_word = (static_cast<uint32_t>(word[0]) << 24) |
-                             (static_cast<uint32_t>(word[1]) << 16) |
-                             (static_cast<uint32_t>(word[2]) << 8) | word[3];
-                verdict = np::drm_verdict_for(first_word);
-            }
-        }
-    }
-    const int64_t r = np::drm_is_available(!guest.empty(), verdict);
-    LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s magic=0x%08x -> 0x%08x", k_lic,
-             guest.c_str(), first_word, static_cast<uint32_t>(r));
-    ret(ctx, r);
+
+/* The guest's klicensee, copied before anything runs: the handler below
+ * overwrites r3 with its return value, and the key has to survive the call.
+ * A null pointer means the guest supplied no key (RPCS3 substitutes the
+ * default SELF key only for an SCE\0 file; an EDAT then simply has no
+ * guest key to try). Unmapped memory is not read. */
+static void np_read_klicensee(uint32_t ea, uint8_t out[16]) {
+    std::memset(out, 0, 16);
+    if (!ea || !vm::range_mapped(ea, 16)) return;
+    std::memcpy(out, vm::ptr(ea), 16);
 }
 
+static int64_t np_drm_is_available(ppu::Context& ctx) {
+    const uint32_t k_lic = a32(ctx, 0), path = a32(ctx, 1);
+    const std::string guest = gstr(path, 0x100);
+    if (guest.empty()) return np::E_DRM_INVALID_PARAM;
+    uint8_t klic[16];
+    np_read_klicensee(k_lic, klic);
+    bool have_klic = false;
+    for (int i = 0; i < 16; i++) have_klic = have_klic || klic[i] != 0;
+    const std::string host = vfs::host_path(guest);
+    FILE* f = host.empty() ? nullptr : std::fopen(host.c_str(), "rb");
+    if (!f) return np::CELL_ENOENT;
+    uint8_t hdr[0x90] = {};
+    const size_t got = std::fread(hdr, 1, sizeof hdr, f);
+    std::fclose(f);
+    if (got < 4) return np::CELL_ENOENT;
+    const uint32_t magic = (static_cast<uint32_t>(hdr[0]) << 24) |
+                           (static_cast<uint32_t>(hdr[1]) << 16) |
+                           (static_cast<uint32_t>(hdr[2]) << 8) | hdr[3];
+    if (magic != 0x4e504400u) {
+        /* Not an EDAT. An SCE\0 SELF is not verified here (that is the
+         * loader's job, with its own key handling), so -- like the
+         * reference's "assume unencrypted" branch, and unlike the previous
+         * code which refused both magics alike -- only NPD is treated as
+         * encrypted content. Anything else is accepted as plain data. */
+        LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s magic=0x%08x (not NPD) -> 0",
+                 k_lic, guest.c_str(), magic);
+        return 0;
+    }
+    /* NPD\0 EDAT. Register the guest key FIRST, before deciding anything:
+     * on hardware the kernel keeps it and every later open decrypts with it,
+     * and crypto/edat.cpp only ever tries keys that BOTH verify against
+     * dev_hash AND match the licence type, so registering a key can never
+     * make a wrong decryption succeed. */
+    if (have_klic) edat_add_klicensee(klic);
+    const uint32_t license = (static_cast<uint32_t>(hdr[8]) << 24) |
+                             (static_cast<uint32_t>(hdr[9]) << 16) |
+                             (static_cast<uint32_t>(hdr[10]) << 8) | hdr[11];
+    if ((license & 3) == 3) {
+        /* Free content: the klicensee IS the file key. No guest key is a
+         * clean refusal the guest can act on, never a dressed-up success. */
+        LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s free EDAT -> %s",
+                 k_lic, guest.c_str(), have_klic ? "0" : "NO_ENTITLEMENT");
+        return have_klic ? 0 : np::E_DRM_NO_ENTITLEMENT;
+    }
+    /* Licence types 1/2 are bound to the buyer's RIF key, which this runtime
+     * deliberately does not derive: it comes from the operator
+     * ($PS3_RIF_KEY or <file>.rifkey, see edat_rif_key in crypto/edat.cpp).
+     * With it, the content is available; without it, refuse cleanly. */
+    const char* rif = std::getenv("PS3_RIF_KEY");
+    if (rif && std::strlen(rif) == 32) {
+        LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s license %u -> 0 (RIF key supplied)",
+                 k_lic, guest.c_str(), license);
+        return 0;
+    }
+    if (FILE* sf = std::fopen((host + ".rifkey").c_str(), "rb")) {
+        std::fclose(sf);
+        LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s license %u -> 0 (RIF sidecar present)",
+                 k_lic, guest.c_str(), license);
+        return 0;
+    }
+    LOG_INFO("sceNp", "DrmIsAvailable k_licensee=0x%08x path=%s license %u, no RIF key -> NO_ENTITLEMENT",
+             k_lic, guest.c_str(), license);
+    return np::E_DRM_NO_ENTITLEMENT;
+}
+
+HLE_FUNC(sceNp, sceNpDrmIsAvailable) { ret(ctx, np_drm_is_available(ctx)); }
+HLE_FUNC(sceNp, sceNpDrmIsAvailable2) { ret(ctx, np_drm_is_available(ctx)); }
 
 /* sceNpCommerce2 lives in runtime/src/hle/sceNpCommerce2.cpp.
  *

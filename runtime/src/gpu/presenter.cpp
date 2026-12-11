@@ -97,7 +97,11 @@ struct State {
     VkDeviceMemory frame_mem = VK_NULL_HANDLE;
     uint32_t frame_w = 0;
     uint32_t frame_h = 0;
-    DisplayBuffer buffers[8];
+    /* 256, not 8: lv2/rsx.cpp hands set_display_buffer the id as `a3 & 0xFF`,
+     * and flip() deliberately no longer returns early on a high id (that early
+     * return froze the picture after eight flips). Eight entries made ids 8..255
+     * write past the array; 256 covers the whole masked range for ~4 KiB. */
+    DisplayBuffer buffers[256];
     std::mutex m;
     bool ready = false;
     bool resized = false;
@@ -1215,7 +1219,7 @@ void flip(uint32_t id) {
                                       : 0;
         static std::atomic<uint64_t> n{0};
         const uint64_t k = n.fetch_add(1, std::memory_order_relaxed);
-        if (every > 0 && id < 8 && (k % static_cast<uint64_t>(every)) == 0) {
+        if (every > 0 && id < 256 && (k % static_cast<uint64_t>(every)) == 0) {
             std::lock_guard lk(g.m);
             dump_frame_png(g.buffers[id], k);
         }
@@ -1255,6 +1259,16 @@ void flip(uint32_t id) {
         if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
         return;
     }
+    /* The id is read from guest memory when the low nibble does not name a
+     * buffer (lv2/rsx.cpp:215-217), so it is data, not an index: refuse it
+     * rather than read past the table. This sits after the wgpu block on
+     * purpose -- that path never touches g.buffers, and returning earlier
+     * would stop publishing frames on a build with no Vulkan. */
+    if (id >= 256) {
+        static int reported = 0;
+        if (reported++ < 5) LOG_WARN("gpu", "flip: display buffer id %u out of range, nothing presented", id);
+        return;
+    }
     std::lock_guard lk(g.m);
     const DisplayBuffer d = g.buffers[id];
     if (!d.width || !d.height || !d.pitch) return;
@@ -1274,13 +1288,24 @@ void flip(uint32_t id) {
 }
 
 bool display_buffer(uint32_t id, uint32_t& offset, uint32_t& pitch, uint32_t& width, uint32_t& height) {
-    if (id >= 8) return false;
+    if (id >= 256) return false;
     std::lock_guard lk(g.m);
     offset = g.buffers[id].offset;
     pitch = g.buffers[id].pitch;
     width = g.buffers[id].width;
     height = g.buffers[id].height;
     return width != 0;
+}
+
+/* Called from ring_alloc when the current slot cannot hold another request:
+ * submit the frame being recorded (without presenting it) and start a fresh
+ * frame on the recycled slot. The guest keeps its draws; only the submit
+ * boundary moves. Returns false when nothing is recording. */
+bool ring_recycle_now() {
+    if (!g.recording) return false;
+    flush_without_present();
+    begin_frame();
+    return true;
 }
 
 }

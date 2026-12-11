@@ -477,6 +477,20 @@ std::vector<std::pair<uint32_t, uint32_t>> g_ranges;
 bool g_indexed = false;
 std::vector<uint32_t> g_inline;
 std::vector<uint32_t> g_elements;
+/* Immediate-vertex submission (NV4097_SET_VERTEX_DATA{3F,2F,4F,...}_M). Some
+ * titles -- R&C 2's movie quads among them -- never issue a draw command: they
+ * write the attributes of each vertex between BEGIN and END and let the RSX
+ * emit the primitive. A vertex is complete when an attribute register is
+ * written a second time since the last one, which is the same boundary the
+ * hardware uses. Measured: prim 8 with 4 vertices of SET_VERTEX_DATA3F_M +
+ * SET_VERTEX_DATA2F_M and no DRAW_ARRAYS, which drew nothing at all. */
+struct ImmVertex {
+    float attr[16][4];
+    bool have[16];
+};
+std::vector<ImmVertex> g_imv;
+uint32_t g_imv_count[16];
+uint32_t g_imv_index[16];
 
 struct CompileFrame {
     std::chrono::steady_clock::duration time{};
@@ -2407,6 +2421,11 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
     uint32_t loc = (t.format & 3) - 1;
     uint32_t code = ((t.format >> 8) & 0xFF) & ~0x60u;
     bool depth_fmt = code >= 0x90 && code <= 0x93;
+    if (std::getenv("PS3BASE_BIND_DEBUG") && t.offset == 0x800000u) {
+        static std::atomic<uint32_t> dbg0{0};
+        if (dbg0.fetch_add(1) < 4000)
+            LOG_INFO("binddbg", "enter unit %u off 0x%x rect %ux%u dim %u loc %u c0en %d ncand %zu", unit, t.offset, t.rect >> 16, t.rect & 0xFFFF, dim, loc, (t.control0 >> 31) ? 1 : 0, surfaces_at(t.offset).size());
+    }
     if ((loc == 0 || loc == 1) && dim == 1) {
         uint32_t w = t.rect >> 16, h = t.rect & 0xFFFF;
         Surface* exact = nullptr;
@@ -2418,8 +2437,37 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
              * "s->main != (loc == 1)" required main to be TRUE for a LOCAL
              * texture and could never match one. That is why a texture whose
              * data is produced by rendering into a local surface was read from
-             * guest memory instead -- which holds nothing, and sampled as noise. */
-            if (s->offset != t.offset || s->width < w || s->height < h) continue;
+             * guest memory instead -- which holds nothing, and sampled as noise.
+             * RSX horizontal 2x AA (centred/quincunx): the surface lives in
+             * memory at twice the clip width (pitch 0x2800 for a 1280 clip in
+             * R&C2), and the fullscreen composition quad re-reads it as a
+             * 2560-wide texture to downsample. The clip-sized surface must
+             * still match: the texture IS the surface at AA width. Accept a
+             * surface whose pitch-derived memory width is an integer
+             * multiple (2 or 4) of the clip width and equals the rect width
+             * (or a multiple of it), at the same height. */
+            if (s->offset != t.offset) continue;
+            {
+                uint32_t memw = s->width;
+                if (s->pitch && s->format) {
+                    /* bytes per pixel from the Vulkan format is overkill here:
+                     * pitch/width gives the AA factor directly when the clip
+                     * width is the pitch-implied width at 1x. Derive factor
+                     * from pitch vs the 5120-byte display pitch class by
+                     * comparing pitch/4 to width for 4-byte formats only:
+                     * memw = pitch/4 when that is a small multiple of width. */
+                    uint32_t pw = s->pitch / 4;
+                    if (s->width && pw > s->width && pw % s->width == 0 && pw / s->width <= 4) memw = pw;
+                }
+                bool aa_match = !s->depth() && memw >= w && memw > s->width && h == s->height && w % s->width == 0 && memw == w;
+                if (std::getenv("PS3BASE_BIND_DEBUG")) {
+                    static std::atomic<uint32_t> dbg_seen{0};
+                    if (dbg_seen.fetch_add(1) < 4000)
+                        LOG_INFO("binddbg", "unit %u off 0x%x rect %ux%u dim %u fmt 0x%x -> cand pitch 0x%x w %ux%u memw %u aa %d depth %d", unit, t.offset, w, h, dim, t.format, s->pitch, s->width, s->height, memw, aa_match ? 1 : 0, s->depth() ? 1 : 0);
+                }
+                if (!aa_match && (s->width < w || s->height < h)) continue;
+                if (aa_match && !exact && !larger) larger = s;
+            }
             if (s->depth() == depth_fmt) {
                 if (s->width == w && s->height == h) exact = s;
                 else if (!larger) larger = s;
@@ -2430,7 +2478,12 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         Surface* src = exact ? exact : larger ? larger : redirect;
         bool target = src && (std::find(colors.begin(), colors.end(), src) != colors.end() || src == depth);
         if (src && (src != exact || target || src == redirect)) {
-            TempImage* tmp = copy_to_temp(src, w, h, src == redirect);
+            /* AA case: rect (2560) wider than the clip surface (1280). Copy
+             * at surface size; sampling the copied region with the quad's
+             * 0..1 UVs then shows the whole frame, the hardware filter
+             * doing the AA downsample the PS3 quad performed. */
+            uint32_t cw = std::min(w, src->width), ch = std::min(h, src->height);
+            TempImage* tmp = copy_to_temp(src, cw, ch, src == redirect);
             if (!tmp) return b;
             VkComponentMapping m;
             if (src == redirect) {
@@ -2450,6 +2503,21 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
             }
             bool depth_copy = src != redirect && src->depth();
             if (depth_copy) m = VkComponentMapping{};
+            if (std::getenv("PS3BASE_TEMPDUMP") && !redirect) {
+                static std::atomic<uint32_t> td_seen{0};
+                uint32_t tn = td_seen.fetch_add(1);
+                static const double td_from = [] { const char* e = std::getenv("PS3BASE_TEMPDUMP_FROM"); return e ? std::atof(e) : 0.0; }();
+                static std::atomic<double> td_next{0.0};
+                double now_td = logging::uptime();
+                bool td_due = now_td >= td_from && now_td >= td_next.load(std::memory_order_relaxed);
+                if (tn < 6 || td_due) {
+                    if (td_due) td_next.store(now_td + 10.0, std::memory_order_relaxed);
+                    char tname[128];
+                    std::snprintf(tname, sizeof tname, "/tmp/tempdump_%04u_%08x_%ux%u_g%llu.ppm", tn, src->offset, cw, ch, (unsigned long long)src->generation);
+                    LOG_INFO("tempdump", "n %u off 0x%x cw %ux%u srcgen %llu tmpgen %llu tmp %ux%u scale %f -> %s", tn, src->offset, cw, ch, (unsigned long long)src->generation, (unsigned long long)tmp->generation, tmp->iw, tmp->ih, tmp->scale, tname);
+                    schedule_image_snapshot(tmp->image, tmp->iw, tmp->ih, tname, tmp->format);
+                }
+            }
             b.view = temp_view(tmp, m, !depth_copy && src != redirect && texture_srgb(t));
             g_last_bound_mapping = m;
             b.scale = tmp->scale;
@@ -3239,6 +3307,41 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
+/* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
+namespace {
+uint32_t g_begin_reg_hist[0x2000] = {};
+uint64_t g_begin_reg_total = 0;
+bool g_begin_counting = false;
+void begin_count_reset() {
+    std::memset(g_begin_reg_hist, 0, sizeof g_begin_reg_hist);
+    g_begin_reg_total = 0;
+}
+void begin_count(uint32_t reg) {
+    if (!g_begin_counting) return;
+    g_begin_reg_hist[(reg >> 2) & 0x1FFF]++;
+    g_begin_reg_total++;
+}
+void draw_begin_dump() {
+    static std::atomic<uint64_t> n{0};
+    const uint64_t i = n.fetch_add(1);
+    if (i >= 6) return;
+    char buf[512];
+    size_t o = 0;
+    o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, "prim %u methods %llu regs:", g_prim,
+                                           static_cast<unsigned long long>(g_begin_reg_total)));
+    for (uint32_t k = 0; k < 6; k++) {
+        uint32_t best = 0, bestc = 0;
+        for (uint32_t r = 0; r < 0x2000; r++) {
+            if (g_begin_reg_hist[r] > bestc) { bestc = g_begin_reg_hist[r]; best = r; }
+        }
+        if (!bestc || o + 32 >= sizeof buf) break;
+        o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, " 0x%04x x%u", best << 2, bestc));
+        g_begin_reg_hist[best] = 0;
+    }
+    LOG_INFO("rsx", "begin dump: %s", buf);
+}
+}  // namespace
+
 bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
@@ -3252,6 +3355,14 @@ bool draw() {
             if ((n % 200) == 0) LOG_INFO("rsx", "draw entered #%u", n);
         }
     }
+    /* PS3BASE_DRAW_REGS: which methods the title actually wrote between BEGIN
+     * and END. A quad that arrives with every vertex source empty is either a
+     * title that filled its vertex list through a method this runtime does not
+     * route to g_inline/g_ranges, or one that submitted nothing at all -- and
+     * only the register histogram tells those apart. Counted only while the
+     * knob is on, so the hot path is untouched. */
+    static const bool regs_on = std::getenv("PS3BASE_DRAW_REGS") != nullptr;
+    if (regs_on) draw_begin_dump();
     {
         static std::atomic<uint32_t> dn{0};
         static const bool on = std::getenv("PS3BASE_VTX_LOG") != nullptr;
@@ -3276,8 +3387,24 @@ bool draw() {
     if (!fp || !fp->ready.load(std::memory_order_acquire) || !fp->ok) return skip(__LINE__);
     uint32_t w = clip_w(), h = clip_h();
     if (!w || !h) return skip(__LINE__);
+    bool imv_draw = false;
     std::vector<Surface*> colors = color_targets();
     Surface* depth = depth_target();
+    if (g_prim == 8) {
+        /* PS3BASE_DRAW_TEX: the surface this draw actually renders into, as
+         * color_targets() resolved it -- not a reconstruction from the offset
+         * register, which reads 0 for this title's surfaces. */
+        static const bool tlog2 = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+        if (tlog2) {
+            static std::atomic<uint64_t> cn{0};
+            if (cn.fetch_add(1) < 40)
+                LOG_INFO("rsx", "imv draw targets %zu: c0 off 0x%x %ux%u fmt %d depth off 0x%x %ux%u",
+                         colors.size(), colors.empty() ? 0u : colors[0]->offset,
+                         colors.empty() ? 0u : colors[0]->width, colors.empty() ? 0u : colors[0]->height,
+                         colors.empty() ? 0 : int(colors[0]->format), depth ? depth->offset : 0u,
+                         depth ? depth->width : 0u, depth ? depth->height : 0u);
+        }
+    }
     if (colors.empty() && !depth) {
         static int logged = 0;
         if (logged++ < 10) LOG_INFO("rsx", "no target: color target 0x%x dmaA 0x%x dmaB 0x%x zeta dma 0x%x fmt 0x%x offA 0x%x offZ 0x%x pitchA 0x%x clip %ux%u", R(SURFACE_COLOR_TARGET), R(CONTEXT_DMA_COLOR_A),
@@ -3298,8 +3425,54 @@ bool draw() {
     if (!fast_ib) {
         raw.clear();
         build_indices(raw, inline_draw, inline_stride);
+        /* Immediate vertices: no draw command was issued, so the vertex list is
+         * the one collected between BEGIN and END. Synthesise its indices and
+         * let the attribute loop below take each value from g_imv. */
+        if (raw.empty() && !g_imv.empty()) {
+            for (size_t v = 0; v < g_imv.size(); v++) raw.push_back(static_cast<uint32_t>(v));
+            inline_draw = true;
+            inline_stride = 16;
+            imv_draw = true;
+        }
+        /* PS3BASE_DRAW_TEX: the immediate vertices themselves, right where they
+         * are synthesised. The earlier placement inside the attribute loop
+         * never fired: attr 0 is constant for this title, so the loop takes
+         * the constant branch (one immediate value) before reaching it. */
+        static const bool vlog = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+        if (vlog) {
+            static std::atomic<uint64_t> vn{0};
+            if (vn.fetch_add(1) < 12) {
+                char vb[256];
+                size_t vo = 0;
+                for (uint32_t v = 0; v < 4 && size_t(v) < g_imv.size(); v++)
+                    vo += static_cast<size_t>(std::snprintf(vb + vo, sizeof vb - vo, " [%u] %.2f %.2f %.2f %.2f | %.2f %.2f c0fmt0x%x",
+                                                         v, g_imv[v].attr[0][0], g_imv[v].attr[0][1],
+                                                         g_imv[v].attr[0][2], g_imv[v].attr[0][3],
+                                                         g_imv[v].attr[1][0], g_imv[v].attr[1][1],
+                                                         R(VERTEX_ARRAY_FORMAT)));
+                LOG_INFO("rsx", "imv verts (%zu)%s", g_imv.size(), vb);
+            }
+        }
         topo = expand(g_prim, raw, indices, restart);
-        if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) return skip(__LINE__);
+        if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) {
+            /* PS3BASE_DRAW_SKIP_LOG: name what was empty. A skipped draw that
+             * only increments a counter says nothing about whether the title
+             * submitted no primitives, submitted them without a draw command,
+             * or used a primitive this expander does not know. The three
+             * fields below separate those cases: g_prim names the primitive,
+             * the range/element/inline counts say how the vertex list was
+             * built, and topo says whether expand() recognised the primitive. */
+            static const bool skip_log = std::getenv("PS3BASE_DRAW_SKIP_LOG") != nullptr;
+            if (skip_log) {
+                static std::atomic<uint64_t> n{0};
+                const uint64_t i = n.fetch_add(1);
+                if (i < 40 || (i % 200) == 0)
+                    LOG_INFO("rsx", "draw skip: prim %u topo %d ranges %zu elements %zu inline %zu indexed %d raw %zu imv %zu vtxfmt0 0x%x stride0 %u",
+                             g_prim, static_cast<int>(topo), g_ranges.size(), g_elements.size(), g_inline.size(),
+                             g_indexed ? 1 : 0, raw.size(), g_imv.size(), R(VERTEX_ARRAY_FORMAT), inline_stride);
+            }
+            return skip(__LINE__);
+        }
         const uint32_t* ip = indices.data();
         size_t n = indices.size();
         for (size_t i = 0; i < n; i++) {
@@ -3333,6 +3506,28 @@ bool draw() {
     uint64_t bind_start = ticks();
     for (uint32_t u = 0; u < 16; u++) {
         if (!(fp->textures & (1u << u))) continue;
+        /* PS3BASE_DRAW_TEX: which texture the draw actually samples, at what EA,
+         * and what that memory holds right now. "The film never reaches its
+         * texture" needs the sampled address on the record, not an inference
+         * from the bind list. Read-only. */
+        {
+            static const bool tlog = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
+            if (tlog) {
+                static std::atomic<uint64_t> tn{0};
+                const uint64_t k = tn.fetch_add(1);
+                if (k < 60 || (k % 500) == 0) {
+                    const TextureRegs t = texture_regs(u);
+                    const uint32_t tea = lv2::rsx_address(t.offset, (t.format & 3) - 1);
+                    const uint32_t w0 = (tea && readable(tea, 8)) ? vm::read32(tea) : 0;
+                    const uint32_t w1 = (tea && readable(tea, 8)) ? vm::read32(tea + 4) : 0;
+                    const uint32_t cto = R(SURFACE_COLOR_AOFFSET);
+                    const uint32_t cea = lv2::rsx_address(cto, (R(SURFACE_FORMAT) & 3) - 1);
+                    const uint32_t cw0 = (cea && readable(cea, 8)) ? vm::read32(cea) : 0;
+                    LOG_INFO("rsx", "draw tex unit %u off 0x%x fmt 0x%x ea 0x%08x words %08x %08x imv %d prim %u | ctarget off 0x%x ea 0x%08x w0 %08x",
+                             u, t.offset, t.format, tea, w0, w1, imv_draw ? 1 : 0, g_prim, cto, cea, cw0);
+                }
+            }
+        }
         g_last_bound_texture = nullptr;
         Binding b = bind_texture(u, (fp->dims >> (u * 2)) & 3, colors, depth);
         texture_units[u] = g_last_bound_texture;
@@ -3579,7 +3774,18 @@ bool draw() {
         }
         if (!ring_alloc(uint64_t(vcount) * 16, 16, a)) return skip(__LINE__);
         float* out = reinterpret_cast<float*>(a.ptr);
-        if (inline_draw) {
+        if (imv_draw) {
+            /* Value of attribute i for vertex v, straight out of the immediate
+             * submission. Attributes the title never wrote keep the constant
+             * already uploaded above. */
+            std::memset(out, 0, size_t(vcount) * 16);
+            for (uint32_t v = 0; v < vcount && size_t(vmin + v) < g_imv.size(); v++) {
+                if (g_imv[vmin + v].have[i])
+                    std::memcpy(out + v * 4, g_imv[vmin + v].attr[i], 16);
+                else
+                    std::memcpy(out + v * 4, g_imm[i], 16);
+            }
+        } else if (inline_draw) {
             for (uint32_t v = 0; v < vcount; v++) {
                 size_t pos = size_t(vmin + v) * inline_stride + my_inline;
                 if (pos + attribute_bytes(type, size) <= stream.size()) decode_attribute(type, size, &stream[pos], out + v * 4);
@@ -4917,6 +5123,43 @@ void complete_writebacks(std::vector<Writeback>& list) {
     list.clear();
 }
 
+/* Called for every immediate attribute write. `a` is the attribute index, and
+ * the write completes a vertex only when this attribute was already written
+ * since the previous one; then the finished vertex is kept and a new one
+ * starts. Values land in g_imv_cur.attr[a], with the usual default w = 1 for
+ * the 3F/2F forms handled by the caller. */
+/* Immediate submission arrives grouped per attribute: for a 4-vertex quad the
+ * title writes SET_VERTEX_DATA3F_M (three registers) four times, then
+ * SET_VERTEX_DATA2F_M (two registers) four times. A vertex is therefore one
+ * write of an attribute's component 0, and the number of such writes is that
+ * attribute's vertex count. Measured: 0x1510 x4 + 0x1880 x4 = 4 vertices for
+ * prim 8, which hardware draws as a quad and this runtime drew as nothing. */
+void imm_attr_store(uint32_t a, uint32_t c, float f) {
+    if (!g_in_begin || a >= 16) return;
+    /* The value belongs to the vertex this attribute last began: the register
+     * group for one vertex is written in order, so the index stands. */
+    const uint32_t v = g_imv_count[a] ? g_imv_count[a] - 1 : 0;
+    if (v >= g_imv.size()) g_imv.resize(v + 1);
+    g_imv[v].attr[a][c] = f;
+    g_imv[v].have[a] = true;
+}
+
+uint32_t imm_attr_begin(uint32_t a) {
+    if (!g_in_begin) return 0;
+    return g_imv_count[a]++;
+}
+
+void imm_vertex_finish() {
+    uint32_t n = 0;
+    for (uint32_t a = 0; a < 16; a++) n = std::max(n, g_imv_count[a]);
+    static const bool dbg = std::getenv("PS3BASE_IMV_LOG") != nullptr;
+    if (dbg) {
+        static std::atomic<uint64_t> k{0};
+        if (k.fetch_add(1) < 8)
+            LOG_INFO("rsx", "imv finish: verts %u stored %zu cnt0 %u cnt1 %u", n, g_imv.size(), g_imv_count[0], g_imv_count[1]);
+    }
+    if (g_imv.size() > n) g_imv.resize(n);
+}
 void set_immediate(uint32_t attr, const float* v, uint32_t n) {
     if (attr >= 16) return;
     for (uint32_t i = 0; i < 4; i++) g_imm[attr][i] = i < n ? v[i] : (i == 3 ? 1.0f : 0.0f);
@@ -4928,17 +5171,19 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
     std::memcpy(&f, &arg, 4);
     if (reg >= 0x1C00 && reg < 0x1D00) {
         uint32_t a = (reg - 0x1C00) / 16, c = ((reg - 0x1C00) / 4) & 3;
-        if (c == 0) set_immediate(a, g_imm[a], 4);
+        if (c == 0) { set_immediate(a, g_imm[a], 4); imm_attr_begin(a); }
         g_imm[a][c] = f;
         g_imm_set[a] = true;
+        imm_attr_store(a, c, f);
         return true;
     }
     if (reg >= 0x1500 && reg < 0x1600) {
         uint32_t a = (reg - 0x1500) / 16, c = ((reg - 0x1500) / 4) & 3;
         if (c < 3) {
-            if (c == 0) g_imm[a][3] = 1.0f;
+            if (c == 0) { g_imm[a][3] = 1.0f; imm_attr_begin(a); }
             g_imm[a][c] = f;
             g_imm_set[a] = true;
+            imm_attr_store(a, c, f);
         }
         return true;
     }
@@ -4947,8 +5192,11 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
         if (c == 0) {
             g_imm[a][2] = 0.0f;
             g_imm[a][3] = 1.0f;
+            imm_attr_begin(a);
         }
         g_imm[a][c] = f;
+        g_imm_set[a] = true;
+        imm_attr_store(a, c, f);
         return true;
     }
     if (reg >= 0x1E40 && reg < 0x1E80) {
@@ -5154,6 +5402,7 @@ void method(uint32_t reg, uint32_t arg) {
         }
         return;
     }
+    begin_count(reg);
     switch (reg) {
     case INLINE_ARRAY:
         if (g_in_begin) g_inline.push_back(arg);
@@ -5205,8 +5454,14 @@ void method(uint32_t reg, uint32_t arg) {
             g_inline.clear();
             g_elements.clear();
             g_indexed = false;
+            begin_count_reset();
+            g_begin_counting = true;
+            g_imv.clear();
+            for (uint32_t a = 0; a < 16; a++) { g_imv_count[a] = 0; g_imv_index[a] = 0; }
         } else if (g_in_begin) {
             g_in_begin = false;
+            g_begin_counting = false;
+            imm_vertex_finish();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
             g_stats.draw_ticks += ticks() - t0;
@@ -5376,6 +5631,34 @@ bool present(uint32_t buffer_id) {
         }
     }
     schedule_writebacks();
+    /* PS3BASE_SCENE_DUMP_FROM=<sec> PS3BASE_SCENE_DUMP_EVERY=<flips>: write a
+     * NEW timestamped file per sampled flip of the scene surface, instead of
+     * the fixed-name surface_local_*.ppm that schedule_dumps rewrites in place
+     * (a watcher copying that file races the rewrite and can grab stale or
+     * torn frames). Env-gated diagnostic only; names carry flip + uptime so
+     * every file is a distinct, dated frame. */
+    {
+        static const double sd_from = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_FROM"); return e ? std::atof(e) : -1.0; }();
+        static const uint64_t sd_every = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_EVERY"); return e ? std::strtoull(e, nullptr, 0) : 0; }();
+        if (sd_from >= 0.0 && sd_every > 0) {
+            static std::atomic<uint64_t> sd_seq{0};
+            const uint64_t fk = sd_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+            const double now_sd = logging::uptime();
+            if (now_sd >= sd_from && (fk % sd_every) == 0) {
+                static const uint32_t sd_want = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_OFF"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x800000u; }();
+                static const std::string sd_dir = [] { const char* e = std::getenv("PS3BASE_SCENE_DUMP_DIR"); return e ? std::string(e) : std::string("/tmp/scenedump"); }();
+                for (auto& [key, sp] : g_surfaces) {
+                    if (sp->offset == sd_want && !sp->depth()) {
+                        std::error_code ec; std::filesystem::create_directories(sd_dir, ec);
+                        char nm[256];
+                        std::snprintf(nm, sizeof nm, "%s/scene_f%06llu_t%07.1f.ppm", sd_dir.c_str(), (unsigned long long)fk, now_sd);
+                        schedule_snapshot(sp.get(), sp->width, sp->height, nm);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     static uint64_t presents = 0;
     static const double slow_ms = std::getenv("GOWA_SLOW_FRAME_MS") ? std::atof(std::getenv("GOWA_SLOW_FRAME_MS")) : 0.0;
     static FILE* frames_out = [] {
@@ -5516,20 +5799,49 @@ bool present(uint32_t buffer_id) {
     }
     uint32_t offset, pitch, width, height;
     if (!display_buffer(buffer_id, offset, pitch, width, height)) return false;
-    static const char* show = std::getenv("GOWA_SHOW_SURFACE");
-    if (show) {
-        uint32_t want = static_cast<uint32_t>(std::strtoul(show, nullptr, 0));
-        for (auto& [key, s] : g_surfaces) {
-            if (s->offset == want && !s->depth()) {
-                present_image(s->image, s->layout, s->iw, s->ih);
-                return true;
-            }
+    /* SSX manche 302: l ecran est noir a 190-225 s alors que le renderer
+     * dessine 5 ms/frame et flippe buffer 2. Journaliser une fois par seconde
+     * le buffer d affichage et les cibles de dessin courantes (color_targets)
+     * pour voir si la scene est dessinee dans une autre surface / plus petite
+     * que celle presentee. Diagnostic seul. */
+    static double pd_last = -1.0;
+    const bool pd = elapsed - pd_last >= 1.0;
+    if (pd) {
+        pd_last = elapsed;
+        std::string tg;
+        for (Surface* cs : color_targets()) {
+            if (!cs) continue;
+            char b[80];
+            std::snprintf(b, sizeof b, " 0x%x:%ux%u", cs->offset, cs->width, cs->height);
+            tg += b;
         }
+        LOG_INFO("presentdiag", "sec=%.0f buf=%u disp off=0x%x pitch=%u %ux%u targets:%s", elapsed, buffer_id, offset, pitch, width, height, tg.c_str());
     }
     static const double snap_every = std::getenv("GOWA_SNAP_EVERY") ? std::atof(std::getenv("GOWA_SNAP_EVERY")) : 0.0;
     static const double snap_from = std::getenv("GOWA_SNAP_FROM") ? std::atof(std::getenv("GOWA_SNAP_FROM")) : 0.0;
     static const std::string snap_dir = std::getenv("GOWA_SNAP_DIR") ? std::getenv("GOWA_SNAP_DIR") : ".";
     static double next_snap = snap_from;
+    static const char* show = std::getenv("GOWA_SHOW_SURFACE");
+    if (show) {
+        uint32_t want = static_cast<uint32_t>(std::strtoul(show, nullptr, 0));
+        for (auto& [key, s] : g_surfaces) {
+            if (s->offset == want && !s->depth()) {
+                /* Snapshot under forced presentation too: without this the
+                 * SHOW path presented the scene but never produced a
+                 * presented-image capture (early return above the snap
+                 * block), so window content stayed unprovable. */
+                bool snap = snap_every > 0.0 && elapsed >= next_snap;
+                if (snap) {
+                    char name[64];
+                    std::snprintf(name, sizeof name, "/snap_%07.1f.ppm", elapsed);
+                    while (next_snap <= elapsed) next_snap += snap_every;
+                    schedule_snapshot(s.get(), width, height, snap_dir + name);
+                }
+                present_image(s->image, s->layout, s->iw, s->ih);
+                return true;
+            }
+        }
+    }
     for (auto& [key, s] : g_surfaces) {
         if (s->offset == offset && !s->depth() && s->width >= width && s->height >= height) {
             bool snap = snap_every > 0.0 && elapsed >= next_snap;
@@ -5572,6 +5884,7 @@ bool present(uint32_t buffer_id) {
                 }
             }
             if (snap) schedule_snapshot(s.get(), width, height, snap_dir + name);
+            if (pd) LOG_INFO("presentdiag", "match off=0x%x surf=%ux%u iw=%u ih=%u scale=%.2f", s->offset, s->width, s->height, s->iw, s->ih, s->scale);
             uint64_t pt = ticks();
             present_image(s->image, s->layout, std::min(s->iw, up(width, s->scale)), std::min(s->ih, up(height, s->scale)));
             g_stats.present_ticks += ticks() - pt;
@@ -5579,6 +5892,7 @@ bool present(uint32_t buffer_id) {
             return true;
         }
     }
+    if (pd) LOG_INFO("presentdiag", "no-match disp off=0x%x %ux%u", offset, width, height);
     return false;
 }
 

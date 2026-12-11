@@ -104,7 +104,15 @@ bool button_of(const std::string& name, uint32_t& offset, uint16_t& mask, uint32
 }
 
 void load_script() {
+    /* GOWA_AUTOPAD and PS3BASE_VPAD_SCRIPT share this parser and the direct
+     * fill() application below: scripted axes land on button[4..7] through
+     * the same path as scripted buttons, NOT through the SDL virtual pad
+     * (whose SDL_SetJoystickVirtualAxis writes read back 0 on SDL3 -- proven
+     * by readback; buttons via the SDL virtual pad happen to stick). The
+     * virtual pad remains for a human controller; test scripts must not
+     * depend on its axis path. */
     const char* env = std::getenv("GOWA_AUTOPAD");
+    if (!env) env = std::getenv("PS3BASE_VPAD_SCRIPT");
     if (!env) return;
     std::string s = env;
     size_t pos = 0;
@@ -414,6 +422,30 @@ void fill(uint32_t out) {
      * caller did not ask for (:577-581). Header word 1 is
      * "(0x7 << 4) | min(len / 2, 15)" (:570-571). Reporting 24 to a title that
      * never asked for sensor data hands it fields it does not expect. */
+    /* PS3BASE_PAD_TRACE=<from-sec>: env-gated journal of pad reads in the
+     * window that matters (in-game): call count, port_setting/length the
+     * title asked for, and the raw bytes it receives. Answers "does the game
+     * still poll cellPadGetData in gameplay, and does the held button/stick
+     * reach button[]?" without touching the nominal path. */
+    {
+        static const double pt_from = [] { const char* e = std::getenv("PS3BASE_PAD_TRACE"); return e ? std::atof(e) : -1.0; }();
+        if (pt_from >= 0.0) {
+            static std::atomic<uint64_t> calls{0};
+            static std::atomic<double> win_start{0.0};
+            const uint64_t c = calls.fetch_add(1, std::memory_order_relaxed) + 1;
+            const double tnow = double(ppu::timebase() - g_start) / 80000000.0;
+            double ws = win_start.load(std::memory_order_relaxed);
+            if (ws == 0.0) { win_start.store(tnow, std::memory_order_relaxed); ws = tnow; }
+            if (tnow >= pt_from && (c & 0x1F) == 0) {
+                const uint32_t plen = sysio::PadState::data_len(g_pad.port_setting[0]);
+                LOG_INFO("padlog", "call %llu t=%.2f len %u b2 %02x b3 %02x ax %02x %02x %02x %02x", (unsigned long long)c, tnow, plen, b[2] & 0xFF, b[3] & 0xFF, b[4] & 0xFF, b[5] & 0xFF, b[6] & 0xFF, b[7] & 0xFF);
+            }
+            if (tnow - ws >= 10.0) {
+                if (tnow >= pt_from) LOG_INFO("padlog", "rate %.1f calls/s (total %llu) t=%.2f", double(c) / (tnow - ws), (unsigned long long)c, tnow);
+                win_start.store(tnow, std::memory_order_relaxed);
+            }
+        }
+    }
     const uint32_t len = sysio::PadState::data_len(g_pad.port_setting[0]);
     b[0] = 0;
     b[1] = static_cast<uint16_t>((0x7 << 4) | (len / 2 < 15 ? len / 2 : 15));
