@@ -151,6 +151,27 @@ bool make_swapchain(void* panel_unknown) {
          * console ("src texture refused" au journal 0.8.122/123, ecran noir).
          * L upload passe par UpdateSubresource sur la texture DEFAULT. */
         sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = 0; sd.CPUAccessFlags = 0;  /* 0.8.130.0 CopyResource seul */
+        /* 0.8.181.0 SONDE PARTAGE LEGACY (mesure seule, borne 1h): tenter
+         * D3D11_RESOURCE_MISC_SHARED (handle legacy, non NT) sur la meme
+         * texture sonde. Le NT handle a ete refuse 0x80070057 en 0.8.179. */
+        {
+            ComPtr<ID3D11Texture2D> probe;
+            D3D11_TEXTURE2D_DESC pd = sd;
+            pd.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+            const HRESULT hpr = g_dev->CreateTexture2D(&pd, nullptr, &probe);
+            char pm[160];
+            if (SUCCEEDED(hpr) && probe) {
+                HANDLE hh = nullptr;
+                ComPtr<IDXGIResource> r0;
+                const HRESULT hq = probe.As(&r0);
+                const HRESULT hg = (r0 && SUCCEEDED(hq)) ? r0->GetSharedHandle(&hh) : E_NOINTERFACE;
+                snprintf(pm, sizeof pm, "dx sonde legacy: texture creee, QI IDXGIResource=0x%08lx GetSharedHandle=0x%08lx handle=%p", (unsigned long)hq, (unsigned long)hg, (void*)hh);
+                if (hh) CloseHandle(hh);
+            } else {
+                snprintf(pm, sizeof pm, "dx sonde legacy: texture partage legacy REFUSEE hr=0x%08lx", (unsigned long)hpr);
+            }
+            grove_log_appdata(pm);
+        }
         const HRESULT hrs = g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex);
         if (FAILED(hrs)) {
             char mm[96];
