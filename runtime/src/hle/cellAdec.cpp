@@ -1,7 +1,8 @@
 /* ps3base -- cellAdec: the audio decoder dispatcher.
  *
- * Fiche docs/conformite/scan/adec-impl.md, measured against the firmware and
- * the reference:
+ * Fiche docs/conformite/scan/codecs.json and media.json (the ADEC fiche cited
+ * here earlier, scan/adec-impl.md, was never committed), measured against the
+ * firmware and the reference:
  *   - the public surface is ten NIDs (QueryAttr, Open, OpenEx, OpenExt, Close,
  *     StartSeq, EndSeq, DecodeAu, GetPcm, GetPcmItem); there is no Init/Term/
  *     Create, and fw/4.91/libadec.prx exports exactly the same ten;

@@ -401,14 +401,16 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyReq) {
 
 }  // namespace hle
 
-/* --- the sixteen imports this module does not implement ------------------
- * The store is unavailable on this runtime, and for the calls below the
- * reference has no body at all. They used to fall through to the unresolved
- * branch, which answers r3 = 0 (CELL_OK) once and says nothing: a title asking
- * for a product list got a success and an empty result it could not parse.
- * CELL_ENOSYS names them instead. The rest of the module keeps the console's
- * own answers -- SERVER_MAINTENANCE for the store calls that do have one --
- * because those are the console's answers, not stubs. */
+/* --- the fourteen imports this module still refuses ----------------------
+ * audit/refus-chemin-reel.md: thirteen of these are imported by ssx or lego, so
+ * they are on a real path. They are NOT bodiless in the reference -- the earlier
+ * version of this comment claimed they were, which is false: the four *StartAsync
+ * validate their arguments and answer CELL_OK without arming anything, and the
+ * EmptyStoreCheck trio does the same. They stay refused because arming nothing
+ * and answering CELL_OK would tell a title that a checkout is in flight.
+ * CELL_ENOSYS names them, which is honest about what this runtime did. The rest
+ * of the module keeps the console's own answers -- SERVER_MAINTENANCE for the
+ * store calls that have one -- because those are the console's answers. */
 namespace {
 constexpr int32_t COM2_ENOSYS = static_cast<int32_t>(0x80010003);
 }
