@@ -176,13 +176,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
  * wgpu build), so the picture travels as pixels. Returns 1 on success. */
 extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, int dst_bytes, int* out_w, int* out_h) {
     if (!dst || dst_bytes <= 0) return 0;
-    /* 0.8.175.0 EXPERIENCE A/B (mesure seule, jamais gardee): la coquille
-     * ne demande plus d image, donc read_frame n est jamais appele sur le
-     * thread FIFO (ecran fige voulu). Compare les flips/s runtime a la
-     * base: si les flips montent (~13 ms/trame), le FIFO est critique;
-     * s ils ne bougent pas, le plafond est ailleurs (PPU/SPU). */
-    /* gpu::wgpu::request_frame(); -- desactive pour l A/B */
-    (void)0;
+    /* Ask for a capture before reading: the host polls faster than the game
+     * flips, and a published frame is never overwritten until a newer one is
+     * asked for and captured. */
+    gpu::wgpu::request_frame();
     std::vector<unsigned char> px;
     unsigned w = 0, h = 0;
     if (!gpu::wgpu::latest_frame(px, w, h) || w == 0 || h == 0) return 0;
