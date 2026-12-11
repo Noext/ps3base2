@@ -461,26 +461,7 @@ void ring_poll_done_once() {
 }
 /* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
  * terminee (compteur passe). Aucun -> nullptr (l appelant cree). */
-/* 0.8.235.0 ATTENTE GPU RESTAUREE (prouvee necessaire le 11/12): mesure
- * 0.8.234 (contenu 231, sans attente, stockage propre 2,1 Gio) = magenta
- * TOTAL des l entree en jeu, alors que 0.8.233 (contenu 226, AVEC cette
- * attente) affiche la rue. Entre 226 et 231 la SEULE difference runtime est
- * la suppression de ce bloc. Le spam de journal de 231 masquait la course en
- * imposant ~1 ms par draw; en 232 (sonde ledger corrigee) le CPU prend de
- * l avance et la course se voit. On garde donc l attente, bornee pour ne
- * jamais pendre si le GPU est perdu. Le cout en img/s sera mesure. */
-static std::atomic<uint64_t> g_ring_block_wait_calls{0};
 WGPUBuffer ring_take_pooled() {
-    if (g.device && !g.ring_pool.empty()) {
-        g_ring_block_wait_calls.fetch_add(1, std::memory_order_relaxed);
-        for (int i = 0; i < 4000; ++i) {
-            { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, true, nullptr); }
-            wgpuInstanceProcessEvents(g.instance);
-            uint64_t need = 0;
-            for (const auto& sl : g.ring_pool) if (sl.buf && sl.last_submit > need) need = sl.last_submit;
-            if (!need || g.submits_done.load(std::memory_order_relaxed) >= need) break;
-        }
-    }
     const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
     /* 0.8.118.0: purge les slots vides a chaque prise -- sinon le vecteur
      * grandit d une entree par trame (mesure 0.8.117: pool 2047 -> 2187)
@@ -4197,11 +4178,7 @@ void draw(const DrawInputs& in) {
         if (ledger_probe_on) lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
         static std::atomic<uint64_t> nwin{0};
         const uint64_t n = ledger_probe_on ? (lg_n.fetch_add(1, std::memory_order_relaxed) + 1) : 0;  /* 0.8.217.0 */
-        /* 0.8.232.0: sans la sonde, n vaut 0 et 0 % 1000 == 0: la condition
-         * imprimait donc DEUX lignes a CHAQUE draw (mesure 0.8.231: ~52 000
-         * lignes/s, 946 Mio de journal en 235 s, un fflush par ligne, deux
-         * flux). La sonde desactivee ne doit rien imprimer ni rien formater. */
-        if (ledger_probe_on && (n % 1000) == 0) {
+        if (n % 1000 == 0) {
             static auto win_start = lg_entry;
             const double wall_ms = std::chrono::duration<double, std::milli>(lg_exit - win_start).count();
             const uint64_t pre = lg_pre_us.exchange(0), prof = lg_prof_us.exchange(0), tail = lg_tail_us.exchange(0), post = lg_post_us.exchange(0);
