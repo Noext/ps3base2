@@ -58,6 +58,25 @@ int32_t start_search(uint32_t out_id) {
 bool id_is_current(uint32_t id) { return id != 0 && id == state().current_id; }
 }  // namespace
 
+HLE_FUNC(cellSearchUtility, cellSearchInitialize) {
+    State& s = state();
+    if (s.initialized) return ret(ctx, SEARCH_ERROR_ALREADY_INITIALIZED);
+    s.initialized = true;
+    s.finalizing = false;
+    s.callback = a32(ctx, 2);
+    s.user_data = a32(ctx, 3);
+    LOG_INFO("cellSearchUtility", "Initialize(mode %u): empty media database", a32(ctx, 0));
+    ret(ctx, 0);
+}
+
+HLE_FUNC(cellSearchUtility, cellSearchFinalize) {
+    State& s = state();
+    if (!s.initialized) return ret(ctx, SEARCH_ERROR_NOT_INITIALIZED);
+    s = State{};
+    LOG_INFO("cellSearchUtility", "Finalize -> CELL_OK");
+    ret(ctx, 0);
+}
+
 /* StartContentSearch(type, sortKey, sortOrder, outSearchId) */
 HLE_FUNC(cellSearchUtility, cellSearchStartContentSearch) {
     ret(ctx, start_search(a32(ctx, 3)));
