@@ -4,6 +4,33 @@ Source : `docs/xbox/LEGO-REPRISE.md` et `01-build`/`02-deploy`/`03-test`/`VERSIO
 du worktree `xbox` du port, plus l'état réel de `unifie` (tip `d26eaab1`,
 merge de `lego-xbox` déjà fait). Tout ce qui suit est mesuré, pas supposé.
 
+## 0. État de livraison (à lire en premier)
+
+Recette livrée à l'agent LEGO Xbox le 2026-12-11, sur `unifie` (branche
+partagée : c'est là que l'agent la lit, aucune copie dans son arbre).
+
+Ce qui a été **appliqué par l'agent LEGO**, avec sa trace :
+
+```
+23:01:25  done: 23 files verified on local.privatelego.unif_0.1.0.0_x64__1ehwyvaek3a2p
+23:01:25  verified (2137722553 bytes)   # GAME0.DAT, dernier fichier
+          total 7 715 741 873 B
+```
+
+c'est-à-dire la partie « partage loose » (§4) : les données sont dans
+`LocalState` du paquet LEGO et `GET /api/app/packagemanager/state` répond
+`Success: true`, `local.privatelego.unif` restant enregistré pour
+`DefaultAccount` **et** `UserMgr0`.
+
+Ce qui reste **de son côté**, non prouvé par cette trace : construire la DLL
+avec les `-D` du §1 (`PS3BASE_UWP_PROFILE=lego`, `-DPS3BASE_UWP_TITLE_ID=NPUB31708`,
+`-DWGPU_DIR=/workspace/wgpu-hdr`), la déposer dans son partage, relancer, et
+ouvrir une capture qui montre l'image. Les trois pièges qui ont coûté une
+soirée côté GTA et s'appliquent telle quelle : un AUMID recopié à la main (le
+dériver de `PackageRelativeId`), `WGPU_DIR` en cache d'un `-B` réutilisé (la
+DLL se construit sans renderer et affiche du noir), et le premier lancement qui
+gèle sur la licence (`terminate` + relance une fois).
+
 ## 1. Build de la DLL UWP
 
 Dans le bac Linux (jamais sur la VM Windows, jamais sur `noext`). Le lift doit
