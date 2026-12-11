@@ -1444,34 +1444,43 @@ static bool ec4c_probe(ppu::Context& ctx) {
     agg[{sec,static_cast<uint32_t>(ctx.lr)}]++;
     return false;
 }
-/* SSX manche 286: entrees des sept fonctions hotes qui appellent
+/* SSX manche 286/287: entrees des sept fonctions hotes qui appellent
  * f_00a6c978 pour main (manche 285 : quatre s arretent apres sec4).
- * Agregees par (seconde, fonction, thread) -- dit si la fonction n est
- * plus appelee (amont) ou si elle est appelee et sort avant l appel EA.
+ * Agregees par (seconde, fonction, thread, lr, r4) : le lr a l entree est
+ * l adresse de retour de l invocateur (appel indirect, table OPD), donc
+ * il nomme le site qui appelle ; r4 est le second argument du job/callback
+ * (identifiant de type). Flush partage entre toutes les fonctions, donc
+ * une fonction appelee une seule fois est quand meme journalisee.
  * Les adresses sont celles des sites mesures, pas des chaines d appel.
  * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+struct ProdKey {
+    int sec; unsigned id; uint32_t th; uint32_t lr; uint32_t r4;
+    bool operator<(ProdKey const& o) const {
+        return std::tie(sec,id,th,lr,r4) < std::tie(o.sec,o.id,o.th,o.lr,o.r4);
+    }
+};
+static std::map<ProdKey,unsigned long long> g_prod_agg;
+static std::mutex g_prod_m;
+static int g_prod_last = -1;
 template<unsigned ID>
 static bool producer_entry_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
     if (up >= 45.0) return false;
-    struct K { int sec; unsigned id; uint32_t th; bool operator<(K const& o) const { return std::tie(sec,id,th) < std::tie(o.sec,o.id,o.th); } };
-    static std::map<K,unsigned long long> agg;
-    static std::mutex m;
-    static int last_sec = -1;
     const int sec = static_cast<int>(up);
-    std::lock_guard lk(m);
-    if (last_sec < 0) last_sec = sec;
-    while (last_sec < sec) {
-        for (auto& [kk,vv] : agg) {
-            if (kk.sec == last_sec)
-                LOG_INFO("producer", "sec=%d fn=%u th=0x%x n=%llu", kk.sec, kk.id, kk.th, vv);
+    std::lock_guard lk(g_prod_m);
+    if (g_prod_last < 0) g_prod_last = sec;
+    while (g_prod_last < sec) {
+        for (auto& [kk,vv] : g_prod_agg) {
+            if (kk.sec == g_prod_last)
+                LOG_INFO("producer", "sec=%d fn=%u th=0x%x lr=0x%08x r4=0x%08x n=%llu",
+                         kk.sec, kk.id, kk.th, kk.lr, kk.r4, vv);
         }
-        for (auto it = agg.begin(); it != agg.end(); ) {
-            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        for (auto it = g_prod_agg.begin(); it != g_prod_agg.end(); ) {
+            if (it->first.sec <= g_prod_last) it = g_prod_agg.erase(it); else ++it;
         }
-        ++last_sec;
+        ++g_prod_last;
     }
-    agg[{sec,ID,ctx.thread_id}]++;
+    g_prod_agg[{sec,ID,ctx.thread_id,static_cast<uint32_t>(ctx.lr),static_cast<uint32_t>(ctx.gpr[4])}]++;
     return false;
 }
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
