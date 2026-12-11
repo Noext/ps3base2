@@ -26,6 +26,7 @@ endforeach()
 set(PS3BASE_GENERATED_DIR "${CMAKE_SOURCE_DIR}/out/ppu" CACHE PATH "Directory with generated PPU sources")
 set(PS3BASE_GENERATED_OPT "-O2" CACHE STRING "Optimization level for generated code")
 set(PS3BASE_SPU_OPT "-O2" CACHE STRING "Optimization level for generated SPU code")
+set(PS3BASE_BUILD_ID "" CACHE STRING "Build identity string; tools/gen_build_id.py prints one. Empty uses the header's 'unversioned'.")
 
 if(MSVC)
     set(PS3BASE_CLANG /clang:)
@@ -188,6 +189,9 @@ set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/src/spu/texcreator_nati
 # which is a checked-in artefact of tools/lv2/gen_syscall_table.py.
 target_include_directories(ps3base_runtime PRIVATE third_party/renderdoc third_party/volk third_party/Vulkan-Headers/include third_party/glslang third_party/stb "${CMAKE_SOURCE_DIR}/runtime/src/lv2" "${CMAKE_BINARY_DIR}/include")
 target_compile_definitions(ps3base_runtime PRIVATE VK_NO_PROTOTYPES)
+if(PS3BASE_BUILD_ID)
+    target_compile_definitions(ps3base_runtime PRIVATE "PS3BASE_BUILD_ID=\"${PS3BASE_BUILD_ID}\"")
+endif()
 target_link_libraries(ps3base_runtime PUBLIC ps3base_ppu_ops)
 target_compile_options(ps3base_runtime PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 if(NOT WIN32)
@@ -322,6 +326,21 @@ add_executable(hook_flags tests/hook_flags.cpp)
 target_include_directories(hook_flags PRIVATE runtime/include)
 target_compile_options(hook_flags PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME hook_flags COMMAND hook_flags)
+
+# build_id: the binary carries the commit it was built from, and the accessor
+# returns the macro the packaging build injected. A known identity is passed so
+# the test checks the wiring rather than whatever checkout it happens to be in.
+add_executable(build_id tests/build_id.cpp runtime/src/build_id.cpp runtime/src/log.cpp runtime/src/host.cpp)
+target_include_directories(build_id PRIVATE runtime/include)
+target_compile_options(build_id PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_compile_definitions(build_id PRIVATE "PS3BASE_BUILD_ID=\"0123abcd+4567ef89-dirty-2026-12-11\"")
+target_link_libraries(build_id PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME build_id COMMAND build_id)
+
+# The generator itself: two throwaway repositories prove the commit, port and
+# dirty parts, without touching a game, firmware or key.
+add_test(NAME build_id_generator
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/build_id.py")
 
 # cellfiber_contract: the cellFiber HLE against the REAL library's behaviour,
 # read from the lifted firmware code. Pins three things that were wrong and are

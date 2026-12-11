@@ -1,4 +1,5 @@
 #include "runtime/bench_events.h"
+#include "runtime/build_id.h"
 #include "runtime/placement.h"
 #include "runtime/pgwrite.h"
 #include "runtime/cbwatch.h"
@@ -235,6 +236,9 @@ static void check_layout_fingerprint() {
 }
 
 int main(int argc, char** argv) {
+    /* Before settings and the launcher: whichever branch this run takes, the log
+     * says which binary took it. */
+    ps3base_log_build_id();
     settings::load();
 #ifdef GOWA_HAVE_LAUNCHER
     if (launcher::wanted(argc, argv) && launcher::run() == launcher::Result::Quit) return 0;
