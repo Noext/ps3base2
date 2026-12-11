@@ -10,13 +10,23 @@
 #include "runtime/build_id.h"
 #include "runtime/log.h"
 
+/* The export attribute is a Windows DLL concept. On Linux the symbol has to be
+ * visible in the executable instead; without this the file does not compile at
+ * all with gcc, which is why the first Linux build of this branch stopped here.
+ * tools/xbox/package.sh still defines PS3BASE_BUILD_ID at compile time. */
+#if defined(_WIN32)
+#  define PS3BASE_BUILD_ID_EXPORT __declspec(dllexport)
+#else
+#  define PS3BASE_BUILD_ID_EXPORT __attribute__((visibility("default")))
+#endif
+
 namespace {
 
 bool g_logged = false;
 
 }  // namespace
 
-extern "C" __declspec(dllexport) const char* ps3base_build_id(void) {
+extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id(void) {
     return PS3BASE_BUILD_ID;
 }
 

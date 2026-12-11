@@ -492,6 +492,13 @@ void fifo_thread() {
      * coeurs limites. Priorite haute posee directement (mesure avant/apres
      * ledger/drawprof en jeu). Sans affinite: le masque du conteneur reste
      * libre de placer. */
+#if !defined(_WIN32) && !defined(THREAD_PRIORITY_HIGHEST)
+    /* THREAD_PRIORITY_HIGHEST is a Windows SDK constant (value 2). host::
+     * set_priority turns it into a negative nice on POSIX, so the value is what
+     * matters, not the name -- but the name does not exist outside Windows and
+     * this line never compiled on Linux. */
+#  define THREAD_PRIORITY_HIGHEST 2
+#endif
     host::set_priority(THREAD_PRIORITY_HIGHEST);
     g_fifo_handle = host::current_native();
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
