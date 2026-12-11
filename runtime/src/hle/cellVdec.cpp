@@ -1,5 +1,6 @@
 #include "runtime/vdec_slots.h"
 #include "runtime/vdec_open_params.h"
+#include "runtime/vdec_codec.h"
 #include "common.h"
 #include "runtime/guest_range.h"
 #include "runtime/vdec_dest.h"
@@ -23,22 +24,23 @@ namespace hle {
 namespace {
 
 constexpr int32_t CELL_OK = 0;
-constexpr int32_t VDEC_ERROR_ARG = static_cast<int32_t>(0x80610101);
-constexpr int32_t VDEC_ERROR_SEQ = static_cast<int32_t>(0x80610102);
-constexpr int32_t VDEC_ERROR_BUSY = static_cast<int32_t>(0x80610103);
-constexpr int32_t VDEC_ERROR_EMPTY = static_cast<int32_t>(0x80610104);
-constexpr int32_t VDEC_ERROR_FATAL = static_cast<int32_t>(0x80610180);
+/* The module's own error space, from cellVdec.h:4-14 through vdec_codec.h. */
+constexpr int32_t VDEC_ERROR_ARG = vdec_codec::ERR_ARG;
+constexpr int32_t VDEC_ERROR_SEQ = vdec_codec::ERR_SEQ;
+constexpr int32_t VDEC_ERROR_BUSY = vdec_codec::ERR_BUSY;
+constexpr int32_t VDEC_ERROR_EMPTY = vdec_codec::ERR_EMPTY;
+constexpr int32_t VDEC_ERROR_FATAL = vdec_codec::ERR_FATAL;
 
 enum : uint32_t { MSG_AUDONE = 0, MSG_PICOUT = 1, MSG_SEQDONE = 2, MSG_ERROR = 3 };
-enum : uint32_t { CODEC_MPEG2 = 0, CODEC_AVC = 1 };
+/* CODEC_MPEG2/CODEC_AVC used to live here; a codec type is now vdec_codec::MPEG2 and
+ * friends, because a local pair of constants is how AVC came to be declared and never
+ * used. */
 enum : uint32_t { FMT_ARGB = 0, FMT_RGBA = 1, FMT_UYVY = 2, FMT_YUV420 = 3 };
 
 constexpr uint32_t kItemSize = vdecslots::kItemSize;
 constexpr uint32_t kInfoSize = vdecslots::kInfoSize;
 constexpr uint32_t kSlotSize = vdecslots::kSlotSize;
 constexpr uint32_t kSlots = vdecslots::kSlots;
-constexpr uint32_t kMemSize = vdecslots::kMemSize;
-constexpr uint32_t kCmdDepth = 4;
 constexpr size_t kMaxInflight = 16;
 constexpr size_t kOutCap = 8;
 
@@ -428,18 +430,36 @@ std::shared_ptr<Decoder> get(uint32_t h) {
     return it == g_decoders.end() ? nullptr : it->second;
 }
 
-bool codec_ok(uint32_t codec, uint32_t level) { return codec == CODEC_MPEG2 && level <= 3; }
-
+/* The answer to cellVdecQueryAttr(Ex) for every codec type the argument space admits.
+ *
+ * MPEG-2 is the one codec this runtime decodes. Every other legal type is one the
+ * console would accept and this tree cannot: the refusal is CELL_ENOSYS, named in the
+ * log, and it writes NOTHING into the caller's CellVdecAttr. The old code answered
+ * CELL_VDEC_ERROR_ARG for AVC after zeroing attr[0] -- it blamed the caller for a
+ * limit of ours, and it wrote into a structure it then declared invalid.
+ *
+ * A type value the console itself rejects (check_codec_type, RPCS3 cellVdec.cpp:1214-1217)
+ * keeps CELL_VDEC_ERROR_ARG and the reference's order: memSize = 0, then refuse. */
 int32_t query_attr(uint32_t codec, uint32_t level, uint32_t attr) {
     if (!attr) return VDEC_ERROR_ARG;
+    const vdec_codec::Verdict v = vdec_codec::query_verdict(codec, level);
+    if (v == vdec_codec::Verdict::Refused) {
+        LOG_WARN("vdec",
+                 "cellVdecQueryAttr: codec %u (%s) level %u is not implemented -- this "
+                 "runtime decodes MPEG-2 only -> CELL_ENOSYS, attr left untouched",
+                 codec, vdec_codec::name(codec), level);
+        return vdec_codec::ERR_NOSYS;
+    }
+    if (v == vdec_codec::Verdict::ArgZero) {
+        if (!vm::range_mapped(attr, 4)) return VDEC_ERROR_ARG;
+        vm::write32(attr, 0);
+        return VDEC_ERROR_ARG;
+    }
     /* 16 bytes are written below. */
-    if (!vm::range_mapped(attr, 16)) return VDEC_ERROR_ARG;
-    vm::write32(attr, 0);
-    if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
-    vm::write32(attr, kMemSize);
-    pgw::write8(attr + 4 + (0), static_cast<uint8_t>(kCmdDepth));
-    vm::write32(attr + 8, 0x4890000);
-    vm::write32(attr + 12, 0x00020000);
+    if (!vm::range_mapped(attr, vdec_codec::kAttrBytes)) return VDEC_ERROR_ARG;
+    uint8_t out[vdec_codec::kAttrBytes];
+    vdec_codec::write_attr(out);
+    pgw::write(attr, out, sizeof out);
     return CELL_OK;
 }
 
@@ -448,7 +468,20 @@ int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, ui
     /* res carries three words (mem_addr, mem_size, priority) and cb two (func, arg);
      * both were checked for null only. */
     if (!vm::range_mapped(res, vdecopen::kResBytes) || !vm::range_mapped(cb, vdecopen::kCbBytes)) return VDEC_ERROR_ARG;
-    if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
+    switch (vdec_codec::query_verdict(codec, level)) {
+    case vdec_codec::Verdict::Refused:
+        /* No decoder is created and no handle is written: a handle here would name a
+         * context that can never produce a picture. */
+        LOG_WARN("vdec",
+                 "cellVdecOpen: codec %u (%s) level %u is not implemented -- this "
+                 "runtime decodes MPEG-2 only -> CELL_ENOSYS, no handle written",
+                 codec, vdec_codec::name(codec), level);
+        return vdec_codec::ERR_NOSYS;
+    case vdec_codec::Verdict::ArgZero:
+        return VDEC_ERROR_ARG;
+    case vdec_codec::Verdict::Ok:
+        break;
+    }
     auto d = std::make_shared<Decoder>();
     d->codec = codec;
     d->mem_addr = vm::read32(res + vdecopen::kResMemAddrOffset);
@@ -544,11 +577,25 @@ const bool g_dump_taps = [] {
 }
 
 static ModuleOverride g_vdec_override("libvdec.sprx", hle_enabled);
-/* libsmvd2 is NOT forced to HLE. No handler of that module exists here (no
- * registration under that module name at all), so the override only replaced a
- * lifted PRX with the unresolved branch and nothing executed. None of the four games
- * imports libsmvd2 (console-map.json: 0 lines), and rpcs3's own build links it as
- * an image. If a title ever needs it, it reaches the lifted PRX. */
+/* libsmvd2 is NOT forced to HLE: the override is registered but always answers false.
+ *
+ * It used to be `hle_enabled`, and that was the one line in this file that could only
+ * do harm. module_overridden() is consulted by sys_prx_load_module (lv2/prx.cpp:47):
+ * when it says yes the image is NOT loaded, so every import of libsmvd2 resolves
+ * through the HLE registry instead. No export of that module is registered in this
+ * tree, so each import fell through to the unresolved branch -- one log line per slot
+ * and r3 = 0x8001003F -- and a decoder the tree has lifted (recomp/lle_modules-proven.txt
+ * holds libsmvd2.prx) became a library that answered nothing.
+ *
+ * Keeping the object with a false predicate rather than deleting it records the
+ * decision where the old line was, and is behaviourally identical: module_overridden()
+ * returns false for a predicate that returns false and false for an absent key
+ * (runtime/src/hle/support.cpp:20-23). It is also unnecessary for the four titles
+ * this branch targets -- console-map.json gives libsmvd2 imported=0 for rc2, ssx,
+ * lego and gta; GoW is the only title in the tree that imports it. With the override
+ * neutralised the PRX loads as LLE, the path RPCS3 takes (g_prx_list gives libsmvd2
+ * flag 0). If a HLE libsmvd2 is ever written, it comes back with its handlers, not
+ * before them. */
 static ModuleOverride g_smvd2_override("libsmvd2.sprx", [] { return false; });
 
 HLE_FUNC(libvdec, cellVdecQueryAttr) {

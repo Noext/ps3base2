@@ -1172,6 +1172,18 @@ target_include_directories(savedata_sd4 PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(savedata_sd4 PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME savedata_sd4 COMMAND savedata_sd4 ${CMAKE_SOURCE_DIR})
 
+# savedata_sd19: the three section-1 gaps fiches/correspondance-finale.md still
+# listed as OUVERT -- NOTSUPPORTED declared and still never answered (1.8),
+# hddFreeSizeKB measured through the handler (1.9), and the delays measured on a
+# real clock: 200/80 ms before funcStat, 630 ms before the return, and the
+# 100/500 ms rule for the NON-AUTO variants that was missing (1.10).
+# Static on the handler bodies, like savedata_sd4: they need a ppu::Context&.
+add_executable(savedata_sd19 tests/savedata_sd19.cpp runtime/src/hle/savedata_sfo.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(savedata_sd19 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(savedata_sd19 PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(savedata_sd19 PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME savedata_sd19 COMMAND savedata_sd19 ${CMAKE_SOURCE_DIR})
+
 # rsx_method_audit: the RSX FIFO walker now audits every method id against the
 # 2762 ids the PS3 actually declares (generated table, regenerable from
 # gcm_enums.h + rsx_methods.cpp). An undeclared id used to be latched silently on
@@ -1831,6 +1843,20 @@ if(NOT WIN32)
     endif()
 endif()
 target_compile_options(vdec_test PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+
+# vdec_codec: cellVdec's codec contract, driven through the handlers themselves.
+# MPEG-2 is the one codec this runtime decodes; every other codec type the console
+# accepts is a NAMED refusal (CELL_ENOSYS, nothing written into CellVdecAttr) instead of
+# the CELL_VDEC_ERROR_ARG that blamed the caller for a limit of ours. It also pins O3:
+# libsmvd2.sprx is no longer forced to HLE, because no libsmvd2 export is registered to
+# serve it -- the override only suppressed the lifted PRX and sent its imports to
+# r3 = 0x8001003F. GOWA_MEDIA_SOURCES is here because the file probes for a native
+# decoder at load time.
+add_executable(vdec_codec tests/vdec_codec.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp ${GOWA_MEDIA_SOURCES})
+target_include_directories(vdec_codec PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(vdec_codec PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(vdec_codec PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME vdec_codec COMMAND vdec_codec)
 
 add_executable(spu_conformance tests/spu_conformance/harness.cpp runtime/src/spu/interpreter.cpp)
 target_include_directories(spu_conformance PRIVATE runtime/include)
