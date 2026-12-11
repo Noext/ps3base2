@@ -600,3 +600,36 @@ bumps par ligne, fenêtre calme) et rejouer `I2` en boucle serrée. Tant que ce
 n'est pas fait, la porte « tests unitaires verts » est verte **au sens de 113
 tests déterministes sur 114** : `reservation_race` est le 114e et il n'est pas
 déterministe.
+
+---
+
+## E-13 — R&C 2 : trois hypothèses éliminées, l'arrêt tient
+
+L'arrêt après `cellGameBootCheck` a été attaqué trois fois, avec une mesure
+avant/après à chaque fois.
+
+**1. L'absence d'AOT SPU — éliminée par la lecture du code.** Un registre SPU
+vide ne change pas la sémantique : `spu/aot.cpp:28` rend `active()==false`,
+`spu/thread.cpp:2506` saute le chemin rapide, et `interpreter.cpp:73` exécute
+les mêmes `op_*`. Aucun job SPURS ne dépend d'un bloc compilé pour *finir*
+(`cellSpurs.cpp:165` satisfait `EventFlagWait` immédiatement, précisément pour
+ne pas bloquer le boot). Une lenteur SPU aurait montré des fils qui tournent,
+pas un fil garé (`spp 1` contre `spp 14855` sur `main_thread`).
+
+**2. Les événements sysutil — réparés, insuffisants.** Le producteur ne postait
+que sur changement du compteur de flips : sans flip, pas d'événement, pas de
+dessin, pas de flip. Corrigé (`73797fe7`, un premier `DRAWING_BEGIN/END`
+inconditionnel). Mesure : `deliveries` passe de **0 à 2** (t=0.16 et 0.94) —
+donc le correctif fonctionne — mais le titre ne dessine toujours pas
+(`rsx: flip` = 0 sur 70 s).
+
+**3. Le SFO du titre — réparé, insuffisant.** `_sys_process_get_paramsfo`
+(réponse `CELL_ENOENT`, 4 fois au boot) lisait le SFO du disque, absent pour un
+titre PSN, alors que `cellGameBootCheck` répondait dans le même run depuis le
+SFO du patch. Corrigé (`7992edc0`, repli sur `patch_sfo`). L'arrêt persiste.
+
+**Ce que l'arrêt n'est pas** : pas un crash, pas une erreur, pas un fil SPU
+perdu. Le fil `GameContent` est garé après deux appels d'import, et `main_thread`
+tourne. La comparaison qui tranchera est le binaire de contrôle `spurs-rc2`
+construit sur le même lift (`/workspace/build-spurs`, en cours) : s'il ne dépasse
+pas `cellGameBootCheck` non plus, la limite est le port/lift et pas la fusion.
