@@ -11,9 +11,9 @@ Chiffres du relevé :
 |---|---|
 | modules declares dans le registre HLE de RPCS3 | 153 |
 | fonctions enregistrees (REG_FUNC/REG_FNID) | 3823 |
-| dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2120 |
+| dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2046 |
 | fonctions cachees (REG_HIDDEN_FUNC, sans NID) | 69 |
-| handlers HLE dans notre runtime | 357 |
+| handlers HLE dans notre runtime | 361 |
 | syscalls lv2 implementes chez nous | 191/451 |
 
 Les etats `chez nous` comptent les fonctions que les jeux importent
@@ -34,11 +34,11 @@ n'appelle n'est pas un risque de boot.
 | `sys_io` | implemented | 52 | 0 | 0 | 14/19 | 4 | douteux |
 | `sceNpTrophy` | implemented | 22 | 7 | 0 | 13/13 | 4 | cosmétique |
 | `cellAudio` | implemented | 23 | 3 | 0 | 12/12 | 4 | cosmétique |
-| `cellGame` | implemented | 15 | 2 | 4 | 9/12 | 4 | douteux |
+| `cellGame` | implemented | 15 | 2 | 4 | 10/12 | 4 | douteux |
 | `cellSysmodule` | implemented | 18 | 3 | 1 | 6/6 | 4 | cosmétique |
 | `sceNp` | stub | 239 | 77 | 0 | 30/49 | 3 | douteux |
 | `cellSpurs` | partial | 141 | 44 | 0 | 47/47 | 3 | cosmétique |
-| `sys_net` | partial | 95 | 63 | 0 | 2/25 | 3 | douteux |
+| `sys_net` | partial | 95 | 56 | 0 | 2/25 | 3 | douteux |
 | `cellHttp` | stub | 123 | 120 | 0 | 0/20 | 3 | bloquant probable |
 | `cellNetCtl` | partial | 27 | 20 | 0 | 8/8 | 3 | cosmétique |
 | `cellRtc` | implemented | 40 | 0 | 0 | 4/8 | 3 | douteux |
@@ -77,14 +77,14 @@ n'appelle n'est pas un risque de boot.
 | `cellDTSHDdec` | stub | 1 | 1 | 1 | - | 0 | cosmétique |
 | `cellDTSLBRdec` | stub | 1 | 1 | 1 | - | 0 | cosmétique |
 | `cellDTSdec` | stub | 1 | 1 | 1 | - | 0 | cosmétique |
-| `cellDaisy` | stub | 52 | 52 | 0 | - | 0 | cosmétique |
+| `cellDaisy` | stub | 52 | 0 | 0 | - | 0 | cosmétique |
 | `cellDmux` | implemented | 21 | 0 | 0 | - | 0 | cosmétique |
 | `cellDtcpIpUtility` | stub | 13 | 13 | 0 | - | 0 | cosmétique |
 | `cellFiber` | stub | 47 | 43 | 0 | - | 0 | cosmétique |
 | `cellFont` | implemented | 85 | 69 | 0 | - | 0 | cosmétique |
 | `cellFontFT` | partial | 43 | 39 | 0 | - | 0 | cosmétique |
 | `cellGameExec` | partial | 10 | 8 | 0 | - | 0 | cosmétique |
-| `cellGamePs1Emu` | stub | 1 | 1 | 0 | - | 0 | cosmétique |
+| `cellGamePs1Emu` | stub | 1 | 0 | 0 | - | 0 | cosmétique |
 | `cellGifDec` | partial | 12 | 3 | 0 | - | 0 | cosmétique |
 | `cellHttps` | absent | 1 | 0 | 0 | - | 0 | cosmétique |
 | `cellImeJpUtility` | implemented | 42 | 0 | 0 | - | 0 | cosmétique |
@@ -126,7 +126,7 @@ n'appelle n'est pas un risque de boot.
 | `cellSpursJq` | stub | 63 | 63 | 0 | - | 0 | cosmétique |
 | `cellSubDisplay` | partial | 11 | 8 | 0 | - | 0 | cosmétique |
 | `cellSysconfExtUtility` | stub | 1 | 1 | 0 | - | 0 | cosmétique |
-| `cellSysconfPs1emu` | stub | 4 | 4 | 0 | - | 0 | cosmétique |
+| `cellSysconfPs1emu` | stub | 4 | 0 | 0 | - | 0 | cosmétique |
 | `cellSysutilAp` | partial | 3 | 3 | 0 | - | 0 | cosmétique |
 | `cellSysutilAvc2` | partial | 54 | 32 | 0 | - | 0 | cosmétique |
 | `cellSysutilAvcExt` | stub | 30 | 28 | 0 | - | 0 | cosmétique |
@@ -143,7 +143,7 @@ n'appelle n'est pas un risque de boot.
 | `cellWMAPROdec` | stub | 1 | 1 | 1 | - | 0 | cosmétique |
 | `cellWMAdec` | stub | 1 | 1 | 1 | - | 0 | cosmétique |
 | `cell_FreeType2` | stub | 155 | 155 | 0 | - | 0 | cosmétique |
-| `fs_utility_init` | stub | 8 | 8 | 0 | - | 0 | cosmétique |
+| `fs_utility_init` | stub | 8 | 0 | 0 | - | 0 | cosmétique |
 | `libad_async` | stub | 6 | 6 | 0 | - | 0 | cosmétique |
 | `libad_core` | stub | 7 | 7 | 0 | - | 0 | cosmétique |
 | `libavcdec` | partial | 10 | 8 | 0 | - | 0 | cosmétique |
@@ -169,7 +169,7 @@ n'appelle n'est pas un risque de boot.
 | `static_hle` | absent | 1 | 0 | 0 | - | 0 | cosmétique |
 | `sysBdMediaId` | stub | 1 | 1 | 0 | - | 0 | cosmétique |
 | `sysConsoleId` | stub | 1 | 1 | 0 | - | 0 | cosmétique |
-| `sysPs2Disc` | stub | 2 | 2 | 0 | - | 0 | cosmétique |
+| `sysPs2Disc` | stub | 2 | 0 | 0 | - | 0 | cosmétique |
 | `sys_crashdump` | partial | 2 | 0 | 0 | - | 0 | cosmétique |
 | `sys_libc` | implemented | 4 | 0 | 0 | - | 0 | cosmétique |
 | `sys_lv2coredump` | stub | 1 | 0 | 0 | - | 0 | cosmétique |
@@ -206,7 +206,7 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellSaveDataFixedSave2` | ssx | implemented | absent |
 | `cellSaveDataListAutoLoad` | lego,rc2,ssx | implemented | implemented |
 | `cellSaveDataListAutoSave` | ssx | implemented | absent |
-| `cellSaveDataListLoad2` | gta,lego,ssx | implemented | implemented |
+| `cellSaveDataListLoad2` | gta,lego,ssx | stub | implemented |
 | `cellSaveDataListSave2` | gta,lego,ssx | implemented | absent |
 | `cellSaveDataUserAutoLoad` | rc2 | implemented | implemented |
 | `cellSaveDataUserAutoSave` | rc2 | implemented | implemented |
@@ -425,7 +425,7 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellGameGetDiscContentInfoUpdatePath` | gta | stub | absent |
 | `cellGameGetParamInt` | gta,rc2,ssx | partial | implemented |
 | `cellGameGetParamString` | gta,lego,rc2,ssx | partial | implemented |
-| `cellGameGetSizeKB` | gta,rc2,ssx | partial | absent |
+| `cellGameGetSizeKB` | gta,rc2,ssx | partial | implemented |
 | `cellGamePatchCheck` | gta,lego | partial | implemented |
 | `cellGameSetParamString` | gta,lego,ssx | implemented | implemented |
 
@@ -991,7 +991,7 @@ ou rien.
 | `sys_io` | `cellPadSetPortSetting` | 4 | implemented | implemented |
 | `cellGame` | `cellGameContentErrorDialog` | 3 | implemented | implemented |
 | `cellGame` | `cellGameGetParamInt` | 3 | partial | implemented |
-| `cellGame` | `cellGameGetSizeKB` | 3 | partial | absent |
+| `cellGame` | `cellGameGetSizeKB` | 3 | partial | implemented |
 | `cellGame` | `cellGameSetParamString` | 3 | implemented | implemented |
 | `cellGcmSys` | `cellGcmBindTile` | 3 | implemented | LLE |
 | `cellGcmSys` | `cellGcmGetDefaultCommandWordSize` | 3 | implemented | LLE |
@@ -1015,7 +1015,7 @@ ou rien.
 | `cellSysutil` | `cellAudioOutGetSoundAvailability` | 3 | partial | implemented |
 | `cellSysutil` | `cellSaveDataAutoLoad2` | 3 | implemented | implemented |
 | `cellSysutil` | `cellSaveDataListAutoLoad` | 3 | implemented | implemented |
-| `cellSysutil` | `cellSaveDataListLoad2` | 3 | implemented | implemented |
+| `cellSysutil` | `cellSaveDataListLoad2` | 3 | stub | implemented |
 | `cellSysutil` | `cellSaveDataListSave2` | 3 | implemented | absent |
 | `cellSysutil` | `cellSysCacheMount` | 3 | implemented | implemented |
 | `cellSysutil` | `cellVideoOutGetDeviceInfo` | 3 | partial | implemented |
@@ -1327,10 +1327,10 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | rang | module | fns RPCS3 | stubs RPCS3 | nous | jeux | pourquoi |
 |---|---|---|---|---|---|---|
 | 1 | `sys_fs` | 82 | 50 | 0 | 4 | toute lecture de fichier passe par lui ; nos jeux l'importent deja |
-| 2 | `cellSysutil` | 220 | 48 | 51 | 4 | file de callbacks, cxml (31 symboles), resolution video |
+| 2 | `cellSysutil` | 220 | 48 | 54 | 4 | file de callbacks, cxml (31 symboles), resolution video |
 | 3 | `cellGcmSys` | 100 | 37 | 8 | 4 | initialisation graphique ; deja importe par les quatre |
 | 4 | `cellSaveData` | 12 | 8 | 2 | 3 | sauvegarde : premier ecran de presque tout titre |
-| 5 | `cellGame` | 15 | 2 | 9 | 4 | PARAM.SFO, game data, disque |
+| 5 | `cellGame` | 15 | 2 | 10 | 4 | PARAM.SFO, game data, disque |
 | 6 | `sys_io` | 52 | 0 | 16 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
 | 8 | `cellSpurs` | 141 | 44 | 15 | 3 | job system ; deja importe par trois ports |
 | 9 | `cellFont` | 85 | 69 | 0 | 0 | texte a l'ecran hors GCM |
@@ -1347,7 +1347,7 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | 20 | `libgem` | 38 | 0 | 0 | 0 | cellGem : PS Move |
 | 21 | `cellL10n` | 165 | 122 | 4 | 1 | conversion de codepages japonais/chinois |
 | 22 | `cellUsbd` | 29 | 29 | 0 | 1 | peripheriques USB |
-| 23 | `cellDaisy` | 52 | 52 | 0 | 0 | cellFs asynchrone |
+| 23 | `cellDaisy` | 52 | 0 | 0 | 0 | cellFs asynchrone |
 | 24 | `cellFiber` | 47 | 43 | 28 | 0 | fibres ; utilise par cellSpurs et les jeux Naughty Dog |
 | 25 | `cellSync2` | 32 | 28 | 14 | 1 | synchronisation SPU/PPU de seconde generation |
 | 26 | `cellSheap` | 18 | 18 | 0 | 0 | tas SPU |

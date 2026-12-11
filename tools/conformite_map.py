@@ -148,8 +148,11 @@ def scan_rpcs3_modules(root):
             elif kind == "FNID" or kind == "VNID":
                 if len(args) < 3:
                     continue
-                nid_arg, name = args[1], args[2]
-                n = int(nid_arg, 16) if nid_arg.startswith("0x") else nid_of(name)
+                # REG_FNID(module, nid, func): the EXPORT NAME is args[1], and the
+                # NID is derived from it; args[2] is only the C++ symbol. Reading
+                # them the other way made 25 sys_net rows look unregistered.
+                name = args[1]
+                n = int(args[1], 16) if args[1].startswith("0x") else nid_of(args[1])
                 is_var = kind == "VNID"
             else:
                 continue

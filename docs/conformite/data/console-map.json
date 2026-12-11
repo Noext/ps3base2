@@ -2,9 +2,9 @@
  "rpcs3_root": "/root/Dev/ps3/refs/rpcs3",
  "rpcs3_modules": 153,
  "rpcs3_functions": 3823,
- "rpcs3_stubs": 2120,
+ "rpcs3_stubs": 2046,
  "rpcs3_hidden": 69,
- "ours_hle": 357,
+ "ours_hle": 361,
  "ours_syscalls": 191,
  "ours_syscalls_total": 451,
  "modules": {
@@ -1669,7 +1669,7 @@
      "name": "cellSaveDataListLoad2",
      "nid": "1DFBFDD6",
      "kind": "function",
-     "rpcs3_state": "implemented",
+     "rpcs3_state": "stub",
      "file": "cellSaveData.cpp"
     },
     {
@@ -2298,10 +2298,10 @@
     },
     {
      "module": "cellSysutil",
-     "name": "cellSysutil_E1EC7B6A",
+     "name": "0xE1EC7B6A",
      "nid": "E1EC7B6A",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellSysutil.cpp"
     },
     {
@@ -3752,7 +3752,7 @@
   },
   "cellDaisy": {
    "fns": 52,
-   "stubs": 52,
+   "stubs": 0,
    "vars": 0,
    "ours": 0,
    "ours_absent": 0,
@@ -3761,418 +3761,418 @@
    "rows": [
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PushClose",
-     "nid": "EF96A043",
+     "name": "\"_ZN4cell5Daisy17LFQueue2PushCloseEPNS0_8LFQueue2EPFiPvjE\"",
+     "nid": "B978160D",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PushClose",
-     "nid": "EF96A043",
+     "name": "\"_QN4cell5Daisy17LFQueue2PushCloseEPNS0_8LFQueue2EPFiPvjE\"",
+     "nid": "FB347001",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2GetPopPointer",
-     "nid": "CD9F8DF1",
+     "name": "\"_ZN4cell5Daisy21LFQueue2GetPopPointerEPNS0_8LFQueue2EPij\"",
+     "nid": "4FEF3FD9",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2GetPopPointer",
-     "nid": "CD9F8DF1",
+     "name": "\"_QN4cell5Daisy21LFQueue2GetPopPointerEPNS0_8LFQueue2EPij\"",
+     "nid": "B7219DE5",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2CompletePopPointer",
-     "nid": "CD895C96",
+     "name": "\"_ZN4cell5Daisy26LFQueue2CompletePopPointerEPNS0_8LFQueue2EiPFiPvjEj\"",
+     "nid": "CCF7E7C3",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2CompletePopPointer",
-     "nid": "CD895C96",
+     "name": "\"_QN4cell5Daisy26LFQueue2CompletePopPointerEPNS0_8LFQueue2EiPFiPvjEj\"",
+     "nid": "D1D25531",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2HasUnfinishedConsumer",
-     "nid": "532BE314",
+     "name": "\"_ZN4cell5Daisy29LFQueue2HasUnfinishedConsumerEPNS0_8LFQueue2Ej\"",
+     "nid": "19ED1130",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2HasUnfinishedConsumer",
-     "nid": "532BE314",
+     "name": "\"_QN4cell5Daisy29LFQueue2HasUnfinishedConsumerEPNS0_8LFQueue2Ej\"",
+     "nid": "44443AAC",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PushOpen",
-     "nid": "C2E82975",
+     "name": "\"_ZN4cell5Daisy16LFQueue2PushOpenEPNS0_8LFQueue2E\"",
+     "nid": "FE8DFD5C",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PushOpen",
-     "nid": "C2E82975",
+     "name": "\"_QN4cell5Daisy16LFQueue2PushOpenEPNS0_8LFQueue2E\"",
+     "nid": "2F15B3FE",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PopClose",
-     "nid": "D4990BFF",
+     "name": "\"_ZN4cell5Daisy16LFQueue2PopCloseEPNS0_8LFQueue2EPFiPvjE\"",
+     "nid": "151E8883",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PopClose",
-     "nid": "D4990BFF",
+     "name": "\"_QN4cell5Daisy16LFQueue2PopCloseEPNS0_8LFQueue2EPFiPvjE\"",
+     "nid": "AAB30353",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PopOpen",
-     "nid": "9B37613E",
+     "name": "\"_ZN4cell5Daisy15LFQueue2PopOpenEPNS0_8LFQueue2E\"",
+     "nid": "D3952468",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLFQueue2PopOpen",
-     "nid": "9B37613E",
+     "name": "\"_QN4cell5Daisy15LFQueue2PopOpenEPNS0_8LFQueue2E\"",
+     "nid": "7208CD86",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisy_snprintf",
-     "nid": "BF783831",
+     "name": "\"_ZN4cell5Daisy9_snprintfEPcjPKcz\"",
+     "nid": "FE52249E",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisy_snprintf",
-     "nid": "BF783831",
+     "name": "\"_QN4cell5Daisy9_snprintfEPcjPKcz\"",
+     "nid": "936349EB",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_popOpen",
-     "nid": "29C9744E",
+     "name": "\"_ZN4cell5Daisy4Lock7popOpenEv\"",
+     "nid": "E2B3CD99",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_popOpen",
-     "nid": "29C9744E",
+     "name": "\"_QN4cell5Daisy4Lock7popOpenEv\"",
+     "nid": "3EBF560D",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_getNextHeadPointer",
-     "nid": "921DDE64",
+     "name": "\"_ZN4cell5Daisy4Lock18getNextHeadPointerEv\"",
+     "nid": "E10784F2",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_getNextHeadPointer",
-     "nid": "921DDE64",
+     "name": "\"_QN4cell5Daisy4Lock18getNextHeadPointerEv\"",
+     "nid": "0DFF38EE",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_initialize",
-     "nid": "617AA1A3",
+     "name": "\"_ZN4cell5Daisy4Lock10initializeEj\"",
+     "nid": "1355DDAF",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_initialize",
-     "nid": "617AA1A3",
+     "name": "\"_QN4cell5Daisy4Lock10initializeEj\"",
+     "nid": "39E70025",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_completeProduce",
-     "nid": "EED84087",
+     "name": "\"_ZN4cell5Daisy4Lock15completeProduceEj\"",
+     "nid": "3CFFB70D",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_completeProduce",
-     "nid": "EED84087",
+     "name": "\"_QN4cell5Daisy4Lock15completeProduceEj\"",
+     "nid": "F12C9DD6",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_popClose",
-     "nid": "EB09A73C",
+     "name": "\"_ZN4cell5Daisy4Lock8popCloseEv\"",
+     "nid": "DE610EC5",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_popClose",
-     "nid": "EB09A73C",
+     "name": "\"_QN4cell5Daisy4Lock8popCloseEv\"",
+     "nid": "7CE12E39",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_getNextTailPointer",
-     "nid": "149B0B0C",
+     "name": "\"_ZN4cell5Daisy4Lock18getNextTailPointerEv\"",
+     "nid": "B4DB8130",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_getNextTailPointer",
-     "nid": "149B0B0C",
+     "name": "\"_QN4cell5Daisy4Lock18getNextTailPointerEv\"",
+     "nid": "60512F71",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_pushOpen",
-     "nid": "B23E3495",
+     "name": "\"_ZN4cell5Daisy4Lock8pushOpenEv\"",
+     "nid": "0D4ABDC0",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_pushOpen",
-     "nid": "B23E3495",
+     "name": "\"_QN4cell5Daisy4Lock8pushOpenEv\"",
+     "nid": "EB96D1D4",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_pushClose",
-     "nid": "15313F9B",
+     "name": "\"_ZN4cell5Daisy4Lock9pushCloseEv\"",
+     "nid": "F4F93112",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_pushClose",
-     "nid": "15313F9B",
+     "name": "\"_QN4cell5Daisy4Lock9pushCloseEv\"",
+     "nid": "8EC71FC2",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_completeConsume",
-     "nid": "028B30BE",
+     "name": "\"_ZN4cell5Daisy4Lock15completeConsumeEj\"",
+     "nid": "57EAB08F",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyLock_completeConsume",
-     "nid": "028B30BE",
+     "name": "\"_QN4cell5Daisy4Lock15completeConsumeEj\"",
+     "nid": "DEA76F57",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_1",
-     "nid": "3902B7F7",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockC1EPVNS0_16_AtomicInterlockEjPjjh\"",
+     "nid": "13231FC0",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_1",
-     "nid": "3902B7F7",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockC1EPVNS0_16_AtomicInterlockEjPjjh\"",
+     "nid": "B6556945",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_1",
-     "nid": "3902B7F7",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockC2EPVNS0_16_AtomicInterlockEjPjjh\"",
+     "nid": "874D025A",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_1",
-     "nid": "3902B7F7",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockC2EPVNS0_16_AtomicInterlockEjPjjh\"",
+     "nid": "3A66890D",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_2",
-     "nid": "5711DB58",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockC1EPVNS0_16_AtomicInterlockEjPvPFiS5_jE\"",
+     "nid": "D475434F",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_2",
-     "nid": "5711DB58",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockC1EPVNS0_16_AtomicInterlockEjPvPFiS5_jE\"",
+     "nid": "0BDEB7EC",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_2",
-     "nid": "5711DB58",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockC2EPVNS0_16_AtomicInterlockEjPvPFiS5_jE\"",
+     "nid": "9D9A1648",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_2",
-     "nid": "5711DB58",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockC2EPVNS0_16_AtomicInterlockEjPvPFiS5_jE\"",
+     "nid": "53595905",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_9tor",
-     "nid": "ADB61444",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockD2Ev\"",
+     "nid": "523D939E",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_9tor",
-     "nid": "ADB61444",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockD2Ev\"",
+     "nid": "E2C1BB02",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_9tor",
-     "nid": "ADB61444",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlockD1Ev\"",
+     "nid": "AB766F17",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_9tor",
-     "nid": "ADB61444",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlockD1Ev\"",
+     "nid": "C13B1664",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_release",
-     "nid": "8F370781",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlock7releaseEv\"",
+     "nid": "31587D12",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_release",
-     "nid": "8F370781",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlock7releaseEv\"",
+     "nid": "D9F2F5B0",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_proceedSequenceNumber",
-     "nid": "ECC115A6",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlock21proceedSequenceNumberEv\"",
+     "nid": "92E9CB29",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_proceedSequenceNumber",
-     "nid": "ECC115A6",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlock21proceedSequenceNumberEv\"",
+     "nid": "52E48E81",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_probe",
-     "nid": "FBFDFD06",
+     "name": "\"_ZN4cell5Daisy22ScatterGatherInterlock5probeEj\"",
+     "nid": "2BEB2C87",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     },
     {
      "module": "cellDaisy",
-     "name": "cellDaisyScatterGatherInterlock_probe",
-     "nid": "FBFDFD06",
+     "name": "\"_QN4cell5Daisy22ScatterGatherInterlock5probeEj\"",
+     "nid": "2680FDD7",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "cellDaisy.cpp"
     }
    ],
@@ -6598,8 +6598,8 @@
    "fns": 15,
    "stubs": 2,
    "vars": 4,
-   "ours": 9,
-   "ours_absent": 3,
+   "ours": 10,
+   "ours_absent": 2,
    "games": [
     "gta",
     "lego",
@@ -10146,7 +10146,7 @@
     },
     {
      "module": "sys_io",
-     "name": "sys_io_3733EA3C",
+     "name": "0x3733EA3C",
      "nid": "3733EA3C",
      "kind": "function",
      "rpcs3_state": "implemented",
@@ -20303,7 +20303,7 @@
     },
     {
      "module": "cellSysmodule",
-     "name": "cellSysmodule_0x59521326",
+     "name": "0x59521326",
      "nid": "59521326",
      "kind": "function",
      "rpcs3_state": "implemented",
@@ -24022,7 +24022,7 @@
   },
   "fs_utility_init": {
    "fns": 8,
-   "stubs": 8,
+   "stubs": 0,
    "vars": 0,
    "ours": 0,
    "ours_absent": 0,
@@ -24031,66 +24031,66 @@
    "rows": [
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_1F3CD9F1",
+     "name": "0x1F3CD9F1",
      "nid": "1F3CD9F1",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_263172B8",
+     "name": "0x263172B8",
      "nid": "263172B8",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_4E949DA4",
+     "name": "0x4E949DA4",
      "nid": "4E949DA4",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_665DF255",
+     "name": "0x665DF255",
      "nid": "665DF255",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_6B5896B0",
+     "name": "0x6B5896B0",
      "nid": "6B5896B0",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_A9B04535",
+     "name": "0xA9B04535",
      "nid": "A9B04535",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_E7563CE6",
+     "name": "0xE7563CE6",
      "nid": "E7563CE6",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     },
     {
      "module": "fs_utility_init",
-     "name": "fs_utility_init_F691D443",
+     "name": "0xF691D443",
      "nid": "F691D443",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "libfs_utility_init.cpp"
     }
    ],
@@ -29128,8 +29128,8 @@
     },
     {
      "module": "sceNpMatchingInt",
-     "name": "OLD_sceNpMatchingJoinRoomGUI",
-     "nid": "0F0A60CE",
+     "name": "\"sceNpMatchingJoinRoomGUI\"",
+     "nid": "26A75BEE",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sceNpMatchingInt.cpp"
@@ -29144,8 +29144,8 @@
     },
     {
      "module": "sceNpMatchingInt",
-     "name": "OLD_sceNpMatchingSetRoomInfoNoLimit",
-     "nid": "967C0A5C",
+     "name": "\"sceNpMatchingSetRoomInfoNoLimit\"",
+     "nid": "8DF7C623",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sceNpMatchingInt.cpp"
@@ -29176,8 +29176,8 @@
     },
     {
      "module": "sceNpMatchingInt",
-     "name": "OLD_sceNpMatchingGetRoomInfoNoLimit",
-     "nid": "7590E119",
+     "name": "\"sceNpMatchingGetRoomInfoNoLimit\"",
+     "nid": "3AA4051B",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sceNpMatchingInt.cpp"
@@ -30078,7 +30078,7 @@
   },
   "cellGamePs1Emu": {
    "fns": 1,
-   "stubs": 1,
+   "stubs": 0,
    "vars": 0,
    "ours": 0,
    "ours_absent": 0,
@@ -30087,10 +30087,10 @@
    "rows": [
     {
      "module": "cellGamePs1Emu",
-     "name": "cellGamePs1Emu_61CE2BCD",
+     "name": "0x61CE2BCD",
      "nid": "61CE2BCD",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     }
    ],
@@ -30098,7 +30098,7 @@
   },
   "cellSysconfPs1emu": {
    "fns": 4,
-   "stubs": 4,
+   "stubs": 0,
    "vars": 0,
    "ours": 0,
    "ours_absent": 0,
@@ -30107,34 +30107,34 @@
    "rows": [
     {
      "module": "cellSysconfPs1emu",
-     "name": "cellSysconfPs1emu_639ABBDE",
+     "name": "0x639ABBDE",
      "nid": "639ABBDE",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     },
     {
      "module": "cellSysconfPs1emu",
-     "name": "cellSysconfPs1emu_6A12D11F",
+     "name": "0x6A12D11F",
      "nid": "6A12D11F",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     },
     {
      "module": "cellSysconfPs1emu",
-     "name": "cellSysconfPs1emu_83E79A23",
+     "name": "0x83E79A23",
      "nid": "83E79A23",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     },
     {
      "module": "cellSysconfPs1emu",
-     "name": "cellSysconfPs1emu_EFDDAF6C",
+     "name": "0xEFDDAF6C",
      "nid": "EFDDAF6C",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     }
    ],
@@ -30151,7 +30151,7 @@
    "rows": [
     {
      "module": "sys_lv2coredump",
-     "name": "sys_lv2coredump_D725F320",
+     "name": "0xD725F320",
      "nid": "D725F320",
      "kind": "function",
      "rpcs3_state": "implemented",
@@ -30202,7 +30202,7 @@
   },
   "sysPs2Disc": {
    "fns": 2,
-   "stubs": 2,
+   "stubs": 0,
    "vars": 0,
    "ours": 0,
    "ours_absent": 0,
@@ -30211,18 +30211,18 @@
    "rows": [
     {
      "module": "sysPs2Disc",
-     "name": "sysPs2Disc_A84FD3C3",
+     "name": "0xA84FD3C3",
      "nid": "A84FD3C3",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     },
     {
      "module": "sysPs2Disc",
-     "name": "sysPs2Disc_BB7CD1AE",
+     "name": "0xBB7CD1AE",
      "nid": "BB7CD1AE",
      "kind": "function",
-     "rpcs3_state": "stub",
+     "rpcs3_state": "implemented",
      "file": "sysPrxForUser.cpp"
     }
    ],
@@ -31316,32 +31316,32 @@
    "rows": [
     {
      "module": "sys_libc",
-     "name": "sys_libc_memcpy",
-     "nid": "32944C15",
+     "name": "\"memcpy\"",
+     "nid": "8EB6E902",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sys_libc.cpp"
     },
     {
      "module": "sys_libc",
-     "name": "sys_libc_memset",
-     "nid": "91FEA927",
+     "name": "\"memset\"",
+     "nid": "63036A5A",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sys_libc.cpp"
     },
     {
      "module": "sys_libc",
-     "name": "sys_libc_memmove",
-     "nid": "F870A40D",
+     "name": "\"memmove\"",
+     "nid": "EF24FF53",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sys_libc.cpp"
     },
     {
      "module": "sys_libc",
-     "name": "sys_libc_memcmp",
-     "nid": "7645A5BB",
+     "name": "\"memcmp\"",
+     "nid": "203ABAD9",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sys_libc.cpp"
@@ -31643,7 +31643,7 @@
   },
   "sys_net": {
    "fns": 95,
-   "stubs": 63,
+   "stubs": 56,
    "vars": 0,
    "ours": 2,
    "ours_absent": 23,
@@ -31656,242 +31656,242 @@
    "rows": [
     {
      "module": "sys_net",
-     "name": "sys_net_accept",
-     "nid": "A03F5574",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_bind",
-     "nid": "85B3C48C",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_connect",
-     "nid": "4E318152",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_gethostbyaddr",
-     "nid": "9A90D051",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_gethostbyname",
-     "nid": "49751E64",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_getpeername",
-     "nid": "1FAF44FF",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_getsockname",
-     "nid": "429406D2",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_getsockopt",
-     "nid": "BDC506C1",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_addr",
-     "nid": "78B695A9",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_aton",
-     "nid": "B340F589",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_lnaof",
-     "nid": "7C26A06B",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_makeaddr",
-     "nid": "82FD52B3",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_netof",
-     "nid": "2A0CE733",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_network",
-     "nid": "DCE38C45",
-     "kind": "function",
-     "rpcs3_state": "stub",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_ntoa",
-     "nid": "F5F24C62",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_ntop",
-     "nid": "447AAFAE",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_inet_pton",
-     "nid": "62A6EDCF",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_listen",
-     "nid": "4AAE9A09",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_recv",
-     "nid": "57ED1898",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_recvfrom",
-     "nid": "B0010C3A",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_recvmsg",
-     "nid": "463774D5",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_send",
-     "nid": "733718BB",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_sendmsg",
-     "nid": "8EE15B52",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_sendto",
-     "nid": "B65A61F7",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_setsockopt",
-     "nid": "546765FE",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_shutdown",
-     "nid": "9252F257",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_socket",
-     "nid": "DFC1D885",
-     "kind": "function",
-     "rpcs3_state": "partial",
-     "file": "sys_net_.cpp"
-    },
-    {
-     "module": "sys_net",
-     "name": "sys_net_socketclose",
-     "nid": "65FB7FF0",
+     "name": "\"accept\"",
+     "nid": "4A702DC9",
      "kind": "function",
      "rpcs3_state": "implemented",
      "file": "sys_net_.cpp"
     },
     {
      "module": "sys_net",
-     "name": "sys_net_socketpoll",
-     "nid": "1EF808BE",
+     "name": "\"bind\"",
+     "nid": "35B60DA4",
      "kind": "function",
-     "rpcs3_state": "partial",
+     "rpcs3_state": "implemented",
      "file": "sys_net_.cpp"
     },
     {
      "module": "sys_net",
-     "name": "sys_net_socketselect",
-     "nid": "A8D8ED19",
+     "name": "\"connect\"",
+     "nid": "7B056F33",
      "kind": "function",
-     "rpcs3_state": "partial",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"gethostbyaddr\"",
+     "nid": "5F559616",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"gethostbyname\"",
+     "nid": "A95378AE",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"getpeername\"",
+     "nid": "6298F28A",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"getsockname\"",
+     "nid": "0715A03B",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"getsockopt\"",
+     "nid": "45EEAD27",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_addr\"",
+     "nid": "DD0CCAB2",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_aton\"",
+     "nid": "979E3835",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_lnaof\"",
+     "nid": "FD350813",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_makeaddr\"",
+     "nid": "0E4010A0",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_netof\"",
+     "nid": "1140A205",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_network\"",
+     "nid": "AB105897",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_ntoa\"",
+     "nid": "94C6F957",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_ntop\"",
+     "nid": "7D4AF86D",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"inet_pton\"",
+     "nid": "4A133B36",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"listen\"",
+     "nid": "DB5835E6",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"recv\"",
+     "nid": "B938DEEC",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"recvfrom\"",
+     "nid": "011A26C7",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"recvmsg\"",
+     "nid": "BF7AF93B",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"send\"",
+     "nid": "C3DEDE58",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"sendmsg\"",
+     "nid": "F3661B9D",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"sendto\"",
+     "nid": "7790DB8B",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"setsockopt\"",
+     "nid": "C554CE81",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"shutdown\"",
+     "nid": "EA56D63A",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"socket\"",
+     "nid": "CC3BD689",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"socketclose\"",
+     "nid": "D555EF20",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"socketpoll\"",
+     "nid": "4FEC9C84",
+     "kind": "function",
+     "rpcs3_state": "implemented",
+     "file": "sys_net_.cpp"
+    },
+    {
+     "module": "sys_net",
+     "name": "\"socketselect\"",
+     "nid": "083AD07B",
+     "kind": "function",
+     "rpcs3_state": "implemented",
      "file": "sys_net_.cpp"
     },
     {
@@ -35775,8 +35775,8 @@
      "module": "cellGame",
      "name": "cellGameGetSizeKB",
      "nid": "EF9D42D5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetSizeKB"
     },
     {
      "module": "cellGame",
@@ -37670,8 +37670,8 @@
      "module": "cellGame",
      "name": "cellGameGetSizeKB",
      "nid": "EF9D42D5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetSizeKB"
     },
     {
      "module": "cellGame",
@@ -41705,8 +41705,8 @@
      "module": "cellGame",
      "name": "cellGameGetSizeKB",
      "nid": "EF9D42D5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetSizeKB"
     },
     {
      "module": "cellGame",
@@ -56955,6 +56955,187 @@
     }
    }
   },
+  "msgdialog-contract.json": {
+   "family": "msgdialog",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/RSX/Overlays/overlay_message_dialog.cpp",
+    "rpcs3/Emu/RSX/Overlays/overlays.cpp",
+    "rpcs3/rpcs3qt/msg_dialog_frame.cpp",
+    "rpcs3/headless_application.cpp"
+   ],
+   "modules": {
+    "cellMsgDialog": {
+     "state": "implemented",
+     "notes": "Validation + delegation complete pour Open2/OpenErrorCode/Close/Abort/ProgressBar*. Deux backends: overlay RSX (message_dialog) si un display_manager existe, sinon MsgDialogBase fourni par le frontend (Qt) via g_emu_callbacks. Le code du bouton n'est jamais ecrit dans une structure: il est le premier argument du callback CellMsgDialogCallback(s32 buttonType, void* userData), ou la valeur de retour interne quand l'appelant utilise le helper bloquant."
+    },
+    "cellSysutil": {
+     "state": "implemented",
+     "notes": "sysutil_send_system_cmd et sysutil_register_cb poussent dans une seule file (sysutil_cb_manager.registered) videe par cellSysutilCheckCallback. DRAWING_BEGIN/END sont livres a tous les slots enregistres par cellSysutilRegisterCallback (4 slots, sinon CELL_SYSUTIL_ERROR_VALUE)."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellMsgDialog",
+     "name": "cellMsgDialogOpen",
+     "why": "log todo puis delegation directe a Open2, pas de chemin propre; le commentaire RPCS3 signale un conflit de signature non resolu"
+    },
+    {
+     "module": "cellMsgDialog",
+     "name": "cellMsgDialogOpenSimulViewWarning",
+     "why": "log todo, message fige 'SimulView Warning' + Close(5000) apres succes"
+    },
+    {
+     "module": "cellMsgDialog",
+     "name": "extParam",
+     "why": "argument accepte et ignore partout (ni valide ni propage); la console exige NULL, divergence non reproduite"
+    }
+   ],
+   "absent": [],
+   "extra": {
+    "button_types": [
+     [
+      "CELL_MSGDIALOG_TYPE_BUTTON_TYPE_NONE",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_BUTTON_TYPE_YESNO",
+      "0x00000010"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_BUTTON_TYPE_OK",
+      "0x00000020"
+     ]
+    ],
+    "type_flags": [
+     [
+      "CELL_MSGDIALOG_TYPE_SE_TYPE_ERROR",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_SE_TYPE_NORMAL",
+      "0x00000001"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_SE_MUTE_OFF",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_SE_MUTE_ON",
+      "0x00000002"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_BG_VISIBLE",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_BG_INVISIBLE",
+      "0x00000004"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DISABLE_CANCEL_OFF",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DISABLE_CANCEL_ON",
+      "0x00000080"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_NONE",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_YES",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_OK",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_NO",
+      "0x00000100"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_PROGRESSBAR_NONE",
+      "0x00000000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_PROGRESSBAR_SINGLE",
+      "0x00001000"
+     ],
+     [
+      "CELL_MSGDIALOG_TYPE_PROGRESSBAR_DOUBLE",
+      "0x00002000"
+     ]
+    ],
+    "button_results": [
+     [
+      "CELL_MSGDIALOG_BUTTON_NONE",
+      "-1"
+     ],
+     [
+      "CELL_MSGDIALOG_BUTTON_INVALID",
+      "0"
+     ],
+     [
+      "CELL_MSGDIALOG_BUTTON_OK",
+      "1"
+     ],
+     [
+      "CELL_MSGDIALOG_BUTTON_YES",
+      "1"
+     ],
+     [
+      "CELL_MSGDIALOG_BUTTON_NO",
+      "2"
+     ],
+     [
+      "CELL_MSGDIALOG_BUTTON_ESCAPE",
+      "3"
+     ]
+    ],
+    "events": [
+     [
+      "CELL_SYSUTIL_DRAWING_BEGIN",
+      "0x0121"
+     ],
+     [
+      "CELL_SYSUTIL_DRAWING_END",
+      "0x0122"
+     ],
+     [
+      "CELL_SYSUTIL_REQUEST_EXITGAME",
+      "0x0101"
+     ]
+    ],
+    "errors": [
+     [
+      "CELL_MSGDIALOG_ERROR_PARAM",
+      "0x8002b301"
+     ],
+     [
+      "CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED",
+      "0x8002b302"
+     ],
+     [
+      "CELL_SYSUTIL_ERROR_BUSY",
+      "0x8002b105"
+     ],
+     [
+      "CELL_SYSUTIL_ERROR_VALUE",
+      "0x8002b102"
+     ]
+    ],
+    "open_contract": "Open2(type,msg,cb,userData,extParam) valide d'abord: msg non nul, strlen < 512 (CELL_MSGDIALOG_STRING_SIZE), et type & ~0x000033F7 == 0 sinon CELL_MSGDIALOG_ERROR_PARAM. Le masque 0x33F7 couvre les bits 0,1,2 (SE/mute/BG), 4-6 (bouton), 7 (disable_cancel), 8-9 (curseur par defaut), 12-13 (barres); le bit 3, les bits 10-11, 14-15 et tout bit >= 16 sont refuses. Combinaisons refusees meme dans le masque: NONE avec curseur non nul ou >2 barres; YESNO avec curseur >1 ou une barre; OK avec curseur non nul ou une barre; tout button_type autre que 0x00/0x10/0x20. Conclusion pour une confirmation de suppression: 0x10 (YESNO), reponse YES=1 / NO=2, et IL N'EXISTE PAS de BUTTON_TYPE_OKCANCEL: 0x30 est rejete en PARAM (aucune des 6 definitions d'en-tete presentes dans refs ne le declare). Apres validation Open2 appelle le helper interne avec is_blocking=false: enregistre, envoie DRAWING_BEGIN, cree la fenetre sur le main thread en rendant la main au PPU, et ne rend CELL_OK qu'une fois la fenetre creee et l'input attache; le resultat vient plus tard. Open(log todo) et OpenErrorCode(type = SE_ERROR|BUTTON_OK, texte localise par code 0x8001xxxx, defaut 'An error has occurred') finissent sur le meme chemin. extParam n'est ni lu ni valide.",
+    "result_read": "Il n'y a pas de structure de resultat. Le code du bouton est le premier parametre du callback CellMsgDialogCallback(s32 buttonType, vm::ptr<void> userData) enregistre a l'ouverture; le second est le userData rendu tel quel. Ordre exact: DRAWING_BEGIN (0x0121) pousse dans la file sysutil -> fenetre affichee -> choix -> on_close: DRAWING_END (0x0122) pousse D'ABORD, puis le callback du dialogue est empile -> le prochain cellSysutilCheckCallback vide la file, donc le jeu voit END avant l'appel de son callback. Les deux passent par la meme file, aucun evenement numerote ne porte le code du bouton. Pour le helper interne bloquant (utilise par cellSaveData), le code est ecrit dans le s32* return_code avant DRAWING_END, initialise a -1 (NONE) et la fonction attend que l'etat passe de Open a Close. Mapping des entrees: cross -> OK(1) si OK only, YES(1) sinon; circle -> NO(2), ou ESCAPE(3) si le dialogue est cancel-only (NONE avec DISABLE_CANCEL_OFF).",
+    "headless": "Oui et il refuse. En headless (rpcs3/headless_application.cpp) le frontend installe un get_msg_dialog qui rend un MsgDialogBase nul, et il n'y a pas de display_manager RSX: make() rend null et open_msg_dialog rend CELL_SYSUTIL_ERROR_BUSY (0x8002b105) sans jamais rendre CELL_OK. Meme resultat si le GUI Qt tourne sans fenetre (m_show_gui faux). Un titre qui attend une reponse n'obtient donc ni succes ni callback: il doit traiter BUSY, pas supposer un refus. Divergence a decider cote ps3base: refuser explicitement en nommant cellMsgDialogOpen2, ou implementer un dialogue scripte. Aucun mode 'dialogue auto-repondu' n'existe chez RPCS3.",
+    "busy_and_edge_cases": "Fenetre deja ouverte: CELL_SYSUTIL_ERROR_BUSY, teste AVANT l'envoi de DRAWING_BEGIN (manager->get<message_dialog>() non nul). Un second DRAWING_BEGIN dans la meme file rend aussi CELL_SYSUTIL_ERROR_BUSY (log error 'second or more DRAWING_BEGIN'); un DRAWING_END sans BEGIN rend -1. Callback nul: accepte, le dialogue s'affiche et se ferme normalement, DRAWING_END est envoye, seul l'appel final est omis (avec le helper bloquant, return_code est quand meme rempli). Fermeture par l'utilisateur: la fenetre Qt rejette -> ESCAPE(3) seulement si disable_cancel est faux, sinon rien (le dialogue reste a l'ecran). cellMsgDialogClose(delay) rend CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED si aucun dialogue de source cellMsgDialog n'est ouvert, sinon arme une fermeture differee (ms, negatif ramene a 0) qui appelle on_close(NONE) sans callback utilisateur. cellMsgDialogAbort rend CELL_OK meme sans dialogue (commente 'tested on HW'), ferme sans appeler on_close; si l'etat n'est pas Open il rend BUSY. Close/Abort d'un dialogue ouvert par cellSaveData rendent DIALOG_NOT_OPENED (filtre sur la source). ProgressBar* rendent PARAM si index >= nombre de barres, DIALOG_NOT_OPENED si aucun dialogue, texte de barre limite a 64 octets."
+   }
+  },
   "net.json": {
    "family": "net",
    "rpcs3_files": [
@@ -63041,6 +63222,620 @@
      "cellSaveDataDelete et Delete2 ne listent que les repertoires prefixes par l'ID du titre courant : les donnees d'un autre jeu n'apparaissent pas dans la liste de suppression.",
      "CELL_CANCEL, qui n'est pas un code CELL_SAVEDATA_*, est renvoye quand l'utilisateur annule une confirmation ; un appelant qui ne teste que les codes CELL_SAVEDATA_* le confondra avec un succes.",
      "version > CELL_SAVEDATA_VERSION_420 (1) est refuse en PARAM avant tout autre controle, y compris pour les variantes User."
+    ]
+   }
+  },
+  "savedata-list-flow.json": {
+   "family": "savedata-flow",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.h"
+   ],
+   "modules": {
+    "cellSaveData": {
+     "state": "implemented",
+     "notes": "HLE complet, un seul savedata_op pour les 15 operations. ListDelete passe errDialog=0 (ERRDIALOG_NONE) : les erreurs de callback ne sont jamais montrees en dialogue pour cette operation, elles reviennent en CELL_SAVEDATA_ERROR_CBRESULT."
+    },
+    "cellSaveDataListDelete": {
+     "state": "implemented",
+     "notes": "Boucle liste + confirmation YESNO par entree. Supprime sur YES, reaffiche la liste sinon. funcDone appele une fois par suppression confirmee."
+    },
+    "cellSaveDataFixedDelete": {
+     "state": "implemented",
+     "notes": "Meme delete_save, une seule entree. option NONE = dialogue de confirmation (refus -> CELL_CANCEL) ; option NOCONFIRM = suppression sans dialogue ; retour CELL_OK apres funcDone OK_NEXT."
+    }
+   },
+   "stubs": [],
+   "absent": [
+    {
+     "module": "cellMinisSaveData",
+     "name": "cellMinisSaveDataListDelete",
+     "why": "REG_FUNC commente (0xe63eb964), jamais enregistre"
+    }
+   ],
+   "extra": {
+    "steps": [
+     "1. cellSaveDataListDelete appelle savedata_op(SAVEDATA_OP_LIST_DELETE) avec errDialog=CELL_SAVEDATA_ERRDIALOG_NONE(0), userdata, funcDone.",
+     "2. Enumeration : repertoires de /dev_hdd0/home/<usr>/savedata/ filtres par dirNamePrefix (liste separee par '|') ; '*' n'est honore que pour LIST_DELETE et vaut le title ID du jeu. Chaque candidat doit avoir un PARAM.SFO lisible (SAVEDATA_DIRECTORY, LIST_PARAM, TITLE, SUB_TITLE, DETAIL) et un nom valide ; les tailles de fichiers sont sommees, ICON0.PNG est lu. Tri par sortType (MODIFIEDTIME/SUBTITLE) et sortOrder (ASCENT/DESCENT).",
+     "3. Ecriture de listGet AVANT le callback : dirNum = total des repertoires correspondants, dirListNum = min(dirNum, setBuf->dirListMax), dirList[i] = {dirName, listParam} rempli depuis la liste triee, buf remis a zero sur bufSize des que dirNum devient non nul. Cette liste est complete : fixedList ne la reduit pas.",
+     "4. Avant funcList, RPCS3 force listSet->focusPosition = CELL_SAVEDATA_FOCUSPOS_DIRNAME (0) pour LIST_DELETE, LISTHEAD (1) sinon, remet result a zero en conservant userdata, puis appelle funcList(ppu, result, listGet, listSet).",
+     "5. funcList ecrit : focusPosition + focusDirName (position du curseur ; DIRNAME exige un focusDirName non nul et valide), fixedListNum + fixedList (restriction), newData (interdit en delete : CELL_SAVEDATA_ERROR_PARAM). Les erreurs de parametre sont numerotees 34 a 46 dans le log.",
+     "6. Codes de retour de funcList : OK_NEXT(0) poursuit ; OK_LAST(1) et OK_LAST_NOCONFIRM(2) rendent CELL_OK immediatement, sans ouvrir de liste (le commentaire source dit que NOCONFIRM n'est valide que pour funcFile/funcDone, mais il est accepte quand meme) ; tout autre code passe par le message d'erreur de callback : ERR_NOSPACE/ERR_FAILURE/ERR_BROKEN/ERR_NODATA/ERR_INVALID rendent CELL_SAVEDATA_ERROR_CBRESULT (0x8002b401), un code inconnu rend CELL_SAVEDATA_ERROR_PARAM (0x8002b404) avec le detail '22'. errDialog=0 (NONE) supprime le dialogue d'erreur : retour immediat.",
+     "7. fixedListNum > 0 : validation (<= CELL_SAVEDATA_LISTITEM_MAX = 2048, fixedList non nul, chaque dirName valide) puis FILTRAGE destructif : il ne reste que les entrees dont dirName (celui du PARAM.SFO) figure dans fixedList. Le dialogue et la boucle de suppression ne voient donc que ce sous-ensemble, dans l'ordre du tri. fixedListNum = 0 : aucun filtrage. listGet->dirList garde la liste complete : un ecart entre dirList et le dialogue est normal.",
+     "8. Confirmation : boite modale bloquante, type CELL_MSGDIALOG_TYPE_SE_TYPE_NORMAL | CELL_MSGDIALOG_TYPE_BUTTON_TYPE_YESNO, texte localise CELL_SAVEDATA_DELETE avec titre, sous-titre, date, taille et details de l'entree. YES (1) -> suppression. NO (2) ou ESCAPE (3) -> le curseur revient sur l'entree choisie, la liste est reaffichee, aucun funcDone, aucun code d'erreur.",
+     "9. Si le dialogue ne peut pas s'ouvrir (retour != CELL_OK), savedata_op rend CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403) et rien n'est supprime.",
+     "10. delete_save, dans cet ordre : remplit doneGet (dirName, hddFreeSizeKB = 40*1024*1024-256 constant, sizeKB = octets de fichiers alignes a 1024 puis /1024, reserved a zero), calcule la taille, puis supprime <dir>/.backup_<escaped>, renomme <dir>/ en .backup_<escaped>/ et supprime recursivement le backup. Si le repertoire est deja absent : excResult = CELL_SAVEDATA_ERROR_NODATA (0x8002b40b) et aucune operation de fichier.",
+     "11. Un echec du renommage leve une exception (le call meurt, aucune valeur ecrite dans doneGet) : il n'existe pas de chemin 'echec d'ecriture' rendant proprement un code. Le seul code d'echec atteignable par le guest est NODATA.",
+     "12. funcDone est appele UNE FOIS PAR SUPPRESSION CONFIRMEE (fin de delete_save), avec result remis a zero avant l'appel (donc result->result = OK_NEXT). Retour OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK et fin de l'operation ; autre code -> message d'erreur de callback (CBRESULT, sans dialogue car errDialog=0). Sinon l'entree est retiree de la liste, le curseur passe a l'index supprime, et la liste est reaffichee : la boucle dure jusqu'a annulation.",
+     "13. FixedDelete suit le meme delete_save mais sans boucle : funcFixed choisit dirName et option. option NONE -> dialogue YESNO (meme texte) ; refus -> CELL_CANCEL (1) ; option NOCONFIRM -> suppression directe sans dialogue ; retour CELL_OK apres un funcDone OK_NEXT.",
+     "14. Liste vide ou annulee : funcDone n'est JAMAIS appele. Une liste videe par des suppressions est reaffichee vide ; l'UI ne renvoie alors aucune selection valide, ce qui vaut annulation -> CELL_CANCEL (1). Une annulation directe du dialogue de liste rend aussi CELL_CANCEL, sans code d'erreur et sans ecriture."
+    ],
+    "confirm_dialog": "Boite modale bloquante YES/NO (SE_TYPE_NORMAL | BUTTON_TYPE_YESNO), texte localise CELL_SAVEDATA_DELETE suivi du bloc titre / sous-titre / date / taille / details. YES=1 supprime ; NO=2 et ESCAPE=3 reviennent a la liste sans rien supprimer ni appeler funcDone. Dialogue indisponible -> CELL_SAVEDATA_ERROR_INTERNAL 0x8002b403.",
+    "func_done_calls": "Une fois par entree effectivement supprimee, dans delete_save, apres le renommage et le nettoyage du backup : N suppressions = N appels en mode liste, un seul en mode fixed. excResult = CELL_OK si le repertoire existait et a ete retire, CELL_SAVEDATA_ERROR_NODATA (0x8002b40b) s'il etait deja absent ; un echec de renommage leve une exception et n'ecrit pas de code. Jamais d'appel sur refus, annulation ou liste vide.",
+    "headless": "Aucun dialogue de liste disponible : la selection vaut -2 et savedata_op rend CELL_CANCEL (1) immediatement, sans funcDone et sans toucher au disque. Si la liste est affichable mais que le dialogue de message echoue (CELL_SYSUTIL_ERROR_BUSY 0x8002b105), le retour est CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403), toujours sans suppression. Aucun chemin headless ne confirme implicitement une suppression.",
+    "sources": [
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2634",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:800",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:963",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:987",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1028",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1206",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1246",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1257",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1260",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1272",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1311",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1335",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1442",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1457",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1479",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:408",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:458",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:68",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:11",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:126",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:214",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:311",
+     "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:166",
+     "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:225",
+     "rpcs3/Emu/Cell/Modules/cellMsgDialog.h:55"
+    ]
+   }
+  },
+  "savedata-listsave.json": {
+   "family": "savedata-save",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h"
+   ],
+   "modules": {
+    "cellSysutil/cellSaveDataListSave2": {
+     "state": "absent",
+     "notes": "Importee par 3 titres sur 4 et aucun handler dans ce runtime : l'appel tombe sur l'import non resolu et rien du chemin LIST_SAVE n'existe. Elle se reduit a savedata_op(SAVEDATA_OP_LIST_SAVE=4) avec errDialog force a CELL_SAVEDATA_ERRDIALOG_ALWAYS(1), unk_op_flags=2 et userId=0 (utilisateur courant). La variante sans userdata (cellSaveDataListSave) est la meme chose avec userdata=null."
+    },
+    "cellSysutil/cellSaveDataListLoad2": {
+     "state": "stub",
+     "notes": "Corps actuel : rend 0x8002b40b (NODATA) sans remplir listGet et sans appeler funcList. C'est une reponse honnete (aucune donnee) mais pas la forme firmware : le titre ne recoit jamais son callback de liste."
+    },
+    "cellSysutil/cellSaveDataListAutoLoad": {
+     "state": "implemented",
+     "notes": "Seul variant LIST present : enumeration + funcFixed, sans dialogue. Sert de reference interne pour le cablage commun (setBuf, dirList dans le buffer appelant, dirNum/dirListNum)."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataListLoad2",
+     "why": "rend NODATA immediatement, listGet jamais rempli, funcList jamais appele"
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataListSave2",
+     "why": "aucun handler : importe par 3 titres sur 4, chemin LIST_SAVE complet absent"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataListSave",
+     "why": "aucun handler (variante sans userdata de la meme operation)"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataFixedSave2",
+     "why": "aucun handler : meme sequence stat/fichiers/commit, entree imposee par funcFixed"
+    },
+    {
+     "module": "cellSaveData",
+     "name": "cellSaveDataUserListSave2",
+     "why": "aucun handler : LIST_SAVE sur un userId explicite (drapeau 6, home /dev_hdd0/home/<uid>/savedata)"
+    }
+   ],
+   "extra": {
+    "signature": [
+     "version (u32)",
+     "setList (CellSaveDataSetList*)",
+     "setBuf (CellSaveDataSetBuf*)",
+     "funcList (CellSaveDataListCallback*)",
+     "funcStat (CellSaveDataStatCallback*)",
+     "funcFile (CellSaveDataFileCallback*)",
+     "container (u32)",
+     "userdata (void*)"
+    ],
+    "sequence": [
+     "1. Validation avant tout travail (savedata_check_args) : version > CELL_SAVEDATA_VERSION_420(1) -> PARAM numero 1. setList obligatoire, setBuf obligatoire (numero 74). Chaque prefixe de dirNamePrefix (liste separee par '|') doit etre un nom valide (16/17) et setList->reserved doit etre nul (14). setBuf->dirListMax <= CELL_SAVEDATA_DIRLIST_MAX(2048) sinon 8, dirListMax*48 > bufSize sinon 7, fileListMax*56 > bufSize sinon 7, bufSize non nul sans buf sinon 6, reserved non nuls sinon 10. Puis funcList (18), funcStat (20) et funcFile (18) obligatoires. container n'est jamais lu. userdata est recopie dans CBResult.userdata une fois avant le premier callback et peut etre change par un callback pour les suivants.",
+     "2. 500 us de sommeil simule, contexte des callbacks remis a zero, racine /dev_hdd0/home/<utilisateur courant>/savedata/ (userId 0 = CELL_SYSUTIL_USERID_CURRENT).",
+     "3. Enumeration : repertoires dont le nom commence par un des prefixes, nom valide, PARAM.SFO lisible et SAVEDATA_DIRECTORY valide (sinon l'entree est ignoree) ; taille = somme des fichiers non systeme, ICON0.PNG lu pour la vignette, dates atime/mtime/ctime du repertoire ; tri par sortType (0 = mtime, 1 = sous-titre) et sortOrder (0 = descendant, 1 = ascendant). Un prefixe vide en LIST_SAVE ne liste rien (seul LIST_LOAD/LIST_AUTO_LOAD le traduisent en 'tout').",
+     "4. listGet est rempli AVANT funcList : dirNum = nombre total de correspondances (le buffer appelant est mis a zero sur bufSize des que dirNum devient non nul), dirListNum = min(dirNum, dirListMax), dirList = le buffer de setBuf force par le runtime (le pointeur fourni par le jeu n'est pas utilise), chaque entree = dirName 32 octets + listParam 8 octets (SAVEDATA_LIST_PARAM) + reserved.",
+     "5. Le runtime force listSet->focusPosition = CELL_SAVEDATA_FOCUSPOS_LISTHEAD(1) avant l'appel, remet CBResult a zero en conservant userdata, puis appelle funcList(result, listGet, listSet). C'est le seul endroit ou le jeu voit la liste des sauvegardes.",
+     "6. Ce que funcList ecrit : focusPosition (0 DIRNAME avec focusDirName obligatoire et valide, 1 LISTHEAD, 2 LISTTAIL, 3 LATEST, 4 OLDEST, 5 NEWDATA qui exige newData et vaut 0 ou taille de liste selon iconPosition) ; fixedListNum + fixedList (<= 2048, pointeur non nul, noms valides) qui FILTRE destructivement la liste : le dialogue ne montre que ces entrees, listGet->dirList garde la liste complete ; newData (CellSaveDataListNewData : iconPosition HEAD/TAIL, dirName obligatoire et valide, icon {title, iconBufSize, iconBuf}) qui ajoute l'entree 'nouvelle sauvegarde', interdite en suppression. Erreurs de parametre numerotees 34 a 46 dans le log et rendues en PARAM.",
+     "7. Retour de funcList : OK_NEXT(0) poursuit vers le dialogue ; OK_LAST(1) et OK_LAST_NOCONFIRM(2) rendent CELL_OK immediatement, sans dialogue, sans funcStat, sans funcFile, sans ecriture (le commentaire RPCS3 dit que NOCONFIRM n'est valide que pour funcFile/funcDone, mais il est accepte ici) ; tout autre code passe par le message d'erreur de callback.",
+     "8. Dialogue de liste bloquant (ShowSaveDataList) cote thread GUI, PPU endormi. L'index retourne vaut -1 pour l'entree 'nouvelle sauvegarde' (newData), un index dans la liste filtree, ou -2 pour annulation.",
+     "9. Annulation dans le dialogue (-2, ou aucun dialogue disponible en headless) : CELL_CANCEL (1), aucun callback stat/fichier, rien sur le disque.",
+     "10. Confirmation : boite modale YESNO (SE_TYPE_NORMAL | BUTTON_TYPE_YESNO) avec le texte CELL_SAVEDATA_OVERWRITE (sauvegarde) ou le titre de newData, suivi du bloc titre / sous-titre / date / taille / details. NO ou ESCAPE : le curseur revient sur l'entree choisie et le dialogue de liste est reaffiche (boucle). YES : on continue. Un echec d'ouverture du dialogue rend CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403).",
+     "11. dirName retenu : celui de newData si l'index vaut -1 (creation), sinon celui de l'entree selectionnee. Nom invalide -> CELL_SAVEDATA_ERROR_BROKEN (0x8002b406).",
+     "12. funcStat : le runtime remplit statGet depuis le disque (isNewData = 1 si PARAM.SFO absent), attend un minimum de temps, appelle funcStat(result, statGet, statSet) ; le jeu ecrit statSet->setParam et eventuellement reCreateMode / indicator. Retour OK_NEXT poursuit, OK_LAST rend CELL_OK sans ecrire, autre code -> message de callback.",
+     "13. funcFile : boucle pilotee par le jeu. Chaque appel remet fileSet a zero et le jeu decrit UNE operation (fileOperation WRITE=1 / WRITE_NOTRUNC=3 / READ=0 / DELETE=2, fileType 0 securise, 1 normal, 2..5 ICON0.PNG / ICON1.PAM / PIC1.PNG / SND0.AT3, fileName, fileOffset, fileSize, fileBufSize, fileBuf). Les ecritures s'accumulent en memoire (dir_path n'est pas modifie) ; excSize recu dans fileGet. OK_LAST ou OK_LAST_NOCONFIRM termine la boucle ; un code entre -5 et 2 non nul rend CELL_SAVEDATA_ERROR_CBRESULT avec ce code, hors de cette plage PARAM numero 22.",
+     "14. Commit (uniquement si le jeu a modifie quelque chose) : creation de .working_<dir>, PARAM.SFO regenere (setParam + marqueurs de fichiers securises + ordre des fichiers), ecriture de tous les fichiers, ancien repertoire renomme en .backup_<dir>, .working_ renomme en place, backup supprime. Retour CELL_OK. Un echec de renommage leve une exception : aucune valeur de retour propre, le guest ne voit pas d'erreur.",
+     "15. Aucun funcDone pour LIST_SAVE (le pointeur n'est pas dans la signature) : la fin de l'operation est le retour de l'appel lui-meme."
+    ],
+    "list_get": "CellSaveDataListGet = { dirNum, dirListNum, dirList, reserved[64] } et RIEN d'autre : il n'y a pas de focusPosition dans cette structure, il est dans CellSaveDataListSet. Le runtime ecrit dirNum (total des correspondances, pas seulement celles qui tiennent dans le buffer), dirListNum (celles effectivement ecrites), dirList (forces sur setBuf->buf, donc le buffer du jeu est a la fois zone de listes de repertoires et, plus tard, de fichiers), reserved a zero. CellSaveDataDirList = { dirName[32], listParam[8], reserved[8] } = 48 octets. Le buffer n'est vide qu'a la premiere correspondance. dirNum=0 signifie 'aucune sauvegarde' et c'est l'entree qui permet au jeu de reclamer newData.",
+    "list_set": "CellSaveDataListSet = { focusPosition, focusDirName, fixedListNum, fixedList, newData, reserved }. En entree le runtime y ecrit focusPosition = LISTHEAD(1) (le jeu peut le changer) ; le jeu ecrit le reste. fixedListNum non nul restreint la liste visible (filtrage destructif, noms valides exiges) ; newData non nul ajoute l'entree de creation (dirName obligatoire, iconPosition 0 tete / 1 queue) ; focusPosition DIRNAME(0) exige focusDirName non nul et valide, NEWDATA(5) exige newData. Champs reserved interdits.",
+    "stat_get": "CellSaveDataStatGet = { hddFreeSizeKB, isNewData, dir{atime,mtime,ctime,dirName}, getParam, bind, sizeKB, sysSizeKB, fileNum, fileListNum, fileList, reserved[64] }. Rempli par le runtime depuis le disque : hddFreeSizeKB = constante 40*1024*1024-256 ; isNewData = 1 si PARAM.SFO absent ; dir = dates du repertoire et dirName ; getParam = TITLE / SUB_TITLE / DETAIL / SAVEDATA_LIST_PARAM / PARENTAL_LEVEL / ATTRIBUTE lus dans PARAM.SFO ; bind = 0 ; fileNum = nombre total de fichiers ; fileListNum = min(fileNum, fileListMax) ; fileList = force sur setBuf->buf, entrees {fileType, size, atime, mtime, ctime, fileName} avec fileType deduit des noms fixes ou d'un marqueur securise dans PARAM.SFO ; sysSizeKB = 35 constante ; sizeKB = octets de fichiers arrondis a 1024 puis divises par 1024, plus 35, et 0 si isNewData. Le jeu lit ces champs pour decider (place, taille, contenu) et ecrit en retour statSet->setParam { title, subTitle, detail, attribute, parental_level, listParam } : c'est la seule source des metadonnees de la nouvelle sauvegarde, et le runtime doit s'en servir pour ecrire PARAM.SFO. Un setParam absent avec isNewData=1 est une erreur de parametre (numero 50). Contraintes : attribute <= 1, parental_level <= 11, listParam limite a A-Z 0-9 - _ , reserved nuls (57/58/59/76/77). reCreateMode RECREATE_YES / YES_RESET_OWNER impose setParam et vide les infos securisees ; valeur inconnue -> PARAM numero 48.",
+    "errors": [
+     [
+      "CELL_SAVEDATA_ERROR_CBRESULT",
+      "0x8002b401"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_ACCESS_ERROR",
+      "0x8002b402"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_INTERNAL",
+      "0x8002b403"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_PARAM",
+      "0x8002b404"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_NOSPACE",
+      "0x8002b405"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_BROKEN",
+      "0x8002b406"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_FAILURE",
+      "0x8002b407"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_BUSY",
+      "0x8002b408"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_NOUSER",
+      "0x8002b409"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_SIZEOVER",
+      "0x8002b40a"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_NODATA",
+      "0x8002b40b"
+     ],
+     [
+      "CELL_SAVEDATA_ERROR_NOTSUPPORTED",
+      "0x8002b40c"
+     ],
+     [
+      "CELL_CANCEL",
+      "0x00000001"
+     ]
+    ],
+    "headless": "Sans dialogue de liste, la selection vaut -2 et LIST_SAVE rend CELL_CANCEL (1) : funcList a bien ete appele et a pu voir dirNum, mais funcStat, funcFile et le commit n'ont jamais lieu et le disque est intact. Un titre qui ne teste que les codes CELL_SAVEDATA_* prendra ce 1 pour un succes et croira avoir sauvegarde. Deux exceptions : funcList retournant OK_LAST ou OK_LAST_NOCONFIRM rend CELL_OK sans rien ecrire (le jeu a explicitement dit de sauter l'operation), et une erreur de callback rend CBRESULT quel que soit le mode d'affichage. La reponse honnete pour un runtime sans UI est donc CELL_CANCEL, jamais CELL_OK ni NODATA : NODATA signifie 'il n'y a pas de donnees a lire', ce qui ne decrit pas une sauvegarde refusee.",
+    "vs_listautoload": "Commun : meme savedata_op, meme validation d'arguments (setList, setBuf, contraintes de buffer), meme enumeration prefixee et meme tri, meme listGet rempli avant le callback avec dirList force sur setBuf->buf, meme limite dirListMax, meme gestion NOUSER/BUSY. Differences pour un implementeur : (1) LIST_SAVE appelle funcList(result, listGet, listSet) et exige funcList non nul, ListAutoLoad appelle funcFixed(result, listGet, fixedSet) et exige funcFixed ; (2) LIST_SAVE ouvre ensuite un dialogue de liste et une confirmation YESNO, ListAutoLoad n'ouvre aucun dialogue et prend dirName directement dans fixedSet ; (3) le retour d'annulation n'existe que pour LIST_SAVE (CELL_CANCEL), ListAutoLoad charge le repertoire nomme meme s'il n'est pas dans la liste ; (4) errDialog : ALWAYS impose pour LIST_SAVE, fourni par l'appelant pour ListAutoLoad ; (5) LIST_SAVE peut creer une entree (newData, isNewData=1, setParam obligatoire) alors que ListAutoLoad ne fait que lire ; (6) temporisations differentes : ListAutoLoad (operation <= AUTO_LOAD) subit un plancher de 200 ms (80 ms si nouvelle) avant funcStat et un retour retarde de 630 ms + 550 ms si modifie + 50 ms par fichier + 280 ms par fichier securise, LIST_SAVE ne subit que 250 us avant stat et 100/500 ms avant retour ; (7) un seul funcList pour LIST_SAVE, un seul funcFixed pour ListAutoLoad.",
+    "sources": [
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2396",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2414",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:478",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:786",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:817",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:948",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:970",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1260",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1268",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1282",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1442",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1516",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1561",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1581",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1681",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1694",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1707",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1911",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2102",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2212",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2285",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:408",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:204",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:212",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:260",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:285",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:311",
+     "rpcs3/Emu/Cell/ErrorCodes.h:68"
+    ]
+   }
+  },
+  "savedata-variants.json": {
+   "family": "savedata-variants",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellUserInfo.h"
+   ],
+   "modules": {
+    "cellSysutil/cellSaveDataUserListSave": {
+     "state": "absent",
+     "notes": "Aucun handler dans ce runtime. RPCS3 : savedata_op(LIST_SAVE=4) avec userId explicite, errDialog NONE(0) au lieu de ALWAYS(1), unk_op_flags=6 au lieu de 2, et racine /dev_hdd0/home/<userId>/savedata/."
+    },
+    "cellSysutil/cellSaveDataUserListLoad": {
+     "state": "absent",
+     "notes": "Meme chose en LIST_LOAD=5 : user id explicite, errDialog NONE, drapeau 6. Sans utilisateur sur le disque -> NOUSER, pas NODATA."
+    },
+    "cellSysutil/cellSaveDataFixedSave2": {
+     "state": "absent",
+     "notes": "Aucune liste ni dialogue de liste : funcFixed impose fixedSet->dirName, puis confirmation YESNO seulement si fixedSet->option == NONE. Les deux variantes Fixed/ListAuto partagent tout le reste avec LIST_SAVE (stat, fichiers, commit)."
+    },
+    "cellSysutil/cellSaveDataListAutoSave": {
+     "state": "absent",
+     "notes": "Enumeration + funcFixed, puis AUCUN dialogue : pour une operation non FIXED, option NONE ne montre pas la confirmation et se contente de 30 ms. C'est la seule variante de sauvegarde qui est deja silencieuse sur console, donc la seule qu'un runtime sans interface peut executer sans choix arbitraire."
+    },
+    "cellSysutil/cellSaveDataUserListSave2": {
+     "state": "absent",
+     "notes": "N'existe pas dans RPCS3 : ni declaration, ni corps, ni REG_FUNC dans cellSaveData.cpp:2790-2830. Aucune reference de comportement disponible ; a traiter comme un alias de cellSaveDataUserListSave tant qu'aucun firmware ne la montre."
+    },
+    "cellSysutil/cellSaveDataListLoad2": {
+     "state": "stub",
+     "notes": "runtime/src/hle/cellSysutil.cpp:586 rend 0x8002b40b (NODATA) sans remplir listGet et sans appeler funcList. RPCS3 : c'est exactement cellSaveDataListSave2 avec l'operation LIST_LOAD ; l'absence de sauvegarde selectable donne CELL_CANCEL, jamais NODATA."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataListLoad2",
+     "why": "rend NODATA sans appeler funcList ni remplir listGet ; la console rend CELL_CANCEL quand rien n'est selectionnable"
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataUserListSave",
+     "why": "aucun handler : LIST_SAVE sur un userId explicite, drapeau 6, errDialog NONE"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataUserListLoad",
+     "why": "aucun handler : LIST_LOAD sur un userId explicite"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataFixedSave2",
+     "why": "aucun handler : chemin FIXED_SAVE entier, fixedSet->dirName + option"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataListAutoSave",
+     "why": "aucun handler : LIST_AUTO_SAVE, enumeration + funcFixed sans aucun dialogue"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellSaveDataUserListSave2",
+     "why": "pas de reference RPCS3 du tout : ni export, ni NID, ni corps"
+    }
+   ],
+   "extra": {
+    "functions": [
+     {
+      "name": "cellSaveDataUserListSave",
+      "args": [
+       "version (u32, > CELL_SAVEDATA_VERSION_420(1) -> PARAM)",
+       "userId (u32, 0 = CELL_SYSUTIL_USERID_CURRENT, > 99999999 -> PARAM 91)",
+       "setList (CellSaveDataSetList*, obligatoire)",
+       "setBuf (CellSaveDataSetBuf*, obligatoire)",
+       "funcList (CellSaveDataListCallback*, obligatoire)",
+       "funcStat (CellSaveDataStatCallback*, obligatoire en pratique, PARAM 20 sinon)",
+       "funcFile (CellSaveDataFileCallback*, FACULTATIF : le drapeau 6 fait sauter la verification, et la boucle est simplement vide s'il est nul)",
+       "container (u32, jamais lu)",
+       "userdata (void*, nullable, recopie une fois dans CBResult.userdata)"
+      ],
+      "differs": "Trois ecarts avec cellSaveDataListSave2, tous dans la ligne d'appel de savedata_op, pas dans le corps : (1) un argument userId supplementaire place juste apres version, qui choisit la racine /dev_hdd0/home/%08u/savedata/ au lieu du compte courant ; userId non nul et repertoire absent -> CELL_SAVEDATA_ERROR_NOUSER (0x8002b409) avant tout callback, ce qui n'existe pas en LIST_SAVE. (2) errDialog vaut CELL_SAVEDATA_ERRDIALOG_NONE (0) et non ALWAYS (1) : un code d'erreur de callback rend CBRESULT sans boite de message. (3) unk_op_flags vaut 6 et non 2 ; seul le bit 0x2 est lu par RPCS3 (il dispense de funcFile), le bit 0x4 n'est interprete nulle part. Le reste est identique : memes validations de setList/setBuf, meme enumeration prefixee et meme tri, meme forcage focusPosition=LISTHEAD avant funcList, meme dialogue de liste, meme confirmation YESNO, memes funcStat/funcFile et meme commit. Le corps journalise en niveau error au lieu de warning, sans effet sur le comportement.",
+      "sequence": "Identique a LIST_SAVE de bout en bout : 1) savedata_check_args avec errDialog=0 et drapeaux 6 ; 2) 500 us de sommeil, contexte remis a zero, racine du userId ; NOUSER si le repertoire home n'existe pas ; 3) enumeration des repertoires prefixes (PARAM.SFO et SAVEDATA_DIRECTORY valides, taille, vignette, dates), tri par sortType/sortOrder ; 4) listGet rempli avant le callback (dirNum total, dirListNum plafonne par dirListMax, dirList force sur setBuf->buf), puis focusPosition=LISTHEAD et funcList(result,listGet,listSet) ; OK_LAST ou OK_LAST_NOCONFIRM rendent CELL_OK sans rien ecrire ; 5) filtrage par fixedListNum/fixedList, prise en compte de newData ; 6) dialogue de liste bloquant, index -1 = entree nouvelle sauvegarde, -2 = annulation ; 7) confirmation YESNO (texte CELL_SAVEDATA_OVERWRITE + titre/sous-titre/date/taille/details) ; NO ou ESCAPE ramene au dialogue de liste ; 8) funcStat avec statGet rempli depuis le disque (isNewData=1 si PARAM.SFO absent) et statSet->setParam qui fournit les metadonnees ; 9) boucle funcFile (WRITE/WRITE_NOTRUNC/READ/DELETE, fileType 0 securise, 1 normal, 2..5 ICON0/ICON1/PIC1/SND0) ; 10) commit si quelque chose a ete modifie (.working_, PARAM.SFO regenere, .backup_, renommage) puis CELL_OK ; 11) pas de funcDone, le retour de l'appel est la fin.",
+      "headless_default": "Sans dialogue de liste, RPCS3 met selected = -2 et rend CELL_CANCEL (1) : funcList a vu dirNum, fonctionne, mais stat/fichiers/commit n'ont pas lieu et le disque est intact. La console, elle, n'a pas d'etat 'pas d'interface' : son etat par defaut est le curseur du dialogue, c'est-a-dire l'entree designee par listSet->focusPosition (LISTHEAD impose par le runtime avant funcList, donc tete du tri du jeu : la plus recente quand sortType=0 et sortOrder=0, le tri etant descendant ; NEWDATA designe la ligne 'nouvelle sauvegarde'). Un \u78ba\u5b9a immediat valide donc cette entree. Un runtime sans interface doit reproduire ce choix, pas l'annulation : (a) si focusPosition resout une entree de la liste, ecraser cette entree ; (b) si elle resout la ligne newData (ou si la liste est vide et newData est fourni), creer newData->dirName avec les metadonnees de statSet->setParam ; (c) si la liste est vide ET newData est nul, il n'y a rien a valider -> CELL_CANCEL sans ecriture. Aucune sauvegarde sur le disque n'est pas une erreur : dirNum=0, le jeu fournit newData et la sauvegarde cree le repertoire (isNewData=1, setParam obligatoire, PARAM 50 sinon). Ne jamais rendre CELL_OK sans avoir ecrit, et ne jamais rendre NODATA : NODATA ne decrit pas un enregistrement refuse. Si le runtime choisit l'annulation faute de politique, CELL_CANCEL est la seule reponse honnete.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_INTERNAL",
+        "0x8002b403"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NOUSER",
+        "0x8002b409"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NODATA",
+        "0x8002b40b"
+       ],
+       [
+        "CELL_CANCEL",
+        "0x00000001"
+       ]
+      ]
+     },
+     {
+      "name": "cellSaveDataUserListLoad",
+      "args": [
+       "version (u32)",
+       "userId (u32, 0 = courant, > 99999999 -> PARAM 91)",
+       "setList (CellSaveDataSetList*)",
+       "setBuf (CellSaveDataSetBuf*)",
+       "funcList (CellSaveDataListCallback*, obligatoire)",
+       "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+       "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 6)",
+       "container (u32, jamais lu)",
+       "userdata (void*, nullable)"
+      ],
+      "differs": "Par rapport a cellSaveDataListLoad2 : userId supplementaire et racine /dev_hdd0/home/<userId>/savedata/ avec NOUSER si absente, errDialog NONE au lieu d'ALWAYS, drapeaux 6 au lieu de 2. Par rapport a cellSaveDataUserListSave : seule l'operation change, LIST_LOAD(5) au lieu de LIST_SAVE(4) ; la confirmation affiche le texte de chargement, les operations de funcFile sont des READ, et il n'y a pas de commit. Deux consequences concretes du mode LOAD, heritees du corps commun : un dirNamePrefix vide est traduit en 'tout lister' pour LIST_LOAD et FIXED_LOAD seulement (en LIST_SAVE un prefixe vide ne liste rien), et l'absence de donnees se manifeste par dirNum=0, pas par un code d'erreur.",
+      "sequence": "1) validation (errDialog=0, drapeaux 6), NOUSER si le home du userId manque ; 2) 500 us, enumeration prefixee et tri ; 3) listGet rempli puis funcList(result,listGet,listSet) ; OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK sans lecture ; 4) dialogues : liste puis confirmation de chargement ; NO ramene a la liste ; annulation -> CELL_CANCEL ; 5) funcStat (statGet depuis le disque, le jeu peut forcer reCreateMode mais en lecture seule il ne sert a rien) ; 6) boucle funcFile : le jeu demande READ sur chaque fichier, le runtime sert depuis le repertoire choisi ; 7) pas de commit, retour CELL_OK. Le repertoire charge est celui de l'entree selectionnee, jamais celui de newData quand elle est nulle.",
+      "headless_default": "RPCS3 sans dialogue de liste : selected = -2 -> CELL_CANCEL, apres que funcList a vu dirNum. La console, \u78ba\u5b9a immediat : charge l'entree designee par focusPosition (LISTHEAD par defaut, donc la plus recente au tri par defaut). Sans interface, charger la tete de liste est le choix par defaut fidele ; si dirNum=0, aucune sauvegarde n'existe, la console n'a rien a valider et rend CELL_CANCEL (1) - surtout pas NODATA, que RPCS3 ne renvoie jamais depuis une operation de liste. Le seul cas ou NODATA sort du chemin liste/chargement est cellSaveDataGetListItem quand le repertoire demande n'existe pas.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_INTERNAL",
+        "0x8002b403"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NOUSER",
+        "0x8002b409"
+       ],
+       [
+        "CELL_CANCEL",
+        "0x00000001"
+       ]
+      ]
+     },
+     {
+      "name": "cellSaveDataFixedSave2",
+      "args": [
+       "version (u32)",
+       "setList (CellSaveDataSetList*, obligatoire, sert a l'enumeration et au filtrage)",
+       "setBuf (CellSaveDataSetBuf*, obligatoire)",
+       "funcFixed (CellSaveDataFixedCallback*, obligatoire, PARAM 19 sinon)",
+       "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+       "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+       "container (u32, jamais lu)",
+       "userdata (void*, nullable)"
+      ],
+      "differs": "C'est une LIST_SAVE sans dialogue de liste. A la place de funcList elle prend funcFixed(result, listGet, fixedSet), qui recoit quand meme listGet rempli par l'enumeration, et c'est fixedSet->dirName qui designe le repertoire : le runtime cherche ce nom dans la liste enumeree (selected = index, ou -1 si absent, donc creation). Validation propre a funcFixed : dirName nul -> PARAM 26, nom invalide -> 27/28, option inconnue -> PARAM 81. fixedSet->option pilote la confirmation : NONE (0) ouvre la boite YESNO (parce que l'operation est FIXED_SAVE) et un refus rend CELL_CANCEL, sans revenir a un dialogue precedent puisqu'il n'y en a pas ; NOCONFIRM (1) ne montre rien et se contente de 30 ms. fixedSet->newIcon n'est pas affiche (TODO cote RPCS3). Timings : 250 us avant funcFixed, 30 ms dans les deux branches d'option, puis 250 us avant funcStat. Tout le reste (stat, boucle fichiers, PARAM.SFO, commit) est le corps commun de LIST_SAVE.",
+      "sequence": "1) validation : setList et setBuf obligatoires, funcFixed obligatoire, funcStat exige a l'usage (PARAM 20) ; 2) 500 us, enumeration prefixee et tri, listGet rempli (dirNum/dirListNum/dirList) ; 3) 250 us puis funcFixed(result,listGet,fixedSet) ; OK_LAST -> CELL_OK sans ecrire ; tout autre code non nul passe par le message d'erreur de callback (errDialog ALWAYS ici) ; 4) dirName de fixedSet valide et resolu en index (absent = nouvelle sauvegarde) ; 5) option NONE : confirmation YESNO ; refus -> CELL_CANCEL ; option NOCONFIRM : rien ; 6) funcStat (isNewData=1 si PARAM.SFO absent, setParam obligatoire dans ce cas) ; 7) funcFile jusqu'a OK_LAST / OK_LAST_NOCONFIRM ; 8) commit si modifie, CELL_OK ; aucun funcDone.",
+      "headless_default": "Aucun choix de liste a faire : fixedSet->dirName est explicite. La seule interaction est la confirmation, et uniquement quand option == NONE. Sur console, \u78ba\u5b9a (YES) poursuit la sauvegarde dans ce repertoire, qu'il existe (ecrasement) ou non (creation). Un runtime sans interface doit prendre ce chemin YES et ecrire reellement, puis rendre CELL_OK ; il ne doit pas rendre CELL_OK si l'ecriture n'a pas eu lieu. A noter pour ne pas confondre les deux references : RPCS3 lui-meme, sans implementation de boite de message, fait echouer open_msg_dialog en CELL_SYSUTIL_ERROR_BUSY, ce que savedata_op traduit en CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403) ; c'est un artefact de l'absence d'UI, pas la reponse console. Avec option == NOCONFIRM il n'y a aucun dialogue : le comportement console est deja celui d'un runtime sans interface, et l'echec ci-dessus ne peut pas se produire. Aucune sauvegarde existante n'est pas une erreur : isNewData=1, creation, CELL_OK.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_INTERNAL",
+        "0x8002b403"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NOUSER",
+        "0x8002b409"
+       ],
+       [
+        "CELL_CANCEL",
+        "0x00000001"
+       ]
+      ]
+     },
+     {
+      "name": "cellSaveDataListAutoSave",
+      "args": [
+       "version (u32)",
+       "errDialog (u32, fourni par l'appelant : NONE 0, ALWAYS 1, NOREPEAT 2, > 2 -> PARAM 5)",
+       "setList (CellSaveDataSetList*, obligatoire)",
+       "setBuf (CellSaveDataSetBuf*, obligatoire)",
+       "funcFixed (CellSaveDataFixedCallback*, obligatoire)",
+       "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+       "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+       "container (u32, jamais lu)",
+       "userdata (void*, nullable)"
+      ],
+      "differs": "Deuxieme argument errDialog, comme les Auto* et a la difference de ListSave2 qui force ALWAYS. funcFixed au lieu de funcList, donc pas de dialogue de liste. Et surtout : pour une operation qui n'est pas FIXED_SAVE/FIXED_LOAD/FIXED_DELETE, la branche option NONE de funcFixed ne montre AUCUNE confirmation, seulement 30 ms de sommeil - une sauvegarde de liste automatique est donc totalement silencieuse sur console, ce qui n'est le cas ni de ListSave2 ni de FixedSave2. Le repertoire cible est fixedSet->dirName meme s'il n'apparait pas dans l'enumeration (selected=-1 -> creation). L'indicateur d'autosave (statSet->indicator) peut s'afficher, l'operation 2 etant <= LIST_AUTO_LOAD. Timings : pas de plancher de 200 ms, reserve aux operations AUTO_SAVE(0) et AUTO_LOAD(1) ; retour differe de 100 ms, ou 500 ms si des donnees ont ete modifiees.",
+      "sequence": "1) validation (errDialog de l'appelant, drapeaux 2) ; 2) 500 us, enumeration prefixee et tri, listGet rempli ; 3) 250 us puis funcFixed(result,listGet,fixedSet) ; OK_LAST -> CELL_OK sans ecrire ; 4) dirName valide (PARAM 26/27/28) et resolu en index, absent = nouvelle sauvegarde ; 5) option NONE : 30 ms et pas de dialogue ; NOCONFIRM : 30 ms ; autre : PARAM 81 ; 6) funcStat (statGet disque, isNewData, setParam) ; 7) funcFile ; 8) commit si modifie ; CELL_OK. Pas de funcDone.",
+      "headless_default": "Rien a decider : ni dialogue de liste, ni confirmation. C'est la seule variante de sauvegarde qui se comporte de facon identique avec et sans interface. Le runtime doit appeler funcFixed, prendre fixedSet->dirName, appeler funcStat (isNewData=1 si le repertoire ou PARAM.SFO manque), executer funcFile, commiter, rendre CELL_OK. Un refus n'existe pas ici : le jeu a nomme la cible. Une absence totale de sauvegarde est le cas normal du premier autosave et doit produire CELL_OK apres creation, pas NODATA. RPCS3 ne renvoie jamais NODATA depuis ce chemin.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NOUSER",
+        "0x8002b409"
+       ]
+      ]
+     },
+     {
+      "name": "cellSaveDataUserListSave2",
+      "args": [
+       "aucune : la fonction n'existe pas dans RPCS3 (ni declaration, ni corps, ni REG_FUNC, ni NID). Sa forme ne peut pas etre relevee ; par analogie avec les autres variantes 2 elle prendrait les memes arguments que cellSaveDataUserListSave, userdata compris, puisque celui-ci en a deja un"
+      ],
+      "differs": "Rien a comparer : pas de reference. Le suffixe 2 signifie normalement 'variante avec userdata' (ListSave vs ListSave2, AutoSave vs AutoSave2), mais cellSaveDataUserListSave possede deja userId ET userdata, donc l'ecart reel est indeterminable sans firmware. Les titres de ce projet importent cellSaveDataUserListSave, pas la variante 2 : ne pas inventer de signature, ne pas l'exporter avec le NID de UserListSave. Si un jour un import l'exige, le corps doit etre celui de cellSaveDataUserListSave et la difference documentee comme inconnue.",
+      "sequence": "Aucune observable. Deduction minimale et explicite : si elle existe, elle suit la sequence de cellSaveDataUserListSave (validation -> 500 us -> enumeration -> funcList -> dialogue de liste -> confirmation -> funcStat -> funcFile -> commit), avec la racine du userId et errDialog NONE.",
+      "headless_default": "Aucune reference. Par transitivite, la reponse honnete est celle de cellSaveDataUserListSave : annulation si aucun dialogue (CELL_CANCEL en RPCS3), ou validation du curseur par defaut si le runtime simule \u78ba\u5b9a ; aucune sauvegarde sur le disque n'est pas une erreur et mene a la creation via newData. Ne pas implementer cette fonction sur la seule base d'une deduction de nom.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_INTERNAL",
+        "0x8002b403"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_NOUSER",
+        "0x8002b409"
+       ],
+       [
+        "CELL_CANCEL",
+        "0x00000001"
+       ]
+      ]
+     },
+     {
+      "name": "cellSaveDataListLoad2",
+      "args": [
+       "version (u32)",
+       "setList (CellSaveDataSetList*, obligatoire)",
+       "setBuf (CellSaveDataSetBuf*, obligatoire)",
+       "funcList (CellSaveDataListCallback*, obligatoire, PARAM 18 sinon)",
+       "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+       "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+       "container (u32, jamais lu)",
+       "userdata (void*, nullable)"
+      ],
+      "differs": "Meme ligne d'appel que cellSaveDataListSave2 a l'operation pres : LIST_LOAD(5) au lieu de LIST_SAVE(4), errDialog ALWAYS et drapeaux 2 identiques. Consequences : la confirmation affiche le texte de chargement, un dirNamePrefix vide est traduit en 'tout lister' (LOAD seulement), funcFile ne fait que des READ, aucun commit, et la ligne newData n'est pas une cible de creation mais un simple nom de repertoire qu'une lecture ira chercher. Aucune validation, aucun callback, aucun remplissage de listGet n'est different : seule l'operation change dans le corps partage.",
+      "sequence": "1) validation ; 2) 500 us et contexte a zero ; 3) enumeration prefixee, tri, listGet rempli (dirNum, dirListNum, dirList sur setBuf->buf) ; 4) focusPosition=LISTHEAD puis funcList(result,listGet,listSet) ; OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK sans lecture ; 5) filtre fixedList/fixedListNum ; 6) dialogue de liste, -2 = annulation ; 7) confirmation de chargement, NO ramene a la liste ; 8) funcStat ; 9) boucle funcFile en READ jusqu'a OK_LAST ; 10) CELL_OK sans ecriture. Le stub actuel rend NODATA avant tout cela : funcList ne voit jamais la liste et la confirmation n'existe pas.",
+      "headless_default": "Chemin le plus important a corriger : un chargement sans interface ne doit pas repondre NODATA. RPCS3 sans dialogue de liste met selected = -2 et rend CELL_CANCEL (1) apres avoir appele funcList ; la console avec \u78ba\u5b9a charge l'entree du curseur par defaut (LISTHEAD, donc la plus recente au tri par defaut). Si dirNum=0, aucune sauvegarde n'existe : CELL_CANCEL, car il n'y a rien a valider. Le stub actuel (0x8002b40b immediat) est un refus honnete mais prive le titre de funcList et de la distinction entre 'aucune donnee' et 'annule'.",
+      "errors": [
+       [
+        "CELL_SAVEDATA_ERROR_CBRESULT",
+        "0x8002b401"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_INTERNAL",
+        "0x8002b403"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_PARAM",
+        "0x8002b404"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BROKEN",
+        "0x8002b406"
+       ],
+       [
+        "CELL_SAVEDATA_ERROR_BUSY",
+        "0x8002b408"
+       ],
+       [
+        "CELL_CANCEL",
+        "0x00000001"
+       ]
+      ]
+     }
+    ],
+    "common": "Les six fonctions aboutissent a savedata_op(ppu, operation, version, dirName, errDialog, setList, setBuf, funcList, funcFixed, funcStat, funcFile, container, unk_op_flags, userdata, userId, funcDone) ; seul le remplissage des parametres change. Table des variantes : ListSave2 = (LIST_SAVE, null, ALWAYS, funcList, -, 2, userId 0) ; ListLoad2 = (LIST_LOAD, null, ALWAYS, funcList, -, 2, 0) ; FixedSave2 = (FIXED_SAVE, null, ALWAYS, -, funcFixed, 2, 0) ; ListAutoSave = (LIST_AUTO_SAVE, null, errDialog appelant, -, funcFixed, 2, 0) ; UserListSave = (LIST_SAVE, null, NONE, funcList, -, 6, userId) ; UserListLoad = (LIST_LOAD, null, NONE, funcList, -, 6, userId). Le bit 0x4 du drapeau 6 n'est lu nulle part ; le bit 0x2 dispense de funcFile et, dans la validation, de funcStat, mais funcStat est exige plus loin (PARAM 20). Le mutex savedata est pris en try_lock : une seconde operation concurrente rend CELL_SAVEDATA_ERROR_BUSY (0x8002b408).",
+    "headless_summary": "Trois comportements distincts a ne pas confondre. Liste (ListSave2/ListLoad2/User*) : RPCS3 sans UI rend CELL_CANCEL ; la politique 'valider' consiste a prendre l'entree du curseur (focusPosition, LISTHEAD par defaut) ou la ligne newData, et a rendre CELL_CANCEL quand aucune des deux n'existe. FixedSave2 : silence total si option NOCONFIRM ; sinon confirmation YESNO, chemin console = accepter et ecrire, alors que RPCS3 sans boite de message rend INTERNAL (0x8002b403) - un artefact d'UI, pas la console. ListAutoSave : aucun dialogue dans tous les cas, donc deja conforme sans interface. Dans tous les cas, une absence de sauvegarde n'est jamais NODATA : c'est dirNum=0 (liste) ou isNewData=1 (fixed/auto).",
+    "sources": [
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2396",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2405",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2432",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2504",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2542",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2550",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:786",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:796",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:806",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1273",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1284",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1360",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1391",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1418",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1457",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1686",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1930",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2800",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2805",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:122",
+     "rpcs3/Emu/Cell/Modules/cellSaveData.h:126",
+     "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:225",
+     "rpcs3/Emu/Cell/Modules/cellUserInfo.h:36"
     ]
    }
   },
@@ -70775,7 +71570,7 @@
  "ours_by_module": {
   "cellAudio": 23,
   "cellFiber": 28,
-  "cellGame": 9,
+  "cellGame": 10,
   "cellGameExec": 1,
   "cellGcmSys": 8,
   "cellPngDec": 7,
@@ -70783,7 +71578,7 @@
   "sys_io": 16,
   "cellL10n": 4,
   "cellNetCtl": 10,
-  "cellSysutil": 51,
+  "cellSysutil": 54,
   "cellOskExtUtility": 3,
   "cellRtc": 5,
   "cellSaveData": 2,
