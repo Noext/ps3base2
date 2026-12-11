@@ -97,6 +97,27 @@ int main(int argc, char** argv) {
         reasons.push_back(why);
         std::printf("  %-12s %s\n", module, why);
     }
+    /* 1b. LITERAL anchors. Everything above compares the table to itself: with
+     * the cellSail reason put back to the old, false "libsail.prx not loaded",
+     * this test still passed 94/94 (audit/mutations-tests.md). These three lines
+     * are the regression for that exact text: the reason must say the PRX is
+     * ABSENT from this port, not that it failed to load, because it does load in
+     * the three ports that carry it. */
+    {
+        const char* sail = hle::unresolved_reason("cellSail");
+        check(sail && std::strstr(sail, "absent") != nullptr,
+              "the cellSail reason says the PRX is absent, the measured truth");
+        check(sail && std::strstr(sail, "not loaded") == nullptr,
+              "and not the stale 'not loaded', which was false for three ports");
+        /* cellHttp's truthful wording is "not in this port's files.firmware":
+         * the PRX exists and loads in every port that lists it. */
+        const char* http = hle::unresolved_reason("cellHttp");
+        check(http && std::strstr(http, "not in this port") != nullptr,
+              "the cellHttp reason says the PRX is not in this port, not that it failed to load");
+        check(http && std::strstr(http, "not loaded") == nullptr,
+              "and it does not claim a load failure either");
+    }
+
     check(reasons.size() == sizeof(kRequired) / sizeof(kRequired[0]),
           "all required modules are in the table");
     for (size_t i = 0; i < reasons.size(); ++i) {
