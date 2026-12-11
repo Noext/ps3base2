@@ -4206,8 +4206,13 @@ bool draw() {
          * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU
          * prend un entier en unites du format de profondeur. */
         if (R(POLY_OFFSET_FILL)) {
-            win.depth_bias = int32_t(std::lround(double(RF(POLY_OFFSET_BIAS))));
-            win.depth_bias_slope = RF(POLY_OFFSET_SCALE);
+            /* Garde: un registre garbage (NaN/inf/hors int32) ferait un UB ou
+             * une erreur de validation WebGPU (NonFiniteFloatValueError). */
+            const float b = RF(POLY_OFFSET_BIAS);
+            win.depth_bias = std::isfinite(b)
+                ? int32_t(std::lround(double(std::clamp(b, -16777216.0f, 16777216.0f)))) : 0;
+            const float sc = RF(POLY_OFFSET_SCALE);
+            win.depth_bias_slope = std::isfinite(sc) ? sc : 0.0f;
         }
         win.blend_enable = k.blend_mask & 1;
         /* Convert through the renderer own table first: k.* holds RSX codes, and
@@ -4218,6 +4223,22 @@ bool draw() {
         win.dfactor_alpha = uint32_t(wgpu::blend_for(int(blend_factor(k.dfactor >> 16))));
         win.equation = uint32_t(wgpu::equation_for(int(blend_op(k.equation & 0xFFFF))));
         win.equation_alpha = uint32_t(wgpu::equation_for(int(blend_op(k.equation >> 16))));
+
+        /* 0.8.255.0 SONDE OMBRE (diagnostic poteau): le budget BLEND+NOWRITE
+         * du backend est grille par la copie fullscreen. Ici on cible les
+         * draws blend actif + depth write coupe + geometrie (idx > 6) et on
+         * donne le polygon offset brut. Place APRES le remplissage des champs
+         * (blend/eq/vp/fp) pour que la condition et les hash soient reels. */
+        {
+            static std::atomic<uint32_t> npo{0};
+            if (win.blend_enable && !win.depth_write && win.index_count > 6 &&
+                npo.fetch_add(1, std::memory_order_relaxed) < 200) {
+                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u",
+                         (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
+                         unsigned(R(POLY_OFFSET_FILL)), double(RF(POLY_OFFSET_BIAS)), double(RF(POLY_OFFSET_SCALE)),
+                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)));
+            }
+        }
         /* The blend constant, in the same order the Vulkan path passes it to
          * vkCmdSetBlendConstants. Without it the mirror had no constant to
          * blend against. */
