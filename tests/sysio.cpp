@@ -247,6 +247,9 @@ int main() {
         /* cellPadGetInfo zeroes 648 bytes and reports max_connect RAW, where
          * GetInfo2 zeroes 124 and clamps to 7 (scan/pad-remaining.json). */
         CHECK(sio::PAD_INFO_SIZE == 648, "CellPadInfo is 648 bytes for the memset");
+        /* CellPadCapabilityInfo is u32 info[32] = 128 bytes (pad_types.h:349),
+         * and only info[0] carries the mask. */
+        CHECK(sio::PAD_CAPABILITY_INFO_SIZE == 128, "CellPadCapabilityInfo is 128 bytes");
         CHECK(sio::PAD_INFO_MAX_CONNECT == 0 && sio::PAD_INFO2_MAX_CONNECT == 0,
               "both structures put max_connect first");
         CHECK(pad.set_port_setting(127, 0) == sio::PAD_ERROR_INVALID_PARAMETER,

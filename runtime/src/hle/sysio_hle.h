@@ -316,6 +316,10 @@ constexpr uint32_t PAD_DATA_SIZE = 132;
  * console memsets 648 bytes for it (scan/pad-remaining.json), and max_connect
  * is reported RAW there while GetInfo2 clamps it to 7. */
 constexpr uint32_t PAD_INFO_SIZE = 648;
+/* CellPadCapabilityInfo: u32 info[32] (rpcs3/Emu/Io/pad_types.h:349,
+ * CELL_PAD_MAX_CAPABILITY_INFO = 32), so 128 bytes. RPCS3 zeroes all 32 words
+ * and puts the port's capability mask in info[0] only. */
+constexpr uint32_t PAD_CAPABILITY_INFO_SIZE = 128;
 constexpr uint32_t PAD_INFO_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_NOW_CONNECT = 4;

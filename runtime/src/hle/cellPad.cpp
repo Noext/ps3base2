@@ -524,6 +524,28 @@ HLE_FUNC(sys_io, cellPadInfoSensorMode) {
     ret(ctx, (g_pad.capability(port) & sysio::PAD_CAPABILITY_SENSOR_MODE) ? 1 : 0);
 }
 
+/* cellPadGetCapabilityInfo( u32 port_no, CellPadCapabilityInfo* info ),
+ * refs/.../cellPad.cpp:1013-1034.
+ *
+ * CellPadCapabilityInfo is u32 info[32] -- 128 bytes, measured from
+ * pad_types.h:349, not from a figure in a comment. RPCS3 zeroes all 32 words and
+ * writes the capability mask in info[0] ONLY (the other 31 stay zero), so a
+ * title that reads info[1] must see 0 rather than our previous untouched
+ * buffer. Order of tests, as the reference: UNINITIALIZED, INVALID_PARAMETER
+ * (>= 127), then NO_DEVICE for a port past the clamped max or not reported. */
+HLE_FUNC(sys_io, cellPadGetCapabilityInfo) {
+    const uint32_t port = a32(ctx, 0), out = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (!out || !vm::range_mapped(out, sysio::PAD_CAPABILITY_INFO_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    pgw::fill(out, 0, sysio::PAD_CAPABILITY_INFO_SIZE);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    vm::write32(out, g_pad.capability(port));
+    ret(ctx, 0);
+}
+
 /* cellPadGetData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:695.
  *
  * CellPadData (refs/.../pad_types.h:354-358): s32 len, u16 button[64], 132 bytes.
