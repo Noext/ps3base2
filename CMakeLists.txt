@@ -1287,7 +1287,7 @@ add_test(NAME savedata_arity COMMAND savedata_arity)
 # GetCapabilityInfo (mask in info[0] only) and the two Info*Mode answers, through
 # the handler with real guest memory. The header-level sysio test cannot see any
 # of that.
-add_executable(pad_handlers tests/pad_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(pad_handlers tests/pad_handlers.cpp runtime/src/pad_commands.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(pad_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(pad_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(pad_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
