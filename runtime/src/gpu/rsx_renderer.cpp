@@ -4865,6 +4865,24 @@ bool present(uint32_t buffer_id) {
     }
     uint32_t offset, pitch, width, height;
     if (!display_buffer(buffer_id, offset, pitch, width, height)) return false;
+    /* SSX manche 302: l ecran est noir a 190-225 s alors que le renderer
+     * dessine 5 ms/frame et flippe buffer 2. Journaliser une fois par seconde
+     * le buffer d affichage et les cibles de dessin courantes (color_targets)
+     * pour voir si la scene est dessinee dans une autre surface / plus petite
+     * que celle presentee. Diagnostic seul. */
+    static double pd_last = -1.0;
+    const bool pd = elapsed - pd_last >= 1.0;
+    if (pd) {
+        pd_last = elapsed;
+        std::string tg;
+        for (Surface* cs : color_targets()) {
+            if (!cs) continue;
+            char b[80];
+            std::snprintf(b, sizeof b, " 0x%x:%ux%u", cs->offset, cs->width, cs->height);
+            tg += b;
+        }
+        LOG_INFO("presentdiag", "sec=%.0f buf=%u disp off=0x%x pitch=%u %ux%u targets:%s", elapsed, buffer_id, offset, pitch, width, height, tg.c_str());
+    }
     static const double snap_every = std::getenv("GOWA_SNAP_EVERY") ? std::atof(std::getenv("GOWA_SNAP_EVERY")) : 0.0;
     static const double snap_from = std::getenv("GOWA_SNAP_FROM") ? std::atof(std::getenv("GOWA_SNAP_FROM")) : 0.0;
     static const std::string snap_dir = std::getenv("GOWA_SNAP_DIR") ? std::getenv("GOWA_SNAP_DIR") : ".";
@@ -4932,6 +4950,7 @@ bool present(uint32_t buffer_id) {
                 }
             }
             if (snap) schedule_snapshot(s.get(), width, height, snap_dir + name);
+            if (pd) LOG_INFO("presentdiag", "match off=0x%x surf=%ux%u iw=%u ih=%u scale=%.2f", s->offset, s->width, s->height, s->iw, s->ih, s->scale);
             uint64_t pt = ticks();
             present_image(s->image, s->layout, std::min(s->iw, up(width, s->scale)), std::min(s->ih, up(height, s->scale)));
             g_stats.present_ticks += ticks() - pt;
@@ -4939,6 +4958,7 @@ bool present(uint32_t buffer_id) {
             return true;
         }
     }
+    if (pd) LOG_INFO("presentdiag", "no-match disp off=0x%x %ux%u", offset, width, height);
     return false;
 }
 
