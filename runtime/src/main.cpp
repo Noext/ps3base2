@@ -436,11 +436,19 @@ int main(int argc, char** argv) {
         std::thread([] {
             host::set_thread_name("sysutil events");
             uint64_t last = 0;
+            bool posted = false;
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
                 const uint64_t now = lv2::rsx_flip_count();
-                if (now == last) continue;
+                /* The first delivery must not wait for a flip. A title parked in
+                 * cellSysutilCheckCallback waiting for DRAWING_BEGIN never draws
+                 * anything, so gating the producer on the flip counter makes the
+                 * wait permanent: measured on R&C 2, 7148 CheckCallback calls and
+                 * zero deliveries in 12 s, no flip in 200 s. Post once
+                 * unconditionally, then one pair per flip. */
+                if (posted && now == last) continue;
                 last = now;
+                posted = true;
                 hle::sysutil_post([](ppu::Context& c) {
                     for (int slot = 0; slot < 4; slot++) {
                         const uint32_t fn = hle::callback_function(slot);
