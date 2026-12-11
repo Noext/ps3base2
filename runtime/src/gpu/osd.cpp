@@ -1,4 +1,5 @@
 #include "osd.h"
+#include "runtime/build_id.h"
 #include "runtime/host.h"
 
 #include "dlssg.h"
@@ -31,6 +32,21 @@ constexpr Glyph FONT[] = {
     {'m', {0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11}}, {'|', {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
     {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}}, {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
     {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
+    /* Uppercase A-Z: a compact build identity is hexadecimal and the word
+     * UNVERSIONED, so the line needs more than the FPS counter ever did. */
+    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}}, {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
+    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}}, {'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
+    {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}}, {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+    {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}}, {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
+    {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}}, {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
+    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}}, {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
+    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}}, {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
+    {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}}, {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
+    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}}, {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+    {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}}, {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
+    {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}}, {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
+    {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}}, {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+    {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}}, {'*', {0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00}},
 };
 
 const uint8_t* glyph(char c) {
@@ -49,9 +65,11 @@ struct State {
     VkDeviceSize size = 0;
     uint32_t scale = 0;
     uint32_t cols = 0;
+    uint32_t lines = 1;
     uint32_t bw = 0, bh = 0;
     char text[40] = {};
     char drawn[40] = {};
+    char build[40] = {};
     bool dirty = true;
     uint64_t freq = 0, start = 0;
     uint64_t flips = 0;
@@ -105,19 +123,16 @@ void put(uint8_t* bgra, uint8_t* rgba, uint32_t rgb) {
     rgba[0] = r, rgba[1] = g, rgba[2] = b, rgba[3] = 255;
 }
 
-void rasterize() {
-    VkDeviceSize plane = VkDeviceSize(s.bw) * s.bh * 4;
-    uint8_t* bgra = s.ptr;
-    uint8_t* rgba = s.ptr + plane;
-    for (uint32_t i = 0; i < s.bw * s.bh; i++) put(bgra + i * 4, rgba + i * 4, BG_RGB);
-    uint32_t n = uint32_t(std::strlen(s.text));
+void draw_line(const char* text, uint32_t line, uint8_t* bgra, uint8_t* rgba) {
+    const uint32_t n = uint32_t(std::strlen(text));
+    const uint32_t top = PAD + line * (GH + 1);
     for (uint32_t ci = 0; ci < n && ci < s.cols; ci++) {
-        const uint8_t* rows = glyph(s.text[ci]);
+        const uint8_t* rows = glyph(text[ci]);
         if (!rows) continue;
         for (uint32_t gy = 0; gy < GH; gy++) {
             for (uint32_t gx = 0; gx < GW; gx++) {
                 if (!(rows[gy] & (0x10 >> gx))) continue;
-                uint32_t x0 = (PAD + ci * CW + gx) * s.scale, y0 = (PAD + gy) * s.scale;
+                uint32_t x0 = (PAD + ci * CW + gx) * s.scale, y0 = (top + gy) * s.scale;
                 for (uint32_t y = y0; y < y0 + s.scale; y++) {
                     for (uint32_t x = x0; x < x0 + s.scale; x++) {
                         size_t o = (size_t(y) * s.bw + x) * 4;
@@ -127,6 +142,15 @@ void rasterize() {
             }
         }
     }
+}
+
+void rasterize() {
+    VkDeviceSize plane = VkDeviceSize(s.bw) * s.bh * 4;
+    uint8_t* bgra = s.ptr;
+    uint8_t* rgba = s.ptr + plane;
+    for (uint32_t i = 0; i < s.bw * s.bh; i++) put(bgra + i * 4, rgba + i * 4, BG_RGB);
+    draw_line(s.text, 0, bgra, rgba);
+    if (s.lines > 1) draw_line(s.build, 1, bgra, rgba);
     std::memcpy(s.drawn, s.text, sizeof s.drawn);
     s.dirty = false;
 }
@@ -155,6 +179,14 @@ void update_text() {
     if (std::strcmp(s.text, s.drawn) != 0) s.dirty = true;
 }
 
+void update_build() {
+    const char* next = ps3base_build_id_osd();
+    if (std::strcmp(next, s.build) != 0) {
+        std::snprintf(s.build, sizeof s.build, "%s", next);
+        s.dirty = true;
+    }
+}
+
 }
 
 bool enabled() {
@@ -175,14 +207,20 @@ void draw(VkCommandBuffer cmd, VkImage target, VkFormat format, uint32_t w, uint
     bool rgba = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB;
     if (!bgra && !rgba) return;
     update_text();
+    update_build();
     uint32_t scale = std::max(1u, h / 540);
-    uint32_t cols = dlssg::active() ? 25 : 16;
-    uint32_t bw = (cols * CW + PAD * 2 - 1) * scale, bh = (GH + PAD * 2) * scale;
+    uint32_t fps_cols = dlssg::active() ? 25 : 16;
+    uint32_t need = uint32_t(std::strlen(s.build));
+    uint32_t cols = std::min(39u, std::max(fps_cols, need));
+    uint32_t lines = s.build[0] ? 2 : 1;
+    uint32_t bw = (cols * CW + PAD * 2 - 1) * scale;
+    uint32_t bh = (PAD * 2 + GH * lines + (lines - 1)) * scale;
     uint32_t mx = 4 * scale, my = 4 * scale;
     if (bw + mx > w || bh + my > h) return;
-    if (scale != s.scale || cols != s.cols) {
+    if (scale != s.scale || cols != s.cols || lines != s.lines) {
         s.scale = scale;
         s.cols = cols;
+        s.lines = lines;
         s.bw = bw;
         s.bh = bh;
         s.dirty = true;

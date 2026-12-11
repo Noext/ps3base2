@@ -26,6 +26,7 @@ endforeach()
 set(PS3BASE_GENERATED_DIR "${CMAKE_SOURCE_DIR}/out/ppu" CACHE PATH "Directory with generated PPU sources")
 set(PS3BASE_GENERATED_OPT "-O2" CACHE STRING "Optimization level for generated code")
 set(PS3BASE_SPU_OPT "-O2" CACHE STRING "Optimization level for generated SPU code")
+set(PS3BASE_BUILD_ID "" CACHE STRING "Build identity string; tools/gen_build_id.py prints one. Empty uses the header's 'unversioned'.")
 
 if(MSVC)
     set(PS3BASE_CLANG /clang:)
@@ -400,6 +401,9 @@ option(PS3BASE_USLEEP_CALLER "log which guest site calls sys_timer_usleep" OFF)
 if(PS3BASE_USLEEP_CALLER)
     target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_USLEEP_CALLER=1)
 endif()
+if(PS3BASE_BUILD_ID)
+    target_compile_definitions(ps3base_runtime PRIVATE "PS3BASE_BUILD_ID=\"${PS3BASE_BUILD_ID}\"")
+endif()
 target_link_libraries(ps3base_runtime PUBLIC ps3base_ppu_ops)
 target_compile_options(ps3base_runtime PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 if(NOT WIN32)
@@ -576,6 +580,21 @@ target_link_libraries(celluserinfo_bounds PRIVATE ps3base_ppu_ops)
 # ppu_runtime.cpp and linking that TU drags in the dispatch table and the
 # world. cellfiber_contract does the same.
 add_test(NAME celluserinfo_bounds COMMAND celluserinfo_bounds)
+
+# build_id: the binary carries the commit it was built from, and the accessor
+# returns the macro the packaging build injected. A known identity is passed so
+# the test checks the wiring rather than whatever checkout it happens to be in.
+add_executable(build_id tests/build_id.cpp runtime/src/build_id.cpp runtime/src/log.cpp runtime/src/host.cpp)
+target_include_directories(build_id PRIVATE runtime/include)
+target_compile_options(build_id PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_compile_definitions(build_id PRIVATE "PS3BASE_BUILD_ID=\"0123abcd-dirty+4567ef89-dirty-2026-12-11\"")
+target_link_libraries(build_id PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME build_id COMMAND build_id)
+
+# The generator itself: two throwaway repositories prove the commit, port and
+# dirty parts, without touching a game, firmware or key.
+add_test(NAME build_id_generator
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/build_id.py")
 
 # cellfiber_contract: the cellFiber HLE against the REAL library's behaviour,
 # read from the lifted firmware code. Pins three things that were wrong and are
@@ -929,6 +948,23 @@ add_test(NAME audio_ring COMMAND audio_ring)
 target_include_directories(wgpu_map PRIVATE runtime/include)
 target_compile_options(wgpu_map PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME wgpu_map COMMAND wgpu_map)
+
+# The opt-in bench event stream: one JSON object per line, sampled present
+# records and a monotonic ordinal, checked without a GPU.
+add_executable(bench_events tests/bench_events.cpp runtime/src/bench_events.cpp)
+target_include_directories(bench_events PRIVATE runtime/include)
+target_compile_options(bench_events PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME bench_events COMMAND bench_events)
+
+# pad_commands: the bench input queue is append-only, read with a persistent
+# offset, and only consumes complete lines. The old reader truncated the file
+# after reading and only took the first line, so a scenario that appends a press
+# per observed trigger could lose one to the read/truncate race. hold_ms/gap_ms
+# are milliseconds converted to 60 Hz pad polls; axes are kept, not dropped.
+add_executable(pad_commands tests/pad_commands.cpp runtime/src/pad_commands.cpp)
+target_include_directories(pad_commands PRIVATE runtime/include)
+target_compile_options(pad_commands PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pad_commands COMMAND pad_commands)
 
 # How much guest address space a real session needs: the number that decides
 # whether wasm32 can hold the map or wasm64 is required.

@@ -28,6 +28,10 @@ to get the launcher (which is where the disc folder is picked and saved).
 | `PS3BASE_LOG` | `error`, `warn`, `info`, `debug`, `trace`. `info` is what the measurements in this repository were taken with. |
 | `PS3BASE_DUMP_FRAMES` | Write every Nth presented buffer to disk. See *Looking at a frame*. |
 | `PS3BASE_FRAME_DIR` | Where those frames go. Default `frames`. |
+| `PS3BASE_BENCH_EVENTS` | Append structured JSONL events (boot stages and successful presents) to this path. Unset means no file and no per-frame I/O. |
+| `PS3BASE_BENCH_EVENTS_EVERY` | Sample present events: `N` writes only ordinals that are multiples of `N`. Default (and `0`/`1`) writes every successful present. |
+| `GOWA_PRESENT_SNAP` | Capture the presented image every N seconds. See *Present snapshots*. |
+| `GOWA_PRESENT_SNAP_NAMES` | `present` (or `counter`) names captures `present_<ordinal>.ppm` instead of `present_<seconds>.ppm`. |
 | `DISPLAY`, `XDG_RUNTIME_DIR` | Needed for a window and for the Vulkan loader. Use the real `/run/user/<uid>`, not a scratch directory. |
 
 **Do not set `VK_ICD_FILENAMES`.** Without it the runtime picks the machine's
@@ -49,6 +53,37 @@ frame: flip 0 1280x720 nonblack 0/921600 (0.00%)
 ```
 
 Under `GOWA_HEADLESS` that number is always zero, for the reason above.
+
+## Structured bench events
+
+`PS3BASE_BENCH_EVENTS=/tmp/run.jsonl` appends one JSON object per line and
+flushes each line, so the file is readable while the run is alive and after a
+kill. Nothing is written when the variable is unset.
+
+```
+{"v":1,"t":"stage","ts_ns":412345678,"stage":"gpu"}
+{"v":1,"t":"present","ts_ns":512345678,"n":1,"img":0,"frame":2}
+```
+
+`stage` records generic boot landmarks (`boot`, `trace`, `hooks`, `gpu`,
+`presenter_ready`, `vm`, `images`, `main_thread`, `run`, `exit`).
+`present` is written after `vkQueuePresentKHR` accepted the image (including
+`VK_SUBOPTIMAL_KHR`): `n` is the monotonic present ordinal, not the guest flip
+count, `img` is the swapchain image index and `frame` is the presenter frame
+serial. Events never carry a title path, disc id, seed or licence text.
+
+`PS3BASE_BENCH_EVENTS_EVERY=30` keeps every 30th present event while the
+in-process ordinal keeps counting every present; the getter
+`gpu::presented_count()` always reports the unsampled total.
+
+## Present snapshots
+
+`GOWA_PRESENT_SNAP=<seconds>` copies the composed swapchain image (after the
+OSD is drawn) to `GOWA_SNAP_DIR` (default `.`) as a `.ppm`. With
+`GOWA_PRESENT_SNAP_NAMES=present` the file is named after the present ordinal,
+`present_0000123.ppm`, instead of elapsed time. The copy is flushed right after
+the present submission completes, so the last capture is on disk even when the
+process is killed immediately afterwards.
 
 ## Judging a run
 
@@ -146,7 +181,11 @@ PS3BASE_INPUT_CMD=/tmp/icmd                     # one command per file write
 ```
 
 `PS3BASE_INPUT_CMD` is the reliable one: the runtime reads the file at the next
-frame, truncates it, and holds the button for about four frames. Write a button
+frame, holds the button for about four frames by default, and never truncates
+the file. It consumes complete lines with a persistent offset, so a writer may
+append one line per trigger while the title is already running (this is what
+`tools/bench/scenario.py` does). A line without a trailing newline is left for
+the next read; a partial append therefore cannot become a press. Write a button
 name into the file and nothing else:
 
 ```bash
@@ -158,9 +197,23 @@ echo circle > /tmp/icmd    # Circle / "Back"
 echo start > /tmp/icmd
 ```
 
-Available names are the table in `runtime/src/hle/cellPad.cpp`: `select`,
-`start`, `up`, `down`, `left`, `right`, `triangle`, `circle`, `cross`,
-`square`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`.
+`>` and `>>` both work: a line appended to the queue is consumed once, in order.
+Optional numbers after the name are the hold and the gap in **milliseconds**
+(defaults 66 ms and 1000 ms, converted to 60 Hz pad polls):
+
+```bash
+echo 'cross 150 1200' >> /tmp/icmd   # hold 150 ms, then 1200 ms neutral
+echo 'rx+ 100 200' >> /tmp/icmd      # right stick X at full positive
+```
+
+The consumption offset lives in the runtime process, so start each run with a
+fresh file (as above, `rm -f` then `touch`); reusing one file replays the lines
+that are already in it when a new process starts.
+
+Available names are the table in `runtime/include/runtime/pad_commands.h`:
+`select`, `start`, `up`, `down`, `left`, `right`, `triangle`, `circle`,
+`cross`, `square`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, plus the axes `rx+`,
+`rx-`, `ry+`, `ry-`, `lx+`, `lx-`, `ly+`, `ly-`.
 
 ### Verified sequence to "Create New World"
 
