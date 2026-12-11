@@ -852,20 +852,4 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyInfo) {
     ret(ctx, 0);
 }
 
-/* These two lived in np.cpp while the rest of the module was here, because the
- * module arrived in two sessions. That put two HLE_FUNC macros on one registry
- * key, with the winner decided by static-initialisation order across translation
- * units -- the same collision np.cpp's own comment records for sceNpCommerce2.
- * Both read state this file owns, so both belong here. */
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
-    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 16)) pgw::fill(p, 0, 16);
-    if (uint32_t p = a32(ctx, 3) && vm::range_mapped(p, 4)) vm::write32(p, 0);
-    ret(ctx, 0);
-}
-
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
-    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 4)) vm::write32(p, 0);
-    ret(ctx, 0);
-}
-
 }  // namespace hle

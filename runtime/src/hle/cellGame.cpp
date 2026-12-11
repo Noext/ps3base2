@@ -563,15 +563,6 @@ HLE_FUNC(cellGame, cellGameDeleteGameData) {
     ret(ctx, static_cast<int32_t>(0x80010003));
 }
 
-HLE_FUNC(cellGame, cellGameGetDiscContentInfoUpdatePath) {
-    const uint32_t path = a32(ctx, 0);
-    if (!path) return ret(ctx, 0x8002cb07);   /* CELL_GAME_ERROR_PARAM */
-    if (!vm::range_mapped(path, 1)) return ret(ctx, 0x8002cb07);
-    vm::ptr(path)[0] = 0;   /* empty: there is no update path to report */
-    LOG_INFO("cellGame", "GetDiscContentInfoUpdatePath -> \"\" (no update), CELL_OK");
-    ret(ctx, 0);
-}
-
 HLE_FUNC(cellGame, cellGameContentErrorDialog) {
     const uint32_t type = a32(ctx, 0);
     const int32_t need_kb = s32(ctx, 1);
