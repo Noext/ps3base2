@@ -164,6 +164,14 @@ void fill_param(uint32_t param, const vfs::Psf& sfo) {
 
 std::string save_root() { return vfs::host_path("/dev_hdd0/home/00000001/savedata"); }
 
+/* The account directory for a guest user id, as the 8-digit decimal the console
+ * uses (home/00000001). Two accounts must not share one save slot. */
+std::string user_dir(uint32_t user) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%08u", user ? user : 1u);
+    return buf;
+}
+
 int64_t file_time(const std::string& path, int which) {
     struct _stat64 st{};
     if (_stat64(path.c_str(), &st)) return 0;
@@ -1058,33 +1066,20 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
  *
  * The stat/file sequence is run_op's, unchanged: funcStat first (it may refuse),
  * then funcFile per file, then funcDone. */
-HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
-    const uint32_t version = a32(ctx, 0);
-    const uint32_t set_list = a32(ctx, 1);
-    const uint32_t set_buf = a32(ctx, 2);
-    const uint32_t func_list = a32(ctx, 3);
-    const uint32_t func_stat = a32(ctx, 4);
-    const uint32_t func_file = a32(ctx, 5);
-    /* EIGHT arguments: userdata is r10 (a32 index 7). A stack read at sp+0x70
-     * is the NINTH, which this function does not have -- scan/savedata-variants-impl.md
-     * measured the arity, and the value read there was the caller's own stack. */
-    const uint32_t userdata = a32(ctx, 7);
+int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
+                          uint32_t set_buf, uint32_t func_choice, uint32_t func_stat,
+                          uint32_t func_file, uint32_t userdata, bool save) {
+    const uint32_t func_list = func_choice;
 
-    LOG_INFO("savedata",
-             "cellSaveDataListSave2 v 0x%x setList 0x%08x setBuf 0x%08x funcList 0x%08x "
-             "funcStat 0x%08x funcFile 0x%08x userdata 0x%08x",
-             version, set_list, set_buf, func_list, func_stat, func_file, userdata);
 
-    if (version > 1) return ret(ctx, ERR_PARAM);
-    if (!set_list || !set_buf || !func_list || !func_stat || !func_file) return ret(ctx, ERR_PARAM);
+    if (!set_list || !set_buf || !func_list || !func_stat || !func_file) return ERR_PARAM;
     if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
-        return ret(ctx, ERR_PARAM);
+        return ERR_PARAM;
 
     std::unique_lock<std::mutex> lk(g_lock);
     if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
-    if (!g_scratch) return ret(ctx, ERR_ACCESS);
+    if (!g_scratch) return ERR_ACCESS;
 
-    const std::string root = save_root();
     const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
     const uint32_t sort_type = vm::read32(set_list + 0x0);
     const uint32_t sort_order = vm::read32(set_list + 0x4);
@@ -1129,8 +1124,8 @@ HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
     if (list_result != savedata::CBRESULT_OK_NEXT) {
         if (list_result == savedata::CBRESULT_OK_LAST ||
             list_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
-            return ret(ctx, 0);
-        return ret(ctx, ERR_CBRESULT);
+            return 0;
+        return ERR_CBRESULT;
     }
 
     /* The title's selection, else the default choice. */
@@ -1155,15 +1150,46 @@ HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
         LOG_INFO("savedata",
                  "cellSaveDataListSave2: no selection and no usable save; creating a new entry needs "
                  "listSet->newData, which this runtime does not do yet -> CELL_CANCEL (1)");
-        return ret(ctx, 1);
+        return 1;
     }
 
     Op op{ctx, dir_name, root + "/" + dir_name, set_buf, func_stat, func_file, userdata, true, 0};
     lk.unlock();   /* run_op takes the same lock */
     const int32_t rc = run_op(op);
-    LOG_INFO("savedata", "cellSaveDataListSave2 '%s' -> 0x%08x", dir_name.c_str(),
+    LOG_INFO("savedata", "list %s '%s' -> 0x%08x", save ? "save" : "load", dir_name.c_str(),
              static_cast<uint32_t>(rc));
-    ret(ctx, rc);
+    return rc;
+}
+
+/* cellSaveDataListSave2(version, setList, setBuf, funcList, funcStat, funcFile,
+ *                       container, userdata): EIGHT arguments, userdata in r10. */
+HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    ret(ctx, list_save_load_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), true));
+}
+
+/* cellSaveDataUserListSave(version, userId, errDialog, setList, setBuf, funcList,
+ *                          funcStat, funcFile, userdata): NINE arguments. userId in
+ * r4, so every later argument shifts by one, and userdata is the 9th -- the low
+ * half of the big-endian doubleword at sp+0x70 (scan/savedata-variants-impl.md). */
+HLE_FUNC(cellSysutil, cellSaveDataUserListSave) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
+                               a32(ctx, 6), a32(ctx, 7), userdata, true));
+}
+
+/* cellSaveDataUserListLoad: same shape, the LOAD path. */
+HLE_FUNC(cellSysutil, cellSaveDataUserListLoad) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
+                               a32(ctx, 6), a32(ctx, 7), userdata, false));
 }
 
 HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
