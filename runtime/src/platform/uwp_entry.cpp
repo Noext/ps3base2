@@ -78,18 +78,26 @@ static const wchar_t* wide_title_id() {
 // A packaged app starts with an empty writable folder: the runtime expects
 // <root>/bin/<profile>/EBOOT.elf and <disc dir>, so the tree is created here
 // rather than by hand over the Device Portal (whose folder API refused).
+// The Game/ and vfs/dev_hdd0/game/<id>/ leaves are the paths the lift names and
+// the installed-title VFS reads; the file API cannot create directories, so
+// without them nothing could be uploaded.
 void make_tree(const wchar_t* dir) {
     wchar_t path[MAX_PATH_LIKE];
     int base = 0;
     for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
     path[base] = 0;
     wchar_t bin[64], out[80], out_gen[96], out_reloc[112];
+    wchar_t game_dir[160], game_usrdir[192];
     swprintf(bin, 64, L"bin\\%ls", wide_profile());
     swprintf(out, 80, L"out-%ls", wide_profile());
     swprintf(out_gen, 96, L"out-%ls\\gen", wide_profile());
     swprintf(out_reloc, 112, L"out-%ls\\gen\\reloc", wide_profile());
+    swprintf(game_dir, 160, L"vfs\\dev_hdd0\\game\\%ls", wide_title_id());
+    swprintf(game_usrdir, 192, L"vfs\\dev_hdd0\\game\\%ls\\USRDIR", wide_title_id());
     const wchar_t* leaves[] = {L"bin", bin, L"disc", out, out_gen, out_reloc, L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR",
-                               L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\home\\00000001\\savedata",
+                               L"Game", L"Game\\fw",
+                               L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\game", game_dir, game_usrdir,
+                               L"vfs\\dev_hdd0\\home\\00000001\\savedata",
                                L"vfs\\dev_hdd1", L"vfs\\dev_usb000"};
     for (const wchar_t* leaf : leaves) {
         int i = base;

@@ -49,8 +49,19 @@ EBOOT_MD5=${PACK_EBOOT_MD5:-${EBOOT_MD5:-a663f66734d8aa38781213b9ec5a6afa}}
 EBOOT_SIZE=${PACK_EBOOT_SIZE:-${EBOOT_SIZE:-8111224}}
 OUT_PREFIX=${PACK_OUT_PREFIX:-grove}
 WGPU_DIR=${PACK_WGPU_DIR:-${WGPU_DIR:-/workspace/wgpu-hdr}}
+export WGPU_DIR
 CONFIGURE=${PACK_CONFIGURE:-0}
 BUILD_DIR=${PACK_BUILD_DIR:-build-win}
+
+# A second game must name its own facts. The GTA defaults are kept only for the
+# GTA package; a non-gta profile that inherits the GTA EBOOT or prefix would
+# produce a package whose MANIFEST lies and whose --verify refuses the test.
+if [ "$PROFILE" != "gta" ]; then
+    case "$EBOOT_MD5" in a663f66734d8aa38781213b9ec5a6afa|'') die "PACK_EBOOT_MD5 is required for profile '$PROFILE'";; esac
+    [ -n "${PACK_EBOOT_SIZE:-}" ] || die "PACK_EBOOT_SIZE is required for profile '$PROFILE'"
+    case "$OUT_PREFIX" in grove|'') die "PACK_OUT_PREFIX is required for profile '$PROFILE'";; esac
+    [ -n "${PACK_EBOOT_URL_DIR:-}" ] || die "PACK_EBOOT_URL_DIR is required for profile '$PROFILE'"
+fi
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -271,6 +282,21 @@ SHELL_MD5=$(md5sum "$SHELL" | cut -d' ' -f1)
 STAGE="$OUT/stage"
 rm -rf "$OUT"; mkdir -p "$STAGE"
 cp -a "$BASE_STAGE/." "$STAGE/" || die "cannot copy base stage $BASE_STAGE"
+# The staged manifest IS the package identity. Check it instead of trusting that
+# the right file was copied: a recycled GTA stage would install the GTA family.
+if [ -n "${PACK_PACKAGE_NAME:-}" ]; then
+    grep -q "<Identity [^>]*Name=\"$PACK_PACKAGE_NAME\"" "$STAGE/AppxManifest.xml" \
+        || die "staged AppxManifest.xml is not $PACK_PACKAGE_NAME"
+fi
+if [ -n "${PACK_PUBLISHER:-}" ]; then
+    grep -q "<Identity [^>]*Publisher=\"$PACK_PUBLISHER\"" "$STAGE/AppxManifest.xml" \
+        || die "staged AppxManifest.xml is not published by $PACK_PUBLISHER"
+fi
+grep -q 'Executable="Grove.exe" EntryPoint="Grove.App"' "$STAGE/AppxManifest.xml" \
+    || die "staged AppxManifest.xml has no Grove.App entry point"
+if [ "$(openssl x509 -in "$CERT" -noout -subject 2>/dev/null | sed 's/^subject=//')" != "$(sed -n 's/.*Publisher="\([^"]*\)".*/\1/p' "$STAGE/AppxManifest.xml" | head -n1)" ]; then
+    die "certificate subject does not match the manifest Publisher"
+fi
 cp "$DLL" "$STAGE/ps3base_uwp.dll"
 cp "$SHELL" "$STAGE/Grove.exe"
 # Only the Identity line carries the package version: a generic s/Version=/ also
