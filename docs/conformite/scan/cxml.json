@@ -1,0 +1,102 @@
+{
+  "family": "cxml",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/Cell/Modules/sceNp.cpp",
+    "rpcs3/Emu/Cell/PPUModule.cpp"
+  ],
+  "modules": {
+    "cellSysutil": {
+      "state": "stub",
+      "notes": "La bibliotheque cxml n'est pas un module: ce sont 31 symboles C++ enregistres dans le PRX cellSysutil avec REG_FUNC sur leur nom mangla. Les 31 ont un corps unique, UNIMPLEMENTED_FUNC puis CELL_OK. Aucun en-tete cxml n'existe dans le depot (aucun .h, aucun fichier cxml*, seule autre trace: 8 _sce_np_sysutil_*_packet dans sceNp.cpp, elles aussi en todo). RPCS3 ne documente donc que la SURFACE (noms, arite, types), pas le comportement du parseur: le contrat ci-dessous est deduit du mangling, jamais d'un corps."
+    },
+    "sceNp": {
+      "state": "stub",
+      "notes": "8 fonctions _sce_np_sysutil_* (_Z27/_Z29/_Z31/_Z32/_Z33/_Z36/_Z40) prennent un cxml::Document&, un cxml::Element& et/ou un sysutil_cxmlutil::FixedMemory*: ce sont les producteurs/consommateurs NP des documents cxml (paquets de presence et de commerce). Toutes en todo, aucune n'ecrit de document."
+    }
+  },
+  "stubs": [
+    {"module": "cellSysutil", "name": "_ZN4cxml7Element11AppendChildERS0_", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8DocumentC1Ev", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8DocumentD1Ev", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document5ClearEv", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document5WriteEPFiPKvjPvES3_", "why": "UNIMPLEMENTED_FUNC, CELL_OK, writer jamais appele"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document12RegisterFileEPKvjPNS_4FileE", "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document13CreateElementEPKciPNS_7ElementE", "why": "UNIMPLEMENTED_FUNC, CELL_OK, Element non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document14SetHeaderMagicEPKc", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document16CreateFromBufferEPKvjb", "why": "UNIMPLEMENTED_FUNC, CELL_OK: succes annonce sans parse"},
+    {"module": "cellSysutil", "name": "_ZN4cxml8Document18GetDocumentElementEv", "why": "UNIMPLEMENTED_FUNC, renvoie 0: racine nulle"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml4File7GetAddrEv", "why": "UNIMPLEMENTED_FUNC, renvoie 0"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml7Element12GetAttributeEPKcPNS_9AttributeE", "why": "UNIMPLEMENTED_FUNC, CELL_OK, Attribute non ecrit"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml7Element13GetFirstChildEv", "why": "UNIMPLEMENTED_FUNC, renvoie 0"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml7Element14GetNextSiblingEv", "why": "UNIMPLEMENTED_FUNC, renvoie 0"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml9Attribute6GetIntEPi", "why": "UNIMPLEMENTED_FUNC, CELL_OK, int non ecrit"},
+    {"module": "cellSysutil", "name": "_ZNK4cxml9Attribute7GetFileEPNS_4FileE", "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil6SetIntERKN4cxml7ElementEPKci", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil6GetIntERKN4cxml7ElementEPKcPi", "why": "UNIMPLEMENTED_FUNC, CELL_OK, int non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil7SetFileERKN4cxml7ElementEPKcRKNS0_4FileE", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil8GetFloatERKN4cxml7ElementEPKcPf", "why": "UNIMPLEMENTED_FUNC, CELL_OK, float non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil8SetFloatERKN4cxml7ElementEPKcf", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil9GetStringERKN4cxml7ElementEPKcPS5_Pj", "why": "UNIMPLEMENTED_FUNC, CELL_OK, ni pointeur ni taille"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil9SetStringERKN4cxml7ElementEPKcS5_", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil16CheckElementNameERKN4cxml7ElementEPKc", "why": "UNIMPLEMENTED_FUNC, renvoie 0 = tout nom accepte"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil16FindChildElementERKN4cxml7ElementEPKcS5_S5_", "why": "UNIMPLEMENTED_FUNC, renvoie 0"},
+    {"module": "cellSysutil", "name": "_ZN8cxmlutil7GetFileERKN4cxml7ElementEPKcPNS0_4FileE", "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"},
+    {"module": "cellSysutil", "name": "_ZN16sysutil_cxmlutil11FixedMemory3EndEi", "why": "UNIMPLEMENTED_FUNC, CELL_OK"},
+    {"module": "cellSysutil", "name": "_ZN16sysutil_cxmlutil11FixedMemory5BeginEi", "why": "UNIMPLEMENTED_FUNC, CELL_OK, aucun pool cree"},
+    {"module": "cellSysutil", "name": "_ZN16sysutil_cxmlutil11FixedMemory8AllocateEN4cxml14AllocationTypeEPvS3_jPS3_Pj", "why": "UNIMPLEMENTED_FUNC, CELL_OK, ni adresse ni taille"},
+    {"module": "cellSysutil", "name": "_ZN16sysutil_cxmlutil12PacketWriter5WriteEPKvjPv", "why": "UNIMPLEMENTED_FUNC, CELL_OK, aucun octet emis"},
+    {"module": "cellSysutil", "name": "_ZN16sysutil_cxmlutil12PacketWriterC1EiiRN4cxml8DocumentE", "why": "UNIMPLEMENTED_FUNC, CELL_OK"}
+  ],
+  "absent": [
+    {"module": "cellSysutil", "name": "cxml::Element::GetText (ou equivalent)", "why": "aucun accesseur de texte parmi les 31: un titre qui lit le contenu textuel d'un noeud appelle une fonction que RPCS3 n'enregistre pas; son NID restera non resolu"},
+    {"module": "cellSysutil", "name": "cxml::Element::GetName", "why": "aucun REG_FUNC; la discrimination de nom passe par cxmlutil::CheckElementName, pas par un getter"},
+    {"module": "cellSysutil", "name": "cxml::Attribute::GetString / GetFloat", "why": "seuls GetInt et GetFile existent pour Attribute; l'asymetrie avec cxmlutil (qui a GetString/GetFloat sur Element) laisse penser que la console exporte d'autres accesseurs, non enregistres ici"},
+    {"module": "cellSysutil", "name": "cxml::Element::GetAttributeCount / GetChildCount", "why": "aucun compteur exporte: le parcours est obligatoirement first-child / next-sibling"},
+    {"module": "cellSysutil", "name": "cxml 2eme generation (Document2, Node)", "why": "aucun symbole cxml2/Node dans le depot; les noms Node/Attribute cites en amont n'existent pas comme exports"}
+  ],
+  "extra": {
+    "registration": "Les NID ne sont pas ecrits en dur: REG_FUNC(cellSysutil, nom_mangl) calcule le NID par ppu_generate_id (PPUModule.cpp:58), c'est-a-dire les 4 premiers octets du SHA-1 de (nom mangla ++ 0x6759659904250490566427499489741A) lus en little-endian. Les noms manglés ci-dessous sont donc la source du NID: les renommer change le NID.",
+    "abi": "Fonctions membres C++ Itanium: this dans r3, arguments suivants en r4..r10, valeur de retour dans r3. RPCS3 declare les 31 en error_code et renvoie 0: pour les getters sans parametre de sortie (GetDocumentElement, GetFirstChild, GetNextSibling, File::GetAddr) le 0 est la valeur de retour elle-meme, donc un pointeur nul; pour les constructeurs/destructeurs (C1/D1) il n'y a pas de valeur de retour contractuelle et r3 ne doit pas etre lu comme un code.",
+    "contract": "Un Document est un pool d'allocation sur un buffer fourni par le titre; CreateFromBuffer(buf,size,bool) le remplit d'un arbre, GetDocumentElement rend la racine (pointeur, pas de parametre de sortie), et tout parcours se fait uniquement par GetFirstChild/GetNextSibling + CheckElementName + GetAttribute/GetInt, sans compteur ni acces par nom. RPCS3 ne fournit aucun corps: il renvoie CELL_OK partout et n'ecrit aucune sortie.",
+    "call_order": "Ordre typique deduit de la seule surface exportee, non observe dans RPCS3: FixedMemory::Begin(taille) sur un buffer du titre -> Document::Document() -> CreateFromBuffer(blob, taille, drapeau) -> GetDocumentElement() -> boucle GetFirstChild/GetNextSibling avec CheckElementName, GetAttribute + Attribute::GetInt, cxmlutil::GetString/GetFloat -> Document::~Document() -> FixedMemory::End(). Le chemin d'ecriture est l'inverse: CreateElement/AppendChild/SetString/SetInt puis Write(writer,arg) ou PacketWriter.",
+    "fixed_memory": "Aucune taille n'est fixee par RPCS3 (aucun en-tete cxml dans le depot): le buffer appartient au jeu, FixedMemory::Begin/End ne font que l'encadrer et Allocate(cxml::AllocationType, void*, void*, u32, void**, u32*) y repond une adresse et une taille. Toute constante de taille presente dans un code PS3 vient de l'en-tete SDK (cell/sysutil_cxmlutil.h), absent d'ici: elle ne doit pas etre inventee, elle doit etre relevee chez le titre ou dans le SDK.",
+    "error_codes": "Exposes: aucun. Aucune constante CXML_E* n'existe dans le depot; le seul code observable est 0 (CELL_OK), y compris pour un buffer non parse et pour un nom d'element faux. Les valeurs reelles sont dans l'en-tete SDK, non vendore ici: a etablir avant de coder des refus, sans les deviner.",
+    "today": "Ce qu'un jeu obtient aujourd'hui, sans changement: CreateFromBuffer renvoie CELL_OK, GetDocumentElement renvoie 0, donc la racine est NULL. Un titre qui teste la racine prend sa branche d'erreur; un titre qui la dereference fault. GetFirstChild/GetNextSibling rendent 0 donc la boucle de parcours s'arrete au premier tour: le document est vide. GetAttribute/GetInt/GetString/GetFloat ecrivent leurs sorties mais pas le pointeur: ils renvoient CELL_OK et laissent la pile de l'appelant intacte, donc les valeurs lues sont indeterminees. CheckElementName renvoie 0 pour tout nom, donc tout test de nom reussit. Write n'appelle jamais le writer. C'est le cas 'succes faux' type: tout dit OK, rien n'existe.",
+    "minimal_parser": "Ce qu'un parseur minimal doit accepter pour qu'un titre cesse de lire un document vide: XML texte avec declaration <?xml ... ?>, commentaires, elements imbriques, balises auto-fermantes, attributs en guillemets simples ou doubles, entites nommees et numeriques (&lt; &gt; &amp; &quot; &apos; &#NN; &#xNN;) et contenu textuel entre balises conserve; une liste chainee first-child / next-sibling en ordre document pour que le parcours du jeu visite tous les noeuds; comparaison de noms a l'octet pres; GetInt en decimal (et 0x si un titre en depend), GetFloat en notation C. Le meme arbre doit etre constructible par CreateElement/AppendChild et serialisable par Write, sinon les paquets NP restent vides. Un buffer qui ne parse pas doit renvoyer un code non nul et le logguer, jamais CELL_OK.",
+    "symbols": [
+      {"name": "_ZN4cxml7Element11AppendChildERS0_", "nid": "58B963E5", "state": "stub", "notes": "Element::AppendChild(Element&): renvoie 0 sans lier le noeud; l'arbre construit par le jeu reste inchange."},
+      {"name": "_ZN4cxml8DocumentC1Ev", "nid": "CFAD36DE", "state": "stub", "notes": "Document::Document(): ne pose aucun pointeur interne; l'objet reste dans l'etat du buffer appelant, souvent zero."},
+      {"name": "_ZN4cxml8DocumentD1Ev", "nid": "5EC145E2", "state": "stub", "notes": "Document::~Document(): ne libere rien; sans effet, y compris apres un vrai parse."},
+      {"name": "_ZN4cxml8Document5ClearEv", "nid": "7F4E4139", "state": "stub", "notes": "Document::Clear(): ne detruit aucun noeud; le pool n'est pas remis a zero."},
+      {"name": "_ZN4cxml8Document5WriteEPFiPKvjPvES3_", "nid": "75AA7373", "state": "stub", "notes": "Document::Write(writer,arg): le callback n'est jamais appele; la serialisation produit zero octet."},
+      {"name": "_ZN4cxml8Document12RegisterFileEPKvjPNS_4FileE", "nid": "D3CDD694", "state": "stub", "notes": "Document::RegisterFile(blob,size,File*): rien n'est enregistre et le File* de sortie n'est pas ecrit."},
+      {"name": "_ZN4cxml8Document13CreateElementEPKciPNS_7ElementE", "nid": "6BA1D72F", "state": "stub", "notes": "Document::CreateElement(nom,int,Element*): aucun noeud alloue, sortie non ecrite."},
+      {"name": "_ZN4cxml8Document14SetHeaderMagicEPKc", "nid": "2CD62587", "state": "stub", "notes": "Document::SetHeaderMagic(char*): le magic n'est memorise nulle part; Write ne l'ecrira pas."},
+      {"name": "_ZN4cxml8Document16CreateFromBufferEPKvjb", "nid": "6EEE1B61", "state": "stub", "notes": "Document::CreateFromBuffer(buf,size,bool): point de rupture. Renvoie CELL_OK, donc 'parse reussi', alors qu'aucun noeud n'existe."},
+      {"name": "_ZN4cxml8Document18GetDocumentElementEv", "nid": "8AD11D24", "state": "stub", "notes": "Document::GetDocumentElement(): pas de parametre de sortie, la racine EST la valeur de retour; RPCS3 renvoie 0, donc Element* nul."},
+      {"name": "_ZNK4cxml4File7GetAddrEv", "nid": "79EFF338", "state": "stub", "notes": "File::GetAddr() const: renvoie 0 au lieu de l'adresse du blob enregistre."},
+      {"name": "_ZNK4cxml7Element12GetAttributeEPKcPNS_9AttributeE", "nid": "1C5F3492", "state": "stub", "notes": "Element::GetAttribute(nom,Attribute*): CELL_OK sans ecrire la sortie; le jeu lit sa propre pile."},
+      {"name": "_ZNK4cxml7Element13GetFirstChildEv", "nid": "54CC1C3F", "state": "stub", "notes": "Element::GetFirstChild() const: renvoie 0, donc aucun premier fils; la boucle de parcours s'arrete."},
+      {"name": "_ZNK4cxml7Element14GetNextSiblingEv", "nid": "E7D9F074", "state": "stub", "notes": "Element::GetNextSibling() const: renvoie 0, donc pas de frere suivant."},
+      {"name": "_ZNK4cxml9Attribute6GetIntEPi", "nid": "D526FD70", "state": "stub", "notes": "Attribute::GetInt(int*): CELL_OK sans ecrire l'entier."},
+      {"name": "_ZNK4cxml9Attribute7GetFileEPNS_4FileE", "nid": "4D89A149", "state": "stub", "notes": "Attribute::GetFile(File*): CELL_OK sans ecrire la sortie."},
+      {"name": "_ZN8cxmlutil6SetIntERKN4cxml7ElementEPKci", "nid": "E77FAFB5", "state": "stub", "notes": "cxmlutil::SetInt(Element const&,nom,int): n'ecrit aucun attribut."},
+      {"name": "_ZN8cxmlutil6GetIntERKN4cxml7ElementEPKcPi", "nid": "134034CE", "state": "stub", "notes": "cxmlutil::GetInt(Element const&,nom,int*): CELL_OK, sortie non ecrite; les valeurs lues par le jeu sont indeterminees."},
+      {"name": "_ZN8cxmlutil7SetFileERKN4cxml7ElementEPKcRKNS0_4FileE", "nid": "35F7ED00", "state": "stub", "notes": "cxmlutil::SetFile: sans effet."},
+      {"name": "_ZN8cxmlutil8GetFloatERKN4cxml7ElementEPKcPf", "nid": "A971E5A3", "state": "stub", "notes": "cxmlutil::GetFloat: CELL_OK, float non ecrit."},
+      {"name": "_ZN8cxmlutil8SetFloatERKN4cxml7ElementEPKcf", "nid": "933B103D", "state": "stub", "notes": "cxmlutil::SetFloat: sans effet."},
+      {"name": "_ZN8cxmlutil9GetStringERKN4cxml7ElementEPKcPS5_Pj", "nid": "0633EDC2", "state": "stub", "notes": "cxmlutil::GetString(...,char**,u32*): ni le pointeur ni la taille ne sont ecrits."},
+      {"name": "_ZN8cxmlutil9SetStringERKN4cxml7ElementEPKcS5_", "nid": "FB1E70A0", "state": "stub", "notes": "cxmlutil::SetString: sans effet."},
+      {"name": "_ZN8cxmlutil16CheckElementNameERKN4cxml7ElementEPKc", "nid": "4986187C", "state": "stub", "notes": "cxmlutil::CheckElementName(Element const&,char*): renvoie 0 pour n'importe quel nom, donc tout test de discrimination reussit."},
+      {"name": "_ZN8cxmlutil16FindChildElementERKN4cxml7ElementEPKcS5_S5_", "nid": "6AF9FD89", "state": "stub", "notes": "cxmlutil::FindChildElement: renvoie 0, ne cherche rien. Arite 4 (element + 3 chaines) certaine par le mangling, semantique non etablie."},
+      {"name": "_ZN8cxmlutil7GetFileERKN4cxml7ElementEPKcPNS0_4FileE", "nid": "505FA917", "state": "stub", "notes": "cxmlutil::GetFile: CELL_OK, File non ecrit."},
+      {"name": "_ZN16sysutil_cxmlutil11FixedMemory3EndEi", "nid": "40719C8C", "state": "stub", "notes": "FixedMemory::End(int): ne rend rien, le pool ne revient pas a son etat initial."},
+      {"name": "_ZN16sysutil_cxmlutil11FixedMemory5BeginEi", "nid": "B47470E1", "state": "stub", "notes": "FixedMemory::Begin(int): n'initialise aucun pool dans le buffer du jeu; les Allocate suivants ne peuvent rien rendre."},
+      {"name": "_ZN16sysutil_cxmlutil11FixedMemory8AllocateEN4cxml14AllocationTypeEPvS3_jPS3_Pj", "nid": "B59872EF", "state": "stub", "notes": "FixedMemory::Allocate(type,void*,void*,u32,void**,u32*): CELL_OK, ni adresse ni taille allouee; le type est un enum cxml::AllocationType non defini dans le depot."},
+      {"name": "_ZN16sysutil_cxmlutil12PacketWriter5WriteEPKvjPv", "nid": "7FC8F72C", "state": "stub", "notes": "PacketWriter::Write(buf,size,arg): n'emet aucun octet vers le packet sysutil."},
+      {"name": "_ZN16sysutil_cxmlutil12PacketWriterC1EiiRN4cxml8DocumentE", "nid": "20957CD4", "state": "stub", "notes": "PacketWriter::PacketWriter(int,int,Document&): ne lie pas le document au packet; les deux int sont la taille et un mode suppose."}
+    ]
+  }
+}

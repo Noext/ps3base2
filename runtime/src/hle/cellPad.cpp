@@ -311,7 +311,11 @@ void fill(uint32_t out) {
     uint16_t b[24] = {};
     b[1] = 0x70 | 12;
     b[4] = b[5] = b[6] = b[7] = 0x80;
-    b[20] = b[21] = b[22] = 0x200;
+    /* Rest values, fiche input.json: 512 / 399 / 512 / 512. The second
+     * sensor axis rests at 399, not 512 (audit/pad.md). */
+    b[20] = 0x200;
+    b[21] = 399;
+    b[22] = 0x200;
     b[23] = 0x200;
     host::poll_pad(b);
     /* Does the GAME actually receive a press? Measured need: the same scripted
@@ -458,6 +462,10 @@ void fill(uint32_t out) {
     if (!vm::range_mapped(out, 4 + uint64_t(len) * 2)) return;
     vm::write32(out, static_cast<uint32_t>(len));
     for (uint32_t i = 0; i < len; i++) vm::write16(out + 4 + i * 2, b[i]);
+    /* The caller's tail is zeroed too, not only the local buffer: with
+     * PRESS_OFF len is 8, and a title that reads the pressure/sensor words
+     * anyway must see zeros rather than its own stale memory (audit/pad.md). */
+    for (uint32_t i = len; i < 32; i++) vm::write16(out + 4 + i * 2, 0);
 }
 
 }
@@ -504,7 +512,8 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
      * :974) -- get_max_connect(), not the raw 127-scale argument. */
     vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.get_max_connect());
     vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
-    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 0);
+    /* 0x1: the console reports "system info present" (audit/pad.md, 452). */
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
     for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
         vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
         vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
@@ -513,6 +522,246 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
         vm::write32(out + sysio::PAD_INFO2_DEVICE_CAPABILITY + i * 4, g_pad.capability(i));
         vm::write32(out + sysio::PAD_INFO2_DEVICE_TYPE + i * 4, g_pad.device_type(i));
     }
+    ret(ctx, 0);
+}
+
+static void hle_sys_io_cellPadGetData(ppu::Context&, uint8_t*);
+
+/* cellPadPeriphGetData( u32 port_no, CellPadPeriphData* data ),
+ * refs/.../cellPad.cpp:780-810.
+ *
+ * CellPadPeriphData is pclass_type, pclass_profile, then the ordinary
+ * CellPadData: 4 + 4 + 132 = 140 bytes. Note the port rule here is stricter
+ * than GetData's: the reference tests port_no against 7 (CELL_PAD_MAX_PORT_NUM),
+ * not 127, so port 7 is INVALID_PARAMETER here where GetData would answer
+ * NO_DEVICE. The pad block is the ordinary read; pclass fields are zero for a
+ * standard pad. */
+HLE_FUNC(sys_io, cellPadPeriphGetData) {
+    const uint32_t port = a32(ctx, 0), data = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PORT_NUM || !data || !vm::range_mapped(data, sysio::PAD_PERIPH_DATA_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+
+    const uint64_t saved3 = ctx.gpr[3], saved4 = ctx.gpr[4];
+    ctx.gpr[3] = port;
+    ctx.gpr[4] = data + 8;   /* the embedded CellPadData */
+    hle_sys_io_cellPadGetData(ctx, nullptr);
+    const int32_t rc = static_cast<int32_t>(ctx.gpr[3]);
+    ctx.gpr[3] = saved3;
+    ctx.gpr[4] = saved4;
+    if (rc != 0) return ret(ctx, rc);
+    vm::write32(data + 0, 0);   /* pclass_type: a standard pad has none */
+    vm::write32(data + 4, 0);   /* pclass_profile */
+    ret(ctx, 0);
+}
+
+/* --- the four LDD entries (a pad driver registers itself) ----------------
+ * refs/.../cellPad.cpp:1191-1290. The console keeps a table of LDD ports and
+ * hands out handles 0..6; this runtime has no LDD pad behind the table, so the
+ * honest answer is the console's own "no free slot" code, TOO_MANY_DEVICES
+ * (0x80121109), for the registration and FATAL for an operation on a handle
+ * that cannot exist. Refusing is what makes a title fall back to the ordinary
+ * pad; answering CELL_OK would give it a handle it can never use. */
+HLE_FUNC(sys_io, cellPadLddRegisterController) {
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    LOG_WARN("pad", "cellPadLddRegisterController: no LDD slot in this runtime -> TOO_MANY_DEVICES");
+    ret(ctx, sysio::PAD_ERROR_TOO_MANY_DEVICES);
+}
+
+HLE_FUNC(sys_io, cellPadLddDataInsert) {
+    const int32_t handle = s32(ctx, 0);
+    const uint32_t data = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (handle < 0 || !data) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddDataInsert(handle %d): no LDD pad -> NO_DEVICE", handle);
+    ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+}
+
+HLE_FUNC(sys_io, cellPadLddGetPortNo) {
+    const int32_t handle = s32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (handle < 0 || static_cast<uint32_t>(handle) >= sysio::PAD_MAX_PORT_NUM)
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddGetPortNo(handle %d): not an LDD pad -> FATAL", handle);
+    ret(ctx, sysio::PAD_ERROR_FATAL);
+}
+
+HLE_FUNC(sys_io, cellPadLddUnregisterController) {
+    const int32_t handle = s32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (handle < 0) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddUnregisterController(handle %d): no LDD pad -> NO_DEVICE", handle);
+    ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+}
+
+/* cellPadGetRawData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:813-840.
+ *
+ * The reference validates, answers NO_DEVICE for a port without a pad, and then
+ * returns CELL_OK WITHOUT writing the structure -- the memcpy is commented out
+ * there (:837-838). The faithful answer is therefore to validate and write
+ * nothing; inventing raw bytes would be worse than the stub. */
+HLE_FUNC(sys_io, cellPadGetRawData) {
+    const uint32_t port = a32(ctx, 0), data = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS || !data) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    LOG_INFO("pad", "cellPadGetRawData(port %u): validated, no raw bytes written (reference writes none)",
+             port);
+    ret(ctx, 0);
+}
+
+/* cellPadFilterIIRInit( CellPadFilterIIRSos* sos, s32 cutoff ),
+ * refs/.../cellPad.cpp:1291-1301: a null pointer is PADFILTER INVALID_PARAMETER,
+ * anything else is CELL_OK and nothing is written. */
+HLE_FUNC(sys_io, cellPadFilterIIRInit) {
+    const uint32_t sos = a32(ctx, 0);
+    if (!sos) return ret(ctx, sysio::PADFILTER_ERROR_INVALID_PARAMETER);
+    ret(ctx, 0);
+}
+
+/* cellPadFilterIIRFilter( sos, u32 in ) -> u32, refs/.../cellPad.cpp:1303-1310:
+ * the filter is not applied, the answer is the input clamped to [0, 1023]. It
+ * returns a VALUE, not a code, so clamping is the whole contract. */
+HLE_FUNC(sys_io, cellPadFilterIIRFilter) {
+    const uint32_t in = a32(ctx, 1);
+    const uint32_t out = in > 1023u ? 1023u : in;
+    ret(ctx, out);
+}
+
+/* cellPadPeriphGetInfo( CellPadPeriphInfo* info ), refs/.../cellPad.cpp:729.
+ *
+ * Same header as GetInfo (raw max_connect, system_info) plus six per-port arrays
+ * instead of four: pclass_type and pclass_profile describe a specialty
+ * peripheral, and a standard pad keeps them zero. 180 bytes measured from
+ * pad.h:76-87 (3 u32 + six 7-word arrays), not from a comment.
+ * Order of tests: UNINITIALIZED before the null check, as the reference does. */
+HLE_FUNC(sys_io, cellPadPeriphGetInfo) {
+    const uint32_t out = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (!out || !vm::range_mapped(out, sysio::PAD_PERIPH_INFO_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    pgw::fill(out, 0, sysio::PAD_PERIPH_INFO_SIZE);
+    /* system_info stays 0: the reference sets it to 1 only when a pad is
+     * INTERCEPTED, and 1 makes GetData report len 0 (audit/pad-lld-review.md). */
+    vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.max_connect);
+    vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
+    for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
+        vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
+        vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_CAPABILITY + i * 4, g_pad.capability(i));
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_TYPE + i * 4, g_pad.device_type(i));
+        /* pclass arrays stay zero for a standard pad (the memset wrote them) */
+    }
+    ret(ctx, 0);
+}
+
+/* cellPadGetDataExtra( u32 port_no, u32* device_type, CellPadData* data ),
+ * refs/.../cellPad.cpp:843-864.
+ *
+ * It is cellPadGetData plus two things: *device_type receives
+ * CELL_PAD_DEV_TYPE_STANDARD for a standard pad (a NULL pointer is not an
+ * error), and the two BD/CEC remote words button[24]/button[25] are zeroed.
+ * Anything the pad read reports -- NO_DEVICE included -- is returned before the
+ * device type is written, which is why a caller that seeds its buffer sees no
+ * change when there is no pad. */
+static void hle_sys_io_cellPadGetData(ppu::Context&, uint8_t*);
+
+HLE_FUNC(sys_io, cellPadGetDataExtra) {
+    const uint32_t port = a32(ctx, 0), devtype = a32(ctx, 1), data = a32(ctx, 2);
+    /* Re-enter the ordinary read with its own argument registers: one code path
+     * for the pad, so the two calls cannot drift apart. */
+    const uint64_t saved3 = ctx.gpr[3], saved4 = ctx.gpr[4];
+    ctx.gpr[3] = port;
+    ctx.gpr[4] = data;
+    hle_sys_io_cellPadGetData(ctx, nullptr);
+    const int32_t rc = static_cast<int32_t>(ctx.gpr[3]);
+    ctx.gpr[3] = saved3;
+    ctx.gpr[4] = saved4;
+    if (rc != 0) return ret(ctx, rc);
+    if (devtype && vm::range_mapped(devtype, 4)) vm::write32(devtype, sysio::PAD_DEV_TYPE_STANDARD);
+    if (data && vm::range_mapped(data, 132)) {
+        vm::write16(data + 4 + 24 * 2, 0);
+        vm::write16(data + 4 + 25 * 2, 0);
+    }
+    ret(ctx, 0);
+}
+
+/* cellPadGetInfo( CellPadInfo* info ), refs/.../cellPad.cpp:900.
+ *
+ * Two things separate it from GetInfo2 and both are measured in
+ * scan/pad-remaining.json: the console memsets 648 bytes (GetInfo2 zeroes 124),
+ * and max_connect is the RAW value the title asked for -- 127 stays 127, where
+ * GetInfo2 clamps to 7. A title that loops on now_connect reads a real count now
+ * instead of its own uninitialised memory. */
+HLE_FUNC(sys_io, cellPadGetInfo) {
+    const uint32_t out = a32(ctx, 0);
+    if (!out || !vm::range_mapped(out, sysio::PAD_INFO_SIZE)) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+
+    pgw::fill(out, 0, sysio::PAD_INFO_SIZE);
+    vm::write32(out + sysio::PAD_INFO_MAX_CONNECT, g_pad.max_connect);   /* raw */
+    vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
+    for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
+        vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
+        vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_CAPABILITY + i * 4, g_pad.capability(i));
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_TYPE + i * 4, g_pad.device_type(i));
+    }
+    LOG_INFO("pad", "cellPadGetInfo max_connect %u (raw) now_connect %u", g_pad.max_connect,
+             g_pad.now_connect());
+    ret(ctx, 0);
+}
+
+/* cellPadInfoPressMode( u32 port_no ) / cellPadInfoSensorMode( u32 port_no ),
+ * refs/.../cellPad.cpp:1069-1132.
+ *
+ * These two do NOT take an output structure: the answer is the RETURN value,
+ * 1 when the port's pad supports the mode and 0 when it does not, so a caller
+ * that read a return code as "success" would read a supported mode as 1 and an
+ * unsupported one as 0 -- both non-negative, which is why the order of tests
+ * below matters. Errors: no max_connect -> UNINITIALIZED, port >= 127 ->
+ * INVALID_PARAMETER, port >= the clamped max_connect or not reported connected
+ * -> NO_DEVICE. */
+HLE_FUNC(sys_io, cellPadInfoPressMode) {
+    const uint32_t port = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    ret(ctx, (g_pad.capability(port) & sysio::PAD_CAPABILITY_PRESS_MODE) ? 1 : 0);
+}
+
+HLE_FUNC(sys_io, cellPadInfoSensorMode) {
+    const uint32_t port = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    ret(ctx, (g_pad.capability(port) & sysio::PAD_CAPABILITY_SENSOR_MODE) ? 1 : 0);
+}
+
+/* cellPadGetCapabilityInfo( u32 port_no, CellPadCapabilityInfo* info ),
+ * refs/.../cellPad.cpp:1013-1034.
+ *
+ * CellPadCapabilityInfo is u32 info[32] -- 128 bytes, measured from
+ * pad_types.h:349, not from a figure in a comment. RPCS3 zeroes all 32 words and
+ * writes the capability mask in info[0] ONLY (the other 31 stay zero), so a
+ * title that reads info[1] must see 0 rather than our previous untouched
+ * buffer. Order of tests, as the reference: UNINITIALIZED, INVALID_PARAMETER
+ * (>= 127), then NO_DEVICE for a port past the clamped max or not reported. */
+HLE_FUNC(sys_io, cellPadGetCapabilityInfo) {
+    const uint32_t port = a32(ctx, 0), out = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (!out || !vm::range_mapped(out, sysio::PAD_CAPABILITY_INFO_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    pgw::fill(out, 0, sysio::PAD_CAPABILITY_INFO_SIZE);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    vm::write32(out, g_pad.capability(port));
     ret(ctx, 0);
 }
 
@@ -551,6 +800,44 @@ HLE_FUNC(sys_io, cellPadClearBuf) {
 HLE_FUNC(sys_io, cellPadSetPortSetting) {
     const uint32_t port = a32(ctx, 0), setting = a32(ctx, 1);
     const int32_t rc = g_pad.set_port_setting(port, setting);
+    ret(ctx, rc);
+}
+
+/* cellPadSetPressMode( u32 port_no, u32 mode ) and
+ * cellPadSetSensorMode( u32 port_no, u32 mode ).
+ *
+ * These two set the same PRESS/SENSOR bits cellPadSetPortSetting does, and it is
+ * those bits that decide CellPadData.len (8 / 20 / 24): without them a title that
+ * asks for pressure or sensor data is served len=8 forever, and its pressure
+ * array is never filled. The audit docs/conformite/audit/pad.md lists them among
+ * the handlers that were missing entirely, so the import answered r3=0 without
+ * storing anything -- a success that changed nothing.
+ *
+ * mode is CELL_PAD_SETTING_PRESS_ON / _OFF (1 / 0), same encoding as the
+ * setting bit (refs/.../cellPad.h:129-132). The state change goes through
+ * PadState::set_port_setting, which is the function tests/sysio.cpp already
+ * drives. */
+HLE_FUNC(sys_io, cellPadSetPressMode) {
+    const uint32_t port = a32(ctx, 0), mode = a32(ctx, 1);
+    /* The other bit is preserved: setting the press mode must not silently
+     * drop SENSOR_ON, which would shrink len from 24 to 20 behind the title. */
+    const uint32_t idx = port < sysio::PAD_MAX_PORT_NUM ? port : 0;
+    const uint32_t setting = (g_pad.port_setting[idx] & sysio::PAD_SETTING_SENSOR_ON) |
+                             ((mode & sysio::PAD_SETTING_PRESS_ON) ? sysio::PAD_SETTING_PRESS_ON : 0);
+    const int32_t rc = g_pad.set_port_setting(port, setting);
+    LOG_INFO("pad", "cellPadSetPressMode(port %u, mode %u) -> 0x%x", port, mode,
+             static_cast<unsigned>(rc));
+    ret(ctx, rc);
+}
+
+HLE_FUNC(sys_io, cellPadSetSensorMode) {
+    const uint32_t port = a32(ctx, 0), mode = a32(ctx, 1);
+    const uint32_t bit = (mode & sysio::PAD_SETTING_SENSOR_ON) ? sysio::PAD_SETTING_SENSOR_ON : 0;
+    const uint32_t setting = (g_pad.port_setting[port < sysio::PAD_MAX_PORT_NUM ? port : 0] &
+                              sysio::PAD_SETTING_PRESS_ON) | bit;
+    const int32_t rc = g_pad.set_port_setting(port, setting);
+    LOG_INFO("pad", "cellPadSetSensorMode(port %u, mode %u) -> 0x%x", port, mode,
+             static_cast<unsigned>(rc));
     ret(ctx, rc);
 }
 

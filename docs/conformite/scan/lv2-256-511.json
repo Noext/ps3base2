@@ -1,0 +1,1891 @@
+{
+  "family": "lv2",
+  "scope": "syscalls 256..511 (0x100..0x1FF), positional index in g_ppu_syscall_table",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/lv2.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_vm.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_memory.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_mmapper.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_spu.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_uart.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_game.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_sm.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_sm.h",
+    "rpcs3/Emu/Cell/lv2/sys_tty.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_console.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_overlay.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_prx.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_hid.cpp"
+  ],
+  "modules": {
+    "sys_vm": {
+      "state": "implemented",
+      "notes": "300-313 reels. 304-310 (lock/unlock/touch/flush/invalidate/store/sync) ne font que valider la plage et retourner CELL_OK : c'est le comportement RPCS3, pas un stub."
+    },
+    "sys_memory": {
+      "state": "partial",
+      "notes": "Allocation/conteneurs reels (324-325, 341-343, 345, 348-352). 353 get_user_memory_stat ne fait que logger todo et retourner CELL_OK sans ecrire mem_stat."
+    },
+    "sys_mmapper": {
+      "state": "partial",
+      "notes": "Adresses, shm, map/unmap, page fault notify reels. 336 change_address_access_right est un stub (todo + CELL_OK, aucun droit modifie)."
+    },
+    "sys_spu": {
+      "state": "implemented",
+      "notes": "Seul 260 spu_image_open_by_fd tombe dans la plage : chargement + dechiffrement SELF reel."
+    },
+    "sys_uart": {
+      "state": "implemented",
+      "notes": "367-370 reels, root seulement (ENOSYS sans root)."
+    },
+    "sys_game": {
+      "state": "implemented",
+      "notes": "Watchdog, version sw, board storage, statut RTC : 372-376 et 410-412 reels."
+    },
+    "sys_sm": {
+      "state": "partial",
+      "notes": "379 shutdown reel (exit/reboot), 378 get_ext_event2 et 380 get_params ecrivent des valeurs fixes. 377 set_shop_mode, 386 control_led, 388/392 ring_buzzer = todo + CELL_OK. Le reste est NULL_FUNC."
+    },
+    "sys_tty": {
+      "state": "implemented",
+      "notes": "402 read depuis la file d'entree du canal, 403 write vers la sortie debug."
+    },
+    "sys_console": {
+      "state": "stub",
+      "notes": "398 sys_console_write : todo + CELL_OK, rien n'est ecrit."
+    },
+    "sys_overlay": {
+      "state": "implemented",
+      "notes": "450/451/454 reels, exiges un process avec ppc_seg."
+    },
+    "sys_prx": {
+      "state": "partial",
+      "notes": "Chargement/demarrage/arret/delistage et get_module_list/info/id reels. Stubs : 467 get_ppu_guid, 485 query_module, 487 unregister_library, 488 link_library, 489 unlink_library, 490 query_library, 498 _sys_prx_start, 499 _sys_prx_stop."
+    },
+    "sys_hid": {
+      "state": "partial",
+      "notes": "500 open (handle croissant + cellPadInit), 502 read (donnees pad), 503 ioctl (vid/pid) reels. 506 add_hot_key_observer : todo + CELL_OK. 510 check_focus : retourne 1 constant."
+    }
+  },
+  "stubs": [
+    {
+      "module": "sys_mmapper",
+      "name": "sys_mmapper_change_address_access_right",
+      "why": "todo() puis CELL_OK, aucun droit d'acces modifie"
+    },
+    {
+      "module": "sys_memory",
+      "name": "sys_memory_get_user_memory_stat",
+      "why": "todo() puis CELL_OK, mem_stat jamais ecrit"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_set_shop_mode",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_control_led",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_ring_buzzer",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_ring_buzzer2",
+      "why": "alias constexpr de sys_sm_ring_buzzer (sys_sm.h), donc todo() + CELL_OK"
+    },
+    {
+      "module": "sys_console",
+      "name": "sys_console_write",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_prx_get_ppu_guid",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_query_module",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_unregister_library",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_link_library",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_unlink_library",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_query_library",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_start",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_prx",
+      "name": "_sys_prx_stop",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_add_hot_key_observer",
+      "why": "todo() puis CELL_OK"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_check_focus",
+      "why": "retourne 1 constant, ne lit aucun etat"
+    }
+  ],
+  "absent": [
+    {
+      "module": "sys_mmapper",
+      "name": "sys_mmapper_set_shared_memory_flag",
+      "why": "NULL_FUNC (slot 333)"
+    },
+    {
+      "module": "sys_mmapper",
+      "name": "sys_mmapper_get_shared_memory_attribute",
+      "why": "NULL_FUNC (slot 338)"
+    },
+    {
+      "module": "sys_memory",
+      "name": "sys_memory_budget_set",
+      "why": "NULL_FUNC (slot 344)"
+    },
+    {
+      "module": "sys_memory",
+      "name": "sys_memory_allocate_colored",
+      "why": "NULL_FUNC (slot 356)"
+    },
+    {
+      "module": "sys_memory",
+      "name": "sys_memory_allocate_from_container_colored",
+      "why": "NULL_FUNC (slot 361)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_inter_lpar_parameter",
+      "why": "NULL_FUNC (slot 381)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_initialize",
+      "why": "NULL_FUNC (slot 382)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_game_get_temperature",
+      "why": "NULL_FUNC (slot 383)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_tzpb",
+      "why": "NULL_FUNC (slots 384 et 408)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_request_led",
+      "why": "NULL_FUNC (slot 385)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_system_info",
+      "why": "NULL_FUNC (slot 387)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_set_fan_policy",
+      "why": "NULL_FUNC (slot 389)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_request_error_log",
+      "why": "NULL_FUNC (slot 390)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_request_be_count",
+      "why": "NULL_FUNC (slot 391)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_hw_config",
+      "why": "NULL_FUNC (slot 393)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_request_scversion",
+      "why": "NULL_FUNC (slot 394)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_request_system_event_log",
+      "why": "NULL_FUNC (slot 395)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_set_rtc_alarm",
+      "why": "NULL_FUNC (slot 396)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_rtc_alarm",
+      "why": "NULL_FUNC (slot 397)"
+    },
+    {
+      "module": "sys_sm",
+      "name": "sys_sm_get_fan_policy",
+      "why": "NULL_FUNC (slot 409)"
+    },
+    {
+      "module": "sys_overlay",
+      "name": "sys_overlay_get_module_list",
+      "why": "NULL_FUNC (slot 452)"
+    },
+    {
+      "module": "sys_overlay",
+      "name": "sys_overlay_get_module_info",
+      "why": "NULL_FUNC (slot 453)"
+    },
+    {
+      "module": "sys_overlay",
+      "name": "sys_overlay_get_module_info2",
+      "why": "NULL_FUNC (slot 455)"
+    },
+    {
+      "module": "sys_overlay",
+      "name": "sys_overlay_get_sdk_version",
+      "why": "NULL_FUNC (slot 456)"
+    },
+    {
+      "module": "sys_overlay",
+      "name": "sys_overlay_get_module_dbg_info",
+      "why": "NULL_FUNC (slots 457 et 458)"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_prx_dbg_get_module_id_list",
+      "why": "NULL_FUNC (slot 460)"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_npdrm_check_ekc",
+      "why": "NULL_FUNC (slot 470)"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_npdrm_regist_ekc",
+      "why": "NULL_FUNC (slot 471)"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_prx_dbg_get_module_list",
+      "why": "NULL_FUNC (slot 492)"
+    },
+    {
+      "module": "sys_prx",
+      "name": "sys_prx_dbg_get_module_info",
+      "why": "NULL_FUNC (slot 493)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_close",
+      "why": "NULL_FUNC (slot 501)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_map_logical_id_to_port_id",
+      "why": "NULL_FUNC (slot 504)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_unmap_logical_id_to_port_id",
+      "why": "NULL_FUNC (slot 505)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_remove_hot_key_observer",
+      "why": "NULL_FUNC (slot 507)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_grab_focus",
+      "why": "NULL_FUNC (slot 508)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_release_focus",
+      "why": "NULL_FUNC (slot 509)"
+    },
+    {
+      "module": "sys_hid",
+      "name": "sys_hid_manager_set_master_process",
+      "why": "NULL_FUNC (slot 511)"
+    }
+  ],
+  "extra": {
+    "legend": {
+      "implemented": "corps reel",
+      "stub": "todo()/UNIMPLEMENTED_FUNC ou constante sans effet",
+      "absent": "uns_func (numero inutilise) ou NULL_FUNC (reserve, log TODO + CELL_OK de null_func_)",
+      "null_func_": "le handler null_func_ logge 'Unimplemented syscall' et pose r3=CELL_OK : le numero repond OK sans rien faire",
+      "uns_func_": "le handler uns_func_ logge 'Unused syscall' et pose r3=CELL_ENOSYS"
+    },
+    "syscalls": [
+      {
+        "num": 256,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 257,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 258,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 259,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 260,
+        "name": "sys_spu_image_open_by_fd",
+        "state": "implemented",
+        "notes": "Ouvre un fichier SPU par fd+offset, dechiffre le SELF, charge les segments dans sys_spu_image ; CELL_EBADF / CELL_ENOEXEC."
+      },
+      {
+        "num": 261,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 262,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 263,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 264,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 265,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 266,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 267,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 268,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 269,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 270,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 271,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 272,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 273,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 274,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 275,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 276,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 277,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 278,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 279,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 280,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 281,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 282,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 283,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 284,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 285,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 286,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 287,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 288,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 289,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 290,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 291,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 292,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 293,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 294,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 295,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 296,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 297,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 298,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 299,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 300,
+        "name": "sys_vm_memory_map",
+        "state": "implemented",
+        "notes": "Reserve une zone VM (vsize multiple de 32 Mo et <= 256 Mo, psize multiple de 64 Ko et >= 1 Mo pour ce numero), prend psize au conteneur, ecrit l'adresse ; EINVAL / ESRCH / EBUSY / ENOMEM."
+      },
+      {
+        "num": 301,
+        "name": "sys_vm_unmap",
+        "state": "implemented",
+        "notes": "Libere la VM dont addr est l'adresse de base (alignee 256 Mo), rend psize au conteneur ; EINVAL si absente."
+      },
+      {
+        "num": 302,
+        "name": "sys_vm_append_memory",
+        "state": "implemented",
+        "notes": "Agrandit la VM en prenant size (multiple de 1 Mo) au conteneur et en augmentant psize ; EINVAL / ENOMEM."
+      },
+      {
+        "num": 303,
+        "name": "sys_vm_return_memory",
+        "state": "implemented",
+        "notes": "Rend size (multiple de 1 Mo) au conteneur, refuse de descendre sous 1 Mo ; EBUSY."
+      },
+      {
+        "num": 304,
+        "name": "sys_vm_lock",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK ; aucune operation hote (comportement RPCS3)."
+      },
+      {
+        "num": 305,
+        "name": "sys_vm_unlock",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK ; aucune operation hote."
+      },
+      {
+        "num": 306,
+        "name": "sys_vm_touch",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK ; aucun prefetch."
+      },
+      {
+        "num": 307,
+        "name": "sys_vm_flush",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK."
+      },
+      {
+        "num": 308,
+        "name": "sys_vm_invalidate",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK."
+      },
+      {
+        "num": 309,
+        "name": "sys_vm_store",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK."
+      },
+      {
+        "num": 310,
+        "name": "sys_vm_sync",
+        "state": "implemented",
+        "notes": "Valide size non nul et plage dans la VM, puis CELL_OK."
+      },
+      {
+        "num": 311,
+        "name": "sys_vm_test",
+        "state": "implemented",
+        "notes": "Valide la plage et ecrit SYS_VM_STATE_ON_MEMORY dans *result ; EINVAL."
+      },
+      {
+        "num": 312,
+        "name": "sys_vm_get_statistics",
+        "state": "implemented",
+        "notes": "Remplit sys_vm_statistics_t : compteurs de page a 0, pmem_total = psize, timestamp timebased."
+      },
+      {
+        "num": 313,
+        "name": "sys_vm_memory_map_different",
+        "state": "implemented",
+        "notes": "Meme corps que sys_vm_memory_map (aucune difference connue) ; delegue."
+      },
+      {
+        "num": 314,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 315,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 316,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 317,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 318,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 319,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 320,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 321,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 322,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 323,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 324,
+        "name": "sys_memory_container_create",
+        "state": "implemented",
+        "notes": "Cree un conteneur memoire de size arrondi a 1 Mo, prend la memoire au conteneur par defaut, ecrit l'id ; ENOMEM / EAGAIN."
+      },
+      {
+        "num": 325,
+        "name": "sys_memory_container_destroy",
+        "state": "implemented",
+        "notes": "Detruit le conteneur si used == 0, rend sa taille au conteneur par defaut ; EBUSY / ESRCH."
+      },
+      {
+        "num": 326,
+        "name": "sys_mmapper_allocate_fixed_address",
+        "state": "implemented",
+        "notes": "Mappe la zone fixe 0xB0000000 (256 Mo en pages 1 Mo) ; EEXIST si deja mappee."
+      },
+      {
+        "num": 327,
+        "name": "sys_mmapper_enable_page_fault_notification",
+        "state": "implemented",
+        "notes": "Cree un event port local, le connecte a la queue et l'enregistre pour start_addr ; EINVAL / ESRCH / EBUSY."
+      },
+      {
+        "num": 328,
+        "name": "sys_mmapper_allocate_shared_memory_from_container_ext",
+        "state": "implemented",
+        "notes": "Valide taille, granularite, flags et jusqu'a 16 entrees (types 0,1,3,5), cree le shm dans le conteneur cid, ecrit mem_id ; EALIGN / EINVAL / EPERM. Le contenu des entrees est inconnu (log todo)."
+      },
+      {
+        "num": 329,
+        "name": "sys_mmapper_free_shared_memory",
+        "state": "implemented",
+        "notes": "Retire le shm de l'id manager et libere sa zone ; ESRCH si inconnu."
+      },
+      {
+        "num": 330,
+        "name": "sys_mmapper_allocate_address",
+        "state": "implemented",
+        "notes": "Reserve une plage d'adresses mmapper (size, flags, alignment), ecrit l'adresse ; EINVAL / ENOMEM."
+      },
+      {
+        "num": 331,
+        "name": "sys_mmapper_free_address",
+        "state": "implemented",
+        "notes": "Libere une plage mmapper ; refuse si un page fault notify est actif dessus ; EINVAL / EBUSY."
+      },
+      {
+        "num": 332,
+        "name": "sys_mmapper_allocate_shared_memory",
+        "state": "implemented",
+        "notes": "Cree un shm (cle IPC, taille selon granularite 1 Mo / 64 Ko), ecrit mem_id ; EALIGN / EINVAL."
+      },
+      {
+        "num": 333,
+        "name": "sys_mmapper_set_shared_memory_flag",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK, aucun effet."
+      },
+      {
+        "num": 334,
+        "name": "sys_mmapper_map_shared_memory",
+        "state": "implemented",
+        "notes": "Mappe le shm a l'adresse mmapper avec les droits demandes ; EINVAL / ESRCH / EBUSY."
+      },
+      {
+        "num": 335,
+        "name": "sys_mmapper_unmap_shared_memory",
+        "state": "implemented",
+        "notes": "Demappe et ecrit le mem_id libere dans *mem_id ; EINVAL."
+      },
+      {
+        "num": 336,
+        "name": "sys_mmapper_change_address_access_right",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : aucun droit d'acces n'est modifie."
+      },
+      {
+        "num": 337,
+        "name": "sys_mmapper_search_and_map",
+        "state": "implemented",
+        "notes": "Cherche une plage libre a partir de start_addr, y mappe le shm et ecrit l'adresse ; EINVAL / ENOMEM."
+      },
+      {
+        "num": 338,
+        "name": "sys_mmapper_get_shared_memory_attribute",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 339,
+        "name": "sys_mmapper_allocate_shared_memory_ext",
+        "state": "implemented",
+        "notes": "Comme 328 sans conteneur : valide granularite et entrees, cree le shm, ecrit mem_id ; EALIGN / EINVAL / EPERM."
+      },
+      {
+        "num": 340,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 341,
+        "name": "sys_memory_container_create",
+        "state": "implemented",
+        "notes": "Deuxieme enregistrement du meme handler que 324 (0x155) ; cree un conteneur, ecrit l'id ; ENOMEM / EAGAIN."
+      },
+      {
+        "num": 342,
+        "name": "sys_memory_container_destroy",
+        "state": "implemented",
+        "notes": "Deuxieme enregistrement du handler 325 ; EBUSY / ESRCH."
+      },
+      {
+        "num": 343,
+        "name": "sys_memory_container_get_size",
+        "state": "implemented",
+        "notes": "Ecrit total et disponible du conteneur cid dans sys_memory_info_t ; ESRCH."
+      },
+      {
+        "num": 344,
+        "name": "sys_memory_budget_set",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 345,
+        "name": "sys_memory_container_destroy_parent_with_childs",
+        "state": "implemented",
+        "notes": "EINVAL si must_0 non nul ; sinon detruit le parent (multi-process non supporte, delegue a container_destroy)."
+      },
+      {
+        "num": 346,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 347,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 348,
+        "name": "sys_memory_allocate",
+        "state": "implemented",
+        "notes": "Alloue size (pages 1 Mo ou 64 Ko, ou defaut 1 Mo) dans le conteneur par defaut, ecrit l'adresse ; EALIGN / EINVAL / ENOMEM / EFAULT."
+      },
+      {
+        "num": 349,
+        "name": "sys_memory_free",
+        "state": "implemented",
+        "notes": "Libere un bloc alloue par sys_memory_allocate*, rend la taille reelle au conteneur ; EINVAL."
+      },
+      {
+        "num": 350,
+        "name": "sys_memory_allocate_from_container",
+        "state": "implemented",
+        "notes": "Comme 348 mais prend la memoire dans le conteneur cid ; EALIGN / EINVAL / ESRCH / ENOMEM."
+      },
+      {
+        "num": 351,
+        "name": "sys_memory_get_page_attribute",
+        "state": "implemented",
+        "notes": "Remplit sys_page_attr_t (attribut RW, droits, taille de page 4 Ko / 64 Ko / 1 Mo) ; EINVAL / EFAULT."
+      },
+      {
+        "num": 352,
+        "name": "sys_memory_get_user_memory_size",
+        "state": "implemented",
+        "notes": "Remplit sys_memory_info_t avec total et disponible du conteneur par defaut, en deduisant les autres conteneurs."
+      },
+      {
+        "num": 353,
+        "name": "sys_memory_get_user_memory_stat",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : mem_stat n'est jamais ecrit."
+      },
+      {
+        "num": 354,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 355,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 356,
+        "name": "sys_memory_allocate_colored",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 357,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 358,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 359,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 360,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 361,
+        "name": "sys_memory_allocate_from_container_colored",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 362,
+        "name": "sys_mmapper_allocate_shared_memory_from_container",
+        "state": "implemented",
+        "notes": "Cree un shm dans le conteneur cid (granularite 1 Mo / 64 Ko), ecrit mem_id ; EALIGN / EINVAL / ESRCH."
+      },
+      {
+        "num": 363,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 364,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 365,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 366,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 367,
+        "name": "sys_uart_initialize",
+        "state": "implemented",
+        "notes": "Initialise le VUART, root seulement ; ENOSYS sans root, EPERM si deja initialise."
+      },
+      {
+        "num": 368,
+        "name": "sys_uart_receive",
+        "state": "implemented",
+        "notes": "Lit size octets du VUART en mode bloquant ou non ; ENOSYS sans root, EINVAL sur mode inconnu."
+      },
+      {
+        "num": 369,
+        "name": "sys_uart_send",
+        "state": "implemented",
+        "notes": "Ecrit size octets sur le VUART, gere les modes bloquant / non bloquant ; ENOSYS sans root, EINVAL."
+      },
+      {
+        "num": 370,
+        "name": "sys_uart_get_params",
+        "state": "implemented",
+        "notes": "Ecrit les parametres vuart_params ; ENOSYS sans root, ESRCH si non initialise, EFAULT."
+      },
+      {
+        "num": 371,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 372,
+        "name": "_sys_game_watchdog_start",
+        "state": "implemented",
+        "notes": "Arme le watchdog (timeout en ms converti) ; EABORT si deja actif."
+      },
+      {
+        "num": 373,
+        "name": "_sys_game_watchdog_stop",
+        "state": "implemented",
+        "notes": "Desarme le watchdog ; CELL_OK meme s'il n'etait pas arme."
+      },
+      {
+        "num": 374,
+        "name": "_sys_game_watchdog_clear",
+        "state": "implemented",
+        "notes": "Rearme le compteur du watchdog sans le desarmer ; CELL_OK."
+      },
+      {
+        "num": 375,
+        "name": "_sys_game_set_system_sw_version",
+        "state": "implemented",
+        "notes": "Enregistre la version systeme dans l'etat global, root seulement ; ENOSYS sans root."
+      },
+      {
+        "num": 376,
+        "name": "_sys_game_get_system_sw_version",
+        "state": "implemented",
+        "notes": "Retourne la version systeme enregistree par valeur de retour directe (pas d'ecriture memoire)."
+      },
+      {
+        "num": 377,
+        "name": "sys_sm_set_shop_mode",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : le mode n'est pas conserve."
+      },
+      {
+        "num": 378,
+        "name": "sys_sm_get_ext_event2",
+        "state": "implemented",
+        "notes": "EINVAL si a4 > 1 ; ecrit 0 dans a1, a2, a3 et retourne CELL_EAGAIN (aucun evenement)."
+      },
+      {
+        "num": 379,
+        "name": "sys_sm_shutdown",
+        "state": "implemented",
+        "notes": "Root seulement : 0x100/0x1100 -> exit du process, 0x200/0x1200 -> reboot par exitspawn, 0x82xx -> ENOTSUP, autre -> EINVAL."
+      },
+      {
+        "num": 380,
+        "name": "sys_sm_get_params",
+        "state": "implemented",
+        "notes": "Ecrit des valeurs fixes (0, 0, 0x200, 7) apres controle des pointeurs ; EFAULT si l'un est nul."
+      },
+      {
+        "num": 381,
+        "name": "sys_sm_get_inter_lpar_parameter",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 382,
+        "name": "sys_sm_initialize",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 383,
+        "name": "sys_game_get_temperature",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 384,
+        "name": "sys_sm_get_tzpb",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 385,
+        "name": "sys_sm_request_led",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 386,
+        "name": "sys_sm_control_led",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : la LED n'est pas pilotee."
+      },
+      {
+        "num": 387,
+        "name": "sys_sm_get_system_info",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 388,
+        "name": "sys_sm_ring_buzzer2",
+        "state": "stub",
+        "notes": "Alias constexpr de sys_sm_ring_buzzer (sys_sm.h) : todo() puis CELL_OK."
+      },
+      {
+        "num": 389,
+        "name": "sys_sm_set_fan_policy",
+        "state": "absent",
+        "notes": "NULL_FUNC (PM) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 390,
+        "name": "sys_sm_request_error_log",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 391,
+        "name": "sys_sm_request_be_count",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 392,
+        "name": "sys_sm_ring_buzzer",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : aucun son joue."
+      },
+      {
+        "num": 393,
+        "name": "sys_sm_get_hw_config",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 394,
+        "name": "sys_sm_request_scversion",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 395,
+        "name": "sys_sm_request_system_event_log",
+        "state": "absent",
+        "notes": "NULL_FUNC (PM) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 396,
+        "name": "sys_sm_set_rtc_alarm",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 397,
+        "name": "sys_sm_get_rtc_alarm",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 398,
+        "name": "sys_console_write",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : le buffer n'est jamais lu."
+      },
+      {
+        "num": 399,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 400,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (PM) : log TODO + CELL_OK."
+      },
+      {
+        "num": 401,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 402,
+        "name": "sys_tty_read",
+        "state": "implemented",
+        "notes": "Lit depuis la file d'entree du canal ch (arret a newline ou len), copie dans le buffer et ecrit *preadlen ; EFAULT."
+      },
+      {
+        "num": 403,
+        "name": "sys_tty_write",
+        "state": "implemented",
+        "notes": "Ecrit len octets vers la sortie tty debug (stdout/stderr selon le canal), ecrit *pwritelen."
+      },
+      {
+        "num": 404,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 405,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (PM) : log TODO + CELL_OK."
+      },
+      {
+        "num": 406,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (PM) : log TODO + CELL_OK."
+      },
+      {
+        "num": 407,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (PM) : log TODO + CELL_OK."
+      },
+      {
+        "num": 408,
+        "name": "sys_sm_get_tzpb",
+        "state": "absent",
+        "notes": "NULL_FUNC (PM) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 409,
+        "name": "sys_sm_get_fan_policy",
+        "state": "absent",
+        "notes": "NULL_FUNC (PM) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 410,
+        "name": "_sys_game_board_storage_read",
+        "state": "implemented",
+        "notes": "Lit le board storage dans buffer et ecrit le statut (0x00 ok / 0xFF echec) ; EFAULT."
+      },
+      {
+        "num": 411,
+        "name": "_sys_game_board_storage_write",
+        "state": "implemented",
+        "notes": "Ecrit le board storage et le statut (0x00 / 0xFF) ; EFAULT."
+      },
+      {
+        "num": 412,
+        "name": "_sys_game_get_rtc_status",
+        "state": "implemented",
+        "notes": "Ecrit le statut RTC dans *status ; EFAULT."
+      },
+      {
+        "num": 413,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 414,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 415,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 416,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 417,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 418,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 419,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 420,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 421,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 422,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 423,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 424,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 425,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 426,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 427,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 428,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 429,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 430,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 431,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 432,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 433,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 434,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 435,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 436,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 437,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 438,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 439,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 440,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 441,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 442,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 443,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 444,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 445,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 446,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 447,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 448,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 449,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 450,
+        "name": "sys_overlay_load_module",
+        "state": "implemented",
+        "notes": "Charge un overlay depuis un chemin et ecrit ovlmid + point d'entree ; ENOSYS si le process n'a pas ppc_seg, EFAULT si le chemin est nul."
+      },
+      {
+        "num": 451,
+        "name": "sys_overlay_unload_module",
+        "state": "implemented",
+        "notes": "Retire l'overlay, libere ses segments et finalise ; ENOSYS sans ppc_seg, ESRCH si inconnu."
+      },
+      {
+        "num": 452,
+        "name": "sys_overlay_get_module_list",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 453,
+        "name": "sys_overlay_get_module_info",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 454,
+        "name": "sys_overlay_load_module_by_fd",
+        "state": "implemented",
+        "notes": "Charge un overlay depuis un fd avec offset ; ENOSYS sans ppc_seg, EINVAL offset negatif, EBADF."
+      },
+      {
+        "num": 455,
+        "name": "sys_overlay_get_module_info2",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 456,
+        "name": "sys_overlay_get_sdk_version",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 457,
+        "name": "sys_overlay_get_module_dbg_info",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 458,
+        "name": "sys_overlay_get_module_dbg_info",
+        "state": "absent",
+        "notes": "NULL_FUNC : deuxieme slot du meme nom, log TODO + CELL_OK."
+      },
+      {
+        "num": 459,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 460,
+        "name": "sys_prx_dbg_get_module_id_list",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 461,
+        "name": "_sys_prx_get_module_id_by_address",
+        "state": "implemented",
+        "notes": "Retrouve l'id du PRX dont un segment contient addr ; retourne CELL_PRX_ERROR_UNKNOWN_MODULE sinon."
+      },
+      {
+        "num": 462,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func (DEX, indisponible en retail) : ENOSYS."
+      },
+      {
+        "num": 463,
+        "name": "_sys_prx_load_module_by_fd",
+        "state": "implemented",
+        "notes": "Charge un PRX depuis un fd (+offset) et retourne son id ; EBADF, delegue a prx_load_module."
+      },
+      {
+        "num": 464,
+        "name": "_sys_prx_load_module_on_memcontainer_by_fd",
+        "state": "implemented",
+        "notes": "Comme 463 avec conteneur memoire cible ; EBADF."
+      },
+      {
+        "num": 465,
+        "name": "_sys_prx_load_module_list",
+        "state": "implemented",
+        "notes": "Charge une liste de PRX depuis des chemins et ecrit id_list ; delegue a prx_load_module_list."
+      },
+      {
+        "num": 466,
+        "name": "_sys_prx_load_module_list_on_memcontainer",
+        "state": "implemented",
+        "notes": "Comme 465 avec conteneur memoire cible."
+      },
+      {
+        "num": 467,
+        "name": "sys_prx_get_ppu_guid",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : aucun GUID n'est ecrit."
+      },
+      {
+        "num": 468,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 469,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 470,
+        "name": "sys_npdrm_check_ekc",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 471,
+        "name": "sys_npdrm_regist_ekc",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 472,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 473,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 474,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve : log TODO + CELL_OK."
+      },
+      {
+        "num": 475,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 476,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func reserve (ROOT) : log TODO + CELL_OK."
+      },
+      {
+        "num": 477,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 478,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 479,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 480,
+        "name": "_sys_prx_load_module",
+        "state": "implemented",
+        "notes": "Charge un PRX depuis un chemin et retourne son id ; delegue a prx_load_module."
+      },
+      {
+        "num": 481,
+        "name": "_sys_prx_start_module",
+        "state": "implemented",
+        "notes": "Demarre un module PRX (id 0 = appelant), execute les entrées de demarrage ; erreurs PRX."
+      },
+      {
+        "num": 482,
+        "name": "_sys_prx_stop_module",
+        "state": "implemented",
+        "notes": "Arrete un module PRX, execute les entrees de sortie ; erreurs PRX."
+      },
+      {
+        "num": 483,
+        "name": "_sys_prx_unload_module",
+        "state": "implemented",
+        "notes": "Decharge un module PRX, libere segments et objets associes ; erreurs PRX."
+      },
+      {
+        "num": 484,
+        "name": "_sys_prx_register_module",
+        "state": "implemented",
+        "notes": "Enregistre un module dynamique (option 0x1C / 0x20 / 0x30) ; le chargement manuel des imports/exports n'est permis qu'en VSH, sinon CELL_PRX_ERROR_ELF_IS_REGISTERED."
+      },
+      {
+        "num": 485,
+        "name": "_sys_prx_query_module",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 486,
+        "name": "_sys_prx_register_library",
+        "state": "implemented",
+        "notes": "Enregistre une bibliotheque externe et associe son entree aux PRX charges ; EFAULT."
+      },
+      {
+        "num": 487,
+        "name": "_sys_prx_unregister_library",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : la bibliotheque reste enregistree."
+      },
+      {
+        "num": 488,
+        "name": "_sys_prx_link_library",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 489,
+        "name": "_sys_prx_unlink_library",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 490,
+        "name": "_sys_prx_query_library",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 491,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : numero inutilise, ENOSYS."
+      },
+      {
+        "num": 492,
+        "name": "sys_prx_dbg_get_module_list",
+        "state": "absent",
+        "notes": "NULL_FUNC (DBG) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 493,
+        "name": "sys_prx_dbg_get_module_info",
+        "state": "absent",
+        "notes": "NULL_FUNC (DBG) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 494,
+        "name": "_sys_prx_get_module_list",
+        "state": "implemented",
+        "notes": "Remplit la liste des modules PRX ; accepte les tailles de structure 0x10 / 0x18 / 0x30, EINVAL sinon."
+      },
+      {
+        "num": 495,
+        "name": "_sys_prx_get_module_info",
+        "state": "implemented",
+        "notes": "Remplit sys_prx_module_info_t pour l'id donne ; erreurs PRX."
+      },
+      {
+        "num": 496,
+        "name": "_sys_prx_get_module_id_by_name",
+        "state": "implemented",
+        "notes": "Retrouve l'id d'un module par nom ; CELL_PRX_ERROR_UNKNOWN_MODULE sinon."
+      },
+      {
+        "num": 497,
+        "name": "_sys_prx_load_module_on_memcontainer",
+        "state": "implemented",
+        "notes": "Charge un PRX depuis un chemin dans le conteneur memoire donne."
+      },
+      {
+        "num": 498,
+        "name": "_sys_prx_start",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 499,
+        "name": "_sys_prx_stop",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK."
+      },
+      {
+        "num": 500,
+        "name": "sys_hid_manager_open",
+        "state": "implemented",
+        "notes": "Ouvre un device HID (type 1 pad, 2 clavier, 3 souris), ecrit un handle croissant a partir de 0x100, initialise cellPad pour le type 1 ; EINVAL / EFAULT."
+      },
+      {
+        "num": 501,
+        "name": "sys_hid_manager_close",
+        "state": "absent",
+        "notes": "NULL_FUNC : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 502,
+        "name": "sys_hid_manager_read",
+        "state": "implemented",
+        "notes": "Pour pkg 2 / 0x81 lit les donnees de pad via cellPadGetData et copie les boutons dans buf ; retourne le nombre d'octets ; EFAULT."
+      },
+      {
+        "num": 503,
+        "name": "sys_hid_manager_ioctl",
+        "state": "implemented",
+        "notes": "Remplit vid 0x054C / pid 0x0268 pour pkg 2 et 5 et la reponse fixe de 17 octets pour pkg 2 ; autres pkg ignores ; CELL_OK."
+      },
+      {
+        "num": 504,
+        "name": "sys_hid_manager_map_logical_id_to_port_id",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 505,
+        "name": "sys_hid_manager_unmap_logical_id_to_port_id",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 506,
+        "name": "sys_hid_manager_add_hot_key_observer",
+        "state": "stub",
+        "notes": "todo() puis CELL_OK : l'observateur n'est pas enregistre."
+      },
+      {
+        "num": 507,
+        "name": "sys_hid_manager_remove_hot_key_observer",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 508,
+        "name": "sys_hid_manager_grab_focus",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 509,
+        "name": "sys_hid_manager_release_focus",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      },
+      {
+        "num": 510,
+        "name": "sys_hid_manager_check_focus",
+        "state": "stub",
+        "notes": "Retourne 1 constant (focus) sans consulter aucun etat."
+      },
+      {
+        "num": 511,
+        "name": "sys_hid_manager_set_master_process",
+        "state": "absent",
+        "notes": "NULL_FUNC (ROOT) : reserve, log TODO + CELL_OK."
+      }
+    ]
+  }
+}

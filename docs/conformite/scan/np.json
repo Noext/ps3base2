@@ -1,0 +1,1159 @@
+{
+  "family": "np",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/sceNp.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNp2.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpUtil.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpClans.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpSns.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpPlus.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpMatchingInt.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpTrophy.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpTrophy.h",
+    "rpcs3/Emu/Cell/Modules/sceNpCommerce2.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpCommerce2.h",
+    "rpcs3/Emu/Cell/Modules/sceNpTus.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNpTus.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutilNpEula.cpp",
+    "rpcs3/Emu/Cell/Modules/sceNp.h (enum de codes seulement)"
+  ],
+  "modules": {
+    "sceNp": {
+      "state": "partial",
+      "notes": "239 fonctions enregistrees. Reel: init/term, DRM (npDrmIsAvailable via edat), Lookup (HTTP/RPCN), Score et Classements de clans (HTTP/RPCN), Manager (etat, NpId, ticket, entitlements partiels), Signaling (signaling_handler UDP), Basic (handler, presence, envoi de message, friend list via RPCN). Non reel: tout l'ancien sceNpCommerce (36 fonctions, todo -> CELL_OK), les getters de messages, pieces jointes, invitations, messages de clan et GetBlockListEntry (validation puis CELL_OK sans donnees; GetBlockListEntryCount, lui, renvoie le vrai compte), les GUI friendlist/profil/sous-signin (aucun callback arme), les helpers sysutil cxml (todo -> CELL_OK)."
+    },
+    "sceNp2": {
+      "state": "partial",
+      "notes": "80 fonctions enregistrees. Reel: sceNp2Init/Term (delegue a sceNp), cycle de vie Matching2 (init/term/contextes idm) et une partie des requetes Matching2 qui allouent un request id dans np_handler (get_world_list, search_room, create/join room, send_room_message, data interne/externe). Les operations lobby, chat lobby, kickout, grant owner, options signaling et les getters *Local/*List sont des no-op qui valident puis renvoient CELL_OK. sceNpAuth: OAuth init/term/requests reels en etat, GetAuthorizationCode ne remplit rien."
+    },
+    "sceNpUtil": {
+      "state": "partial",
+      "notes": "4 fonctions. Machine a etats du test de bande passante reelle (thread nomme, NONE/RUNNING/FINISHED, abort, shutdown, attente de fin). Le debit n'est pas mesure: valeurs fixes 100000000.0 bps montant et descendant apres ~100 ms."
+    },
+    "sceNpClans": {
+      "state": "implemented",
+      "notes": "38 fonctions. Chacune valide les arguments (longueurs de nom/tag, pagination, role <= LEADER), puis delegue a un client clans qui fait de vraies requetes HTTP/RPCN (create_clan, disband, listes, messages, annonces, challenges). Plusieurs TODO sur les bornes exactes et sur autoAccept absent des structures."
+    },
+    "sceNpSns": {
+      "state": "partial",
+      "notes": "11 fonctions. Etat local reel (init/term, handles idm, bornes SCE_NP_SNS_FB_HANDLE_SLOT_MAX, UNKNOWN_HANDLE, ABORTED commente) mais aucun appel reseau Facebook: StreamPublish, CheckThrottle, CheckConfig, LoadThrottle et GetAccessToken ne font que valider. GetLongAccessToken et GetAccessToken renvoient SCE_NP_SNS_ERROR_NOT_SIGN_IN si PSN est OFFLINE."
+    },
+    "sceNpPlus": {
+      "state": "stub",
+      "notes": "Une seule fonction, sceNpManagerIsSP, qui journalise et renvoie la constante 1 (not_an_error)."
+    },
+    "sceNpMatchingInt": {
+      "state": "partial",
+      "notes": "12 enregistrements. 3 fonctions sont des UNIMPLEMENTED_FUNC (sceNpMatchingCancelRequest, sceNpMatchingCancelRequestGUI, sceNpMatchingSendRoomMessage). Les 9 autres deleguent aux helpers matching_* de sceNp.cpp. Trois noms sont enregistres par REG_FNID avec un prefixe OLD_ et une arite differente de l'homonyme de sceNp: sceNpMatchingJoinRoomGUI, sceNpMatchingSetRoomInfoNoLimit, sceNpMatchingGetRoomInfoNoLimit."
+    },
+    "sceNpTrophy": {
+      "state": "implemented",
+      "notes": "22 fonctions enregistrees: 15 corps reels, 1 partielle (AbortHandle marque is_aborted sans interrompre), 1 stub (SetSoundLevel) et 5 coquilles UNIMPLEMENTED_FUNC (GetGameDetails, GetTrophyDetails, GetLatestTrophies, GetUserInfo, NetworkSync). Coeur: installation du pack TROPHY.TRP vers /dev_hdd0/home/<usr>/trophy/<COMMID_NN>/, creation/lecture de TROPUSR.DAT et TROPCONF.SFM, deverrouillage avec horodatage RTC, icones PNG lues depuis le meme repertoire, progression et etat debloque. La synchronisation serveur n'existe que si psn_status == psn_rpcn."
+    },
+    "sceNpCommerce2": {
+      "state": "partial",
+      "notes": "52 fonctions. Reel: Init/Term, CreateCtx/DestroyCtx (idm + handler + arg), EmptyStoreCheckStart/Finish (callback d'evenement SCE_NP_COMMERCE2_EVENT_EMPTY_STORE_CHECK_DONE, is_empty = STORE_IS_NOT_EMPTY), CreateSessionStart/Finish (callback CREATE_SESSION_DONE, sessionInfo zeroe selon la version SDK). Tout le reste valide les arguments et renvoie CELL_OK sans donnees: catalogue, product info, prix, rating, checkout/browse/dl-list/product-code/service-list, BGDL availability = false."
+    },
+    "sceNpTus": {
+      "state": "implemented",
+      "notes": "60 fonctions. Vraies requetes TUS via np_handler (HTTP/RPCN) pour variables multi-slot, multi-user, amis, data et data status; attente synchrone sur *trans_ctx->result ou retour immediat en async, Wait/Poll/Abort sur l'etat de transaction, timeouts. Version VUser pour les identifiants virtuels. sceNpTssGetData est traite avec le meme chemin. Hors ligne la creation de transaction echoue."
+    },
+    "cellSysutilNpEula": {
+      "state": "partial",
+      "notes": "3 fonctions. CheckEulaStatus valide puis repond toujours ALREADY_ACCEPTED (=2) via un callback sysutil, sans lire de fichier EULA; Abort positionne le statut ABORTED; ShowCurrentEula est un todo qui ne programme aucun callback (donc le jeu attend indefiniment). Registre unique: un seul des deux appels a la fois, sinon ALREADY_INITIALIZED."
+    },
+    "sceNpBasicLimited": {
+      "state": "implemented",
+      "notes": "Module separe, une fonction enregistree statiquement avec le NID 0xEB42E2E6 et la convention BIND_FUNC_WITH_BLR (retour par LR). Meme chemin que sceNpBasicSendMessage avec le drapeau limited."
+    }
+  },
+  "stubs": [
+    {
+      "module": "sceNp",
+      "name": "_sceNpSysutilClientMalloc",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK, aucune allocation"
+    },
+    {
+      "module": "sceNp",
+      "name": "_sceNpSysutilClientFree",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceSetDataFlagFinish",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpLookupTitleStorage",
+      "why": "UNIMPLEMENTED_FUNC, verifie is_NP_Lookup_init puis CELL_OK sans lire le titre"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpLookupTitleStorageAsync",
+      "why": "idem, aucun transfert ni transaction"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z33_sce_np_sysutil_send_empty_packetiPN16sysutil_cxmlutil11FixedMemoryEPKcS3_",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z27_sce_np_sysutil_send_packetiRN4cxml8DocumentE",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z36_sce_np_sysutil_recv_packet_fixedmemiPN16sysutil_cxmlutil11FixedMemoryERN4cxml8DocumentERNS2_7ElementE",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z40_sce_np_sysutil_recv_packet_fixedmem_subiPN16sysutil_cxmlutil11FixedMemoryERN4cxml8DocumentERNS2_7ElementE",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z27_sce_np_sysutil_recv_packetiRN4cxml8DocumentERNS_7ElementE",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z29_sce_np_sysutil_cxml_set_npidRN4cxml8DocumentERNS_7ElementEPKcPK7SceNpId",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z31_sce_np_sysutil_send_packet_subiRN4cxml8DocumentE",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z37sce_np_matching_set_matching2_runningb",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "_Z32_sce_np_sysutil_cxml_prepare_docPN16sysutil_cxmlutil11FixedMemoryERN4cxml8DocumentEPKcRNS2_7ElementES6_i",
+      "why": "sceNp.todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceCreateCtx",
+      "why": "todo, version verifiee, aucun contexte cree, CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceDestroyCtx",
+      "why": "todo + CELL_OK, aucun contexte a detruire"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceInitProductCategory",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceDestroyProductCategory",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductCategoryStart",
+      "why": "todo + CELL_OK, pas de requete"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductCategoryFinish",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductCategoryResult",
+      "why": "todo + CELL_OK, resultat non rempli"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductCategoryAbort",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductId",
+      "why": "todo + CELL_OK, aucun identifiant ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetProductName",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCategoryDescription",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCategoryId",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCategoryImageURL",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCategoryInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCategoryName",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCurrencyCode",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCurrencyDecimals",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetCurrencyInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetNumOfChildCategory",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetNumOfChildProductSku",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuDescription",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuId",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuImageURL",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuName",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuPrice",
+      "why": "todo + CELL_OK, prix non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetSkuUserData",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceSetDataFlagStart",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetDataFlagStart",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetDataFlagFinish",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetDataFlagState",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetDataFlagAbort",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetChildCategoryInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceGetChildProductSkuInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceDoCheckoutStartAsync",
+      "why": "todo, validation puis CELL_OK, aucun callback d'achat"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpCommerceDoCheckoutFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMessageEntryCount",
+      "why": "todo, *count = 0; hors ligne SCE_NP_ERROR_ID_NOT_FOUND"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMessageEntry",
+      "why": "todo, validation puis CELL_OK sans remplir from"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMessageAttachmentEntryCount",
+      "why": "todo, validation puis CELL_OK, compte non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMessageAttachmentEntry",
+      "why": "todo + CELL_OK sans donnees"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetCustomInvitationEntryCount",
+      "why": "todo + CELL_OK, compte non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetCustomInvitationEntry",
+      "why": "todo + CELL_OK sans donnees"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMatchingInvitationEntryCount",
+      "why": "todo + CELL_OK, compte non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetMatchingInvitationEntry",
+      "why": "todo + CELL_OK sans donnees"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetClanMessageEntryCount",
+      "why": "todo + CELL_OK, compte non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetClanMessageEntry",
+      "why": "todo + CELL_OK sans donnees"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicGetBlockListEntry",
+      "why": "todo + CELL_OK, npId non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpBasicMarkMessageAsUsed",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpFriendlist",
+      "why": "valide puis CELL_OK, handler jamais appele"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpFriendlistCustom",
+      "why": "valide puis CELL_OK, aucun dialogue"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpFriendlistAbortGui",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpProfileCallGui",
+      "why": "todo, valide le handler puis CELL_OK sans ouvrir de GUI"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpProfileAbortGui",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerSubSignin",
+      "why": "todo + CELL_OK, pas de sous-compte"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerSubSigninAbortGui",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerSubSignout",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerGetSigninId",
+      "why": "todo + CELL_OK, identifiant non ecrit"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerGetEntitlementIdList",
+      "why": "todo + CELL_OK, liste non remplie"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpManagerGetEntitlementById",
+      "why": "todo, renvoie toujours SCE_NP_ERROR_ID_NOT_FOUND"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpMatchingKickRoomMember",
+      "why": "todo, validation puis CELL_OK sans requete"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpMatchingKickRoomMemberWithOpt",
+      "why": "todo, validation puis CELL_OK sans requete"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpMatchingGrantOwnership",
+      "why": "todo, validation puis CELL_OK sans requete"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpMatchingSendInvitationGUI",
+      "why": "todo + CELL_OK, aucun dialogue"
+    },
+    {
+      "module": "sceNp",
+      "name": "sceNpMatchingAcceptInvitationGUI",
+      "why": "todo + CELL_OK, aucun dialogue"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpAuthGetAuthorizationCode2",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2LeaveLobby",
+      "why": "todo, verifie le contexte puis CELL_OK, aucun request id"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2RegisterLobbyMessageCallback",
+      "why": "todo + CELL_OK, callback non stocke"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2RegisterLobbyEventCallback",
+      "why": "todo + CELL_OK, callback non stocke"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetLobbyMemberDataInternalList",
+      "why": "todo + CELL_OK, aucun event"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetLobbyMemberDataInternal",
+      "why": "todo + CELL_OK, aucun event"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetClanLobbyId",
+      "why": "todo + CELL_OK, lobbyId non ecrit"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2JoinLobby",
+      "why": "todo + CELL_OK, aucune requete"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SendLobbyChatMessage",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SendLobbyInvitation",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2AbortContextStart",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2KickoutRoomMember",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SetSignalingOptParam",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SendRoomChatMessage",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GrantRoomOwner",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SetLobbyMemberDataInternal",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetLobbyInfoList",
+      "why": "todo + CELL_OK, liste non remplie"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetLobbyMemberIdListLocal",
+      "why": "todo + CELL_OK, liste non remplie"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2GetUserInfoList",
+      "why": "todo + CELL_OK, aucun utilisateur ecrit"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2ClearEventData",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SignalingGetCtxOpt",
+      "why": "todo + CELL_OK, options non ecrites"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SignalingSetCtxOpt",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SignalingGetPeerNetInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SignalingGetPeerNetInfoResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpMatching2SignalingCancelPeerNetInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNp2",
+      "name": "sceNpUtilBuildCdnUrl",
+      "why": "todo, construit une URL tronquee puis CELL_OK"
+    },
+    {
+      "module": "sceNpMatchingInt",
+      "name": "sceNpMatchingCancelRequest",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNpMatchingInt",
+      "name": "sceNpMatchingCancelRequestGUI",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNpMatchingInt",
+      "name": "sceNpMatchingSendRoomMessage",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyGetGameDetails",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK, aucune structure remplie"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyGetLatestTrophies",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK, outil de developpement"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyGetTrophyDetails",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyGetUserInfo",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyNetworkSync",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK, aucune synchronisation reseau"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophySetSoundLevel",
+      "why": "todo, validation puis CELL_OK, niveau non stocke"
+    },
+    {
+      "module": "sceNpTrophy",
+      "name": "sceNpTrophyAbortHandle",
+      "why": "todo, marque seulement is_aborted, aucune interruption de requete en cours"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2ExecuteStoreBrowse",
+      "why": "todo, validation puis CELL_OK, aucune navigation"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetStoreBrowseUserdata",
+      "why": "todo, *userdata = 0 puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2EmptyStoreCheckAbort",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2CreateSessionAbort",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetCategoryContentsCreateReq",
+      "why": "todo + CELL_OK, req_id non ecrit"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetCategoryContentsStart",
+      "why": "todo + CELL_OK, aucune requete"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetCategoryContentsGetResult",
+      "why": "todo + CELL_OK, buffer non rempli"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2InitGetCategoryContentsResult",
+      "why": "todo + CELL_OK, structure non initialisee"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetCategoryInfo",
+      "why": "todo + CELL_OK, categoryInfo non rempli"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetContentInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetCategoryInfoFromContentInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetGameProductInfoFromContentInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DestroyGetCategoryContentsResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoCreateReq",
+      "why": "todo + CELL_OK, req_id non ecrit"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoStart",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoGetResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2InitGetProductInfoResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetGameProductInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DestroyGetProductInfoResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoListCreateReq",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoListStart",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetProductInfoListGetResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2InitGetProductInfoListResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DestroyGetProductInfoListResult",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetContentRatingInfoFromGameProductInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetContentRatingInfoFromCategoryInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetContentRatingDescriptor",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetGameSkuInfoFromGameProductInfo",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetPrice",
+      "why": "todo + CELL_OK, prix non ecrit"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoCheckoutStartAsync",
+      "why": "todo, validation des SKU puis CELL_OK, aucun evenement"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoCheckoutFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoProductBrowseStartAsync",
+      "why": "todo, validation puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoProductBrowseFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoDlListStartAsync",
+      "why": "todo, validation puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoDlListFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoProductCodeStartAsync",
+      "why": "todo, validation puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoProductCodeFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoServiceListStartAsync",
+      "why": "todo, validation puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DoServiceListFinishAsync",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2GetBGDLAvailability",
+      "why": "todo, *bgdlAvailability = false puis CELL_OK"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2SetBGDLAvailability",
+      "why": "todo + CELL_OK, valeur ignoree"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2AbortReq",
+      "why": "todo + CELL_OK, aucune requete annulee"
+    },
+    {
+      "module": "sceNpCommerce2",
+      "name": "sceNpCommerce2DestroyReq",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpSns",
+      "name": "sceNpSnsFbStreamPublish",
+      "why": "todo, valide le handle puis CELL_OK, rien n'est publie"
+    },
+    {
+      "module": "sceNpSns",
+      "name": "sceNpSnsFbCheckThrottle",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpSns",
+      "name": "sceNpSnsFbCheckConfig",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "sceNpSns",
+      "name": "sceNpSnsFbLoadThrottle",
+      "why": "todo, valide le handle puis CELL_OK"
+    }
+  ],
+  "absent": [],
+  "extra": {
+    "sceNp": {
+      "sceNpInit": "exige pool non nul, poolsize != 0 et >= SCE_NP_MIN_POOL_SIZE, sinon INVALID_ARGUMENT / INSUFFICIENT_BUFFER; ALREADY_INITIALIZED au second appel.",
+      "sceNpTerm": "detruit l'etat NP, NOT_INITIALIZED si non initialise.",
+      "sceNpDrmIsAvailable": "appelle npDrmIsAvailable (dechiffrement edat, k_licensee), INVALID_PARAM si drm_path nul; IsAvailable2 identique sans le sleep.",
+      "sceNpDrmVerifyUpgradeLicense": "verifie un droit c00 dans l'edat; renvoie SCE_NP_DRM_ERROR_LICENSE_NOT_FOUND si absent.",
+      "sceNpManagerGetStatus": "ecrit get_psn_status(): OFFLINE quand aucun compte PSN/RPCN n'est connecte.",
+      "sceNpManagerGetOnlineId": "si OFFLINE renvoie not_an_error(SCE_NP_ERROR_OFFLINE) et n'ecrit rien; sinon copie l'online id, INVALID_STATE si ni LOGGING_IN ni ONLINE.",
+      "sceNpManagerGetNpId": "meme schema: hors ligne SCE_NP_ERROR_OFFLINE, sinon NpId du compte courant.",
+      "sceNpLookupNpId": "lookup HTTP/RPCN via np_handler (lookup_npid), transId de la transaction Lookup; reponse par callback de transaction.",
+      "sceNpScoreRecordScore": "scenp_score_record_score: requete HTTP/RPCN reelle, ecrit le rang temporaire dans tmpRank.",
+      "sceNpBasicSendMessage": "_sceNpBasicSendMessage avec limited=false; envoi reel par le handler NP si connecte.",
+      "sceNpBasicGetEvent": "consomme la file d'evenements de np_handler (get_basic_event), NOT_REGISTERED si aucun handler.",
+      "sceNpMatchingCreateCtx": "refuse si Matching2 est initialise (UTILITY_UNAVAILABLE), contexte idm, handler stocke.",
+      "sceNpSignalingCreateCtx": "contexte idm + add_sig_ctx dans signaling_handler; signalisation UDP reelle.",
+      "SCE_NP_ERROR_NOT_INITIALIZED": "0x8002aa01",
+      "SCE_NP_ERROR_ALREADY_INITIALIZED": "0x8002aa02",
+      "SCE_NP_ERROR_INVALID_ARGUMENT": "0x8002aa03",
+      "SCE_NP_ERROR_OUT_OF_MEMORY": "0x8002aa04",
+      "SCE_NP_ERROR_ID_NO_SPACE": "0x8002aa05",
+      "SCE_NP_ERROR_ID_NOT_FOUND": "0x8002aa06",
+      "SCE_NP_ERROR_SESSION_RUNNING": "0x8002aa07",
+      "SCE_NP_ERROR_LOGINID_ALREADY_EXISTS": "0x8002aa08",
+      "SCE_NP_ERROR_INVALID_TICKET_SIZE": "0x8002aa09",
+      "SCE_NP_ERROR_INVALID_STATE": "0x8002aa0a",
+      "SCE_NP_ERROR_ABORTED": "0x8002aa0b",
+      "SCE_NP_ERROR_OFFLINE": "0x8002aa0c",
+      "SCE_NP_ERROR_VARIANT_ACCOUNT_ID": "0x8002aa0d",
+      "SCE_NP_ERROR_GET_CLOCK": "0x8002aa0e",
+      "SCE_NP_ERROR_INSUFFICIENT_BUFFER": "0x8002aa0f",
+      "SCE_NP_ERROR_EXPIRED_TICKET": "0x8002aa10",
+      "SCE_NP_ERROR_TICKET_PARAM_NOT_FOUND": "0x8002aa11",
+      "SCE_NP_ERROR_UNSUPPORTED_TICKET_VERSION": "0x8002aa12",
+      "SCE_NP_ERROR_TICKET_STATUS_CODE_INVALID": "0x8002aa13",
+      "SCE_NP_ERROR_INVALID_TICKET_VERSION": "0x8002aa14",
+      "SCE_NP_ERROR_ALREADY_USED": "0x8002aa15",
+      "SCE_NP_ERROR_DIFFERENT_USER": "0x8002aa16",
+      "SCE_NP_ERROR_ALREADY_DONE": "0x8002aa17",
+      "SCE_NP_UTIL_ERROR_INVALID_ARGUMENT": "0x8002ab01",
+      "SCE_NP_UTIL_ERROR_INVALID_NP_ID": "0x8002ab06",
+      "SCE_NP_UTIL_ERROR_INVALID_TITLEID": "0x8002ab0a",
+      "SCE_NP_UTIL_ERROR_INVALID_CHARACTER": "0x8002ab0b",
+      "SCE_NP_UTIL_ERROR_NOT_MATCH": "0x8002ab0f",
+      "SCE_NP_UTIL_ERROR_UNKNOWN_PLATFORM_TYPE": "0x8002ab10",
+      "SCE_NP_COMMUNITY_ERROR_ALREADY_INITIALIZED": "0x8002a101",
+      "SCE_NP_COMMUNITY_ERROR_NOT_INITIALIZED": "0x8002a102",
+      "SCE_NP_COMMUNITY_ERROR_INVALID_ARGUMENT": "0x8002a104",
+      "SCE_NP_COMMUNITY_ERROR_ABORTED": "0x8002a109",
+      "SCE_NP_COMMUNITY_ERROR_TIMEOUT": "0x8002a10f",
+      "SCE_NP_COMMUNITY_ERROR_INVALID_ID": "0x8002a1a3",
+      "SCE_NP_COMMUNITY_ERROR_INVALID_ONLINE_ID": "0x8002a1a4",
+      "SCE_NP_COMMUNITY_ERROR_INSUFFICIENT_BUFFER": "0x8002a1a7",
+      "SCE_NP_BASIC_ERROR_NOT_INITIALIZED": "0x8002a662",
+      "SCE_NP_BASIC_ERROR_INVALID_ARGUMENT": "0x8002a665",
+      "SCE_NP_BASIC_ERROR_NO_EVENT": "0x8002a66a",
+      "SCE_NP_BASIC_ERROR_NOT_REGISTERED": "0x8002a66d",
+      "SCE_NP_MATCHING_ERROR_NOT_INITIALIZED": "0x8002a701",
+      "SCE_NP_MATCHING_ERROR_INVALID_ARG": "0x8002a703",
+      "SCE_NP_MATCHING_ERROR_CTX_NOT_FOUND": "0x8002a709",
+      "SCE_NP_MATCHING_ERROR_UTILITY_UNAVAILABLE": "0x8002a733 (renvoye quand Matching2 est initialise)",
+      "SCE_NP_SIGNALING_ERROR_NOT_INITIALIZED": "0x8002a801",
+      "SCE_NP_SIGNALING_ERROR_CTX_NOT_FOUND": "0x8002a805",
+      "SCE_NP_SIGNALING_ERROR_CTX_MAX": "0x8002a812",
+      "SCE_NP_SIGNALING_ERROR_INVALID_ARGUMENT": "0x8002a815",
+      "SCE_NP_DRM_ERROR_INVALID_PARAM": "0x80029502",
+      "SCE_NP_DRM_ERROR_LICENSE_NOT_FOUND": "0x80029521",
+      "SCE_NP_EULA_ERROR_INVALID_ARGUMENT": "0x8002e501",
+      "SCE_NP_EULA_ERROR_NOT_INITIALIZED": "0x8002e502",
+      "SCE_NP_EULA_ERROR_ALREADY_INITIALIZED": "0x8002e503",
+      "_blocklist": "sceNpBasicGetBlockListEntryCount est reel: *count = nph.get_num_blocks(); seul GetBlockListEntry est un placeholder."
+    },
+    "sceNp2": {
+      "sceNp2Init": "appelle sceNpInit; ALREADY_INITIALIZED tolere si NP deja pret, sinon erreur propagee.",
+      "sceNpMatching2Init": "delegue a Init2 avec param nul.",
+      "sceNpMatching2Init2": "exige NP2 init, positionne is_NP2_Match2_init; ne cree ni thread ni tas (TODO).",
+      "sceNpMatching2Term2": "exige NP2 et Match2 init, vide les contextes match2 et ceux du signaling_handler.",
+      "sceNpMatching2CreateContext": "cree un match2_ctx idm, enregistre le callback de contexte et l'ajoute au signaling.",
+      "sceNpMatching2GetWorldInfoList": "alloue un request id (nph.get_world_list) si serverId != 0; reponse par callback d'evenement.",
+      "sceNpMatching2SearchRoom": "alloue un request id (nph.search_room), reqParam passe au handler RPCN.",
+      "generic_match2_error_check": "verifie is_NP2_Match2_init, existence et etat du contexte, puis la taille de reqParam.",
+      "sceNpAuthOAuthInit": "positionne is_NP_Auth_init, ALREADY_INITIALIZED au second appel; Term l'efface.",
+      "sceNpAuthCreateOAuthRequest": "alloue un id de requete OAuth, aucune connexion tant que GetAuthorizationCode n'est pas appele.",
+      "sceNpAuthGetAuthorizationCode": "verifie seulement is_NP_Auth_init puis CELL_OK, ne remplit ni authCode ni issuerId."
+    },
+    "sceNpUtil": {
+      "sceNpUtilBandwidthTestInitStart": "lance un named_thread bandwidth_test; ALREADY_INITIALIZED si un test tourne.",
+      "sceNpUtilBandwidthTestGetStatus": "renvoie not_an_error(status) parmi NONE/RUNNING/FINISHED; NOT_INITIALIZED sans thread.",
+      "sceNpUtilBandwidthTestShutdown": "demande l'arret, attend finished, copie SceNpUtilBandwidthTestResult (100 Mbps / 100 Mbps / CELL_OK) si le pointeur est non nul.",
+      "sceNpUtilBandwidthTestAbort": "positionne abort=true; l'arret de la connexion cellHttp est un TODO."
+    },
+    "sceNpClans": {
+      "sceNpClansInit": "cree le client clans; Term le detruit.",
+      "sceNpClansCreateRequest": "alloue un handle de requete aupres du client (pas idm).",
+      "sceNpClansCreateClan": "lit nom et tag dans la memoire invitée, borne a CLAN_NAME_MAX_LENGTH / CLAN_TAG_MAX_LENGTH, puis requete HTTP reelle.",
+      "sceNpClansGetClanList": "pagination bornee (START_POSITION_MAX, PAGE_MAX), copie via tampons hote puis rend la page.",
+      "sceNpClansSendInvitation": "verifie le role <= SCE_NP_CLANS_ROLE_LEADER et les bornes de message, puis requete reelle.",
+      "sceNpClansPostAnnouncement": "borne corps et sujet, requete reelle; autoAccept n'existe pas dans les structures (TODO)."
+    },
+    "sceNpSns": {
+      "sceNpSnsFbInit": "positionne is_initialized, ignore les parametres d'init (TODO).",
+      "sceNpSnsFbCreateHandle": "idm::make, EXCEEDS_MAX si l'id depasse SCE_NP_SNS_FB_HANDLE_SLOT_MAX.",
+      "sceNpSnsFbDestroyHandle": "idm::remove, UNKNOWN_HANDLE si absent.",
+      "sceNpSnsFbGetAccessToken": "hors ligne renvoie not_an_error(SCE_NP_SNS_ERROR_NOT_SIGN_IN), sinon valide le handle et le resultat.",
+      "sceNpSnsFbGetLongAccessToken": "meme garde hors ligne; param->fb_app_id obligatoire."
+    },
+    "sceNpTrophy": {
+      "sceNpTrophyCreateHandle": "alloue un trophy_handle_t idm, aucun acces disque; EXCEEDS_MAX si les slots sont epuises.",
+      "sceNpTrophyCreateContext": "valide commSign (magic, 6 octets de padding nuls, version 0x100), commId->num <= 99, option READ_ONLY=1; ne touche pas au disque. Nom du contexte = 9 premiers caracteres de commId->data + \"_%02d\".",
+      "sceNpTrophyRegisterContext": "CREE ET VALIDE LA SAUVEGARDE: ouvre TROPDIR/<trp>/TROPHY.TRP (repli /dev_bdvd/PS3_GAME/TROPDIR pour un disque), renvoie CONF_DOES_NOT_EXIST s'il manque, installe le TRP dans /dev_hdd0/home/<usr>/trophy/<COMMID_NN> puis charge TROPUSR.DAT avec TROPCONF.SFM. C'est cette fonction qui materialise le fichier de trophées du jeu.",
+      "sceNpTrophyRegisterContext.status": "premier appel synchrone: statusCb(ppu, context, trp_status, 0, 0, arg) avec trp_status = INSTALLED(3) si le repertoire existe deja, sinon NOT_INSTALLED(1); un retour negatif donne PROCESSING_ABORTED(0x8002290f).",
+      "sceNpTrophyRegisterContext.ordre": "ensuite, un callback par appel de cellSysutilCheckCallback, dans l'ordre: PROCESSING_SETUP(5) completed 0..3, PROCESSING_PROGRESS(6) completed 0..(nbTrophees-1), PROCESSING_FINALIZE(7) completed 0..max(nbTrophees-1,9)-5, PROCESSING_COMPLETE(8) completed 0. Duree minimale totale ~2 s.",
+      "sceNpTrophyRegisterContext.hors_ligne": "aucun appel reseau sauf si psn_status == psn_rpcn: dans ce cas rpcn_trophy_sync fusionne les trophees serveur (timestamp), puis sauvegarde si changement. Hors ligne: installation locale et CELL_OK.",
+      "sceNpTrophyUnlockTrophy": "ecrit dans TROPUSR.DAT (Save apres chaque deverrouillage), horodatage cellRtcGetCurrentTick. Erreurs: INVALID_TROPHY_ID(0x80022920), CANNOT_UNLOCK_PLATINUM(0x80022914) pour un grade platine, ALREADY_UNLOCKED(0x80022915), CONTEXT_NOT_REGISTERED(0x80022904) si TROPUSR absent. Deverrouille aussi le platine dont les conditions sont remplies et ecrit son id dans platinumId.",
+      "sceNpTrophyUnlockTrophy.popup": "si g_cfg.misc.show_trophy_popups, empile une notification par trophee (et une pour le platine).",
+      "sceNpTrophyGetTrophyUnlockState": "construit SceNpTrophyFlagArray (128 x u32, 1 bit par trophee) et le nombre debloque.",
+      "sceNpTrophyGetTrophyInfo": "lit TROPCONF.SFM (nom, description, grade, hidden) et TROPUSR.DAT (timestamp, unlocked); CONF_DOES_NOT_EXIST si le fichier manque.",
+      "sceNpTrophyGetGameInfo": "agrege TROPCONF.SFM: nombre par grade, titre, description, compte debloque; CONF_DOES_NOT_EXIST si absent.",
+      "sceNpTrophyGetTrophyIcon": "lit /dev_hdd0/home/<usr>/trophy/<trp>/TROP%03d.PNG; LOCKED(0x80022912) si non debloque, HIDDEN(0x80022913) si hidden=y, UNKNOWN_FILE(0x80022923) si le PNG manque, ecrit la taille dans *size.",
+      "sceNpTrophyGetGameIcon": "lit ICON0.PNG du pack installe, meme schema de taille.",
+      "sceNpTrophyGetGameProgress": "pourcentage arrondi des trophees debloques sur le total.",
+      "sceNpTrophyGetRequiredDiskSpace": "lit l'entete TRP (GetRequiredSpace); renvoie 0 si le repertoire est deja installe; options > 0 donne NOT_SUPPORTED.",
+      "sceNpTrophyDestroyContext": "idm::remove du contexte, UNKNOWN_CONTEXT si absent.",
+      "sceNpTrophyInit": "options > 0 donne NOT_SUPPORTED; ALREADY_INITIALIZED au second appel.",
+      "SCE_NP_TROPHY_STATUS_UNKNOWN": "0",
+      "SCE_NP_TROPHY_STATUS_NOT_INSTALLED": "1",
+      "SCE_NP_TROPHY_STATUS_DATA_CORRUPT": "2",
+      "SCE_NP_TROPHY_STATUS_INSTALLED": "3",
+      "SCE_NP_TROPHY_STATUS_REQUIRES_UPDATE": "4",
+      "SCE_NP_TROPHY_STATUS_PROCESSING_SETUP": "5",
+      "SCE_NP_TROPHY_STATUS_PROCESSING_PROGRESS": "6",
+      "SCE_NP_TROPHY_STATUS_PROCESSING_FINALIZE": "7",
+      "SCE_NP_TROPHY_STATUS_PROCESSING_COMPLETE": "8",
+      "SCE_NP_TROPHY_ERROR_ALREADY_INITIALIZED": "0x80022901",
+      "SCE_NP_TROPHY_ERROR_NOT_INITIALIZED": "0x80022902",
+      "SCE_NP_TROPHY_ERROR_NOT_SUPPORTED": "0x80022903",
+      "SCE_NP_TROPHY_ERROR_CONTEXT_NOT_REGISTERED": "0x80022904",
+      "SCE_NP_TROPHY_ERROR_OUT_OF_MEMORY": "0x80022905",
+      "SCE_NP_TROPHY_ERROR_INVALID_ARGUMENT": "0x80022906",
+      "SCE_NP_TROPHY_ERROR_EXCEEDS_MAX": "0x80022907",
+      "SCE_NP_TROPHY_ERROR_INSUFFICIENT": "0x80022909",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_CONTEXT": "0x8002290a",
+      "SCE_NP_TROPHY_ERROR_INVALID_FORMAT": "0x8002290b",
+      "SCE_NP_TROPHY_ERROR_BAD_RESPONSE": "0x8002290c",
+      "SCE_NP_TROPHY_ERROR_INVALID_GRADE": "0x8002290d",
+      "SCE_NP_TROPHY_ERROR_INVALID_CONTEXT": "0x8002290e",
+      "SCE_NP_TROPHY_ERROR_PROCESSING_ABORTED": "0x8002290f",
+      "SCE_NP_TROPHY_ERROR_ABORT": "0x80022910",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_HANDLE": "0x80022911",
+      "SCE_NP_TROPHY_ERROR_LOCKED": "0x80022912",
+      "SCE_NP_TROPHY_ERROR_HIDDEN": "0x80022913",
+      "SCE_NP_TROPHY_ERROR_CANNOT_UNLOCK_PLATINUM": "0x80022914",
+      "SCE_NP_TROPHY_ERROR_ALREADY_UNLOCKED": "0x80022915",
+      "SCE_NP_TROPHY_ERROR_INVALID_TYPE": "0x80022916",
+      "SCE_NP_TROPHY_ERROR_INVALID_HANDLE": "0x80022917",
+      "SCE_NP_TROPHY_ERROR_INVALID_NP_COMM_ID": "0x80022918",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_NP_COMM_ID": "0x80022919",
+      "SCE_NP_TROPHY_ERROR_DISC_IO": "0x8002291a",
+      "SCE_NP_TROPHY_ERROR_CONF_DOES_NOT_EXIST": "0x8002291b",
+      "SCE_NP_TROPHY_ERROR_UNSUPPORTED_FORMAT": "0x8002291c",
+      "SCE_NP_TROPHY_ERROR_ALREADY_INSTALLED": "0x8002291d",
+      "SCE_NP_TROPHY_ERROR_BROKEN_DATA": "0x8002291e",
+      "SCE_NP_TROPHY_ERROR_VERIFICATION_FAILURE": "0x8002291f",
+      "SCE_NP_TROPHY_ERROR_INVALID_TROPHY_ID": "0x80022920",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_TROPHY_ID": "0x80022921",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_TITLE": "0x80022922",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN_FILE": "0x80022923",
+      "SCE_NP_TROPHY_ERROR_DISC_NOT_MOUNTED": "0x80022924",
+      "SCE_NP_TROPHY_ERROR_SHUTDOWN": "0x80022925",
+      "SCE_NP_TROPHY_ERROR_TITLE_ICON_NOT_FOUND": "0x80022926",
+      "SCE_NP_TROPHY_ERROR_TROPHY_ICON_NOT_FOUND": "0x80022927",
+      "SCE_NP_TROPHY_ERROR_INSUFFICIENT_DISK_SPACE": "0x80022928",
+      "SCE_NP_TROPHY_ERROR_ILLEGAL_UPDATE": "0x8002292a",
+      "SCE_NP_TROPHY_ERROR_SAVEDATA_USER_DOES_NOT_MATCH": "0x8002292b",
+      "SCE_NP_TROPHY_ERROR_TROPHY_ID_DOES_NOT_EXIST": "0x8002292c",
+      "SCE_NP_TROPHY_ERROR_SERVICE_UNAVAILABLE": "0x8002292d",
+      "SCE_NP_TROPHY_ERROR_UNKNOWN": "0x800229ff",
+      "SCE_NP_TROPHY_GRADE_PLATINUM": "1",
+      "SCE_NP_TROPHY_GRADE_GOLD": "2",
+      "SCE_NP_TROPHY_GRADE_SILVER": "3",
+      "SCE_NP_TROPHY_GRADE_BRONZE": "4",
+      "SCE_NP_TROPHY_INVALID_TROPHY_ID": "0xffffffff",
+      "SCE_NP_TROPHY_FLAG_SETSIZE": "128 (bits), 4 mots de 32 bits",
+      "SCE_NP_TROPHY_OPTIONS_CREATE_CONTEXT_READ_ONLY": "1",
+      "SCE_NP_TROPHY_OPTIONS_REGISTER_CONTEXT_SHOW_ERROR_EXIT": "1 (ouvre un dialogue de sortie en cas d'echec)"
+    },
+    "sceNpCommerce2": {
+      "sceNpCommerce2Init": "positionne is_NP_Com2_init; ALREADY_INITIALIZED au second appel.",
+      "sceNpCommerce2CreateCtx": "idm + handler + arg, ecrit ctx_id; CTX_MAX si epuise.",
+      "sceNpCommerce2EmptyStoreCheckStart": "store_check_type doit valoir STORE_CHECK_TYPE_CATEGORY (1), target_id non vide; empile un callback d'evenement EMPTY_STORE_CHECK_DONE sans interroger le magasin.",
+      "sceNpCommerce2EmptyStoreCheckFinish": "ecrit STORE_IS_NOT_EMPTY (0) dans *is_empty: le magasin est toujours declare non vide.",
+      "sceNpCommerce2CreateSessionStart": "empile CREATE_SESSION_DONE sans creer de session reelle.",
+      "sceNpCommerce2CreateSessionFinish": "zeroe SceNpCommerce2SessionInfo (8 octets si SDK < 0x300000, sinon 44); le remplissage devise/symboles est en TODO derriere if(false).",
+      "SCE_NP_COMMERCE2_ERROR_NOT_INITIALIZED": "0x80023001",
+      "SCE_NP_COMMERCE2_ERROR_ALREADY_INITIALIZED": "0x80023002",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_ARGUMENT": "0x80023003",
+      "SCE_NP_COMMERCE2_ERROR_UNSUPPORTED_VERSION": "0x80023004",
+      "SCE_NP_COMMERCE2_ERROR_CTX_MAX": "0x80023005",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_INDEX": "0x80023006",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_SKUID": "0x80023007",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_SKU_NUM": "0x80023008",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_MEMORY_CONTAINER": "0x80023009",
+      "SCE_NP_COMMERCE2_ERROR_INSUFFICIENT_MEMORY_CONTAINER": "0x8002300a",
+      "SCE_NP_COMMERCE2_ERROR_OUT_OF_MEMORY": "0x8002300b",
+      "SCE_NP_COMMERCE2_ERROR_CTX_NOT_FOUND": "0x8002300c",
+      "SCE_NP_COMMERCE2_ERROR_CTXID_NOT_AVAILABLE": "0x8002300d",
+      "SCE_NP_COMMERCE2_ERROR_REQ_NOT_FOUND": "0x8002300e",
+      "SCE_NP_COMMERCE2_ERROR_REQID_NOT_AVAILABLE": "0x8002300f",
+      "SCE_NP_COMMERCE2_ERROR_ABORTED": "0x80023010",
+      "SCE_NP_COMMERCE2_ERROR_RESPONSE_BUF_TOO_SMALL": "0x80023012",
+      "SCE_NP_COMMERCE2_ERROR_COULD_NOT_RECV_WHOLE_RESPONSE_DATA": "0x80023013",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_RESULT_DATA": "0x80023014",
+      "SCE_NP_COMMERCE2_ERROR_UNKNOWN": "0x80023015",
+      "SCE_NP_COMMERCE2_ERROR_SERVER_MAINTENANCE": "0x80023016",
+      "SCE_NP_COMMERCE2_ERROR_SERVER_UNKNOWN": "0x80023017",
+      "SCE_NP_COMMERCE2_ERROR_INSUFFICIENT_BUF_SIZE": "0x80023018",
+      "SCE_NP_COMMERCE2_ERROR_REQ_MAX": "0x80023019",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_TARGET_TYPE": "0x8002301a",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_TARGET_ID": "0x8002301b",
+      "SCE_NP_COMMERCE2_ERROR_INVALID_SIZE": "0x8002301c",
+      "SCE_NP_COMMERCE2_ERROR_DATA_NOT_FOUND": "0x80023087",
+      "SCE_NP_COMMERCE2_ERROR_ILLEGAL_UPDATE": "absent de ce module",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_BAD_REQUEST": "0x80023101",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_SESSION_EXPIRED": "0x80023105",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_ACCESS_PERMISSION_DENIED": "0x80023107",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_NO_SUCH_CATEGORY": "0x80023110",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_NO_SUCH_PRODUCT": "0x80023111",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_INVALID_SKU": "0x8002311a",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_INVALID_VOUCHER": "0x8002312f",
+      "SCE_NP_COMMERCE2_SERVER_ERROR_VOUCHER_ALREADY_CONSUMED": "0x80023130",
+      "SCE_NP_COMMERCE2_SYSTEM_UTIL_ERROR_INVALID_VOUCHER": "0x80024002",
+      "SCE_NP_COMMERCE2_EVENT_CREATE_SESSION_DONE": "0x0011",
+      "SCE_NP_COMMERCE2_EVENT_CREATE_SESSION_ABORT": "0x0012",
+      "SCE_NP_COMMERCE2_EVENT_DO_CHECKOUT_STARTED": "0x0021",
+      "SCE_NP_COMMERCE2_EVENT_DO_CHECKOUT_SUCCESS": "0x0022",
+      "SCE_NP_COMMERCE2_EVENT_DO_CHECKOUT_BACK": "0x0023",
+      "SCE_NP_COMMERCE2_EVENT_DO_CHECKOUT_FINISHED": "0x0024",
+      "SCE_NP_COMMERCE2_STORE_IS_NOT_EMPTY": "0",
+      "SCE_NP_COMMERCE2_STORE_IS_EMPTY": "1",
+      "SCE_NP_COMMERCE2_STORE_CHECK_TYPE_CATEGORY": "1",
+      "SCE_NP_COMMERCE2_SKU_CHECKOUT_MAX": "16"
+    },
+    "sceNpTus": {
+      "sceNpTusInit": "positionne is_NP_TUS_init; Term l'efface.",
+      "sceNpTusCreateTitleCtx": "cree un tus_ctx idm a partir de communicationId et passphrase.",
+      "sceNpTusCreateTransactionCtx": "hors ligne renvoie SCE_NP_COMMUNITY_ERROR_INVALID_ONLINE_ID (0x8002a1a4); sinon renvoie not_an_error(transId).",
+      "sceNpTusWaitAsync": "attendu bloquant sur *result de la transaction, TIMEOUT possible.",
+      "sceNpTusPollAsync": "lit l'etat sans bloquer (get_transaction_status).",
+      "sceNpTusSetMultiSlotVariable": "exige PSN ONLINE, sinon INVALID_ONLINE_ID; async renvoie CELL_OK, sync renvoie *trans_ctx->result.",
+      "sceNpTusGetFriendsVariable": "liste d'amis via RPCN, includeSelf et sortType transmis.",
+      "sceNpTusAddAndGetVariable": "operation atomique cote serveur, resultat dans outVariable.",
+      "sceNpTusTryAndSetVariable": "compare-and-set optimiste, renvoie la valeur courante en cas d'echec.",
+      "sceNpTusSetData": "envoi par morceaux (totalSize, sendSize), donnees binaires avec info de 384 octets max.",
+      "sceNpTusGetMultiSlotDataStatus": "renvoie les metadonnees (taille, timestamp) sans les donnees.",
+      "sceNpTssGetData": "acces au stockage titre (TSS) par le meme chemin TUS."
+    },
+    "cellSysutilNpEula": {
+      "sceNpEulaCheckEulaStatus": "valide communicationId et cbFunc; programme un callback sysutil qui repond SCE_NP_EULA_ALREADY_ACCEPTED (2), errorCode CELL_OK, version 1; aucun fichier EULA lu.",
+      "sceNpEulaAbort": "positionne le statut partage a SCE_NP_EULA_ABORTED (4); NOT_INITIALIZED si aucun appel en cours.",
+      "sceNpEulaShowCurrentEula": "todo sans callback: valide puis CELL_OK, l'appelant n'obtient jamais de reponse.",
+      "SCE_NP_EULA_UNKNOWN": "0",
+      "SCE_NP_EULA_ACCEPTED": "1",
+      "SCE_NP_EULA_ALREADY_ACCEPTED": "2",
+      "SCE_NP_EULA_REJECTED": "3",
+      "SCE_NP_EULA_ABORTED": "4",
+      "SCE_NP_EULA_ERROR": "5"
+    },
+    "_registration": {
+      "sceNp": "239 REG_FUNC + sceNpBasicLimited enregistre separement par register_static_function (NID 0xEB42E2E6, BIND_FUNC_WITH_BLR, retour par LR).",
+      "sceNp2": "80 REG_FUNC, 0 absent: toutes les fonctions definies sont enregistrees.",
+      "sceNpMatchingInt": "12 enregistrements dont 3 par REG_FNID avec un nom different du symbole C++ (OLD_*) car trois noms entrent en collision avec sceNp; les REG_FUNC correspondants sont commentes.",
+      "sceNpTrophy": "22 REG_FUNC.",
+      "sceNpCommerce2": "52 REG_FUNC, aucun REG commente.",
+      "sceNpTus": "60 REG_FUNC (dont sceNpTssGetData*).",
+      "sceNpClans": "38 REG_FUNC.",
+      "sceNpSns": "11 REG_FUNC.",
+      "sceNpUtil": "4 REG_FUNC.",
+      "sceNpPlus": "1 REG_FUNC.",
+      "cellSysutilNpEula": "3 REG_FUNC."
+    },
+    "_note_method": "Aucune donnee de jeu, aucun .rap/.rif lu. Lectures limitees a rg et sed sur les fichiers listes, plus sceNp.h pour les valeurs d'enum (jamais retapees de memoire)."
+  }
+}

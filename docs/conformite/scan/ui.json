@@ -1,0 +1,1982 @@
+{
+  "family": "ui",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.h",
+    "rpcs3/Emu/Cell/Modules/cellOskDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellOskDialog.h",
+    "rpcs3/Emu/Cell/Modules/cellAuthDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellPrint.cpp",
+    "rpcs3/Emu/Cell/Modules/cellBgdl.cpp",
+    "rpcs3/Emu/Cell/Modules/cellBgdl.h",
+    "rpcs3/Emu/Cell/Modules/cellWebBrowser.cpp",
+    "rpcs3/Emu/Cell/Modules/cellWebBrowser.h",
+    "rpcs3/Emu/Cell/Modules/cellSubDisplay.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSubDisplay.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutilAp.cpp",
+    "rpcs3/Emu/Cell/Modules/cellDaisy.cpp",
+    "rpcs3/Emu/Cell/Modules/cellFont.cpp",
+    "rpcs3/Emu/Cell/Modules/cellFont.h",
+    "rpcs3/Emu/Cell/Modules/cellFontFT.cpp",
+    "rpcs3/Emu/Cell/Modules/cellFontFT.h",
+    "rpcs3/Emu/Cell/Modules/cell_FreeType2.cpp"
+  ],
+  "modules": {
+    "cellMsgDialog": {
+      "state": "implemented",
+      "notes": "9 fonctions exportees sous la bibliotheque 'cellSysutil' (cellMsgDialog.cpp), plus exit_game en REG_HIDDEN_FUNC. Open et Open2 sont non bloquants : validation de type (bits hors 0x33F7 refusee) et de chaine (< 512 octets), coherence bouton/curseur/barre verifiee par type de bouton, puis ouverture de l'overlay et retour CELL_OK immediat. Le bit 0x4 (BG_INVISIBLE) est inverse par un XOR avant usage. Open() journalise todo puis appelle Open2 tel quel. OpenErrorCode traduit le code en chaine localisee puis ouvre un dialogue OK. Un dialogue deja ouvert donne CELL_SYSUTIL_ERROR_BUSY ; un DRAWING_BEGIN refuse propage l'erreur sysutil. Le callback est arme dans la file sysutil apres DRAWING_END."
+    },
+    "cellOskDialog": {
+      "state": "implemented",
+      "notes": "31 fonctions : 14 sous 'cellSysutil', 17 sous 'cellOskExtUtility'. LoadAsync valide les pointeurs et limit_length <= 512, refuse un second dialogue par CELL_SYSUTIL_ERROR_BUSY, cree l'overlay de facon bloquante puis emet CELL_SYSUTIL_OSKDIALOG_LOADED. GetSize ecrit toujours width 0 ou 1 et height 1. Le texte n'est rendu au jeu que par GetInputText (copie, resultat recalcule) et par UnloadAsync (resultat definitif puis destruction de l'overlay et CELL_SYSUTIL_OSKDIALOG_UNLOADED). En mode fenetre separee continue, la fermeture emet INPUT_ENTERED ou INPUT_CANCELED au lieu de FINISHED."
+    },
+    "cellFont": {
+      "state": "partial",
+      "notes": "85 fonctions sous 'cellFont'. La chaine d'ouverture et de dessin horizontale est reelle (stb_truetype interne, pas cell_FreeType2) : OpenFontMemory/OpenFontFile/OpenFontset/OpenFontInstance, Bind/UnbindRenderer, SetScalePixel, RenderSurfaceInit/SetScissor, GetHorizontalLayout, GetCharGlyphMetrics, RenderCharGlyphImage, Set/GetEffectSlant, GetRevisionFlags. Tout le reste valide ses pointeurs puis retourne CELL_OK sans ecrire la sortie : en particulier GenerateCharGlyph ne cree aucun glyphe, les getters verticaux, dpi, kerning, graphics et renderer renvoient OK avec des sorties non touchees, et InitializeWithRevision n'alloue aucune bibliotheque. Conséquence : un jeu qui mesure ou positionne du texte obtient des zeros."
+    },
+    "cellFontFT": {
+      "state": "stub",
+      "notes": "43 fonctions sous 'cellFontFT'. Reelles : InitLibraryFreeType(WithRevision) allouent un CellFontLibrary de la taille du type sans plus, GetRevisionFlags ecrit 0x43. GetInitializedRevisionFlags retourne CELL_OK sans ecrire. Les 39 autres (5 FTCacheStream_*, 27 FTFaceH_*, 7 FTManager_*) sont des UNIMPLEMENTED_FUNC qui retournent CELL_OK."
+    },
+    "cell_FreeType2": {
+      "state": "stub",
+      "notes": "155 fonctions exportees sous 'cell_FreeType2' (FT_* et FTC_*), toutes des UNIMPLEMENTED_FUNC qui retournent CELL_OK. Aucun FreeType n'est lie : toute fonction de cette bibliotheque rend un succes faux et ne touche pas ses sorties. cellFont n'en depend pas, il rasterise lui-meme."
+    },
+    "cellWebBrowser": {
+      "state": "stub",
+      "notes": "47 fonctions sous 'cellSysutil' (cellWebBrowser.cpp). 43 sont des todo qui retournent CELL_OK sans ecrire leurs sorties. Reelles mais vides de sens : Initialize stocke le system callback et l'arme avec WEBBROWSER_INITIALIZING_FINISHED, Shutdown (void) arme WEBBROWSER_SHUTDOWN_FINISHED, Estimate2 ecrit 1 Mio dans memSize. Aucune navigation, aucun composant web : Create et Navigate2 rendent OK sans creer d'objet."
+    },
+    "cellSubDisplay": {
+      "state": "partial",
+      "notes": "11 fonctions sous 'cellSubDisplay'. Init valide le parametre (version 1 a 3, mode REMOTEPLAY, 1 groupe et 1 pair, audio 2 canaux, formats et pitch imposes) puis retourne TOUJOURS CELL_SUBDISPLAY_ERROR_ZERO_REGISTERED (0x80029813) : l'ecran secondaire n'est jamais disponible et l'appelant doit traiter l'echec. GetRequiredMemory est reel (8 Mio en v1, 10 Mio en v2/v3) et GetTouchInfo recopie le tableau de touches interne (vide). End remet l'etat a zero sans arreter de flux."
+    },
+    "cellAuthDialogUtility": {
+      "state": "stub",
+      "notes": "3 fonctions (cellAuthDialog.cpp) : Open retourne 0x8002d202 si arg1 vaut 0, sinon CELL_OK ; Abort et Close retournent CELL_OK. Aucune boite, aucun callback, aucun etat : les codes 0x8002d201 et 0x8002d203 ne sont jamais produits."
+    },
+    "cellBGDLUtility": {
+      "state": "stub",
+      "notes": "4 fonctions (cellBgdl.cpp), toutes des todo qui retournent CELL_OK sans ecrire info ou mode : GetInfo/GetInfo2 laissent CellBGDLInfo non initialise chez l'appelant."
+    },
+    "cellPrintUtility": {
+      "state": "stub",
+      "notes": "14 fonctions (cellPrint.cpp). Init et Shutdown sont des UNIMPLEMENTED_FUNC qui retournent CELL_OK ; les 12 autres journalisent todo. LoadAsync, LoadAsync2, UnloadAsync et OpenConfig arment un callback sysutil avec CELL_OK alors qu'il n'y a ni imprimante ni configuration ; les getters n'ecrivent rien."
+    },
+    "cellSysutilAp": {
+      "state": "stub",
+      "notes": "3 fonctions (cellSysutilAp.cpp), deja inventoriees dans sysutil.json : GetRequiredMemSize retourne 1 Mio ; On et Off sont des todo qui retournent CELL_OK sans toucher la couche reseau, donc un jeu qui attend un point d'acces obtient un succes faux."
+    },
+    "cellDaisy": {
+      "state": "stub",
+      "notes": "23 fonctions exportees sous 'cellDaisy', 52 entrees REG_FNID (nom mangled C++ et variante _Q, quatre entrees pour les trois constructeurs ScatterGatherInterlock). Toutes journalisent todo et retournent CELL_OK, y compris _snprintf et les constructeurs : ni la file lock-free, ni le Lock, ni l'interlock ne mettent a jour la memoire partagee avec les SPU."
+    }
+  },
+  "stubs": [
+    {
+      "module": "cell_FreeType2",
+      "name": "cellFreeType2Ex",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Activate_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Add_Default_Modules",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Add_Module",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Alloc",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Angle_Diff",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Atan2",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Attach_File",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Attach_Stream",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Bitmap_Convert",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Bitmap_Copy",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Bitmap_Done",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Bitmap_Embolden",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Bitmap_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_CMapCache_Lookup",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_CMapCache_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_CeilFix",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_ImageCache_Lookup",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_ImageCache_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Manager_Done",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Manager_LookupFace",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Manager_LookupSize",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Manager_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Manager_RemoveFaceID",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_Node_Unref",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Cos",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_SBitCache_Lookup",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FTC_SBitCache_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_DivFix",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Done_Face",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Done_FreeType",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Done_Glyph",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Done_Library",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Done_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_FloorFix",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Free",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_BDF_Charset_ID",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_BDF_Property",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Char_Index",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Charmap_Index",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_CMap_Language_ID",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_First_Char",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Glyph",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Glyph_Name",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Kerning",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_MM_Var",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Module",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Multi_Master",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Name_Index",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Next_Char",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_PFR_Advance",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_PFR_Kerning",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_PFR_Metrics",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Postscript_Name",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_PS_Font_Info",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_PS_Font_Private",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Renderer",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Sfnt_Name",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Sfnt_Name_Count",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Sfnt_Table",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_SubGlyph_Info",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_Track_Kerning",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_TrueType_Engine_Type",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_X11_Font_Format",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Get_WinFNT_Header",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_Copy",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_Get_CBox",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_GlyphSlot_Own_Bitmap",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_Stroke",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_StrokeBorder",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_To_Bitmap",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Glyph_Transform",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Has_PS_Glyph_Names",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Init_FreeType",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Library_Version",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Add",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Finalize",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Find",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Insert",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Iterate",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Remove",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_List_Up",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Load_Char",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Load_Glyph",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Load_Sfnt_Table",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Matrix_Invert",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Matrix_Multiply",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_MulDiv",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_MulFix",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_New_Face",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_New_Library",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_New_Memory",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_New_Memory_Face",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_New_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Open_Face",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_OpenType_Free",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_OpenType_Validate",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Check",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Copy",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Decompose",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Done",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Embolden",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Get_BBox",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Get_Bitmap",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Get_CBox",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_GetInsideBorder",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Get_Orientation",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_GetOutsideBorder",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Render",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Reverse",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Transform",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Outline_Translate",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Realloc",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Remove_Module",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Render_Glyph",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Request_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_RoundFix",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Select_Charmap",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Select_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Charmap",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Char_Size",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Debug_Hook",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_MM_Blend_Coordinates",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_MM_Design_Coordinates",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Pixel_Sizes",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Renderer",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Transform",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Var_Blend_Coordinates",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Set_Var_Design_Coordinates",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Sfnt_Table_Info",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Sin",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stream_OpenGzip",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stream_OpenLZW",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_BeginSubPath",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_ConicTo",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_CubicTo",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_Done",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_EndSubPath",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_Export",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_ExportBorder",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_GetBorderCounts",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_GetCounts",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_LineTo",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_New",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_ParseOutline",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_Rewind",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Stroker_Set",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Tan",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_From_Polar",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_Length",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_Polarize",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_Rotate",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_Transform",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cell_FreeType2",
+      "name": "FT_Vector_Unit",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : aucun FreeType, sortie jamais ecrite"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTCacheStream_CacheEnd",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTCacheStream_CacheInit",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTCacheStream_CalcCacheIndexSize",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTCacheStream_End",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTCacheStream_Init",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_Close",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_FontFamilyName",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_FontStyleName",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetAscender",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxHeight",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxMaxX",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxMaxY",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxMinX",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxMinY",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetBoundingBoxWidth",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetCompositeCodes",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetGlyphImage",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetGlyphMetrics",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetKerning",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetMaxHorizontalAdvance",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetMaxVerticalAdvance",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderBufferSize",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderEffectSlant",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderEffectWeight",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderScale",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderScalePixel",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_GetRenderScalePoint",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_SetCompositeCodes",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_SetRenderEffectSlant",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_SetRenderEffectWeight",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_SetRenderScalePixel",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTFaceH_SetRenderScalePoint",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_CloseFace",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_Done_FreeType",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_Init_FreeType",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_OpenFileFace",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_OpenMemFace",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_OpenStreamFace",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFontFT",
+      "name": "FTManager_SetFontOpenMode",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK : ni face ni manager FreeType"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontInitializeWithRevision",
+      "why": "todo : verifie fc_size >= 24 et signale les flags inconnus, puis CELL_OK ; aucune bibliotheque n'est allouee ni marquee initialisee"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontEnd",
+      "why": "todo, CELL_OK ; le test UNINITIALIZED est code en dur a false"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetFontsetOpenMode",
+      "why": "todo : valide le pointeur puis CELL_OK, openMode jamais stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetFontOpenMode",
+      "why": "todo : valide le pointeur puis CELL_OK, openMode jamais stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontCreateRenderer",
+      "why": "todo : exige les trois pointeurs non nuls puis CELL_OK sans remplir CellFontRenderer"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontDestroyRenderer",
+      "why": "todo, CELL_OK ; ne libere ni ne detruit le renderer"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetupRenderScalePixel",
+      "why": "todo : exige un renderer lie puis CELL_OK, aucune echelle ecrite"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetupRenderScalePoint",
+      "why": "todo : exige un renderer lie puis CELL_OK, aucune echelle ecrite"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetupRenderEffectWeight",
+      "why": "todo : exige un renderer lie puis CELL_OK, rien n'est stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetupRenderEffectSlant",
+      "why": "todo : exige un renderer lie puis CELL_OK, rien n'est stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderCharGlyphMetrics",
+      "why": "todo : exige un renderer lie puis CELL_OK, metrics jamais ecrit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderCharGlyphMetricsVertical",
+      "why": "todo : exige un renderer lie puis CELL_OK, metrics jamais ecrit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetCharGlyphMetricsVertical",
+      "why": "todo : CELL_OK sans ecrire metrics"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetVerticalLayout",
+      "why": "todo : remet la structure a zero puis CELL_OK, aucune metrique verticale"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontEndLibrary",
+      "why": "todo, CELL_OK ; ne libere rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetFontIdCode",
+      "why": "todo, CELL_OK sans ecrire fontId/fontCode"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetEffectWeight",
+      "why": "todo, CELL_OK ; le poids n'est jamais stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetScalePoint",
+      "why": "todo, CELL_OK ; l'echelle point n'est jamais stockee"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontSetResolutionDpi",
+      "why": "todo, CELL_OK ; les dpi ne sont jamais stockes"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetKerning",
+      "why": "todo : remet CellFontKerning a zero et retourne CELL_OK, aucun kerning n'est calcule ni lu dans la police"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderScaledKerning",
+      "why": "todo : remet CellFontKerning a zero et retourne CELL_OK, aucun kerning n'est calcule"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetEffectWeight",
+      "why": "todo, CELL_OK sans ecrire la sortie"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderEffectWeight",
+      "why": "todo, CELL_OK sans ecrire la sortie"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderEffectSlant",
+      "why": "todo, CELL_OK sans ecrire la sortie"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetScalePixel",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetScalePoint",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderScalePixel",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetRenderScalePoint",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetResolutionDpi",
+      "why": "todo, CELL_OK sans ecrire hDpi/vDpi"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetInitializedRevisionFlags",
+      "why": "todo, CELL_OK sans ecrire le drapeau"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetGlyphExpandBufferInfo",
+      "why": "todo, CELL_OK sans ecrire pointN/contourN"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontAdjustGlyphExpandBuffer",
+      "why": "todo, CELL_OK ; ne redimensionne rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetLibrary",
+      "why": "todo : **library n'est jamais ecrit, le code dereference le pointeur de l'appelant puis recopie son libraryType"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGetBindingRenderer",
+      "why": "todo : n'ecrit *renderer que si font est nul (vm::null), sinon laisse la sortie intacte"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontVertexesGlyphRelocate",
+      "why": "todo : si vGlyph2 differe de vGlyph il met les deux pointeurs a nul, sinon ne fait rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGenerateCharGlyph",
+      "why": "todo : CELL_OK sans creer de glyphe ; l'appelant recoit OK et un pointeur non renseigne"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGenerateCharGlyphVertical",
+      "why": "todo : CELL_OK sans creer de glyphe"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontDeleteGlyph",
+      "why": "todo, CELL_OK ; ne libere rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphSetupVertexesGlyph",
+      "why": "todo, CELL_OK ; aucun sommet n'est produit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetOutlineControlDistance",
+      "why": "todo, CELL_OK sans ecrire controlDistance"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetVertexesGlyphSize",
+      "why": "todo, CELL_OK sans ecrire useSize"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetScalePixel",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetHorizontalShift",
+      "why": "todo, CELL_OK sans ecrire shiftX/shiftY"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetVerticalShift",
+      "why": "todo, CELL_OK sans ecrire shiftX/shiftY"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphGetOutlineVertexes",
+      "why": "todo : seule la branche contoursCount == 0 remplit vcount (4 zeros)"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphRenderImage",
+      "why": "todo : valide les pointeurs puis CELL_OK, aucun pixel ecrit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphRenderImageVertical",
+      "why": "todo : valide les pointeurs puis CELL_OK, aucun pixel ecrit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGlyphRenderImageHorizontal",
+      "why": "todo : valide les pointeurs puis CELL_OK, aucun pixel ecrit"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontRenderCharGlyphImageVertical",
+      "why": "todo, CELL_OK ; rien n'est dessine dans la surface"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontRenderCharGlyphImageHorizontal",
+      "why": "todo, CELL_OK ; rien n'est dessine dans la surface"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontOpenFontsetOnMemory",
+      "why": "todo : valide les pointeurs et signale que seul Unicode est gere, puis CELL_OK sans ouvrir de police"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontExtend",
+      "why": "todo : lit un mot a l'adresse a3 selon a1 == 0xcfe00000 puis CELL_OK"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontDelete",
+      "why": "todo, CELL_OK ; ne libere rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontPatchWorks",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontClearFileCache",
+      "why": "todo, CELL_OK ; ne vide rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontAdjustFontScaling",
+      "why": "todo, CELL_OK ; n'ajuste rien"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontControl",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontStatic",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontsetUSleep",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsSetFontRGBA",
+      "why": "todo : valide context/RGBA puis CELL_OK, la couleur n'est pas stockee"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsGetFontRGBA",
+      "why": "todo, CELL_OK sans ecrire la couleur"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsSetLineRGBA",
+      "why": "todo : valide puis CELL_OK, la couleur n'est pas stockee"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsGetLineRGBA",
+      "why": "todo, CELL_OK sans ecrire la couleur"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsSetScalePixel",
+      "why": "todo : valide puis CELL_OK, rien n'est stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsGetScalePixel",
+      "why": "todo, CELL_OK sans ecrire w/h"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsSetDrawType",
+      "why": "todo : valide puis CELL_OK, le type n'est pas stocke"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsGetDrawType",
+      "why": "todo, CELL_OK sans ecrire le type"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontGraphicsSetupDrawContext",
+      "why": "todo : valide graphics/context puis CELL_OK, le contexte n'est pas rempli"
+    },
+    {
+      "module": "cellFont",
+      "name": "cellFontEndGraphics",
+      "why": "todo, CELL_OK ; ne libere rien"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogLoadAsyncExt",
+      "why": "todo pur : CELL_OK sans rien charger"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtAddJapaneseOptionDictionary",
+      "why": "todo : lit jusqu'a 4 chemins et les journalise, aucun dictionnaire n'est charge"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtAddOptionDictionary",
+      "why": "todo : lit jusqu'a 10 entrees et les journalise, aucun dictionnaire n'est charge"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtEnableClipboard",
+      "why": "todo : pose un drapeau, le copier-coller n'existe pas"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtUpdateInputText",
+      "why": "todo : ne rafraichit pas le tampon de texte"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtEnableHalfByteKana",
+      "why": "todo : pose un drapeau que l'overlay n'utilise pas"
+    },
+    {
+      "module": "cellOskDialog",
+      "name": "cellOskDialogExtDisableHalfByteKana",
+      "why": "todo : pose un drapeau que l'overlay n'utilise pas"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserActivate",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfig",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfig2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigGetHeapSize",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigGetHeapSize2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetCustomExit",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetDisableTabs",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetErrorHook2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetFullScreen2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetFullVersion2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetFunction",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetFunction2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetHeapSize",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetHeapSize2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetMimeSet",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetNotifyHook2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetRequestHook2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetStatusHook2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetTabCount2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetUnknownMIMETypeHook2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetVersion",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetViewCondition2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigSetViewRect2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserConfigWithVer",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreate",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreate2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreateRender2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreateRenderWithRect2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreateWithConfig",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreateWithConfigFull",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserCreateWithRect2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserDeactivate",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserDestroy",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserDestroy2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserEstimate",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserGetUsrdataOnGameExit",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserNavigate2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserSetLocalContentsAdditionalTitleID",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserSetSystemCallbackUsrdata",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserUpdatePointerDisplayPos2",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebBrowserWakeupWithGameExit",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebComponentCreate",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebComponentCreateAsync",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellWebBrowser",
+      "name": "cellWebComponentDestroy",
+      "why": "todo, CELL_OK ; ni navigateur ni composant web, sortie non ecrite"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayInit",
+      "why": "valide le parametre puis retourne toujours CELL_SUBDISPLAY_ERROR_ZERO_REGISTERED (0x80029813) : l'initialisation ne reussit jamais"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayStart",
+      "why": "todo : passe un status interne a started, aucun flux video/audio"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayStop",
+      "why": "todo : passe un status interne a stopped, aucun arret de flux"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayGetPeerNum",
+      "why": "todo : retourne not_an_error(0), aucun pair"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayGetPeerList",
+      "why": "todo : ecrit *pNum = 0 et ne remplit aucune CellSubDisplayPeerInfo"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayGetVideoBuffer",
+      "why": "todo : renvoie le buffer interne, qui n'est jamais alloue (nul, taille 0)"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayAudioOutBlocking",
+      "why": "todo : valide groupId et le multiple de 1024 puis CELL_OK sans rien lire"
+    },
+    {
+      "module": "cellSubDisplay",
+      "name": "cellSubDisplayAudioOutNonBlocking",
+      "why": "todo : valide puis CELL_OK ; le drapeau audio_is_busy n'est jamais pose"
+    },
+    {
+      "module": "cellAuthDialogUtility",
+      "name": "cellAuthDialogOpen",
+      "why": "todo : 0x8002d202 si arg1 vaut 0, sinon CELL_OK ; aucune boite ni callback"
+    },
+    {
+      "module": "cellAuthDialogUtility",
+      "name": "cellAuthDialogAbort",
+      "why": "todo, CELL_OK ; aucun effet"
+    },
+    {
+      "module": "cellAuthDialogUtility",
+      "name": "cellAuthDialogClose",
+      "why": "todo, CELL_OK ; aucun effet"
+    },
+    {
+      "module": "cellBGDLUtility",
+      "name": "cellBGDLGetInfo",
+      "why": "todo, CELL_OK sans ecrire CellBGDLInfo"
+    },
+    {
+      "module": "cellBGDLUtility",
+      "name": "cellBGDLGetInfo2",
+      "why": "todo, CELL_OK sans ecrire CellBGDLInfo"
+    },
+    {
+      "module": "cellBGDLUtility",
+      "name": "cellBGDLSetMode",
+      "why": "todo, CELL_OK ; le mode n'est pas stocke"
+    },
+    {
+      "module": "cellBGDLUtility",
+      "name": "cellBGDLGetMode",
+      "why": "todo, CELL_OK sans ecrire le mode"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellSysutilPrintInit",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellSysutilPrintShutdown",
+      "why": "UNIMPLEMENTED_FUNC puis CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintLoadAsync",
+      "why": "todo, arme le callback avec CELL_OK sans imprimante"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintLoadAsync2",
+      "why": "todo, arme le callback avec CELL_OK sans imprimante"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintUnloadAsync",
+      "why": "todo, arme le callback avec CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintOpenConfig",
+      "why": "todo, arme le callback avec CELL_OK sans ouvrir de configuration"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintGetStatus",
+      "why": "todo, CELL_OK sans ecrire CellPrintStatus"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintGetPrintableArea",
+      "why": "todo, CELL_OK sans ecrire pixelWidth/pixelHeight"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintStartJob",
+      "why": "todo, CELL_OK ; aucun travail cree"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintEndJob",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintCancelJob",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintStartPage",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintEndPage",
+      "why": "todo, CELL_OK"
+    },
+    {
+      "module": "cellPrintUtility",
+      "name": "cellPrintSendBand",
+      "why": "todo, CELL_OK sans ecrire sendsize ni consommer le buffer"
+    },
+    {
+      "module": "cellSysutilAp",
+      "name": "cellSysutilApOn",
+      "why": "todo, CELL_OK ; la couche reseau n'est pas touchee"
+    },
+    {
+      "module": "cellSysutilAp",
+      "name": "cellSysutilApOff",
+      "why": "todo, CELL_OK ; aucun effet"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PushClose",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2GetPopPointer",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2CompletePopPointer",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2HasUnfinishedConsumer",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PushOpen",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PopClose",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PopOpen",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisy_snprintf",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_initialize",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_getNextHeadPointer",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_getNextTailPointer",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_completeConsume",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_completeProduce",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_pushOpen",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_pushClose",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_popOpen",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_popClose",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_1",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_2",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_9tor",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_probe",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_release",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_proceedSequenceNumber",
+      "why": "todo, CELL_OK ; file/lock/interlock non implementes, la memoire partagee n'est pas mise a jour"
+    }
+  ],
+  "absent": [],
+  "extra": {
+    "cellMsgDialog": {
+      "note_generale": "Bibliotheque d'enregistrement : 'cellSysutil'. cellMsgDialog_init() est appele depuis le DECLARE de cellSysutil, donc les NID de cellMsgDialogOpen/Open2/Close/Abort vivent dans l'export de cellSysutil.",
+      "callback": "CellMsgDialogCallback(buttonType, userData) est arme dans la file sysutil apres CELL_SYSUTIL_DRAWING_END. Codes : 1 pour OK et pour YES, 2 pour NO, 3 pour ESCAPE, -1 pour NONE.",
+      "cellMsgDialogOpen2": "Ouverture non bloquante. Parametres refuses par CELL_MSGDIALOG_ERROR_PARAM (0x8002b301) : pointeur nul, chaine de 512 octets ou plus, bits hors 0x33f7, curseur ou barre de progression incoherents avec le type de bouton. Retourne CELL_OK des que l'overlay est cree, le resultat arrive par le callback.",
+      "cellMsgDialogOpen": "Journalise todo puis delegue a Open2 sans autre traitement ; le conflit de type annonce en commentaire n'a pas d'effet observable dans RPCS3.",
+      "cellMsgDialogOpenErrorCode": "Traduit le code (table de chaines localisees, defaut 'An error has occurred') et ouvre un dialogue d'erreur bouton OK ; retourne le code de Open2.",
+      "cellMsgDialogOpenSimulViewWarning": "Ouvre un dialogue OK avec 'SimulView Warning' puis programme sa fermeture a 5 secondes.",
+      "cellMsgDialogClose": "Ne ferme pas immediatement : arme le thread de fermeture a now + delay millisecondes ; a l'echeance on_close(NONE), DRAWING_END, puis callback(-1). Dialogue absent ou appartenant a une autre source (savedata, jeu, trophee) -> CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED (0x8002b302).",
+      "cellMsgDialogAbort": "Sans dialogue ouvert retourne CELL_OK (comportement releve sur console, pas DIALOG_NOT_OPENED). Si la transition Open->Abort echoue : CELL_SYSUTIL_ERROR_BUSY. Ferme sans appeler le callback du jeu et relache l'interception des manettes.",
+      "fenetre_refusee": "Un second dialogue simultane est refuse avec CELL_SYSUTIL_ERROR_BUSY et le jeu doit reessayer ; le systeme garde un seul dialogue par source.",
+      "quirk_bg_invisible": "Le type recu est XORe avec CELL_MSGDIALOG_TYPE_BG_INVISIBLE (0x4) avant toute lecture des champs : la semantique du bit est inversee par rapport a l'enumeration."
+    },
+    "cellOskDialog": {
+      "note_generale": "Deux bibliotheques : 'cellSysutil' (14 fonctions, dont LoadAsync/UnloadAsync/GetInputText/Abort) et 'cellOskExtUtility' (17 fonctions Ext). Les deux blocs sont enregistres par cellSysutil_OskDialog_init() et par un DECLARE propre.",
+      "cycle": "LoadAsync (creation + CELL_SYSUTIL_OSKDIALOG_LOADED 0x0502) -> saisie -> fermeture par l'utilisateur : CELL_SYSUTIL_OSKDIALOG_FINISHED (0x0503), ou en fenetre separee continue INPUT_ENTERED (0x0505) / INPUT_CANCELED (0x0506) -> GetInputText (copie intermediaire) -> UnloadAsync (resultat definitif + destruction + UNLOADED 0x0504).",
+      "cellOskDialogLoadAsync": "Valide dialogParam, inputFieldInfo, message, init_text et limit_length <= 512 (sinon 0x8002b504). Dialogue deja charge -> CELL_SYSUTIL_ERROR_BUSY. Applique device mask, mode continu, langues, couleurs et layout avant de creer l'overlay ; emet LOADED avant de retourner CELL_OK.",
+      "cellOskDialogUnloadAsync": "Seul appel qui fige le resultat : OK 0, CANCELED 1, ABORT 2, NO_INPUT_TEXT 3. Recopie au plus numCharsResultString caracteres, termine par 0, detruit l'overlay et emet UNLOADED. C'est l'appel a faire en dernier.",
+      "cellOskDialogGetInputText": "Ne modifie pas l'etat. Recalcule le resultat : NO_INPUT_TEXT si le tampon est vide, sinon OK. Retourne 0x8002b302 (code MsgDialog) si aucun dialogue n'est charge.",
+      "cellOskDialogAbort": "Sans dialogue : 0x8002b302. Sinon resultat ABORT, fermeture forcee, et CELL_SYSUTIL_OSKDIALOG_FINISHED est emis meme quand le retour est une erreur (l'envoi n'est pas conditionne).",
+      "cellOskDialogGetSize": "Ecrit toujours *height = 1 et *width = 0 ou 1 selon le type ; ce n'est pas une taille en pixels.",
+      "fenetre_refusee": "Si l'overlay ne peut pas etre cree (init deja pris, donc dialogue existant), LoadAsync retourne CELL_SYSUTIL_ERROR_BUSY et n'emet rien ; le jeu doit abandonner ou reessayer.",
+      "cellOskDialogExtSendFinishMessage": "Reelle : ferme l'overlay avec le motif fourni (CONFIRM/CANCEL) et retourne 0x8002b302 si le dialogue n'est pas charge.",
+      "cellOskDialogExtRegisterConfirmWordFilterCallback": "Reelle : le callback est appele sur CONFIRM avec le texte courant, peut le reecrire, et le code attend sa fin avant de rendre le texte."
+    },
+    "cellFont": {
+      "note_generale": "85 fonctions, aucune absence. Le rasteriseur est stb_truetype integre : cell_FreeType2 n'est jamais appele.",
+      "reelles": "OpenFontMemory (stbtt sur le buffer fourni, echec -> 0x8054000b), OpenFontFile (lit via vfs, alloue dans vm::main, libere par CloseFont), OpenFontset (table type -> /dev_flash/data/font/*.TTF ; les types _SET retombent sur RD-R-LATIN.TTF ; type inconnu -> 0x80540008), OpenFontInstance (copie renderer/scale/slant/stbfont), BindRenderer/UnbindRenderer, SetScalePixel, RenderSurfaceInit, RenderSurfaceSetScissor, GetHorizontalLayout, GetCharGlyphMetrics (partiel), RenderCharGlyphImage, Set/GetEffectSlant, GetRevisionFlags.",
+      "cellFontGetRevisionFlags": "Ecrit 100 en dur ; cellFontFTGetRevisionFlags ecrit 0x43. Les deux valeurs divergent.",
+      "cellFontBindRenderer": "Exige renderer->systemReserved[0x10] non nul ; renderer deja lie -> 0x80540020 ; UnbindRenderer sans lien -> 0x80540021.",
+      "cellFontSetEffectSlant": "Refuse hors [-1, 1] par 0x80540002 et stocke la valeur ; c'est un des rares setters qui persiste quelque chose.",
+      "cellFontGetCharGlyphMetrics": "Remplit width, height, h_bearingX et h_advance via stbtt ; h_bearingY et tous les champs v_* restent a zero.",
+      "cellFontRenderCharGlyphImage": "Rasterise et copie ligne a ligne, mais utilise surface->width comme pas de ligne et ignore widthByte/pixelSizeByte : correct seulement pour une surface 8 bits dont la largeur egale le pas. Exige un renderer lie, sinon 0x80540021.",
+      "cellFontRenderSurfaceSetScissor": "Clippe en coordonnees absolues et remplace le rectangle precedent ; il n'intersecte pas avec le scissor courant.",
+      "cellFontInitializeWithRevision": "Ne cree pas d'etat de bibliotheque : le test UNINITIALIZED de toutes les autres fonctions est code en dur a false, donc aucun appel ne peut echouer pour ce motif.",
+      "consequence": "Un jeu qui positionne du texte par les getters (vertical, dpi, kerning, graphics, renderer) recoit CELL_OK et des valeurs non ecrites : le symptome est un texte mal place ou invisible, pas une erreur."
+    },
+    "cellFontFT": {
+      "valeur_revision": "cellFontFTGetRevisionFlags ecrit 0x43 ; cellFontGetRevisionFlags ecrit 100.",
+      "cellFontInitLibraryFreeType": "Alloue un CellFontLibrary dans vm::main et rend un pointeur non nul, sans cache ni face : les 39 fonctions FTFaceH_/FTManager_/FTCacheStream_ ne pourront rien faire avec."
+    },
+    "cell_FreeType2": {
+      "note_generale": "155 fonctions, 155 stubs. Les noms sont ceux de FreeType 2 (FT_Init_FreeType, FT_New_Face, FT_Load_Glyph, FT_Render_Glyph, FTC_*). Rien n'est implemente : un jeu qui appelle FT_Init_FreeType puis FT_New_Face obtient deux CELL_OK et des handles nuls."
+    },
+    "cellWebBrowser": {
+      "note_generale": "47 fonctions sous 'cellSysutil' (cellWebBrowser_init appele depuis le DECLARE de cellSysutil). Aucune n'ouvre de navigateur.",
+      "cellWebBrowserInitialize": "Stocke le system callback et l'arme immediatement avec WEBBROWSER_INITIALIZING_FINISHED ; le userdata transmis est celui du module, jamais renseigne par cellWebBrowserSetSystemCallbackUsrdata (qui est un stub).",
+      "cellWebBrowserShutdown": "Fonction void : arme le system callback avec WEBBROWSER_SHUTDOWN_FINISHED. Si Initialize n'a pas ete appele, le callback est nul et l'arme echoue silencieusement.",
+      "cellWebBrowserEstimate2": "Seule fonction qui ecrit une sortie : 1 Mio dans memSize, sans rapport avec un besoin reel."
+    },
+    "cellSubDisplay": {
+      "cellSubDisplayInit": "Retourne toujours 0x80029813 (ZERO_REGISTERED = aucun pair enregistre) apres avoir valide le parametre et stocke func/userdata : l'appelant voit un echec, mais l'etat interne est partiellement arme et End le nettoie.",
+      "validation": "Le parametre doit respecter version 1 a 3, mode REMOTEPLAY, nGroup = nPeer = 1, audio 2 canaux et un format video parmi A8R8G8B8, R8G8B8A8 (480x272, pitch 1920 ou 2048) et YUV420 (uniquement en v3) ; tout ecart -> 0x80029854.",
+      "cellSubDisplayGetRequiredMemory": "Retourne not_an_error(8 Mio) en v1 et 10 Mio en v2 et v3, apres la meme validation que Init."
+    },
+    "cellAuthDialogUtility": {
+      "note_generale": "Bibliotheque d'enregistrement 'cellAuthDialogUtility' ; les codes d'erreur sont explicitement inconnus dans RPCS3 (0x8002d201, 0x8002d203 jamais produits)."
+    },
+    "cellSysutilAp": {
+      "note_generale": "Recoupe sysutil.json, famille 'sysutil'. On retourne CELL_OK sans configurer de point d'acces : le jeu croit le reseau sans fil actif."
+    },
+    "cellDaisy": {
+      "note_generale": "23 fonctions, 52 entrees REG_FNID (nom mangled _ZN et variante _QN), quatre pour les constructeurs ScatterGatherInterlock. Contrat de succes faux : les files lock-free rendent des pointeurs non initialises et les verrous ne posent aucun drapeau en memoire partagee."
+    }
+  }
+}

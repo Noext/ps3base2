@@ -221,6 +221,79 @@ inline uint32_t check_list_args(const ListArgs& a, Op op) {
     return 0;
 }
 
+/* Whether the operation continues after a callback wrote `result` in the
+ * CellSaveDataCBResult. Only CBRESULT_OK_NEXT (0) means "next entry": OK_LAST
+ * (1) and OK_LAST_NOCONFIRM (2) end the operation, and a negative value is an
+ * error the caller reports. RPCS3 reads the same word at every callback
+ * (cellSaveData.cpp:1251-1257 clears the result before handing it to funcDone,
+ * which is only reached when the title did not end the operation).
+ *
+ * This is the LEGO boot case: the title writes 1 and the runtime that ignores
+ * it calls the file callback anyway. */
+inline bool stat_continues(int32_t cbresult) { return cbresult == CBRESULT_OK_NEXT; }
+
+/* The three answers funcStat can give. RPCS3 accepts ONLY 1 as "ended"
+ * (cellSaveData.cpp:1697-1707); 2 (OK_LAST_NOCONFIRM) belongs to the file
+ * callback, and anything else -- including a negative value -- is a callback
+ * error that must surface as CBRESULT, not as a silent success. */
+enum class StatOutcome { Next, Last, Error };
+
+inline StatOutcome stat_outcome(int32_t cbresult) {
+    if (cbresult == CBRESULT_OK_NEXT) return StatOutcome::Next;
+    if (cbresult == CBRESULT_OK_LAST) return StatOutcome::Last;
+    return StatOutcome::Error;
+}
+
+/* After funcList returns OK_NEXT, the number of entries the title wrote into
+ * fixedList decides what happens: zero means it picked nothing, and the
+ * console's browser result is "cancelled"; one or more means delete_save runs
+ * for each of them and funcDone is delivered
+ * (cellSaveData.cpp:1230-1257). */
+enum class DeleteSelection { Cancel, Delete };
+
+inline DeleteSelection delete_selection(uint32_t fixed_list_num) {
+    return fixed_list_num == 0 ? DeleteSelection::Cancel : DeleteSelection::Delete;
+}
+
+/* A deletion is never implied. `fixedListNum > 0` is a DISPLAY filter on the
+ * console, not an order to delete: delete_save runs only after the browser and
+ * a confirmation (scan/savedata-list-flow.json). Our runtime has neither, so a
+ * deletion must be named explicitly AND enabled:
+ *   PS3BASE_SAVEDATA_DELETE=1  PS3BASE_SAVEDATA_DELETE_ONLY=<dirName>
+ * and the name must be one this call enumerated. */
+inline bool delete_allowed(bool enabled, const std::string& only, const std::string& name) {
+    return enabled && !only.empty() && !name.empty() && only == name;
+}
+
+/* --- the headless policy -------------------------------------------------
+ * Decision docs/conformite/decisions/ui-systeme.md. With no window, the
+ * runtime answers as a player who presses "validate" on the default choice:
+ * the most recent USABLE save, or "new save" when there is none. An entry whose
+ * PARAM.SFO could not be read is not usable and is skipped -- choosing it would
+ * hand the title a save it cannot load.
+ *
+ * PS3BASE_UI=cancel restores the console's headless answer (CELL_CANCEL). */
+enum class UiPolicy { Default, Cancel };
+
+inline UiPolicy ui_policy_from(bool cancel_requested) {
+    return cancel_requested ? UiPolicy::Cancel : UiPolicy::Default;
+}
+
+/* Index of the entry the default choice lands on, or -1 for "new save".
+ * Most recent mtime wins; equal mtimes are broken by dir name, so the answer is
+ * deterministic across runs. */
+inline int newest_usable(const std::vector<Entry>& e) {
+    int best = -1;
+    for (int i = 0; i < static_cast<int>(e.size()); i++) {
+        if (!e[i].has_sfo) continue;
+        if (best < 0 || e[i].mtime > e[best].mtime ||
+            (e[i].mtime == e[best].mtime && e[i].dir_name < e[best].dir_name)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
 /* The CellSaveDataDoneGet the done callback receives, refs/.../cellSaveData.h:320-327:
  *   be s32 excResult; char dirName[32]; be s32 sizeKB; be s32 hddFreeSizeKB;
  *   char reserved[64]; */
@@ -255,17 +328,6 @@ inline DoneGet done_of(bool had_directory, const std::string& dir_name,
     return d;
 }
 
-/* Reaches write_param, which lives in an anonymous namespace in cellSaveData.cpp.
- * It takes no ppu::Context, so the guard and the PARAM.SFO it writes are testable
- * without a guest. Defined in cellSaveData.cpp. */
-void write_param_for_test(const std::string& dir, const std::string& dir_name, uint32_t param);
-
-/* Writes what build_param_sfo produces, from plain values, so a header-only test
- * can read the bytes back. Defined in cellSaveData.cpp. */
-void write_sfo_for_test(const std::string& dir, const std::string& title,
-                        const std::string& subtitle, const std::string& detail,
-                        uint32_t attribute, const std::string& dir_name,
-                        const std::string& list_param);
 }  // namespace savedata
 }  // namespace hle
 

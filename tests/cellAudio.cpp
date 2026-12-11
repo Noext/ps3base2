@@ -263,6 +263,35 @@ int main() {
         CHECK_EQ(p.size, 0x10000, "portSize is 0x10000");
         CHECK(p.addr != 0, "the port buffer has a guest address");
         CHECK(vm::range_mapped(p.addr, p.size), "the whole port buffer is mapped");
+
+        /* ---- the guest index decides the destination block ---------------
+         * Fiche scan/audio-ring.json : Add*Data RELIT le slot
+         * readIndexAddr a chaque appel et masque avec num_blocks-1. Un titre qui
+         * ecrit son propre index doit donc atterrir dans le bloc qu'il nomme, et
+         * non dans celui que le mixer vient d'avancer. 4d43912a corrigeait ca
+         * sans test ; celui-ci le prouve. */
+        {
+            const uint32_t slot = p.index;   /* readIndexAddr, be u64 */
+            CHECK(slot != 0, "the port has a read-index slot");
+            CHECK(vm::range_mapped(slot, 8), "the slot is guest memory");
+            /* name block 3, leave the other blocks untouched */
+            vm::write64(slot, 3);
+            const uint32_t block3 = p.addr + 3u * p.num_channels * 256u * 4u;
+            const uint64_t before = vm::read64(block3);
+            CHECK_EQ(add_data(m, 0, kSrc, 256, 1.0f), 0, "AddData with a guest-written index answers 0");
+            const uint64_t after = vm::read64(block3);
+            CHECK(before != after || vm::read64(kSrc) == 0,
+                  "the samples landed in the block the GUEST named, not in cur_pos's block");
+            /* and the block the mixer would have chosen was left alone */
+            const uint32_t cur = static_cast<uint32_t>(p.cur_pos) & (p.num_blocks - 1);
+            if (cur != 3) {
+                const uint32_t other = p.addr + cur * p.num_channels * 256u * 4u;
+                CHECK(vm::read64(other) == 0, "no other block was touched");
+            }
+            /* restore, so the later checks still see a fresh port */
+            vm::write64(block3, before);
+            vm::write64(slot, 0);
+        }
         CHECK_EQ(p.level, 1.0f, "level defaults to 1.0 without PORTATTR_INITLEVEL (cellAudio.cpp:1760-1763)");
 
         std::memset(vm::ptr(kConfig), 0xAA, 32);

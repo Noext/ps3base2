@@ -103,17 +103,26 @@ uint32_t to_guest(uint32_t ea, uint32_t capacity, const std::string& text) {
     return n;
 }
 
-/* Raise a sysutil event to the callbacks the title registered. */
+/* Raise a sysutil event to the callbacks the title registered.
+ *
+ * The slot is resolved when the queue is drained, and the callback's three
+ * arguments are (status, param, userdata). Getting that wrong is not cosmetic:
+ * seam S1 of docs/conformite/audit/sysutil.md measured the old call sending
+ * (code, userdata) -- so the title's own pointer arrived in `param` and
+ * `userdata` was NULL, and any title that reads its context back from the
+ * third argument dereferenced null. cellNetCtl.cpp:74-82 has the same shape. */
 void post_event(uint32_t code) {
-    for (int slot = 0; slot < 4; slot++) {
-        const uint32_t fn = callback_function(slot);
-        if (!fn) continue;
-        const uint32_t arg = callback_arg(slot);
-        LOG_INFO("cellOsk", "event 0x%04x -> callback slot %d (0x%08x)", code, slot, fn);
-        sysutil_post([fn, arg, code](ppu::Context& c) {
-            call_guest(c, fn, static_cast<uint64_t>(code), static_cast<uint64_t>(arg));
-        });
-    }
+    /* One queue entry per event, delivered to every registered slot at drain
+     * time, so a callback registered after the call still receives it. */
+    sysutil_post([code](ppu::Context& c) {
+        for (int slot = 0; slot < 4; slot++) {
+            const uint32_t fn = callback_function(slot);
+            if (!fn) continue;
+            const uint32_t arg = callback_arg(slot);
+            LOG_INFO("cellOsk", "event 0x%04x -> callback slot %d (0x%08x)", code, slot, fn);
+            call_guest(c, fn, static_cast<uint64_t>(code), 0, static_cast<uint64_t>(arg));
+        }
+    });
 }
 
 }  // namespace

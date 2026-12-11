@@ -6,6 +6,7 @@
 #include "runtime/vfs.h"
 
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -66,6 +67,12 @@ Permission& perm() {
 }
 
 void reset_perm() { perm() = Permission{}; }
+
+/* Whether a Check has ever established the content permission. It survives
+ * reset_perm(), which ContentPermit calls: RPCS3's GetSizeKB tests the access
+ * lock (perm.init), not the current mode, so a GetSizeKB after Check->Permit
+ * answers CELL_OK there and FAILURE here (audit/sizekb-review.md). */
+bool g_perm_init = false;
 
 void write_size(uint32_t ea, int32_t free_kb, int32_t size_kb, int32_t sys_kb) {
     /* CellGameContentSize { be s32 hddFreeSizeKB; be s32 sizeKB; be s32 sysSizeKB; }
@@ -129,6 +136,7 @@ HLE_FUNC(cellGame, cellGameBootCheck) {
 
     const BootMode m = boot_mode_from_category(cat);
     p.mode = m.mode;
+    g_perm_init = true;
     p.sfo = chosen;
     p.exists = true;
     if (m.from_patch_dir) {
@@ -162,6 +170,7 @@ HLE_FUNC(cellGame, cellGamePatchCheck) {
     }
     Permission& p = perm();
     p.mode = CheckMode::Patch;
+    g_perm_init = true;
     p.dir_name = vfs::patch_sfo().str("TITLE_ID");
     p.guest_dir = vfs::patch_root();
     p.sfo = vfs::patch_sfo();
@@ -202,6 +211,7 @@ HLE_FUNC(cellGame, cellGameDataCheck) {
     p.dir_name = name;
     p.can_create = type == GAMETYPE_GAMEDATA;
     p.mode = CheckMode::GameData;
+    g_perm_init = true;
     p.guest_dir = dir;
     p.exists = have_sfo;
     if (have_sfo) p.sfo = sfo;
@@ -353,94 +363,124 @@ HLE_FUNC(cellGame, cellGameCreateGameData) {
     ret(ctx, RET_OK);
 }
 
-/* cellGameGetParamInt(id, value)
- * refs/.../cellGame.cpp:1419-1460. Three integer keys only: PARENTAL_LEVEL (102),
- * RESOLUTION (103), SOUND_FORMAT (104) (refs/.../cellGame.h:97-99). An id outside
- * that set is INVALID_ID, and a key the SFO does not carry yields 0 -- the reference
- * reads psf::get_integer(perm.sfo, key, 0) and only warns.
+/* cellGameGetSizeKB(size)
+ * Fiche docs/conformite/scan/gamedata.json (cellGame.cpp get_size_kb).
  *
- * This title asks for PARENTAL_LEVEL (102) right after boot; the import used to be
- * unimplemented, and the title read the error code as its own value and walked into
- * cellGameContentErrorDialog(102, -41937664) -- the "Not enough free space" box that
- * ended the run. */
+ * The answer is the size of what the last Check established: the temporary
+ * _GDATA_* directory right after cellGameCreateGameData, otherwise the game
+ * directory. Three details a title can tell apart:
+ *   - *size is zeroed before the lock, so a failure leaves 0;
+ *   - a directory that does not exist is CELL_OK with 0 (the normal state
+ *     before creation), not NODATA;
+ *   - the call takes ~200 ms, and 1 ms when the measurement failed early.
+ * A mode that was never established is FAILURE (not BUSY), and a directory
+ * that exists but cannot be measured is ACCESS_ERROR.
+ *
+ * The 200 ms is a timing a title can tell apart and time a boot does not have
+ * to spend, so it is paid only when PS3BASE_SIZEKB_BUDGET is set: the console's
+ * own budget, not a constant added after the measurement. */
+HLE_FUNC(cellGame, cellGameGetSizeKB) {
+    const uint32_t size_ea = a32(ctx, 0);
+    if (!size_ea || !vm::range_mapped(size_ea, 4)) return ret(ctx, ERR_PARAM);
+    vm::write32(size_ea, 0);
+
+    Permission& p = perm();
+    if (!g_perm_init) {
+        LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
+        return ret(ctx, ERR_FAILURE);
+    }
+    /* The temporary directory wins while a creation is in flight. It is a HOST
+     * path; the permission's directory is a GUEST path and must go through
+     * vfs::host_path before any host call, or the answer is always "absent"
+     * (measured: /dev_hdd0 does not exist on the host, so this returned 0 KB
+     * for every real directory and ACCESS_ERROR was unreachable). */
+    /* The fallback is always the HDD game directory, translated: perm.guest_dir
+     * is /dev_bdvd/PS3_GAME in disc mode and a HOST path in patch mode, neither
+     * of which is where the game data lives (audit/sizekb-review.md). */
+    const std::string dir = p.temp_host.empty() ? vfs::host_path("/dev_hdd0/game/" + p.dir_name)
+                                                : p.temp_host;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto elapsed_us = [&]() {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0)
+                .count());
+    };
+
+    std::error_code ec;
+    const bool exists = !dir.empty() && std::filesystem::exists(dir, ec);
+    const bool budget_on = std::getenv("PS3BASE_SIZEKB_BUDGET") != nullptr;
+    uint64_t bytes = 0;
+    if (exists) {
+        /* increment(ec), not operator++(): the throwing overload escapes the
+         * handler as a host exception, and ppu_runtime's call site is not
+         * wrapped in a try. A directory that cannot be walked is
+         * ACCESS_ERROR, decided here and returned as a code. */
+        std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        while (!ec && it != end) {
+            std::error_code fe;
+            /* Each file is rounded UP to a whole KiB before summing, then the
+             * total is divided once (cellGame.cpp:1680, File.cpp:2870). A raw
+             * byte sum reports 0 KB for 100 files of 1 byte. */
+            if (it->is_regular_file(fe)) {
+                const uint64_t sz = it->file_size(fe);
+                bytes += (sz + 1023u) & ~uint64_t(1023);
+            }
+            it.increment(ec);
+        }
+        if (ec) {
+            LOG_WARN("cellGame", "cellGameGetSizeKB: '%s' cannot be measured: %s", dir.c_str(),
+                     ec.message().c_str());
+            if (budget_on)
+                std::this_thread::sleep_for(
+                    std::chrono::microseconds(cellgame::size_kb_remaining_us(false)));
+            return ret(ctx, ERR_ACCESS);
+        }
+    }
+    const uint32_t budget = budget_on ? cellgame::size_kb_remaining_us(exists) : 0u;
+    if (budget) {
+        std::this_thread::sleep_for(
+            std::chrono::microseconds(cellgame::remaining_us(budget, elapsed_us())));
+    }
+    const int32_t kb = exists ? cellgame::kb_of(bytes) : 0;
+    vm::write32(size_ea, static_cast<uint32_t>(kb));
+    LOG_INFO("cellGame", "cellGameGetSizeKB -> %d KB (%s)", kb, dir.c_str());
+    ret(ctx, RET_OK);
+}
+
+/* cellGameGetParamInt(id, value)
+ * Fiche docs/conformite/scan/boot-cellgame.json (cellGame.cpp:1630-1672).
+ *
+ * The integer ids are 102/103/104 only; anything else is INVALID_ID. A key
+ * absent from the SFO writes 0 and answers OK -- a title that asks for a
+ * resolution the SFO does not carry is told "0", not "error". With no Check
+ * behind it, the answer is FAILURE, because there is no SFO to read.
+ *
+ * gta-xbox-runtime: the output word is checked as an EXTENT before it is
+ * written, not only for null -- a non-zero but unmapped pointer is the same
+ * fault as a null one, one store later. */
 HLE_FUNC(cellGame, cellGameGetParamInt) {
     const uint32_t id = a32(ctx, 0);
-    const uint32_t value_ea = a32(ctx, 1);
-    if (!value_ea) return ret(ctx, ERR_PARAM);
+    const uint32_t out = a32(ctx, 1);
+    if (!out) return ret(ctx, ERR_PARAM);
+    if (!vm::range_mapped(out, 4)) return ret(ctx, ERR_PARAM);
 
     Permission& p = perm();
     if (p.mode == CheckMode::NotSet) {
         LOG_WARN("cellGame", "cellGameGetParamInt(%u): no Check established content permission", id);
         return ret(ctx, ERR_FAILURE);
     }
-    const char* key = nullptr;
-    if (id == 102) key = "PARENTAL_LEVEL";
-    else if (id == 103) key = "RESOLUTION";
-    else if (id == 104) key = "SOUND_FORMAT";
+    const char* key = int_key_for(id);
     if (!key) {
         LOG_WARN("cellGame", "cellGameGetParamInt: invalid id %u", id);
         return ret(ctx, ERR_INVALID_ID);
     }
-    if (!vm::range_mapped(value_ea, 4)) return ret(ctx, ERR_PARAM);
-    const uint32_t value = p.sfo.num(key);
-    if (!value) LOG_INFO("cellGame", "cellGameGetParamInt(%u): key '%s' absent", id, key);
-    vm::write32(value_ea, value);
-    LOG_INFO("cellGame", "cellGameGetParamInt(%u) -> %u", id, value);
-    ret(ctx, RET_OK);
-}
-
-/* cellGameGetSizeKB(size)
- * refs/.../cellGame.cpp:1630-1687. Reports the size of the GAMEDATA directory in
- * KiB, the directory cellGameDataCheck established. The reference zeroes the output
- * first, then walks the directory: an absent directory is CELL_OK with size 0, a
- * walk that fails on a present directory is ACCESS_ERROR.
- *
- * This title calls it on its boot path (import index 93, and cellGameDataCheck is
- * 92 right before it). It was unimplemented, so the title read whatever the output
- * slot held and its own "is there room" arithmetic went negative --
- * cellGameContentErrorDialog(102, -41937664), the "Not enough free space" box that
- * ended every run. -41937664 is exactly -(40*1024*1024 - 256), the free-space
- * constant this port reports, read out of a slot that was never written. */
-HLE_FUNC(cellGame, cellGameGetSizeKB) {
-    const uint32_t size_ea = a32(ctx, 0);
-    if (!size_ea) return ret(ctx, ERR_PARAM);
-    if (!vm::range_mapped(size_ea, 4)) return ret(ctx, ERR_PARAM);
-    /* Always reset to 0 at start, is the reference's own comment. */
-    vm::write32(size_ea, 0);
-
-    Permission& p = perm();
-    if (p.mode == CheckMode::NotSet) {
-        LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
-        return ret(ctx, ERR_FAILURE);
-    }
-
-    const std::string host =
-        !p.temp_host.empty() ? p.temp_host : vfs::host_path(p.guest_dir);
-    std::error_code ec;
-    if (host.empty() || !fsys::exists(host, ec)) {
-        /* refs/.../cellGame.cpp:1672-1675: a missing directory is CELL_OK, size 0. */
-        LOG_INFO("cellGame", "cellGameGetSizeKB -> 0 (no directory at '%s')", p.guest_dir.c_str());
-        ret(ctx, RET_OK);
-        return;
-    }
-
-    uint64_t bytes = 0;
-    bool bad = false;
-    for (const auto& de : fsys::recursive_directory_iterator(host, ec)) {
-        if (ec) { bad = true; break; }
-        if (!de.is_regular_file(ec) || ec) continue;
-        const auto n = de.file_size(ec);
-        if (ec) continue;
-        bytes += static_cast<uint64_t>(n);
-    }
-    if (bad || ec) {
-        LOG_WARN("cellGame", "cellGameGetSizeKB: cannot walk '%s'", host.c_str());
-        return ret(ctx, ERR_ACCESS);
-    }
-    const uint32_t kb = static_cast<uint32_t>(bytes / 1024);
-    vm::write32(size_ea, kb);
-    LOG_INFO("cellGame", "cellGameGetSizeKB -> %u KiB ('%s', %llu bytes)", kb, p.guest_dir.c_str(),
-             static_cast<unsigned long long>(bytes));
+    const bool has = p.sfo.ints.count(key) != 0;
+    const uint32_t value = has ? p.sfo.num(key, 0) : 0;
+    uint32_t written = 0;
+    const int32_t rc = get_param_int(id, has, value, &written);
+    if (rc < 0) return ret(ctx, rc);
+    vm::write32(out, written);
+    LOG_INFO("cellGame", "cellGameGetParamInt(%u) -> %u%s", id, written, has ? "" : " (absent)");
     ret(ctx, RET_OK);
 }
 
@@ -500,6 +540,38 @@ HLE_FUNC(cellGame, cellGameSetParamString) {
  * application for the *_EXIT types; this runtime does not terminate a guest
  * for a dialog, so those types still raise the dialog and the log says the
  * termination was not acted upon. */
+/* cellGameGetDiscContentInfoUpdatePath(char* updatePath) -- cellGame.cpp:1685-1693.
+ * The reference validates the pointer and answers CELL_OK WITHOUT writing, which
+ * leaves the caller reading whatever its own stack held. gta imports it while
+ * preparing a disc-installed game, so it is on a real path. Our answer is the
+ * truthful one: an empty path, which a caller reads as "no update available".
+ * The deviation is stated rather than hidden. */
+/* cellGameDeleteGameData(dirName) -- cellGame.cpp:1336+. lego imports it and it
+ * had NO handler: the export fell through to the unresolved branch, which answers
+ * r3 = 0 (CELL_OK) without deleting anything -- a title told the game data was
+ * gone when every byte was still on disk.
+ *
+ * scan/game-delete-impl.md lists what implementing it honestly needs, and two of
+ * the five are not small: X1 the boot category (our from_patch_dir would refuse a
+ * HDD game), X5 Psf::load reads its entry lengths without bounds and would fault
+ * on the very entry it has to classify. Until those exist, CELL_ENOSYS. Note that
+ * the function never returns BUSY, and NOTFOUND means "the SFO cannot be opened",
+ * not "the directory is absent" -- both worth knowing before someone writes it. */
+HLE_FUNC(cellGame, cellGameDeleteGameData) {
+    LOG_WARN("cellGame", "DeleteGameData(\"%s\"): not implemented -> CELL_ENOSYS",
+             gstr(a32(ctx, 0)).c_str());
+    ret(ctx, static_cast<int32_t>(0x80010003));
+}
+
+HLE_FUNC(cellGame, cellGameGetDiscContentInfoUpdatePath) {
+    const uint32_t path = a32(ctx, 0);
+    if (!path) return ret(ctx, 0x8002cb07);   /* CELL_GAME_ERROR_PARAM */
+    if (!vm::range_mapped(path, 1)) return ret(ctx, 0x8002cb07);
+    vm::ptr(path)[0] = 0;   /* empty: there is no update path to report */
+    LOG_INFO("cellGame", "GetDiscContentInfoUpdatePath -> \"\" (no update), CELL_OK");
+    ret(ctx, 0);
+}
+
 HLE_FUNC(cellGame, cellGameContentErrorDialog) {
     const uint32_t type = a32(ctx, 0);
     const int32_t need_kb = s32(ctx, 1);

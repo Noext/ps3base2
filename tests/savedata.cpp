@@ -242,6 +242,72 @@ int main() {
               "a directory that is already gone reports NODATA, not success");
     }
 
+    /* --- 9. the callback result word, and what a fixed list means ---------
+     * stat_continues: only CBRESULT_OK_NEXT keeps the operation going. The
+     * LEGO boot case is a funcStat that writes 1; a runtime that ignores the
+     * word calls funcFile anyway. A negative result is an error, not "go on".
+     * delete_selection: zero entries in fixedList is "cancelled", anything
+     * else is a real deletion whose funcDone is delivered per entry. */
+    CHECK(sd::stat_continues(sd::CBRESULT_OK_NEXT), "result 0 (OK_NEXT) continues the operation");
+    CHECK(!sd::stat_continues(sd::CBRESULT_OK_LAST), "result 1 (OK_LAST) ends the operation");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_NEXT) == sd::StatOutcome::Next, "outcome 0 is Next");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_LAST) == sd::StatOutcome::Last,
+          "outcome 1 is Last -- RPCS3 accepts only 1 as 'ended' for funcStat");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_LAST_NOCONFIRM) == sd::StatOutcome::Error,
+          "outcome 2 belongs to the file callback, not to funcStat: it is an error here");
+    CHECK(sd::stat_outcome(-1) == sd::StatOutcome::Error, "a negative callback result is an error");
+    CHECK(sd::stat_outcome(3) == sd::StatOutcome::Error, "an unknown positive result is an error");
+    CHECK(sd::delete_selection(0) == sd::DeleteSelection::Cancel,
+          "a delete list with no fixed entry is a cancel, not a deletion");
+    CHECK(sd::delete_selection(1) == sd::DeleteSelection::Delete,
+          "one fixed entry means one deletion");
+    CHECK(sd::delete_selection(3) == sd::DeleteSelection::Delete,
+          "three fixed entries still mean deletion");
+
+    /* --- 10. a fixedList name is untrusted guest data --------------------
+     * It is appended to a path before remove_all, so it must pass the same
+     * rule as a listed directory: ".." or "A/B" would escape the save root. */
+    CHECK(sd::is_valid_dir_name("BLES00680-SAVE1"), "a normal save directory name is valid");
+    CHECK(!sd::is_valid_dir_name(".."), "'..' is not a save directory name");
+    CHECK(!sd::is_valid_dir_name("../USRDIR"), "a path traversal is not a save directory name");
+    CHECK(!sd::is_valid_dir_name("A/B"), "a name containing '/' is not a save directory name");
+    CHECK(!sd::is_valid_dir_name(""), "an empty name is not a save directory name");
+
+    /* --- 11. the headless default choice ---------------------------------
+     * Decision docs/conformite/decisions/ui-systeme.md: with no window, the
+     * default pick is the most recent USABLE save; an entry whose SFO could
+     * not be read is skipped, because choosing it would hand the title a save
+     * it cannot load. An empty (or all-unusable) list means "new save" (-1). */
+    {
+        auto e = [](const char* name, int64_t mtime, bool sfo) {
+            sd::Entry x;
+            x.dir_name = name;
+            x.mtime = mtime;
+            x.has_sfo = sfo;
+            return x;
+        };
+        CHECK(sd::newest_usable({}) == -1, "an empty list has no default pick: new save");
+        const std::vector<sd::Entry> v1 = {e("A", 100, true), e("B", 300, true), e("C", 200, true)};
+        CHECK(sd::newest_usable(v1) == 1, "the most recent save wins");
+        const std::vector<sd::Entry> v2 = {e("A", 100, true), e("B", 900, false)};
+        CHECK(sd::newest_usable(v2) == 0, "an entry with an unreadable SFO is skipped");
+        const std::vector<sd::Entry> v3 = {e("B", 500, false), e("A", 500, true)};
+        CHECK(sd::newest_usable(v3) == 1, "an unreadable SFO never wins, even when newer");
+        const std::vector<sd::Entry> v4 = {e("B", 400, true), e("A", 400, true)};
+        CHECK(sd::newest_usable(v4) == 1, "equal mtimes are broken by name, deterministically");
+        CHECK(sd::ui_policy_from(false) == sd::UiPolicy::Default, "default policy is the default choice");
+        CHECK(sd::ui_policy_from(true) == sd::UiPolicy::Cancel, "PS3BASE_UI=cancel restores CELL_CANCEL");
+    }
+
+    /* --- 12. a deletion is never implied --------------------------------
+     * fixedListNum > 0 is a display filter on the console, not an order to
+     * delete. A deletion needs the operator's named consent AND an entry this
+     * call enumerated. */
+    CHECK(!sd::delete_allowed(false, "", "SAVE1"), "deletion off deletes nothing");
+    CHECK(!sd::delete_allowed(true, "", "SAVE1"), "enabled without a named entry deletes nothing");
+    CHECK(!sd::delete_allowed(true, "SAVE2", "SAVE1"), "a named entry never matches another name");
+    CHECK(sd::delete_allowed(true, "SAVE1", "SAVE1"), "the named entry is the only one deletable");
+
     std::printf("savedata: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

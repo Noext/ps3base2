@@ -244,10 +244,32 @@ int main() {
         CHECK(pad.port_setting[0] == sio::PAD_SETTING_PRESS_ON, "the PRESS bit was stored");
         CHECK(pad.set_port_setting(0, sio::PAD_SETTING_SENSOR_ON) == 0, "a second set succeeds");
         CHECK(pad.port_setting[0] == sio::PAD_SETTING_SENSOR_ON, "the PRESS bit was cleared by omission");
+        /* cellPadGetInfo zeroes 648 bytes and reports max_connect RAW, where
+         * GetInfo2 zeroes 124 and clamps to 7 (scan/pad-remaining.json). */
+        CHECK(sio::PAD_INFO_SIZE == 648, "CellPadInfo is 648 bytes for the memset");
+        /* CellPadCapabilityInfo is u32 info[32] = 128 bytes (pad_types.h:349),
+         * and only info[0] carries the mask. */
+        CHECK(sio::PAD_CAPABILITY_INFO_SIZE == 128, "CellPadCapabilityInfo is 128 bytes");
+        CHECK(sio::PAD_INFO_MAX_CONNECT == 0 && sio::PAD_INFO2_MAX_CONNECT == 0,
+              "both structures put max_connect first");
         CHECK(pad.set_port_setting(127, 0) == sio::PAD_ERROR_INVALID_PARAMETER,
               "cellPadSetPortSetting(127,...) is INVALID_PARAMETER");
         CHECK(pad.set_port_setting(100, 0) == 0,
               "a port in 7..126 is CELL_OK and stores nothing -- not NO_DEVICE");
+
+        /* cellPadSetPressMode / cellPadSetSensorMode set the SAME bits, and
+         * each preserves the other: dropping SENSOR_ON when the title sets the
+         * press mode would shrink CellPadData.len from 24 to 20 behind its back
+         * (audit/pad.md: these two handlers were missing entirely). */
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON) == 0,
+              "both bits set");
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_SENSOR_ON) == 0, "press mode off keeps sensor on");
+        CHECK(pad.port_setting[0] == sio::PAD_SETTING_SENSOR_ON,
+              "clearing PRESS leaves SENSOR set");
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON) == 0,
+              "press mode on with sensor already on");
+        CHECK(pad.port_setting[0] == (sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON),
+              "turning PRESS on keeps SENSOR on");
 
         /* cellPadSetActDirect, refs/.../cellPad.cpp:871-904. */
         CHECK(pad.set_act_direct(0, 0x430001, true, true) == 0,

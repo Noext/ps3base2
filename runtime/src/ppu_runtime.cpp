@@ -1105,7 +1105,11 @@ void syscall(Context& ctx, uint8_t* base) {
                  static_cast<uint32_t>(ctx.cia),
                  static_cast<unsigned long long>(ctx.gpr[3]));
     }
-    ctx.gpr[3] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(0x8001003Fu)));
+    /* CELL_ENOSYS is 0x80010003 (runtime/include/runtime/kernel.h:14). The
+     * literal here was 0x8001003F -- the last member of the error enumeration,
+     * not ENOSYS-- so an unimplemented syscall reported a code that exists
+     * nowhere in the console's table (audit/resolve-fallback.md). */
+    ctx.gpr[3] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(lv2::CELL_ENOSYS)));
 }
 
 }

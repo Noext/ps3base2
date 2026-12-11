@@ -1,0 +1,110 @@
+{
+  "family": "savedata-save",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h"
+  ],
+  "modules": {
+    "cellSysutil/cellSaveDataListSave2": {
+      "state": "absent",
+      "notes": "Importee par 3 titres sur 4 et aucun handler dans ce runtime : l'appel tombe sur l'import non resolu et rien du chemin LIST_SAVE n'existe. Elle se reduit a savedata_op(SAVEDATA_OP_LIST_SAVE=4) avec errDialog force a CELL_SAVEDATA_ERRDIALOG_ALWAYS(1), unk_op_flags=2 et userId=0 (utilisateur courant). La variante sans userdata (cellSaveDataListSave) est la meme chose avec userdata=null."
+    },
+    "cellSysutil/cellSaveDataListLoad2": {
+      "state": "stub",
+      "notes": "Corps actuel : rend 0x8002b40b (NODATA) sans remplir listGet et sans appeler funcList. C'est une reponse honnete (aucune donnee) mais pas la forme firmware : le titre ne recoit jamais son callback de liste."
+    },
+    "cellSysutil/cellSaveDataListAutoLoad": {
+      "state": "implemented",
+      "notes": "Seul variant LIST present : enumeration + funcFixed, sans dialogue. Sert de reference interne pour le cablage commun (setBuf, dirList dans le buffer appelant, dirNum/dirListNum)."
+    }
+  },
+  "stubs": [
+    {"module": "cellSysutil", "name": "cellSaveDataListLoad2", "why": "rend NODATA immediatement, listGet jamais rempli, funcList jamais appele"}
+  ],
+  "absent": [
+    {"module": "cellSysutil", "name": "cellSaveDataListSave2", "why": "aucun handler : importe par 3 titres sur 4, chemin LIST_SAVE complet absent"},
+    {"module": "cellSysutil", "name": "cellSaveDataListSave", "why": "aucun handler (variante sans userdata de la meme operation)"},
+    {"module": "cellSysutil", "name": "cellSaveDataFixedSave2", "why": "aucun handler : meme sequence stat/fichiers/commit, entree imposee par funcFixed"},
+    {"module": "cellSaveData", "name": "cellSaveDataUserListSave2", "why": "aucun handler : LIST_SAVE sur un userId explicite (drapeau 6, home /dev_hdd0/home/<uid>/savedata)"}
+  ],
+  "extra": {
+    "signature": [
+      "version (u32)",
+      "setList (CellSaveDataSetList*)",
+      "setBuf (CellSaveDataSetBuf*)",
+      "funcList (CellSaveDataListCallback*)",
+      "funcStat (CellSaveDataStatCallback*)",
+      "funcFile (CellSaveDataFileCallback*)",
+      "container (u32)",
+      "userdata (void*)"
+    ],
+    "sequence": [
+      "1. Validation avant tout travail (savedata_check_args) : version > CELL_SAVEDATA_VERSION_420(1) -> PARAM numero 1. setList obligatoire, setBuf obligatoire (numero 74). Chaque prefixe de dirNamePrefix (liste separee par '|') doit etre un nom valide (16/17) et setList->reserved doit etre nul (14). setBuf->dirListMax <= CELL_SAVEDATA_DIRLIST_MAX(2048) sinon 8, dirListMax*48 > bufSize sinon 7, fileListMax*56 > bufSize sinon 7, bufSize non nul sans buf sinon 6, reserved non nuls sinon 10. Puis funcList (18), funcStat (20) et funcFile (18) obligatoires. container n'est jamais lu. userdata est recopie dans CBResult.userdata une fois avant le premier callback et peut etre change par un callback pour les suivants.",
+      "2. 500 us de sommeil simule, contexte des callbacks remis a zero, racine /dev_hdd0/home/<utilisateur courant>/savedata/ (userId 0 = CELL_SYSUTIL_USERID_CURRENT).",
+      "3. Enumeration : repertoires dont le nom commence par un des prefixes, nom valide, PARAM.SFO lisible et SAVEDATA_DIRECTORY valide (sinon l'entree est ignoree) ; taille = somme des fichiers non systeme, ICON0.PNG lu pour la vignette, dates atime/mtime/ctime du repertoire ; tri par sortType (0 = mtime, 1 = sous-titre) et sortOrder (0 = descendant, 1 = ascendant). Un prefixe vide en LIST_SAVE ne liste rien (seul LIST_LOAD/LIST_AUTO_LOAD le traduisent en 'tout').",
+      "4. listGet est rempli AVANT funcList : dirNum = nombre total de correspondances (le buffer appelant est mis a zero sur bufSize des que dirNum devient non nul), dirListNum = min(dirNum, dirListMax), dirList = le buffer de setBuf force par le runtime (le pointeur fourni par le jeu n'est pas utilise), chaque entree = dirName 32 octets + listParam 8 octets (SAVEDATA_LIST_PARAM) + reserved.",
+      "5. Le runtime force listSet->focusPosition = CELL_SAVEDATA_FOCUSPOS_LISTHEAD(1) avant l'appel, remet CBResult a zero en conservant userdata, puis appelle funcList(result, listGet, listSet). C'est le seul endroit ou le jeu voit la liste des sauvegardes.",
+      "6. Ce que funcList ecrit : focusPosition (0 DIRNAME avec focusDirName obligatoire et valide, 1 LISTHEAD, 2 LISTTAIL, 3 LATEST, 4 OLDEST, 5 NEWDATA qui exige newData et vaut 0 ou taille de liste selon iconPosition) ; fixedListNum + fixedList (<= 2048, pointeur non nul, noms valides) qui FILTRE destructivement la liste : le dialogue ne montre que ces entrees, listGet->dirList garde la liste complete ; newData (CellSaveDataListNewData : iconPosition HEAD/TAIL, dirName obligatoire et valide, icon {title, iconBufSize, iconBuf}) qui ajoute l'entree 'nouvelle sauvegarde', interdite en suppression. Erreurs de parametre numerotees 34 a 46 dans le log et rendues en PARAM.",
+      "7. Retour de funcList : OK_NEXT(0) poursuit vers le dialogue ; OK_LAST(1) et OK_LAST_NOCONFIRM(2) rendent CELL_OK immediatement, sans dialogue, sans funcStat, sans funcFile, sans ecriture (le commentaire RPCS3 dit que NOCONFIRM n'est valide que pour funcFile/funcDone, mais il est accepte ici) ; tout autre code passe par le message d'erreur de callback.",
+      "8. Dialogue de liste bloquant (ShowSaveDataList) cote thread GUI, PPU endormi. L'index retourne vaut -1 pour l'entree 'nouvelle sauvegarde' (newData), un index dans la liste filtree, ou -2 pour annulation.",
+      "9. Annulation dans le dialogue (-2, ou aucun dialogue disponible en headless) : CELL_CANCEL (1), aucun callback stat/fichier, rien sur le disque.",
+      "10. Confirmation : boite modale YESNO (SE_TYPE_NORMAL | BUTTON_TYPE_YESNO) avec le texte CELL_SAVEDATA_OVERWRITE (sauvegarde) ou le titre de newData, suivi du bloc titre / sous-titre / date / taille / details. NO ou ESCAPE : le curseur revient sur l'entree choisie et le dialogue de liste est reaffiche (boucle). YES : on continue. Un echec d'ouverture du dialogue rend CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403).",
+      "11. dirName retenu : celui de newData si l'index vaut -1 (creation), sinon celui de l'entree selectionnee. Nom invalide -> CELL_SAVEDATA_ERROR_BROKEN (0x8002b406).",
+      "12. funcStat : le runtime remplit statGet depuis le disque (isNewData = 1 si PARAM.SFO absent), attend un minimum de temps, appelle funcStat(result, statGet, statSet) ; le jeu ecrit statSet->setParam et eventuellement reCreateMode / indicator. Retour OK_NEXT poursuit, OK_LAST rend CELL_OK sans ecrire, autre code -> message de callback.",
+      "13. funcFile : boucle pilotee par le jeu. Chaque appel remet fileSet a zero et le jeu decrit UNE operation (fileOperation WRITE=1 / WRITE_NOTRUNC=3 / READ=0 / DELETE=2, fileType 0 securise, 1 normal, 2..5 ICON0.PNG / ICON1.PAM / PIC1.PNG / SND0.AT3, fileName, fileOffset, fileSize, fileBufSize, fileBuf). Les ecritures s'accumulent en memoire (dir_path n'est pas modifie) ; excSize recu dans fileGet. OK_LAST ou OK_LAST_NOCONFIRM termine la boucle ; un code entre -5 et 2 non nul rend CELL_SAVEDATA_ERROR_CBRESULT avec ce code, hors de cette plage PARAM numero 22.",
+      "14. Commit (uniquement si le jeu a modifie quelque chose) : creation de .working_<dir>, PARAM.SFO regenere (setParam + marqueurs de fichiers securises + ordre des fichiers), ecriture de tous les fichiers, ancien repertoire renomme en .backup_<dir>, .working_ renomme en place, backup supprime. Retour CELL_OK. Un echec de renommage leve une exception : aucune valeur de retour propre, le guest ne voit pas d'erreur.",
+      "15. Aucun funcDone pour LIST_SAVE (le pointeur n'est pas dans la signature) : la fin de l'operation est le retour de l'appel lui-meme."
+    ],
+    "list_get": "CellSaveDataListGet = { dirNum, dirListNum, dirList, reserved[64] } et RIEN d'autre : il n'y a pas de focusPosition dans cette structure, il est dans CellSaveDataListSet. Le runtime ecrit dirNum (total des correspondances, pas seulement celles qui tiennent dans le buffer), dirListNum (celles effectivement ecrites), dirList (forces sur setBuf->buf, donc le buffer du jeu est a la fois zone de listes de repertoires et, plus tard, de fichiers), reserved a zero. CellSaveDataDirList = { dirName[32], listParam[8], reserved[8] } = 48 octets. Le buffer n'est vide qu'a la premiere correspondance. dirNum=0 signifie 'aucune sauvegarde' et c'est l'entree qui permet au jeu de reclamer newData.",
+    "list_set": "CellSaveDataListSet = { focusPosition, focusDirName, fixedListNum, fixedList, newData, reserved }. En entree le runtime y ecrit focusPosition = LISTHEAD(1) (le jeu peut le changer) ; le jeu ecrit le reste. fixedListNum non nul restreint la liste visible (filtrage destructif, noms valides exiges) ; newData non nul ajoute l'entree de creation (dirName obligatoire, iconPosition 0 tete / 1 queue) ; focusPosition DIRNAME(0) exige focusDirName non nul et valide, NEWDATA(5) exige newData. Champs reserved interdits.",
+    "stat_get": "CellSaveDataStatGet = { hddFreeSizeKB, isNewData, dir{atime,mtime,ctime,dirName}, getParam, bind, sizeKB, sysSizeKB, fileNum, fileListNum, fileList, reserved[64] }. Rempli par le runtime depuis le disque : hddFreeSizeKB = constante 40*1024*1024-256 ; isNewData = 1 si PARAM.SFO absent ; dir = dates du repertoire et dirName ; getParam = TITLE / SUB_TITLE / DETAIL / SAVEDATA_LIST_PARAM / PARENTAL_LEVEL / ATTRIBUTE lus dans PARAM.SFO ; bind = 0 ; fileNum = nombre total de fichiers ; fileListNum = min(fileNum, fileListMax) ; fileList = force sur setBuf->buf, entrees {fileType, size, atime, mtime, ctime, fileName} avec fileType deduit des noms fixes ou d'un marqueur securise dans PARAM.SFO ; sysSizeKB = 35 constante ; sizeKB = octets de fichiers arrondis a 1024 puis divises par 1024, plus 35, et 0 si isNewData. Le jeu lit ces champs pour decider (place, taille, contenu) et ecrit en retour statSet->setParam { title, subTitle, detail, attribute, parental_level, listParam } : c'est la seule source des metadonnees de la nouvelle sauvegarde, et le runtime doit s'en servir pour ecrire PARAM.SFO. Un setParam absent avec isNewData=1 est une erreur de parametre (numero 50). Contraintes : attribute <= 1, parental_level <= 11, listParam limite a A-Z 0-9 - _ , reserved nuls (57/58/59/76/77). reCreateMode RECREATE_YES / YES_RESET_OWNER impose setParam et vide les infos securisees ; valeur inconnue -> PARAM numero 48.",
+    "errors": [
+      ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+      ["CELL_SAVEDATA_ERROR_ACCESS_ERROR", "0x8002b402"],
+      ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+      ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+      ["CELL_SAVEDATA_ERROR_NOSPACE", "0x8002b405"],
+      ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+      ["CELL_SAVEDATA_ERROR_FAILURE", "0x8002b407"],
+      ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+      ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"],
+      ["CELL_SAVEDATA_ERROR_SIZEOVER", "0x8002b40a"],
+      ["CELL_SAVEDATA_ERROR_NODATA", "0x8002b40b"],
+      ["CELL_SAVEDATA_ERROR_NOTSUPPORTED", "0x8002b40c"],
+      ["CELL_CANCEL", "0x00000001"]
+    ],
+    "headless": "Sans dialogue de liste, la selection vaut -2 et LIST_SAVE rend CELL_CANCEL (1) : funcList a bien ete appele et a pu voir dirNum, mais funcStat, funcFile et le commit n'ont jamais lieu et le disque est intact. Un titre qui ne teste que les codes CELL_SAVEDATA_* prendra ce 1 pour un succes et croira avoir sauvegarde. Deux exceptions : funcList retournant OK_LAST ou OK_LAST_NOCONFIRM rend CELL_OK sans rien ecrire (le jeu a explicitement dit de sauter l'operation), et une erreur de callback rend CBRESULT quel que soit le mode d'affichage. La reponse honnete pour un runtime sans UI est donc CELL_CANCEL, jamais CELL_OK ni NODATA : NODATA signifie 'il n'y a pas de donnees a lire', ce qui ne decrit pas une sauvegarde refusee.",
+    "vs_listautoload": "Commun : meme savedata_op, meme validation d'arguments (setList, setBuf, contraintes de buffer), meme enumeration prefixee et meme tri, meme listGet rempli avant le callback avec dirList force sur setBuf->buf, meme limite dirListMax, meme gestion NOUSER/BUSY. Differences pour un implementeur : (1) LIST_SAVE appelle funcList(result, listGet, listSet) et exige funcList non nul, ListAutoLoad appelle funcFixed(result, listGet, fixedSet) et exige funcFixed ; (2) LIST_SAVE ouvre ensuite un dialogue de liste et une confirmation YESNO, ListAutoLoad n'ouvre aucun dialogue et prend dirName directement dans fixedSet ; (3) le retour d'annulation n'existe que pour LIST_SAVE (CELL_CANCEL), ListAutoLoad charge le repertoire nomme meme s'il n'est pas dans la liste ; (4) errDialog : ALWAYS impose pour LIST_SAVE, fourni par l'appelant pour ListAutoLoad ; (5) LIST_SAVE peut creer une entree (newData, isNewData=1, setParam obligatoire) alors que ListAutoLoad ne fait que lire ; (6) temporisations differentes : ListAutoLoad (operation <= AUTO_LOAD) subit un plancher de 200 ms (80 ms si nouvelle) avant funcStat et un retour retarde de 630 ms + 550 ms si modifie + 50 ms par fichier + 280 ms par fichier securise, LIST_SAVE ne subit que 250 us avant stat et 100/500 ms avant retour ; (7) un seul funcList pour LIST_SAVE, un seul funcFixed pour ListAutoLoad.",
+    "sources": [
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2396",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2414",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:478",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:786",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:817",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:948",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:970",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1260",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1268",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1282",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1442",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1516",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1561",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1581",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1681",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1694",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1707",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1911",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2102",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2212",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2285",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:408",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:204",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:212",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:260",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:285",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:311",
+      "rpcs3/Emu/Cell/ErrorCodes.h:68"
+    ]
+  }
+}

@@ -594,6 +594,18 @@ add_executable(cellfiber_contract tests/cellfiber_contract.cpp
 target_include_directories(cellfiber_contract PRIVATE runtime/include runtime/src)
 target_compile_options(cellfiber_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME cellfiber_contract COMMAND cellfiber_contract)
+# cellfiber_handlers: every cellFiber handler and the 19 named refusals, exercised.
+# The refusal block is only reachable through the registry, so this is the only
+# thing that runs it. Also pins the four initialisers' 256/256/128/384-byte writes,
+# the ALIGN/PERM/NULL order, and a real fibre cycle with a guest thread.
+add_executable(cellfiber_handlers tests/cellfiber_handlers.cpp
+               runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
+               runtime/src/reservation.cpp runtime/src/codewatch.cpp
+               runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(cellfiber_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(cellfiber_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(cellfiber_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME cellfiber_handlers COMMAND cellfiber_handlers)
 
 # lift_stamp: the lift's staleness check and seed fingerprint, on a synthetic
 # tree. A lift is a pure function of (ELF, seeds, switch tables, images.json); if
@@ -1188,6 +1200,126 @@ target_include_directories(netctl PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/r
 target_compile_options(netctl PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(netctl PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME netctl COMMAND netctl)
+# osk_event: the cellSysutil callback contract as cellOskDialog raises it --
+# func(status, param, userdata), with the title's pointer in the THIRD slot, and
+# the slot resolved when the queue drains rather than when the event is posted.
+# The module is included and called with a real ppu::Context; the queue and the
+# guest trampoline are local and record their arguments.
+add_executable(osk_event tests/osk_event.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(osk_event PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(osk_event PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(osk_event PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME osk_event COMMAND osk_event)
+# cellstorage: the three cellStorage exports, called through the handler. They
+# answer CELL_OK at once and arm ONE funcFinish through the sysutil queue; a
+# null callback is PARAM and arms nothing. Module is cellSysutil, where the
+# exports live.
+add_executable(cellstorage tests/cellstorage.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(cellstorage PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(cellstorage PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(cellstorage PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME cellstorage COMMAND cellstorage)
+# listsave2: cellSaveDataListSave2 through the handler -- funcList, the default
+# pick (most recent usable save), then run_op's funcStat/file/done sequence. The
+# VFS root is a temporary directory; guest descriptors come from vm::alloc.
+add_executable(listsave2 tests/listsave2.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(listsave2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(listsave2 PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(listsave2 PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME listsave2 COMMAND listsave2)
+# sync2_deadlk: cellSync2MutexLock on a NON-recursive mutex relocked by its owner
+# is CELL_SYNC2_ERROR_DEADLK (0x80410c08), not a wait that never ends.
+add_executable(sync2_deadlk tests/sync2_deadlk.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(sync2_deadlk PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(sync2_deadlk PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(sync2_deadlk PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
+# savedata_arity: the STACK arguments of cellSaveData. sp+0x70 carries the 9th
+# argument as a big-endian doubleword (low half at +0x74), sp+0x78 the 10th
+# (low half at +0x7c). Three handlers used to read the wrong half or the wrong
+# slot, and no test filled a stack slot.
+add_executable(savedata_arity tests/savedata_arity.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(savedata_arity PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(savedata_arity PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(savedata_arity PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME savedata_arity COMMAND savedata_arity)
+# pad_handlers: cellPadGetInfo (648 bytes, raw max_connect, real now_connect),
+# GetCapabilityInfo (mask in info[0] only) and the two Info*Mode answers, through
+# the handler with real guest memory. The header-level sysio test cannot see any
+# of that.
+add_executable(pad_handlers tests/pad_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(pad_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(pad_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(pad_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME pad_handlers COMMAND pad_handlers)
+# game_handlers: cellGameGetSizeKB's two measured rules -- each file rounds up to
+# a whole KiB before summing (100 one-byte files + PARAM.SFO = 101 KB, not 0),
+# and the lock it tests is perm.init, so GetSizeKB after Check -> Permit is
+# CELL_OK even though ContentPermit resets the mode.
+add_executable(game_handlers tests/game_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(game_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(game_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(game_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME game_handlers COMMAND game_handlers)
+# pamf_handlers: cellPamfGetHeaderSize against a synthetic PAMF header -- the
+# magic/version refusals, header_size*0x800, the sizes-add-up check and the
+# fileSize == 0 case that skips it.
+add_executable(pamf_handlers tests/pamf_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(pamf_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(pamf_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(pamf_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME pamf_handlers COMMAND pamf_handlers)
+# mouse_handlers: the five cellMouse exports ssx imports, option (A) of
+# scan/mouse-impl.md -- no device: Init/End OK, GetInfo 648 zeroed bytes with
+# max_connect capped at 7, and the buffer calls NO_DEVICE before any memset.
+add_executable(mouse_handlers tests/mouse_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(mouse_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(mouse_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(mouse_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME mouse_handlers COMMAND mouse_handlers)
+# search_handlers: the ten cellSearchUtility exports, registered under that exact
+# module name. No media database: Start* hands out an id and CELL_OK, Get* answer
+# OUT_OF_RANGE / CONTENT_NOT_FOUND, and never CELL_OK with an unfilled buffer.
+add_executable(search_handlers tests/search_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(search_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(search_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(search_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME search_handlers COMMAND search_handlers)
+# rtc_handlers: cellRtc's tick arithmetic -- 1970-01-01 is MAGIC, a day is 86400 s
+# in microseconds, GetTime_t/SetTime_t round-trip and clamp before the epoch, and
+# ConvertUtcToLocalTime treats its argument as MINUTES (rollover included).
+add_executable(rtc_handlers tests/rtc_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(rtc_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(rtc_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(rtc_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME rtc_handlers COMMAND rtc_handlers)
+# musicdecode_handlers: the seven cellMusicDecodeUtility imports of ssx. Checks the
+# callback events (2, 4, 5), the Read2 argument SLOTS (reqSize is a u64 in r5, so
+# readSize is r7 and position r8), and that NO_MATCH_FOUND / NO_LPCM_DATA leave the
+# caller's buffer alone.
+add_executable(musicdecode_handlers tests/musicdecode_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(musicdecode_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(musicdecode_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(musicdecode_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME musicdecode_handlers COMMAND musicdecode_handlers)
+# refusal_handlers: the 19 named refusals of cellUsbd and cellAdec, which had
+# none. Pins the code (CELL_ENOSYS, never a member of the module's own error
+# space), the registration name, and that a refusal writes nothing.
+add_executable(refusal_handlers tests/refusal_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(refusal_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(refusal_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(refusal_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME refusal_handlers COMMAND refusal_handlers)
+# mic_handlers: the nine cellMic exports ssx imports. A console with no
+# microphone still has the library: Init/End answer CELL_OK and every device call
+# answers DEVICE_NOT_FOUND (0x8014010e) -- never CELL_OK with a slot that does not
+# exist. IsAttached is the one deliberate divergence (the reference returns the
+# constant 1 with a TODO).
+add_executable(mic_handlers tests/mic_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(mic_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(mic_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(mic_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME mic_handlers COMMAND mic_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs

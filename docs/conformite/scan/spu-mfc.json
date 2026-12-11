@@ -1,0 +1,100 @@
+{
+  "family": "spu",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/MFC.h",
+    "rpcs3/Emu/Cell/SPUThread.h",
+    "rpcs3/Emu/Cell/SPUThread.cpp",
+    "rpcs3/Emu/Cell/SPUDisAsm.h"
+  ],
+  "modules": {
+    "spu_mfc": {
+      "state": "implemented",
+      "notes": "MFC du SPU entierement implemente dans spu_thread::process_mfc_cmd() et do_mfc(): file de 16 commandes, transferts LS<->EA, listes DMA, barriere/fence, atomiques LL/SC. Aucune commande n'est seulement journalisee; celles qui ne sont pas traitees levent une exception d'emulateur."
+    }
+  },
+  "stubs": [
+    {"module": "spu_mfc", "name": "MFC_SDCRT_CMD", "why": "case renvoie true sans effet"},
+    {"module": "spu_mfc", "name": "MFC_SDCRTST_CMD", "why": "case renvoie true sans effet"}
+  ],
+  "absent": [
+    {"module": "spu_mfc", "name": "MFC_PUTS_CMD", "why": "declare dans MFC.h, aucun case: tombe dans default et leve 'Unknown command'"},
+    {"module": "spu_mfc", "name": "MFC_PUTBS_CMD", "why": "idem PUTS"},
+    {"module": "spu_mfc", "name": "MFC_PUTFS_CMD", "why": "idem PUTS"},
+    {"module": "spu_mfc", "name": "MFC_GETS_CMD", "why": "idem PUTS"},
+    {"module": "spu_mfc", "name": "MFC_GETBS_CMD", "why": "idem PUTS"},
+    {"module": "spu_mfc", "name": "MFC_GETFS_CMD", "why": "idem PUTS"},
+    {"module": "spu_mfc", "name": "MFC_SDCRS_CMD", "why": "declare, aucun case"},
+    {"module": "spu_mfc", "name": "MFC_SDCRF_CMD", "why": "declare, aucun case"},
+    {"module": "spu_mfc", "name": "MFC_WrMSSyncReq", "why": "canal 9 declare, aucun case dans write_ch_value: WRCH leve 'Unknown/illegal channel in WRCH'"}
+  ],
+  "extra": {
+    "mfc_commands": [
+      {"name": "MFC_PUT_CMD", "value": "0x20", "state": "implemented", "notes": "Transfert LS->EA de size octets (0..0x4000); mis en file, complete quand il est retire, bit de fence sur son tag."},
+      {"name": "MFC_PUTB_CMD", "value": "0x21", "state": "implemented", "notes": "PUT avec bit barriere (0x01): bloque tous les tags jusqu'a son achevement."},
+      {"name": "MFC_PUTF_CMD", "value": "0x22", "state": "implemented", "notes": "PUT avec bit fence (0x02): ordonne par rapport aux commandes precedentes du meme tag."},
+      {"name": "MFC_PUTS_CMD", "value": "0x28", "state": "absent", "notes": "Variante avec bit 0x08; aucun case, exception 'Unknown command'."},
+      {"name": "MFC_PUTBS_CMD", "value": "0x29", "state": "absent", "notes": "Idem."},
+      {"name": "MFC_PUTFS_CMD", "value": "0x2a", "state": "absent", "notes": "Idem."},
+      {"name": "MFC_PUTR_CMD", "value": "0x30", "state": "implemented", "notes": "Traitee comme PUT simple dans le meme case."},
+      {"name": "MFC_PUTRB_CMD", "value": "0x31", "state": "implemented", "notes": "PUT + barriere."},
+      {"name": "MFC_PUTRF_CMD", "value": "0x32", "state": "implemented", "notes": "PUT + fence."},
+      {"name": "MFC_GET_CMD", "value": "0x40", "state": "implemented", "notes": "Transfert EA->LS de size octets (0..0x4000), meme file et meme fence que PUT."},
+      {"name": "MFC_GETB_CMD", "value": "0x41", "state": "implemented", "notes": "GET + barriere."},
+      {"name": "MFC_GETF_CMD", "value": "0x42", "state": "implemented", "notes": "GET + fence."},
+      {"name": "MFC_GETS_CMD", "value": "0x48", "state": "absent", "notes": "Aucun case."},
+      {"name": "MFC_GETBS_CMD", "value": "0x49", "state": "absent", "notes": "Aucun case."},
+      {"name": "MFC_GETFS_CMD", "value": "0x4a", "state": "absent", "notes": "Aucun case."},
+      {"name": "MFC_PUTL_CMD", "value": "0x24", "state": "implemented", "notes": "Liste DMA: size octets d'elements (sb/ts/ea) lus depuis EAL, chaque element copie TS octets LS->EA; LSA avance de TS aligne a 16."},
+      {"name": "MFC_PUTLB_CMD", "value": "0x25", "state": "implemented", "notes": "Liste + barriere."},
+      {"name": "MFC_PUTLF_CMD", "value": "0x26", "state": "implemented", "notes": "Liste + fence."},
+      {"name": "MFC_PUTRL_CMD", "value": "0x34", "state": "implemented", "notes": "Liste PUT, meme chemin."},
+      {"name": "MFC_PUTRLB_CMD", "value": "0x35", "state": "implemented", "notes": "Liste PUT + barriere."},
+      {"name": "MFC_PUTRLF_CMD", "value": "0x36", "state": "implemented", "notes": "Liste PUT + fence."},
+      {"name": "MFC_GETL_CMD", "value": "0x44", "state": "implemented", "notes": "Liste DMA EA->LS, memes elements; un element avec bit stall positionne suspend la liste (voir MFC_RdListStallStat)."},
+      {"name": "MFC_GETLB_CMD", "value": "0x45", "state": "implemented", "notes": "Liste GET + barriere."},
+      {"name": "MFC_GETLF_CMD", "value": "0x46", "state": "implemented", "notes": "Liste GET + fence."},
+      {"name": "MFC_SDCRT_CMD", "value": "0x80", "state": "stub", "notes": "Acceptee, retour immediat sans effet (decrementer cache)."},
+      {"name": "MFC_SDCRTST_CMD", "value": "0x81", "state": "stub", "notes": "Acceptee, retour immediat sans effet."},
+      {"name": "MFC_SDCRZ_CMD", "value": "0x89", "state": "partial", "notes": "Groupee avec les transferts PUT/GET simples (copie d'octets), donc executee comme un DMA et non comme l'operation de cache nommee."},
+      {"name": "MFC_SDCRS_CMD", "value": "0x8d", "state": "absent", "notes": "Declaree dans MFC.h, aucun case."},
+      {"name": "MFC_SDCRF_CMD", "value": "0x8f", "state": "absent", "notes": "Declaree dans MFC.h, aucun case."},
+      {"name": "MFC_SNDSIG_CMD", "value": "0xa0", "state": "implemented", "notes": "Exige size==4; sinon exception. Sinon transfert 4 octets puis completion du tag (signal)."},
+      {"name": "MFC_SNDSIGB_CMD", "value": "0xa1", "state": "implemented", "notes": "SNDSIG + barriere, meme contrainte size==4."},
+      {"name": "MFC_SNDSIGF_CMD", "value": "0xa2", "state": "implemented", "notes": "SNDSIG + fence, meme contrainte size==4."},
+      {"name": "MFC_PUTLLUC_CMD", "value": "0xb0", "state": "implemented", "notes": "Ecriture 128 octets LS->EA inconditionnelle, immediate (hors file), statut atomique = 2 (PUTLLUC_SUCCESS)."},
+      {"name": "MFC_PUTLLC_CMD", "value": "0xb4", "state": "implemented", "notes": "Store conditionnel 128 octets; si la reservation est perdue ecrit 1 (PUTLLC_FAILURE), sinon 0 (SUCCESS) et invalide les reservations concurrentes."},
+      {"name": "MFC_PUTQLLUC_CMD", "value": "0xb8", "state": "implemented", "notes": "PUTLLUC mis en file: differe tant que barrier/fence du meme tag est arme, puis do_putlluc."},
+      {"name": "MFC_BARRIER_CMD", "value": "0xc0", "state": "implemented", "notes": "Si la file est vide: fence seq_cst immediate; sinon mise en file avec barriere sur tous les tags (mfc_barrier = -1)."},
+      {"name": "MFC_EIEIO_CMD", "value": "0xc8", "state": "implemented", "notes": "Meme chemin que BARRIER_CMD."},
+      {"name": "MFC_SYNC_CMD", "value": "0xcc", "state": "implemented", "notes": "Meme chemin que BARRIER_CMD."},
+      {"name": "MFC_GETLLAR_CMD", "value": "0xd0", "state": "implemented", "notes": "Reserve 128 octets (adresse alignee -128), copie dans LS et ecrit 4 (GETLLAR_SUCCESS); la perte est signalee ensuite par l'evenement LR, jamais par le statut."}
+    ],
+    "channels": [
+      {"name": "MFC_WrMSSyncReq", "channel": 9, "state": "absent", "notes": "Declare dans SPUThread.h mais aucun case dans write_ch_value: WRCH sur ch9 leve 'Unknown/illegal channel in WRCH'. Aucun effet de synchronisation multisource."},
+      {"name": "MFC_RdTagMask", "channel": 12, "state": "implemented", "notes": "RDCH renvoie directement ch_tag_mask (masque courant, 32 bits)."},
+      {"name": "MFC_LSA", "channel": 16, "state": "implemented", "notes": "Ecrit ch_mfc_cmd.lsa sans masque; le masque 0x3ffff/0x3ff80 est applique a l'usage."},
+      {"name": "MFC_EAH", "channel": 17, "state": "implemented", "notes": "Ecrit ch_mfc_cmd.eah (demi-mot haut de l'adresse effective)."},
+      {"name": "MFC_EAL", "channel": 18, "state": "implemented", "notes": "Ecrit ch_mfc_cmd.eal."},
+      {"name": "MFC_Size", "channel": 19, "state": "implemented", "notes": "Ecrit ch_mfc_cmd.size, tronque a 0xffff; les commandes de transfert refusent > 0x4000 (16 Kio) par exception."},
+      {"name": "MFC_TagID", "channel": 20, "state": "implemented", "notes": "Ecrit ch_mfc_cmd.tag = value & 0x1f: 32 tags (0..31), pas 64."},
+      {"name": "MFC_Cmd", "channel": 21, "state": "implemented", "notes": "Ecrit cmd = value & 0xff puis execute process_mfc_cmd(); RCHCNT renvoie 16 - mfc_size (places libres dans la file)."},
+      {"name": "MFC_WrTagMask", "channel": 22, "state": "implemented", "notes": "Ecrit ch_tag_mask; reevalue une attente ANY/ALL en cours et peut remplir ch_tag_stat."},
+      {"name": "MFC_WrTagUpdate", "channel": 23, "state": "implemented", "notes": "0=IMMEDIATE publie tout de suite le masque complete, 1=ANY attend qu'un tag du masque finisse, 2=ALL attend que tout le masque finisse; >2 ignore (break)."},
+      {"name": "MFC_RdTagStat", "channel": 24, "state": "implemented", "notes": "Renvoie ch_tag_stat (masque des tags completes) et remet la valeur a 0; si aucune mise a jour n'est armee la lecture bloque indefiniment."},
+      {"name": "MFC_RdListStallStat", "channel": 25, "state": "implemented", "notes": "Renvoie ch_stall_stat (bits des tags de liste suspendus), puis 0; bloque si vide."},
+      {"name": "MFC_WrListStallAck", "channel": 26, "state": "implemented", "notes": "value & 0x1f; efface le bit de stall du tag, enleve le marqueur 0x80 des entrees de file correspondantes et relance do_mfc."},
+      {"name": "MFC_RdAtomicStat", "channel": 27, "state": "implemented", "notes": "Renvoie le statut atomique (0/1/2/4) et le consomme; sans valeur disponible la lecture bloque indefiniment."}
+    ],
+    "rules": {
+      "queue_depth": "16 entrees (mfc_queue[16]); une ecriture sur MFC_Cmd bloque tant que mfc_size >= 16, en forcant do_mfc().",
+      "tags": "0..31 (TagID masque a 0x1f); masques de tag sur 32 bits via rotl(1, tag). Le bit 0x80 dans le champ tag est un marqueur interne 'liste suspendue', pas un tag.",
+      "completed": "get_mfc_completed() = ch_tag_mask & ~mfc_fence: un tag est complete quand il n'a plus de commande en vol.",
+      "order": "FIFO par file, avec fence par tag (0x02), barriere bloquant tous les tags (0x01) et barriere globale (0xc0/0xc8/0xcc); l'ordre de completion suit la file.",
+      "max_transfer": "0x4000 octets (16 Kio) par commande; au-dela le case fait break et leve 'Unknown command'.",
+      "list_elements": "Structure de 8 octets: sb (bit 0x80 = stall-and-notify), ts (taille de transfert, masque 0x7fff), ea (adresse basse); size = nombre d'octets d'elements.",
+      "llsc": "Reservation par bloc de 128 octets; GETLLAR ecrit 4, PUTLLC 0 ou 1, PUTLLUC 2; perte de reservation signalee par SPU_EVENT_LR.",
+      "rdtagstat_empty": "Rien de complete et attente ANY/ALL armee: la lecture bloque (pas de valeur 0). Avec WrTagUpdate=0 (IMMEDIATE) la valeur publiee peut etre 0 et la lecture rend 0 immediatement.",
+      "unknown": "Toute commande non listee et tout canal non listee levent une exception d'emulateur: jamais un succes silencieux."
+    }
+  }
+}

@@ -1,0 +1,221 @@
+{
+  "family": "savedata-variants",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellUserInfo.h"
+  ],
+  "modules": {
+    "cellSysutil/cellSaveDataUserListSave": {
+      "state": "absent",
+      "notes": "Aucun handler dans ce runtime. RPCS3 : savedata_op(LIST_SAVE=4) avec userId explicite, errDialog NONE(0) au lieu de ALWAYS(1), unk_op_flags=6 au lieu de 2, et racine /dev_hdd0/home/<userId>/savedata/."
+    },
+    "cellSysutil/cellSaveDataUserListLoad": {
+      "state": "absent",
+      "notes": "Meme chose en LIST_LOAD=5 : user id explicite, errDialog NONE, drapeau 6. Sans utilisateur sur le disque -> NOUSER, pas NODATA."
+    },
+    "cellSysutil/cellSaveDataFixedSave2": {
+      "state": "absent",
+      "notes": "Aucune liste ni dialogue de liste : funcFixed impose fixedSet->dirName, puis confirmation YESNO seulement si fixedSet->option == NONE. Les deux variantes Fixed/ListAuto partagent tout le reste avec LIST_SAVE (stat, fichiers, commit)."
+    },
+    "cellSysutil/cellSaveDataListAutoSave": {
+      "state": "absent",
+      "notes": "Enumeration + funcFixed, puis AUCUN dialogue : pour une operation non FIXED, option NONE ne montre pas la confirmation et se contente de 30 ms. C'est la seule variante de sauvegarde qui est deja silencieuse sur console, donc la seule qu'un runtime sans interface peut executer sans choix arbitraire."
+    },
+    "cellSysutil/cellSaveDataUserListSave2": {
+      "state": "absent",
+      "notes": "N'existe pas dans RPCS3 : ni declaration, ni corps, ni REG_FUNC dans cellSaveData.cpp:2790-2830. Aucune reference de comportement disponible ; a traiter comme un alias de cellSaveDataUserListSave tant qu'aucun firmware ne la montre."
+    },
+    "cellSysutil/cellSaveDataListLoad2": {
+      "state": "stub",
+      "notes": "runtime/src/hle/cellSysutil.cpp:586 rend 0x8002b40b (NODATA) sans remplir listGet et sans appeler funcList. RPCS3 : c'est exactement cellSaveDataListSave2 avec l'operation LIST_LOAD ; l'absence de sauvegarde selectable donne CELL_CANCEL, jamais NODATA."
+    }
+  },
+  "stubs": [
+    {"module": "cellSysutil", "name": "cellSaveDataListLoad2", "why": "rend NODATA sans appeler funcList ni remplir listGet ; la console rend CELL_CANCEL quand rien n'est selectionnable"}
+  ],
+  "absent": [
+    {"module": "cellSysutil", "name": "cellSaveDataUserListSave", "why": "aucun handler : LIST_SAVE sur un userId explicite, drapeau 6, errDialog NONE"},
+    {"module": "cellSysutil", "name": "cellSaveDataUserListLoad", "why": "aucun handler : LIST_LOAD sur un userId explicite"},
+    {"module": "cellSysutil", "name": "cellSaveDataFixedSave2", "why": "aucun handler : chemin FIXED_SAVE entier, fixedSet->dirName + option"},
+    {"module": "cellSysutil", "name": "cellSaveDataListAutoSave", "why": "aucun handler : LIST_AUTO_SAVE, enumeration + funcFixed sans aucun dialogue"},
+    {"module": "cellSysutil", "name": "cellSaveDataUserListSave2", "why": "pas de reference RPCS3 du tout : ni export, ni NID, ni corps"}
+  ],
+  "extra": {
+    "functions": [
+      {
+        "name": "cellSaveDataUserListSave",
+        "args": [
+          "version (u32, > CELL_SAVEDATA_VERSION_420(1) -> PARAM)",
+          "userId (u32, 0 = CELL_SYSUTIL_USERID_CURRENT, > 99999999 -> PARAM 91)",
+          "setList (CellSaveDataSetList*, obligatoire)",
+          "setBuf (CellSaveDataSetBuf*, obligatoire)",
+          "funcList (CellSaveDataListCallback*, obligatoire)",
+          "funcStat (CellSaveDataStatCallback*, obligatoire en pratique, PARAM 20 sinon)",
+          "funcFile (CellSaveDataFileCallback*, FACULTATIF : le drapeau 6 fait sauter la verification, et la boucle est simplement vide s'il est nul)",
+          "container (u32, jamais lu)",
+          "userdata (void*, nullable, recopie une fois dans CBResult.userdata)"
+        ],
+        "differs": "Trois ecarts avec cellSaveDataListSave2, tous dans la ligne d'appel de savedata_op, pas dans le corps : (1) un argument userId supplementaire place juste apres version, qui choisit la racine /dev_hdd0/home/%08u/savedata/ au lieu du compte courant ; userId non nul et repertoire absent -> CELL_SAVEDATA_ERROR_NOUSER (0x8002b409) avant tout callback, ce qui n'existe pas en LIST_SAVE. (2) errDialog vaut CELL_SAVEDATA_ERRDIALOG_NONE (0) et non ALWAYS (1) : un code d'erreur de callback rend CBRESULT sans boite de message. (3) unk_op_flags vaut 6 et non 2 ; seul le bit 0x2 est lu par RPCS3 (il dispense de funcFile), le bit 0x4 n'est interprete nulle part. Le reste est identique : memes validations de setList/setBuf, meme enumeration prefixee et meme tri, meme forcage focusPosition=LISTHEAD avant funcList, meme dialogue de liste, meme confirmation YESNO, memes funcStat/funcFile et meme commit. Le corps journalise en niveau error au lieu de warning, sans effet sur le comportement.",
+        "sequence": "Identique a LIST_SAVE de bout en bout : 1) savedata_check_args avec errDialog=0 et drapeaux 6 ; 2) 500 us de sommeil, contexte remis a zero, racine du userId ; NOUSER si le repertoire home n'existe pas ; 3) enumeration des repertoires prefixes (PARAM.SFO et SAVEDATA_DIRECTORY valides, taille, vignette, dates), tri par sortType/sortOrder ; 4) listGet rempli avant le callback (dirNum total, dirListNum plafonne par dirListMax, dirList force sur setBuf->buf), puis focusPosition=LISTHEAD et funcList(result,listGet,listSet) ; OK_LAST ou OK_LAST_NOCONFIRM rendent CELL_OK sans rien ecrire ; 5) filtrage par fixedListNum/fixedList, prise en compte de newData ; 6) dialogue de liste bloquant, index -1 = entree nouvelle sauvegarde, -2 = annulation ; 7) confirmation YESNO (texte CELL_SAVEDATA_OVERWRITE + titre/sous-titre/date/taille/details) ; NO ou ESCAPE ramene au dialogue de liste ; 8) funcStat avec statGet rempli depuis le disque (isNewData=1 si PARAM.SFO absent) et statSet->setParam qui fournit les metadonnees ; 9) boucle funcFile (WRITE/WRITE_NOTRUNC/READ/DELETE, fileType 0 securise, 1 normal, 2..5 ICON0/ICON1/PIC1/SND0) ; 10) commit si quelque chose a ete modifie (.working_, PARAM.SFO regenere, .backup_, renommage) puis CELL_OK ; 11) pas de funcDone, le retour de l'appel est la fin.",
+        "headless_default": "Sans dialogue de liste, RPCS3 met selected = -2 et rend CELL_CANCEL (1) : funcList a vu dirNum, fonctionne, mais stat/fichiers/commit n'ont pas lieu et le disque est intact. La console, elle, n'a pas d'etat 'pas d'interface' : son etat par defaut est le curseur du dialogue, c'est-a-dire l'entree designee par listSet->focusPosition (LISTHEAD impose par le runtime avant funcList, donc tete du tri du jeu : la plus recente quand sortType=0 et sortOrder=0, le tri etant descendant ; NEWDATA designe la ligne 'nouvelle sauvegarde'). Un 確定 immediat valide donc cette entree. Un runtime sans interface doit reproduire ce choix, pas l'annulation : (a) si focusPosition resout une entree de la liste, ecraser cette entree ; (b) si elle resout la ligne newData (ou si la liste est vide et newData est fourni), creer newData->dirName avec les metadonnees de statSet->setParam ; (c) si la liste est vide ET newData est nul, il n'y a rien a valider -> CELL_CANCEL sans ecriture. Aucune sauvegarde sur le disque n'est pas une erreur : dirNum=0, le jeu fournit newData et la sauvegarde cree le repertoire (isNewData=1, setParam obligatoire, PARAM 50 sinon). Ne jamais rendre CELL_OK sans avoir ecrit, et ne jamais rendre NODATA : NODATA ne decrit pas un enregistrement refuse. Si le runtime choisit l'annulation faute de politique, CELL_CANCEL est la seule reponse honnete.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"],
+          ["CELL_SAVEDATA_ERROR_NODATA", "0x8002b40b"],
+          ["CELL_CANCEL", "0x00000001"]
+        ]
+      },
+      {
+        "name": "cellSaveDataUserListLoad",
+        "args": [
+          "version (u32)",
+          "userId (u32, 0 = courant, > 99999999 -> PARAM 91)",
+          "setList (CellSaveDataSetList*)",
+          "setBuf (CellSaveDataSetBuf*)",
+          "funcList (CellSaveDataListCallback*, obligatoire)",
+          "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+          "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 6)",
+          "container (u32, jamais lu)",
+          "userdata (void*, nullable)"
+        ],
+        "differs": "Par rapport a cellSaveDataListLoad2 : userId supplementaire et racine /dev_hdd0/home/<userId>/savedata/ avec NOUSER si absente, errDialog NONE au lieu d'ALWAYS, drapeaux 6 au lieu de 2. Par rapport a cellSaveDataUserListSave : seule l'operation change, LIST_LOAD(5) au lieu de LIST_SAVE(4) ; la confirmation affiche le texte de chargement, les operations de funcFile sont des READ, et il n'y a pas de commit. Deux consequences concretes du mode LOAD, heritees du corps commun : un dirNamePrefix vide est traduit en 'tout lister' pour LIST_LOAD et FIXED_LOAD seulement (en LIST_SAVE un prefixe vide ne liste rien), et l'absence de donnees se manifeste par dirNum=0, pas par un code d'erreur.",
+        "sequence": "1) validation (errDialog=0, drapeaux 6), NOUSER si le home du userId manque ; 2) 500 us, enumeration prefixee et tri ; 3) listGet rempli puis funcList(result,listGet,listSet) ; OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK sans lecture ; 4) dialogues : liste puis confirmation de chargement ; NO ramene a la liste ; annulation -> CELL_CANCEL ; 5) funcStat (statGet depuis le disque, le jeu peut forcer reCreateMode mais en lecture seule il ne sert a rien) ; 6) boucle funcFile : le jeu demande READ sur chaque fichier, le runtime sert depuis le repertoire choisi ; 7) pas de commit, retour CELL_OK. Le repertoire charge est celui de l'entree selectionnee, jamais celui de newData quand elle est nulle.",
+        "headless_default": "RPCS3 sans dialogue de liste : selected = -2 -> CELL_CANCEL, apres que funcList a vu dirNum. La console, 確定 immediat : charge l'entree designee par focusPosition (LISTHEAD par defaut, donc la plus recente au tri par defaut). Sans interface, charger la tete de liste est le choix par defaut fidele ; si dirNum=0, aucune sauvegarde n'existe, la console n'a rien a valider et rend CELL_CANCEL (1) - surtout pas NODATA, que RPCS3 ne renvoie jamais depuis une operation de liste. Le seul cas ou NODATA sort du chemin liste/chargement est cellSaveDataGetListItem quand le repertoire demande n'existe pas.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"],
+          ["CELL_CANCEL", "0x00000001"]
+        ]
+      },
+      {
+        "name": "cellSaveDataFixedSave2",
+        "args": [
+          "version (u32)",
+          "setList (CellSaveDataSetList*, obligatoire, sert a l'enumeration et au filtrage)",
+          "setBuf (CellSaveDataSetBuf*, obligatoire)",
+          "funcFixed (CellSaveDataFixedCallback*, obligatoire, PARAM 19 sinon)",
+          "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+          "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+          "container (u32, jamais lu)",
+          "userdata (void*, nullable)"
+        ],
+        "differs": "C'est une LIST_SAVE sans dialogue de liste. A la place de funcList elle prend funcFixed(result, listGet, fixedSet), qui recoit quand meme listGet rempli par l'enumeration, et c'est fixedSet->dirName qui designe le repertoire : le runtime cherche ce nom dans la liste enumeree (selected = index, ou -1 si absent, donc creation). Validation propre a funcFixed : dirName nul -> PARAM 26, nom invalide -> 27/28, option inconnue -> PARAM 81. fixedSet->option pilote la confirmation : NONE (0) ouvre la boite YESNO (parce que l'operation est FIXED_SAVE) et un refus rend CELL_CANCEL, sans revenir a un dialogue precedent puisqu'il n'y en a pas ; NOCONFIRM (1) ne montre rien et se contente de 30 ms. fixedSet->newIcon n'est pas affiche (TODO cote RPCS3). Timings : 250 us avant funcFixed, 30 ms dans les deux branches d'option, puis 250 us avant funcStat. Tout le reste (stat, boucle fichiers, PARAM.SFO, commit) est le corps commun de LIST_SAVE.",
+        "sequence": "1) validation : setList et setBuf obligatoires, funcFixed obligatoire, funcStat exige a l'usage (PARAM 20) ; 2) 500 us, enumeration prefixee et tri, listGet rempli (dirNum/dirListNum/dirList) ; 3) 250 us puis funcFixed(result,listGet,fixedSet) ; OK_LAST -> CELL_OK sans ecrire ; tout autre code non nul passe par le message d'erreur de callback (errDialog ALWAYS ici) ; 4) dirName de fixedSet valide et resolu en index (absent = nouvelle sauvegarde) ; 5) option NONE : confirmation YESNO ; refus -> CELL_CANCEL ; option NOCONFIRM : rien ; 6) funcStat (isNewData=1 si PARAM.SFO absent, setParam obligatoire dans ce cas) ; 7) funcFile jusqu'a OK_LAST / OK_LAST_NOCONFIRM ; 8) commit si modifie, CELL_OK ; aucun funcDone.",
+        "headless_default": "Aucun choix de liste a faire : fixedSet->dirName est explicite. La seule interaction est la confirmation, et uniquement quand option == NONE. Sur console, 確定 (YES) poursuit la sauvegarde dans ce repertoire, qu'il existe (ecrasement) ou non (creation). Un runtime sans interface doit prendre ce chemin YES et ecrire reellement, puis rendre CELL_OK ; il ne doit pas rendre CELL_OK si l'ecriture n'a pas eu lieu. A noter pour ne pas confondre les deux references : RPCS3 lui-meme, sans implementation de boite de message, fait echouer open_msg_dialog en CELL_SYSUTIL_ERROR_BUSY, ce que savedata_op traduit en CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403) ; c'est un artefact de l'absence d'UI, pas la reponse console. Avec option == NOCONFIRM il n'y a aucun dialogue : le comportement console est deja celui d'un runtime sans interface, et l'echec ci-dessus ne peut pas se produire. Aucune sauvegarde existante n'est pas une erreur : isNewData=1, creation, CELL_OK.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"],
+          ["CELL_CANCEL", "0x00000001"]
+        ]
+      },
+      {
+        "name": "cellSaveDataListAutoSave",
+        "args": [
+          "version (u32)",
+          "errDialog (u32, fourni par l'appelant : NONE 0, ALWAYS 1, NOREPEAT 2, > 2 -> PARAM 5)",
+          "setList (CellSaveDataSetList*, obligatoire)",
+          "setBuf (CellSaveDataSetBuf*, obligatoire)",
+          "funcFixed (CellSaveDataFixedCallback*, obligatoire)",
+          "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+          "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+          "container (u32, jamais lu)",
+          "userdata (void*, nullable)"
+        ],
+        "differs": "Deuxieme argument errDialog, comme les Auto* et a la difference de ListSave2 qui force ALWAYS. funcFixed au lieu de funcList, donc pas de dialogue de liste. Et surtout : pour une operation qui n'est pas FIXED_SAVE/FIXED_LOAD/FIXED_DELETE, la branche option NONE de funcFixed ne montre AUCUNE confirmation, seulement 30 ms de sommeil - une sauvegarde de liste automatique est donc totalement silencieuse sur console, ce qui n'est le cas ni de ListSave2 ni de FixedSave2. Le repertoire cible est fixedSet->dirName meme s'il n'apparait pas dans l'enumeration (selected=-1 -> creation). L'indicateur d'autosave (statSet->indicator) peut s'afficher, l'operation 2 etant <= LIST_AUTO_LOAD. Timings : pas de plancher de 200 ms, reserve aux operations AUTO_SAVE(0) et AUTO_LOAD(1) ; retour differe de 100 ms, ou 500 ms si des donnees ont ete modifiees.",
+        "sequence": "1) validation (errDialog de l'appelant, drapeaux 2) ; 2) 500 us, enumeration prefixee et tri, listGet rempli ; 3) 250 us puis funcFixed(result,listGet,fixedSet) ; OK_LAST -> CELL_OK sans ecrire ; 4) dirName valide (PARAM 26/27/28) et resolu en index, absent = nouvelle sauvegarde ; 5) option NONE : 30 ms et pas de dialogue ; NOCONFIRM : 30 ms ; autre : PARAM 81 ; 6) funcStat (statGet disque, isNewData, setParam) ; 7) funcFile ; 8) commit si modifie ; CELL_OK. Pas de funcDone.",
+        "headless_default": "Rien a decider : ni dialogue de liste, ni confirmation. C'est la seule variante de sauvegarde qui se comporte de facon identique avec et sans interface. Le runtime doit appeler funcFixed, prendre fixedSet->dirName, appeler funcStat (isNewData=1 si le repertoire ou PARAM.SFO manque), executer funcFile, commiter, rendre CELL_OK. Un refus n'existe pas ici : le jeu a nomme la cible. Une absence totale de sauvegarde est le cas normal du premier autosave et doit produire CELL_OK apres creation, pas NODATA. RPCS3 ne renvoie jamais NODATA depuis ce chemin.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"]
+        ]
+      },
+      {
+        "name": "cellSaveDataUserListSave2",
+        "args": [
+          "aucune : la fonction n'existe pas dans RPCS3 (ni declaration, ni corps, ni REG_FUNC, ni NID). Sa forme ne peut pas etre relevee ; par analogie avec les autres variantes 2 elle prendrait les memes arguments que cellSaveDataUserListSave, userdata compris, puisque celui-ci en a deja un"
+        ],
+        "differs": "Rien a comparer : pas de reference. Le suffixe 2 signifie normalement 'variante avec userdata' (ListSave vs ListSave2, AutoSave vs AutoSave2), mais cellSaveDataUserListSave possede deja userId ET userdata, donc l'ecart reel est indeterminable sans firmware. Les titres de ce projet importent cellSaveDataUserListSave, pas la variante 2 : ne pas inventer de signature, ne pas l'exporter avec le NID de UserListSave. Si un jour un import l'exige, le corps doit etre celui de cellSaveDataUserListSave et la difference documentee comme inconnue.",
+        "sequence": "Aucune observable. Deduction minimale et explicite : si elle existe, elle suit la sequence de cellSaveDataUserListSave (validation -> 500 us -> enumeration -> funcList -> dialogue de liste -> confirmation -> funcStat -> funcFile -> commit), avec la racine du userId et errDialog NONE.",
+        "headless_default": "Aucune reference. Par transitivite, la reponse honnete est celle de cellSaveDataUserListSave : annulation si aucun dialogue (CELL_CANCEL en RPCS3), ou validation du curseur par defaut si le runtime simule 確定 ; aucune sauvegarde sur le disque n'est pas une erreur et mene a la creation via newData. Ne pas implementer cette fonction sur la seule base d'une deduction de nom.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_SAVEDATA_ERROR_NOUSER", "0x8002b409"],
+          ["CELL_CANCEL", "0x00000001"]
+        ]
+      },
+      {
+        "name": "cellSaveDataListLoad2",
+        "args": [
+          "version (u32)",
+          "setList (CellSaveDataSetList*, obligatoire)",
+          "setBuf (CellSaveDataSetBuf*, obligatoire)",
+          "funcList (CellSaveDataListCallback*, obligatoire, PARAM 18 sinon)",
+          "funcStat (CellSaveDataStatCallback*, obligatoire en pratique)",
+          "funcFile (CellSaveDataFileCallback*, facultatif, drapeau 2)",
+          "container (u32, jamais lu)",
+          "userdata (void*, nullable)"
+        ],
+        "differs": "Meme ligne d'appel que cellSaveDataListSave2 a l'operation pres : LIST_LOAD(5) au lieu de LIST_SAVE(4), errDialog ALWAYS et drapeaux 2 identiques. Consequences : la confirmation affiche le texte de chargement, un dirNamePrefix vide est traduit en 'tout lister' (LOAD seulement), funcFile ne fait que des READ, aucun commit, et la ligne newData n'est pas une cible de creation mais un simple nom de repertoire qu'une lecture ira chercher. Aucune validation, aucun callback, aucun remplissage de listGet n'est different : seule l'operation change dans le corps partage.",
+        "sequence": "1) validation ; 2) 500 us et contexte a zero ; 3) enumeration prefixee, tri, listGet rempli (dirNum, dirListNum, dirList sur setBuf->buf) ; 4) focusPosition=LISTHEAD puis funcList(result,listGet,listSet) ; OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK sans lecture ; 5) filtre fixedList/fixedListNum ; 6) dialogue de liste, -2 = annulation ; 7) confirmation de chargement, NO ramene a la liste ; 8) funcStat ; 9) boucle funcFile en READ jusqu'a OK_LAST ; 10) CELL_OK sans ecriture. Le stub actuel rend NODATA avant tout cela : funcList ne voit jamais la liste et la confirmation n'existe pas.",
+        "headless_default": "Chemin le plus important a corriger : un chargement sans interface ne doit pas repondre NODATA. RPCS3 sans dialogue de liste met selected = -2 et rend CELL_CANCEL (1) apres avoir appele funcList ; la console avec 確定 charge l'entree du curseur par defaut (LISTHEAD, donc la plus recente au tri par defaut). Si dirNum=0, aucune sauvegarde n'existe : CELL_CANCEL, car il n'y a rien a valider. Le stub actuel (0x8002b40b immediat) est un refus honnete mais prive le titre de funcList et de la distinction entre 'aucune donnee' et 'annule'.",
+        "errors": [
+          ["CELL_SAVEDATA_ERROR_CBRESULT", "0x8002b401"],
+          ["CELL_SAVEDATA_ERROR_INTERNAL", "0x8002b403"],
+          ["CELL_SAVEDATA_ERROR_PARAM", "0x8002b404"],
+          ["CELL_SAVEDATA_ERROR_BROKEN", "0x8002b406"],
+          ["CELL_SAVEDATA_ERROR_BUSY", "0x8002b408"],
+          ["CELL_CANCEL", "0x00000001"]
+        ]
+      }
+    ],
+    "common": "Les six fonctions aboutissent a savedata_op(ppu, operation, version, dirName, errDialog, setList, setBuf, funcList, funcFixed, funcStat, funcFile, container, unk_op_flags, userdata, userId, funcDone) ; seul le remplissage des parametres change. Table des variantes : ListSave2 = (LIST_SAVE, null, ALWAYS, funcList, -, 2, userId 0) ; ListLoad2 = (LIST_LOAD, null, ALWAYS, funcList, -, 2, 0) ; FixedSave2 = (FIXED_SAVE, null, ALWAYS, -, funcFixed, 2, 0) ; ListAutoSave = (LIST_AUTO_SAVE, null, errDialog appelant, -, funcFixed, 2, 0) ; UserListSave = (LIST_SAVE, null, NONE, funcList, -, 6, userId) ; UserListLoad = (LIST_LOAD, null, NONE, funcList, -, 6, userId). Le bit 0x4 du drapeau 6 n'est lu nulle part ; le bit 0x2 dispense de funcFile et, dans la validation, de funcStat, mais funcStat est exige plus loin (PARAM 20). Le mutex savedata est pris en try_lock : une seconde operation concurrente rend CELL_SAVEDATA_ERROR_BUSY (0x8002b408).",
+    "headless_summary": "Trois comportements distincts a ne pas confondre. Liste (ListSave2/ListLoad2/User*) : RPCS3 sans UI rend CELL_CANCEL ; la politique 'valider' consiste a prendre l'entree du curseur (focusPosition, LISTHEAD par defaut) ou la ligne newData, et a rendre CELL_CANCEL quand aucune des deux n'existe. FixedSave2 : silence total si option NOCONFIRM ; sinon confirmation YESNO, chemin console = accepter et ecrire, alors que RPCS3 sans boite de message rend INTERNAL (0x8002b403) - un artefact d'UI, pas la console. ListAutoSave : aucun dialogue dans tous les cas, donc deja conforme sans interface. Dans tous les cas, une absence de sauvegarde n'est jamais NODATA : c'est dirNum=0 (liste) ou isNewData=1 (fixed/auto).",
+    "sources": [
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2396",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2405",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2432",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2504",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2542",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2550",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:786",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:796",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:806",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1273",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1284",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1360",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1391",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1418",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1457",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1686",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1930",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2800",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2805",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:122",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:126",
+      "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:225",
+      "rpcs3/Emu/Cell/Modules/cellUserInfo.h:36"
+    ]
+  }
+}

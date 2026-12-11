@@ -177,6 +177,47 @@ int main() {
         CHECK(!cg::parse_psf(junk, keys), "arbitrary bytes are not a PSF");
     }
 
+    /* --- cellGameGetParamInt: the integer ids, and only those -----------
+     * Fiche docs/conformite/scan/boot-cellgame.json. 102/103/104 exist;
+     * 100 (TITLE_ID), 105 (PS3_SYSTEM_VER) and 0 are string/long ids and
+     * must be INVALID_ID here, not a silent zero. */
+    CHECK(cg::int_key_for(102) != nullptr, "id 102 (PARENTAL_LEVEL) is an int id");
+    CHECK(cg::int_key_for(103) != nullptr, "id 103 (RESOLUTION) is an int id");
+    CHECK(cg::int_key_for(104) != nullptr, "id 104 (SOUND_FORMAT) is an int id");
+    CHECK(cg::int_key_for(100) == nullptr, "id 100 (TITLE_ID) is not an int id");
+    CHECK(cg::int_key_for(105) == nullptr, "id 105 (PS3_SYSTEM_VER) is not an int id");
+    CHECK(cg::int_key_for(0) == nullptr, "id 0 (TITLE) is not an int id");
+    {
+        uint32_t v = 0xdeadbeef;
+        CHECK(cg::get_param_int(102, true, 7, nullptr) == cg::ERR_PARAM,
+              "a null value pointer is PARAM, even for a valid id");
+        CHECK(cg::get_param_int(100, true, 7, &v) == cg::ERR_INVALID_ID,
+              "an id outside 102..104 is INVALID_ID, not NOTSUPPORTED");
+        CHECK(cg::get_param_int(102, false, 0, &v) == cg::RET_OK && v == 0,
+              "a key absent from the SFO writes 0 and answers OK");
+        v = 0;
+        CHECK(cg::get_param_int(103, true, 720, &v) == cg::RET_OK && v == 720,
+              "a present key is copied out unchanged");
+    }
+
+    /* --- cellGameGetSizeKB: whole KiB, zeroed before any failure ----------
+     * Fiche docs/conformite/scan/gamedata.json. The size is a floor division
+     * by 1024, so a 1023-byte save is 0 KB and a 1024-byte one is 1 KB. The
+     * wait is 200 ms when the directory was measured and 1 ms when it was
+     * missing -- the short path is what a first boot takes. */
+    CHECK(cg::kb_of(0) == 0, "0 bytes is 0 KB");
+    CHECK(cg::kb_of(1023) == 0, "1023 bytes is still 0 KB (floor, not ceil)");
+    CHECK(cg::kb_of(1024) == 1, "1024 bytes is 1 KB");
+    CHECK(cg::kb_of(1024 * 1024) == 1024, "1 MiB is 1024 KB");
+    CHECK(cg::size_kb_remaining_us(true) == 200000, "a measured directory waits 200 ms");
+    CHECK(cg::size_kb_remaining_us(false) == 1000, "a missing directory waits 1 ms");
+    /* The 200 ms is the total, not an extra: what is left is the budget minus
+     * the time the measurement already took. An overrun sleeps zero. */
+    CHECK(cg::remaining_us(200000, 0) == 200000, "an instant measurement still waits the whole budget");
+    CHECK(cg::remaining_us(200000, 50000) == 150000, "50 ms spent leaves 150 ms");
+    CHECK(cg::remaining_us(200000, 200000) == 0, "a measurement that used the budget sleeps zero");
+    CHECK(cg::remaining_us(200000, 300000) == 0, "an overrun sleeps zero, never underflows");
+
     std::printf("cellgame: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

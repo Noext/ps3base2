@@ -1,0 +1,99 @@
+{
+  "family": "boot",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellGame.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGame.h",
+    "rpcs3/Emu/Cell/Modules/cellGameExec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysCache.cpp",
+    "rpcs3/Emu/Cell/Modules/cellStorage.cpp",
+    "rpcs3/Emu/Cell/Modules/cellStorage.h"
+  ],
+  "modules": {
+    "cellGame": {
+      "state": "implemented",
+      "notes": "30 fonctions definies, 30 enregistrees (25 sous cellSysutil, 15 sous cellGame, plus 4 REG_VAR g_stat_get/g_stat_set/g_file_param/g_cb_result). Toute la chaine de boot est reelle: BootCheck/PatchCheck/DataCheck remplissent CellGameContentSize et posent content_permission, ContentPermit materialise le dossier. Deux fonctions seulement sont des stubs a retour CELL_OK."
+    },
+    "cellGameExec": {
+      "state": "partial",
+      "notes": "10 fonctions enregistrees sous cellGameExec. Une seule est reelle (cellGameGetBootGameInfo). Le reste journalise en todo et retourne CELL_OK ou CELL_GAME_ERROR_NOAPP sans rien ecrire dans les sorties. Aucun lancement ni suppression d'application n'est effectue."
+    },
+    "cellSysCache": {
+      "state": "implemented",
+      "notes": "Mount et Clear reels: montage VFS de /dev_hdd1 sur <hdd1>/caches/<TITLEID>_<cacheId>, marqueur de corruption, remontee du cache existant (RET_OK_RELAYED). Les erreurs ACCESS_ERROR et INTERNAL sont declarees mais jamais renvoyees."
+    },
+    "cellStorage": {
+      "state": "stub",
+      "notes": "Les trois fonctions sont des stubs symetriques: log todo, enregistrement d'un callback sysutil qui appelle funcFinish(ppu, CELL_OK, userdata), retour CELL_OK immediat. Aucune lecture, copie ni suppression de fichier. Les cinq CELL_STORAGEDATA_ERROR_* (0x8002be01..0x8002be05) ne sont jamais produites."
+    }
+  },
+  "stubs": [
+    {"module": "cellGame", "name": "cellGameGetDiscContentInfoUpdatePath", "why": "todo + CELL_OK; ne valide que le pointeur et n'ecrit jamais le chemin dans updatePath"},
+    {"module": "cellGame", "name": "cellGameGetLocalWebContentPath", "why": "todo + CELL_OK; ne valide que le pointeur et n'ecrit jamais contentPath"},
+    {"module": "cellGameExec", "name": "cellGameExecGame", "why": "todo + CELL_OK immediat; aucun changement d'application"},
+    {"module": "cellGameExec", "name": "cellGameDeleteGame", "why": "todo + CELL_OK; aucune suppression"},
+    {"module": "cellGameExec", "name": "cellGameGetExitGameInfo", "why": "todo + CELL_OK; status/type/dirName/execData/userData non ecrits"},
+    {"module": "cellGameExec", "name": "cellGameGetList", "why": "todo + CELL_OK; listNum/getListNum non ecrits"},
+    {"module": "cellGameExec", "name": "cellGameGetHomePath", "why": "todo + CELL_OK; homePath non ecrit (PlayStation Home defunt)"},
+    {"module": "cellGameExec", "name": "cellGameGetHomeDataExportPath", "why": "CELL_GAME_ERROR_NOAPP, exportPath non ecrit"},
+    {"module": "cellGameExec", "name": "cellGameGetHomeDataImportPath", "why": "CELL_GAME_ERROR_NOAPP, importPath non ecrit"},
+    {"module": "cellGameExec", "name": "cellGameGetHomeLaunchOptionPath", "why": "CELL_GAME_ERROR_NOAPP, commonPath/personalPath non ecrits"},
+    {"module": "cellStorage", "name": "cellStorageDataImportMove", "why": "todo + callback funcFinish(CELL_OK) sans aucun deplacement de fichier"},
+    {"module": "cellStorage", "name": "cellStorageDataImport", "why": "todo + callback funcFinish(CELL_OK) sans aucune copie"},
+    {"module": "cellStorage", "name": "cellStorageDataExport", "why": "todo + callback funcFinish(CELL_OK) sans aucune copie"}
+  ],
+  "absent": [],
+  "extra": {
+    "cellGame": {
+      "cellHddGameCheck": "version!=0, dirName/funcStat NULL ou nom hors 1..32 -> CELL_HDDGAME_ERROR_PARAM (0x8002ba04). Remplit get (hddFreeSizeKB=40GB-256KB, isNewData EXIST/NODIR/YES, contentInfoPath=/dev_hdd0/game/<dir>, gameDataPath=<dir>/USRDIR, sizeKB=-1, st_atime/st_ctime/st_mtime=0, getParam relu du PARAM.SFO) et set->setParam, dort 5 s puis appelle funcStat. CBRESULT OK -> CELL_OK mais l'ecriture du PARAM.SFO est desactivee ('nuked'), donc un game data cree n'est pas persiste alors qu'on repond succes. Autres resultats -> CELL_HDDGAME_ERROR_CBRESULT (0x8002ba01), avec dialogue bloquant si errDialog==1.",
+      "cellHddGameCheck2": "alias exact de cellHddGameCheck, meme corps.",
+      "cellHddGameGetSizeKB": "size NULL -> PARAM. Mesure le repertoire de boot, dort proportionnellement a la duree de mesure, ecrit *size en KB. Repertoire existant illisible -> CELL_HDDGAME_ERROR_FAILURE; sinon CELL_OK.",
+      "cellHddGameSetSystemVer": "exige exactement 7 caracteres au format NN.NNNN, sinon CELL_HDDGAME_ERROR_PARAM; sinon CELL_OK.",
+      "cellGameDataGetSizeKB": "size NULL -> CELL_GAMEDATA_ERROR_PARAM (0x8002b604). Mesure le dossier memorise par game_data_check, ou le dossier de boot s'il est vide; dossier absent -> *size=0 et CELL_OK; echec sur dossier existant -> CELL_GAMEDATA_ERROR_FAILURE.",
+      "cellGameDataSetSystemVer": "meme validation 7 caracteres; CELL_GAMEDATA_ERROR_PARAM sinon, CELL_OK sinon.",
+      "cellHddGameExitBroken": "ouvre le dialogue de sortie localise 'HDD game corrupted' et retourne son code.",
+      "cellGameDataExitBroken": "ouvre le dialogue de sortie localise 'game data corrupted' et retourne son code.",
+      "cellGameBootCheck": "type et attributes obligatoires, sinon CELL_GAME_ERROR_PARAM (0x8002cb07). Type deduit de la categorie: DG -> CELL_GAME_GAMETYPE_DISC + attributes 0, GD -> DISC + CELL_GAME_ATTRIBUTE_PATCH, sinon HDD + attributes 0 (attributes reste TODO sur les trois branches). size: hddFreeSizeKB=40GB-256KB, sizeKB=-1, sysSizeKB=4. dirName n'est ecrit que pour HDD (nom du dossier de boot). Verrou de content_permission deja pris -> CELL_GAME_ERROR_BUSY (0x8002cb23).",
+      "cellGamePatchCheck": "dort 5 s; si la categorie du boot n'est pas GD -> CELL_GAME_ERROR_NOTPATCH (0x8002cb27). Remplit size (sysSizeKB=0) et memorise le TITLEID comme repertoire; CELL_GAME_ERROR_BUSY si verrou pris.",
+      "cellGameDataCheck": "type hors 1..3, ou dirName manquant pour un type non DISC -> CELL_GAME_ERROR_PARAM. Dort 120000 us (HDD/GAMEDATA) ou 300000 us (DISC). PARAM.SFO absent (erreur stream) -> not_an_error(CELL_GAME_RET_NONE)=2, et sizeKB=0. CATEGORY incompatible avec le type -> CELL_GAME_ERROR_BROKEN (0x8002cb05). size rempli (sizeKB=-1 si SFO present). Verrou -> CELL_GAME_ERROR_BUSY.",
+      "cellGameContentPermit": "contentInfoPath et usrdirPath obligatoires. Si un dossier temporaire existe, ecrit PARAM.SFO dedans, synchronise les fichiers ouverts puis renomme atomiquement le temporaire vers /dev_hdd0/game/<dir>; sinon si can_create, reecrit PARAM.SFO. Sans etat memorise -> deux chaines vides et CELL_OK. Ecrit contentInfoPath=<dir> et usrdirPath=<dir>/USRDIR; verrou indisponible -> CELL_GAME_ERROR_FAILURE (0x8002cb22).",
+      "cellGameDataCheckCreate2": "version!=0, dirName/funcStat NULL ou nom invalide -> CELL_GAMEDATA_ERROR_PARAM. Remplit get (isNewData, hddFreeSizeKB, contentInfoPath, gameDataPath, getParam depuis le SFO, sizeKB=-1, sysSizeKB=0, temps a 0) puis appelle funcStat. CBRESULT_OK cree USRDIR si nouveau et setParam fourni, puis ecrit PARAM.SFO en verifiant sa coherence; CBRESULT_OK_CANCEL -> CELL_OK; NOSPACE/BROKEN/NODATA/INVALID et inconnu -> dialogue optionnel puis CELL_GAMEDATA_ERROR_CBRESULT (0x8002b601). SFO incoherent -> CELL_OK sans ecriture.",
+      "cellGameDataCheckCreate": "alias de cellGameDataCheckCreate2 (meme corps, seule la journalisation differe).",
+      "cellGameCreateGameData": "init NULL -> CELL_GAME_ERROR_PARAM; verrou ou repertoire non initialise -> CELL_GAME_ERROR_FAILURE; can_create faux -> CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21); deja existant -> CELL_GAME_ERROR_EXIST (0x8002cb26). Cree /dev_hdd0/game/_GDATA_<horloge> et son USRDIR, les renvoie dans les deux sorties, met un PARAM.SFO initial (CATEGORY GD, TITLE_ID, TITLE, VERSION) en memoire. Echec fs -> CELL_GAME_ERROR_ACCESS_ERROR (0x8002cb09).",
+      "cellGameDeleteGameData": "dirName NULL ou nom invalide -> CELL_GAME_ERROR_PARAM. Categorie du SFO differente de GD -> CELL_GAME_ERROR_NOTSUPPORTED; SFO absent -> CELL_GAME_ERROR_NOTFOUND (0x8002cb04). Refuse de supprimer son propre dossier de boot (patch GD) et un game data en cours de creation -> NOTSUPPORTED. Supprime l'arbre sinon, echec fs -> ACCESS_ERROR.",
+      "cellGameGetParamInt": "value NULL -> CELL_GAME_ERROR_PARAM. Seuls les ids 102 (PARENTAL_LEVEL), 103 (RESOLUTION), 104 (SOUND_FORMAT) sont acceptes, tout autre id -> CELL_GAME_ERROR_INVALID_ID (0x8002cb25). Cle absente du SFO -> ecrit 0 et CELL_OK. Verrou -> CELL_GAME_ERROR_FAILURE.",
+      "cellGameGetParamString": "buf NULL ou bufsize 0 -> CELL_GAME_ERROR_PARAM. Mode de content_permission non initialise -> CELL_GAME_ERROR_FAILURE. Id inconnu -> INVALID_ID. Id non autorise dans le mode courant (game_data/patch vs hdd_game/disc_game, lecture seule hors game data) -> CELL_GAME_ERROR_NOTSUPPORTED. Copie tronquee a bufsize; cle absente -> chaine vide et CELL_OK.",
+      "cellGameSetParamString": "buf NULL -> PARAM; mode non initialise -> FAILURE; id inconnu -> INVALID_ID; can_create faux ou id non inscriptible dans ce mode -> NOTSUPPORTED. Ecrit la cle dans le PARAM.SFO en memoire (persistee plus tard par ContentPermit) et retourne CELL_OK.",
+      "cellGameGetSizeKB": "*size=0 des l'entree. Mesure perm.temp ou /dev_hdd0/game/<dir>. Dossier inexistant -> CELL_OK avec 0; echec de mesure sur dossier existant -> CELL_GAME_ERROR_ACCESS_ERROR. Verrou -> CELL_GAME_ERROR_FAILURE.",
+      "cellGameContentErrorDialog": "type 0,1,2,100,101,102 -> message localise (avec errNeedSizeKB pour les types espace); autre type -> CELL_GAME_ERROR_PARAM. dirName sans NUL dans les 32 octets -> PARAM. Les types >2 ouvrent un dialogue de sortie (terminaison), les autres un dialogue continuable.",
+      "cellGameThemeInstall": "usrdirPath/fileName NULL, chemin non termine, ou option>1 -> CELL_GAME_ERROR_PARAM. Exige l'extension .p3t et la signature P3TF, sinon CELL_GAME_ERROR_INVALID_THEME_FILE (0x8002cb28); fichier absent -> CELL_GAME_ERROR_NOTFOUND. Copie vers /dev_hdd0/theme/<TITLEID>_<sha256>.p3t (renommage different de la console), echec -> ACCESS_ERROR. option APPLY non applique (TODO).",
+      "cellGameThemeInstallFromBuffer": "buf NULL, fileSize 0, fileSize>bufSize sans callback, bufSize<4096 ou option>1 -> CELL_GAME_ERROR_PARAM. Signature P3TF verifiee, hash sha256 du buffer, ecriture dans /dev_hdd0/theme/<TITLEID>_<hash>.p3t, par tranches avec callback si bufSize<fileSize. Callback retournant 1 -> not_an_error(CELL_GAME_RET_CANCEL)=1. Disque plein -> CELL_GAME_ERROR_NOSPACE (0x8002cb20); autre echec -> ACCESS_ERROR. Fichier deja present: ne pas ecraser et continuer en CELL_OK. APPLY non applique.",
+      "cellDiscGameGetBootDiscInfo": "getParam NULL -> CELL_DISCGAME_ERROR_PARAM. Met a zero le premier mot de titleId avant toute chose; /dev_bdvd/PS3_GAME absent -> CELL_DISCGAME_ERROR_NOT_DISCBOOT; sinon remplit parentalLevel et titleId depuis le PARAM.SFO du disque et retourne CELL_OK.",
+      "cellDiscGameRegisterDiscChangeCallback": "enregistre les callbacks eject/insert et n'active chacun que si le disque est present (eject) ou absent (insert); CELL_OK.",
+      "cellDiscGameUnregisterDiscChangeCallback": "efface les deux callbacks et desactive les evenements; CELL_OK.",
+      "cellGameRegisterDiscChangeCallback": "meme gestionnaire que la variante DiscGame, types de callback differents; CELL_OK.",
+      "cellGameUnregisterDiscChangeCallback": "efface les callbacks; CELL_OK."
+    },
+    "cellGameExec": {
+      "cellGameSetExitParam": "stocke execdata dans un etat global; la valeur n'est jamais consommee pour relancer l'application source, donc l'effet est purement local. CELL_OK.",
+      "cellGameGetBootGameInfo": "type et dirName obligatoires (execdata peut etre NULL), sinon CELL_GAME_ERROR_PARAM. Ecrit *type = source de boot (1 disc, 2 hdd), *execdata si fourni, et dirName uniquement pour un boot HDD (nom du dossier, >=32 -> CELL_HDDGAME_ERROR_INTERNAL 0x8002ba03). CELL_OK. Aucune autre branche n'ecrit dirName.",
+      "cellGameGetHomeDataExportPath": "retourne CELL_GAME_ERROR_NOAPP (0x8002cb08) sans ecrire exportPath: Home est defunt.",
+      "cellGameGetHomePath": "retourne CELL_OK sans ecrire homePath: succes trompeur sur une sortie non initialisee.",
+      "cellGameGetHomeDataImportPath": "retourne CELL_GAME_ERROR_NOAPP sans ecrire importPath.",
+      "cellGameGetHomeLaunchOptionPath": "retourne CELL_GAME_ERROR_NOAPP sans ecrire commonPath ni personalPath.",
+      "cellGameExecGame": "journalise et retourne CELL_OK sans changer d'application: un titre qui enchaine sur un autre mode croit l'avoir lance.",
+      "cellGameDeleteGame": "journalise et retourne CELL_OK sans supprimer quoi que ce soit.",
+      "cellGameGetExitGameInfo": "journalise et retourne CELL_OK sans ecrire status, type, dirName, execData, userData.",
+      "cellGameGetList": "journalise et retourne CELL_OK sans ecrire listNum ni getListNum."
+    },
+    "cellSysCache": {
+      "cellSysCacheMount": "param NULL -> CELL_SYSCACHE_ERROR_PARAM (0x8002bc03); cacheId non termine ou nom hors 1..32 -> PARAM. Ecrit toujours param->getCachePath=\"/dev_hdd1\". Monte /dev_hdd1 sur <hdd1>/caches/<TITLEID>_<cacheId>, cree le dossier et le marqueur de corruption. Si le cacheId est celui deja monte, remonte et retourne CELL_SYSCACHE_RET_OK_RELAYED (1); sinon vide l'ancien cache et retourne CELL_SYSCACHE_RET_OK_CLEARED (0). Un cacheId vide force la creation d'un nouveau cache.",
+      "cellSysCacheClear": "si le cache n'est pas initialise -> CELL_SYSCACHE_ERROR_NOTMOUNTED (0x8002bc04). Vide le contenu du cache courant sans demonter /dev_hdd1 et sans invalider les fichiers ouverts; retourne CELL_SYSCACHE_RET_OK_CLEARED (0)."
+    },
+    "cellStorage": {
+      "cellStorageDataImportMove": "ne valide ni version ni chemins; enregistre un callback sysutil qui appellera funcFinish(ppu, CELL_OK, userdata) et retourne CELL_OK tout de suite. Aucun fichier deplace.",
+      "cellStorageDataImport": "meme forme: callback funcFinish(CELL_OK) sans copie; une sauvegarde PSP/PS1 'importee' n'existe pas ensuite.",
+      "cellStorageDataExport": "meme forme: callback funcFinish(CELL_OK) sans ecriture du media; l'export est declare reussi sans fichier produit.",
+      "notes": "CellStorageDataSetParam et CellStorageDataFinishCallback ne sont ni lus ni valides. CELL_STORAGEDATA_VERSION_DST_FILENAME (1) n'a aucun effet."
+    }
+  }
+}

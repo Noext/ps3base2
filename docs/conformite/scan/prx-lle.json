@@ -1,0 +1,961 @@
+{
+  "family": "prx",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/sys_prx.cpp",
+    "rpcs3/Emu/Cell/PPUModule.cpp",
+    "rpcs3/Emu/Cell/PPUThread.cpp",
+    "rpcs3/Emu/Cell/PPUFunction.cpp",
+    "rpcs3/Emu/Cell/Modules/StaticHLE.cpp",
+    "rpcs3/Emu/Cell/Modules/HLE_PATCHES.cpp"
+  ],
+  "modules": {
+    "liblv2.sprx": {
+      "state": "implemented",
+      "notes": "Seul module firmware charge en LLE a coup sur: ppu_load_exec ajoute son nom a load_libs quand liblv2.sprx n'est pas force en HLE (defaut), le PRX est dechiffre, ppu_load_prx + load_exports, et son entree remplace l'entry ELF. liblv2_begin/end bornent sa plage de code. Le point d'entree n'est pas execute, seule son adresse sert d'entree (TODO dans le source)."
+    },
+    "libsysmodule.sprx": {
+      "state": "implemented",
+      "notes": "Charge en LLE au demarrage seulement si liblv2.sprx est force en HLE (load_libs = {libsysmodule.sprx}). Sinon il est flag 1 et reste HLE via le lv2_prx factice de sys_prx (start/stop = sysmoduleModuleStart/sysmoduleModuleStop)."
+    },
+    "libsysutil.sprx": {
+      "state": "partial",
+      "notes": "flag 1: ignore en tant que PRX; sys_prx fabrique un lv2_prx factice et sysutilModuleInit installe les callbacks sysutil. Aucun code du PRX n'est execute, donc tout ce que libsysutil fait hors callbacks HLE est absent."
+    },
+    "libfs_utility_init.sprx": {
+      "state": "absent",
+      "notes": "flag 1 et seule entree en chemin complet (/dev_flash/sys/internal/); egalement exclue du scan .SPRX par nom. Jamais chargee."
+    }
+  },
+  "stubs": [
+    {
+      "module": "sys_prx",
+      "name": "prx_load_module (flags SYS_PRX_LOAD_MODULE_FLAGS_FIXEDADDR)",
+      "why": "throw 'Unimplemented fixed address allocations' quand une adresse fixe est demandee sans ppc_seg; CELL_ENOSYS si pas de segment fixe"
+    }
+  ],
+  "absent": [],
+  "extra": {
+    "prx_list": [
+      {
+        "file": "/dev_flash/sys/internal/libfs_utility_init.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (ignore): le PRX n'est pas charge; les imports sont servis par le module HLE statique du meme nom"
+      },
+      {
+        "file": "libaacenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libaacenc_spurs.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libac3dec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libac3dec2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libadec.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellAdec"
+      },
+      {
+        "file": "libadec2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libadec_internal.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libad_async.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libad_billboard_util.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libad_core.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libapostsrc_mini.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libasfparser2_astd.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libat3dec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libat3multidec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libatrac3multi.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libatrac3plus.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libatxdec.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellAtracXdec"
+      },
+      {
+        "file": "libatxdec2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libaudio.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellAudio"
+      },
+      {
+        "file": "libavcdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; decodeur H.264 du firmware, cellVdec HLE est une autre couche"
+      },
+      {
+        "file": "libavcenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libavcenc_small.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libavchatjpgdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libbeisobmf.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libbemp2sys.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libcamera.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellCamera"
+      },
+      {
+        "file": "libcelp8dec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libcelp8enc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libcelpdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libcelpenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libddpdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libdivxdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libdmux.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellDmux"
+      },
+      {
+        "file": "libdmuxpamf.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellDmuxPamf"
+      },
+      {
+        "file": "libdtslbrdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libfiber.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; fibres du firmware (libfiber, .opd dans son segment data)"
+      },
+      {
+        "file": "libfont.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; rendu de police du firmware"
+      },
+      {
+        "file": "libfontFT.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; FreeType du firmware"
+      },
+      {
+        "file": "libfreetype.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; FreeType du firmware"
+      },
+      {
+        "file": "libfreetypeTT.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; FreeType TrueType du firmware"
+      },
+      {
+        "file": "libfs.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; plateau fichiers du firmware, sys_fs est le cote syscall"
+      },
+      {
+        "file": "libfs_155.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; variante 1.55 de libfs"
+      },
+      {
+        "file": "libgcm_sys.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; commandes RSX du titre; cellGcmSys HLE ne couvre que l'API de haut niveau"
+      },
+      {
+        "file": "libgem.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellGem"
+      },
+      {
+        "file": "libgifdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libhttp.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; cellHttp HLE est la couche API, le transport est dans le PRX"
+      },
+      {
+        "file": "libio.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellSysutil/cellIo"
+      },
+      {
+        "file": "libjpgdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libjpgenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libkey2char.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; table clavier du firmware"
+      },
+      {
+        "file": "libl10n.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; cellL10n HLE existe mais le PRX reste charge"
+      },
+      {
+        "file": "liblv2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE inconditionnel au demarrage (load_libs); liblv2_begin/end marquent sa plage de code; ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "liblv2coredump.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "liblv2dbg_for_cex.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libm2bcdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libm4aacdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libm4aacdec2ch.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libm4hdenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libm4venc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libmedi.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellMediator"
+      },
+      {
+        "file": "libmic.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellMic"
+      },
+      {
+        "file": "libmp3dec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libmp4.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; demux MP4 du firmware"
+      },
+      {
+        "file": "libmpl1dec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libmvcdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libnet.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; aucune implementation HLE de libnet, les syscalls passent par sys_net"
+      },
+      {
+        "file": "libnetctl.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellNetCtl"
+      },
+      {
+        "file": "libpamf.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellPamf"
+      },
+      {
+        "file": "libpngdec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libpngenc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libresc.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "librtc.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellRtc"
+      },
+      {
+        "file": "librudp.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsail.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; framework SAIL du firmware"
+      },
+      {
+        "file": "libsail_avi.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsail_rec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsjvtd.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsmvd2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsmvd4.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libspurs_jq.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; job queue SPURS du firmware, cellSpursJq HLE couvre l'API"
+      },
+      {
+        "file": "libsre.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; moteur regex du firmware, aucun HLE equivalent"
+      },
+      {
+        "file": "libssl.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; TLS du firmware"
+      },
+      {
+        "file": "libsvc1d.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libsync2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; cellSync2 HLE ne couvre qu'une partie de l'API"
+      },
+      {
+        "file": "libsysmodule.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1, mais charge en LLE au demarrage quand liblv2.sprx est force en HLE; start/stop = sysmoduleModuleStart/Stop"
+      },
+      {
+        "file": "libsysutil.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; le chemin HLE cree un lv2_prx factice via sysutilModuleInit (aucun code du PRX n'est charge)"
+      },
+      {
+        "file": "libsysutil_ap.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_authdialog.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_avc2.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_avconf_ext.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_avc_ext.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_bgdl.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_cross_controller.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_dec_psnvideo.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_dtcp_ip.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_game.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_game_exec.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_imejp.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_misc.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_music.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_music_decode.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_music_export.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np2.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_clans.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_commerce2.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_eula.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_installer.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_sns.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_trophy.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_tus.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_np_util.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_oskdialog_ext.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_pesm.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_photo_decode.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_photo_export.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_photo_export2.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_photo_import.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_photo_network_sharing.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_print.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_rec.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_remoteplay.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_rtcalarm.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_savedata.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_savedata_psp.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_screenshot.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_search.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_storagedata.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_subdisplay.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_syschat.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_sysconf_ext.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_userinfo.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_video_export.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_video_player.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libsysutil_video_upload.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1 (famille sysutil): HLE, PRX non charge; les imports sont servis par les modules cell* statiques"
+      },
+      {
+        "file": "libusbd.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; son chargement positionne libusbd_active"
+      },
+      {
+        "file": "libusbpspcm.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      },
+      {
+        "file": "libvdec.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellVdec (decode video cote PPU)"
+      },
+      {
+        "file": "libvoice.sprx",
+        "flag": 1,
+        "lle": false,
+        "reason": "flag 1; HLE cellVoice"
+      },
+      {
+        "file": "libvpost.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; post-traitement video du firmware"
+      },
+      {
+        "file": "libvpost2.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "LLE; variante 2 du post-traitement video"
+      },
+      {
+        "file": "libwmadec.sprx",
+        "flag": 0,
+        "lle": true,
+        "reason": "flag 0 (LLE): le PRX est decrypte et charge depuis /dev_flash/sys/external, ses exports remplacent le HLE fonction par fonction"
+      }
+    ],
+    "prx_list_counts": {
+      "total": 143,
+      "flag_0_lle": 76,
+      "flag_1_hle": 67
+    },
+    "flag_meaning": "g_prx_list: 0 = le PRX firmware est charge en LLE; 1 = il est ignore (HLE). Utilisee dans deux chemins: (a) sys_prx prx_load_module, ignore=true -> hle_load() fabrique un lv2_prx factice, log 'Ignored module' et renvoie son id (le guest voit un succes); (b) ppu_initialize/PPUThread, qui scanne /dev_flash/sys/external et saute le fichier si flag != 0.",
+    "override": "g_cfg.core.libraries_control: '<nom>:lle' force le chargement, '<nom>:hle' force l'ignore; ces deux cles passent avant la table dans sys_prx et dans le scan ppu_initialize.",
+    "resolution": "Le HLE est pose en defaut: ppu_initialize_modules inscrit pour chaque fonction HLE export_addr = adresse de son stub. Au chargement d'un PRX LLE, ppu_load_exports efface cette valeur par defaut, installe l'adresse de l'export du PRX et reecrit tous les imports deja enregistres (flink.imports). Une fonction marquee MFF_FORCED_HLE garde le HLE: un branchement vers le stub HLE est injecte a l'adresse de l'export LLE. Si ni HLE ni LLE ne fournit le NID, l'import pointe sur l'entree 0 du tableau HLE (index 0 = 'INVALID'); l'appel journalise 'Unregistered function called (LR=0x...)' puis retourne r3=0 et rend la main au LR.",
+    "startup_lle": "Charge inconditionnellement en LLE au demarrage: liblv2.sprx (defaut). Si liblv2.sprx est force en HLE, load_libs retombe sur libsysmodule.sprx. load_libs est vide pour VSH, savestates (ar) et virtual_load. Si /dev_flash/sys/external/liblv2.sprx manque, ppu_loader.error 'PS3 firmware is not installed'; si le dechiffrement echoue, 'Failed to load ... (forcing HLE implementation)' et on continue en HLE.",
+    "static_hle": [
+      {
+        "module": "sys_libc",
+        "name": "memcpy",
+        "note": "2 motifs (2 variantes de compilation du memcpy Sony), total 0x5c4 octets, CRC16 verifie"
+      },
+      {
+        "module": "sys_libc",
+        "name": "memset",
+        "note": "3 motifs (variantes), total 0xd4 et 0x118 octets"
+      },
+      {
+        "module": "sys_libc",
+        "name": "memmove",
+        "note": "1 motif, total 0x12d4 octets"
+      },
+      {
+        "module": "sys_libc",
+        "name": "memcmp",
+        "note": "3 motifs, total 0x158 et 0x470 octets"
+      }
+    ],
+    "static_hle_mechanism": "statichle_handler::check_against_patterns compare 32 octets d'entete + un CRC16 de longueur variable a chaque adresse 4-aligne de _main.segs[0] (executable du titre, pas les PRX firmware), uniquement si g_cfg.core.hook_functions et hors virtual_load. Sur correspondance, il ecrit a l'adresse un saut absolu (LIS/ORI/MTCTR/BCTR) vers le stub HLE de la fonction nommee et journalise 'Found function %s at 0x%x'. C'est un remplacement de code statiquement lie (libc embarque dans le binaire du jeu), pas un choix LLE/HLE de module.",
+    "hle_patches": [
+      {
+        "module": "RPCS3_HLE_LIBRARY",
+        "name": "WaitForSPUsToEmptySNRs",
+        "note": "patch specifique a un titre (SONIC THE HEDGEDOG): attend que les SNR SPU soient vides pour eviter la perte de graphismes; importe par les patchs YAML du jeu, aucun motif statique"
+      }
+    ],
+    "mff_forced_hle": [
+      {
+        "module": "cellGcmSys",
+        "name": "cellGcmGetTimeStamp / cellGcmGetTimeStampLocation",
+        "note": "toujours HLE (optimisations autour des reports)"
+      },
+      {
+        "module": "sys_lwmutex / sys_lwcond",
+        "name": "create/destroy/lock/trylock/unlock, create/destroy/signal/signal_all/signal_to/wait",
+        "note": "FORCED_HLE seulement si g_cfg.core.hle_lwmutex, sinon MFF_PERFECT (LLE interchangeable)"
+      },
+      {
+        "module": "cellSpurs",
+        "name": "addWorkload/AddWorkloadWithAttribute/SetPriorities/SetPriority/ShutdownWorkload/ReadyCountStore",
+        "note": "FORCED_HLE sauf si g_cfg.core.spu_accurate_reservations (alors MFF_PERFECT)"
+      },
+      {
+        "module": "sys_libc",
+        "name": "memcpy",
+        "note": "REG_FNID avec .flag(MFF_FORCED_HLE) commente dans le source: pas force"
+      }
+    ],
+    "notes": "Un PRX ignore renvoie un id valide au guest (idm::last_id) apres un warning 'Ignored module': le succes est simule cote sys_prx, ce qui est le comportement de la console pour une bibliotheque deja fournie par le systeme. Les modules charges en LLE enregistrent aussi un lib_lock par nom de bibliotheque: un second PRX exportant le meme nom est saute ('Skipped module (already loaded)')."
+  }
+}

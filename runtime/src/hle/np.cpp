@@ -71,6 +71,17 @@ HLE_FUNC(sys_net, sys_net_socketclose) {
 }
 HLE_FUNC(sys_net, sys_net_finalize_network) { ret(ctx, 0); }
 
+/* The import name is the libnet EXPORT name, not our internal one. The
+ * dispatcher keys on "module::name" of the IMPORT: a title imports
+ * sys_net::socket (NID 9C056962), while HLE_FUNC registered
+ * sys_net::sys_net_socket, so the handler was unreachable and the import fell
+ * through to r3 = 0 (scan/sysnet-resolution.md). Registering the export name
+ * as an alias is what makes the offline socket layer actually answer. */
+static hle::Reg hreg_sys_net_socket_export("sys_net", "socket", hle_sys_net_sys_net_socket);
+static hle::Reg hreg_sys_net_bind_export("sys_net", "bind", hle_sys_net_sys_net_bind);
+static hle::Reg hreg_sys_net_setsockopt_export("sys_net", "setsockopt", hle_sys_net_sys_net_setsockopt);
+static hle::Reg hreg_sys_net_socketclose_export("sys_net", "socketclose", hle_sys_net_sys_net_socketclose);
+
 /* PS3BASE_NP_LOG: report the NP entry points and their arguments. */
 #define NP_ENTER(name)                                                        \
     do {                                                                      \

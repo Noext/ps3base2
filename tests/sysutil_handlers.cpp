@@ -550,6 +550,50 @@ int main() {
         }
     }
 
+    /* --- cellVideoOutGetNumberOfDevice and the GetDeviceInfo codes ------- */
+    {
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetNumberOfDevice, 0)) == 1,
+              "GetNumberOfDevice(PRIMARY) returns the COUNT 1, not a code");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetNumberOfDevice, 1)) == 0,
+              "GetNumberOfDevice(SECONDARY) returns 0");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetNumberOfDevice, 7)) == 0x8002b225u,
+              "an unknown videoOut -> UNSUPPORTED_VIDEO_OUT (0x8002b225)");
+
+        const uint32_t buf = vm::alloc(vm::Region::Stack, 0x400, 0x10);
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetDeviceInfo, 0, 0, buf)) == 0,
+              "GetDeviceInfo(PRIMARY, 0) -> CELL_OK");
+        CHECK(vm::read16(buf + 2) == 100, "latency is 100, as the reference reports");
+        /* The index check used to answer UNSUPPORTED_VIDEO_OUT (0x8002b225);
+         * the console answers DEVICE_NOT_FOUND (0x8002b224). */
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetDeviceInfo, 0, 1, buf)) ==
+                  0x8002b224u,
+              "GetDeviceInfo(PRIMARY, index 1) -> DEVICE_NOT_FOUND");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetDeviceInfo, 1, 0, buf)) ==
+                  0x8002b224u,
+              "GetDeviceInfo(SECONDARY) -> DEVICE_NOT_FOUND, since it has no device");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetDeviceInfo, 0, 0, 0)) ==
+                  0x8002b222u,
+              "GetDeviceInfo(NULL info) -> ILLEGAL_PARAMETER (0x8002b222)");
+    }
+
+    /* --- the three web browser calls lego imports ------------------------ */
+    {
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellWebBrowserConfig2, buf, 1)) == 0,
+              "cellWebBrowserConfig2 -> CELL_OK (the config is only stored by a browser)");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellWebBrowserConfigSetFunction2, buf, 0x1F)) == 0,
+              "cellWebBrowserConfigSetFunction2 -> CELL_OK");
+
+        const uint32_t mem = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        vm::write32(mem, 0xDEADBEEF);
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellWebBrowserEstimate2, buf, mem)) == 0,
+              "cellWebBrowserEstimate2 -> CELL_OK");
+        CHECK(vm::read32(mem) == 1024 * 1024,
+              "Estimate2 writes the 1 MiB the title allocates, not the caller's stale word");
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellWebBrowserEstimate2, buf, 0)) ==
+                  static_cast<int32_t>(0x8002b102),
+              "a null memSize is refused rather than written through");
+    }
+
     std::printf("sysutil_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

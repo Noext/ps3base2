@@ -269,6 +269,8 @@ constexpr int32_t PAD_ERROR_UNINITIALIZED = static_cast<int32_t>(0x80121104);
 constexpr int32_t PAD_ERROR_RESOURCE_ALLOCATION_FAILED = static_cast<int32_t>(0x80121105);
 constexpr int32_t PAD_ERROR_DATA_READ_FAILED = static_cast<int32_t>(0x80121106);
 constexpr int32_t PAD_ERROR_NO_DEVICE = static_cast<int32_t>(0x80121107);
+/* cellPad.h:23, the filter's own error space. */
+constexpr int32_t PADFILTER_ERROR_INVALID_PARAMETER = static_cast<int32_t>(0x80121401);
 constexpr int32_t PAD_ERROR_UNSUPPORTED_GAMEPAD = static_cast<int32_t>(0x80121108);
 constexpr int32_t PAD_ERROR_TOO_MANY_DEVICES = static_cast<int32_t>(0x80121109);
 constexpr int32_t PAD_ERROR_EBUSY = static_cast<int32_t>(0x8012110a);
@@ -312,6 +314,20 @@ constexpr uint32_t PAD_DATA_SIZE = 132;
 /* CellPadInfo2 (refs/.../cellPad.h:65-74): three u32 then four u32[7] arrays,
  * 12 + 112 = 124 bytes. cellPadGetInfo2 memsets sizeof(CellPadInfo2)
  * (refs/.../cellPad.cpp:974), which is the 124. */
+/* cellPadGetInfo's CellPadInfo is the same header as CellPadInfo2, but the
+ * console memsets 648 bytes for it (scan/pad-remaining.json), and max_connect
+ * is reported RAW there while GetInfo2 clamps it to 7. */
+constexpr uint32_t PAD_INFO_SIZE = 648;
+/* CellPadCapabilityInfo: u32 info[32] (rpcs3/Emu/Io/pad_types.h:349,
+ * CELL_PAD_MAX_CAPABILITY_INFO = 32), so 128 bytes. RPCS3 zeroes all 32 words
+ * and puts the port's capability mask in info[0] only. */
+constexpr uint32_t PAD_CAPABILITY_INFO_SIZE = 128;
+/* CellPadPeriphInfo: 3 u32 + six arrays of 7 (pad.h:76-87) = 12 + 168 = 180. */
+constexpr uint32_t PAD_PERIPH_INFO_SIZE = 180;
+constexpr uint32_t PAD_PERIPH_PCLASS_TYPE = 124;     /* 12 + 4*7*4 */
+constexpr uint32_t PAD_PERIPH_PCLASS_PROFILE = 152;  /* 124 + 7*4 */
+constexpr uint32_t PAD_PERIPH_DATA_SIZE = 140;       /* 2 u32 + CellPadData 132 */
+constexpr uint32_t PAD_INFO_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_NOW_CONNECT = 4;
 constexpr uint32_t PAD_INFO2_SYSTEM_INFO = 8;

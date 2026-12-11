@@ -561,6 +561,34 @@ int main() {
         CHECK(reloaded.grade(3) == GRADE_GOLD, "trophy 3 is gold");
         CHECK(reloaded.grade(4) == GRADE_PLATINUM, "trophy 4 is platinum");
 
+        /* --- 9b. GetTrophyUnlockState and GetGameProgress read TROPUSR ----
+         * Fiche docs/conformite/scan/trophy-state.md. The stubs they replace
+         * answered zero to both, which is exactly what hides the distinction:
+         * `count` is the TOTAL, and the unlocked ones are the BITS. The context
+         * and handle are still registered here -- that is why this case lives
+         * inside case 9 and not after it. */
+        {
+            const uint32_t flags = alloc_area(0x40);
+            const uint32_t count = alloc_area(0x10);
+            const uint32_t pct = alloc_area(0x10);
+            CHECK(flags && count && pct, "guest memory for the trophy outputs");
+
+            /* Nothing is unlocked yet, and that is the point: `count` reports
+             * FIVE while every flag bit is clear. The stubs wrote zero to both,
+             * which is indistinguishable from "no trophies at all". */
+            pgw::fill(flags, 0, 16);
+            CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyGetTrophyUnlockState, context, handle, flags,
+                       count) == 0,
+                  "GetTrophyUnlockState -> CELL_OK");
+            CHECK(vm::read32(count) == 5, "count is the TOTAL (5) even with nothing unlocked");
+            uint32_t bits = 0;
+            for (int w = 0; w < 4; w++) bits += __builtin_popcount(vm::read32(flags + w * 4));
+            CHECK(bits == 0, "no flag bit is set yet");
+            CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyGetGameProgress, context, handle, pct) == 0,
+                  "GetGameProgress -> CELL_OK");
+            CHECK(vm::read32(pct) == 0, "0 of 5 unlocked is 0 %");
+        }
+
         /* An aborted handle refuses registration with ERR_ABORT (:159-163),
          * which is the check get_context_ex performs. */
         CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyAbortHandle, handle) == 0, "AbortHandle succeeds");
@@ -828,6 +856,17 @@ int main() {
 
     std::error_code ec;
     fs::remove_all(tmp_root, ec);
+
+    /* --- 13. GetGameProgress: round to nearest, ties DOWN ----------------
+     * Fiche docs/conformite/scan/trophy-state.md. A truncation would lose a
+     * point on 2/3, 1/6 and 5/6, which a title shows as "66 %" forever. */
+    CHECK(progress_percent(0, 0) == 0, "no trophies -> 0 %");
+    CHECK(progress_percent(0, 10) == 0, "none unlocked -> 0 %");
+    CHECK(progress_percent(10, 10) == 100, "all unlocked -> 100 %");
+    CHECK(progress_percent(2, 3) == 67, "2/3 rounds to 67, not 66");
+    CHECK(progress_percent(1, 6) == 17, "1/6 rounds to 17, not 16");
+    CHECK(progress_percent(5, 6) == 83, "5/6 rounds to 83, not 83.33 truncated to 83");
+    CHECK(progress_percent(1, 2) == 50, "a tie (1/2) rounds down to 50");
 
     std::printf("nptrophy: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

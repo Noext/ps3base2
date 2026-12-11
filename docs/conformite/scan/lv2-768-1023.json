@@ -1,0 +1,2646 @@
+{
+  "family": "lv2",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/lv2.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_fs.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_ss.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_dbg.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_crypto_engine.cpp"
+  ],
+  "modules": {
+    "lv2_syscall_768_1023": {
+      "state": "partial",
+      "notes": "Table positionnelle g_ppu_syscall_table. 768-799 et 990-1023 inutilisés (ENOSYS). 800-847 sys_fs, 860-879 sys_ss/deci3, 900-975 sys_dbg, 976-989 crypto/dbg. Les NULL_FUNC loguent puis renvoient CELL_OK (faux succès)."
+    }
+  },
+  "stubs": [
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_link",
+      "why": "todo puis CELL_OK; aucun lien créé sur l'hôte."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_access",
+      "why": "todo puis CELL_OK; ne teste pas réellement les droits."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_acl_read",
+      "why": "todo puis CELL_OK; aucune ACL lue."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_acl_write",
+      "why": "todo puis CELL_OK; aucune ACL écrite."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_lsn_get_cda_size",
+      "why": "Vérifie le fd puis écrit 0 (TODO) et renvoie CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_lsn_get_cda",
+      "why": "todo puis CELL_OK; ne remplit pas la CDA."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_lsn_read",
+      "why": "todo puis CELL_OK; ne lit rien."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_lsn_write",
+      "why": "todo puis CELL_OK; n'écrit rien."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_symbolic_link",
+      "why": "todo puis CELL_OK; aucun lien symbolique créé."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_chmod",
+      "why": "Valide chemin et droits puis CELL_OK; ne change pas le mode."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_chown",
+      "why": "todo puis CELL_OK; ne change pas le propriétaire."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_sync",
+      "why": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_get_fs_info_size",
+      "why": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_get_fs_info",
+      "why": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_mapped_allocate",
+      "why": "todo puis CELL_OK; aucune zone mappée allouée."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_mapped_free",
+      "why": "todo puis CELL_OK; aucune zone libérée."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fs_truncate2",
+      "why": "todo puis CELL_OK; aucune troncature."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_get_cache_of_analog_sunset_flag",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_protected_file_db",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_virtual_trm_manager",
+      "why": "todo puis CELL_OK; aucune action."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_sec_hw_framework",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_factory_data_manager",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_get_cache_of_product_mode",
+      "why": "Écrit la constante 0xFF (erreur hyperviseur) puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_get_cache_of_flash_ext_flag",
+      "why": "Écrit la constante 0xFE (nand/nor) puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_get_boot_device",
+      "why": "Écrit la constante 0x190 puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_disc_access_control",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#877",
+      "why": "null_func sans nom (sys_ss_~utoken_if) : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_ad_sign",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_ss_media_id",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_open",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_create_event_path",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_close",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_send",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_receive",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_open2",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#889",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_initialize",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_terminate",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_debug_mode",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_show_status",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_echo_test",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_send_dcmp_packet",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_dump_cp_register",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_dump_cp_buffer",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_deci3_test",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_stop_processes",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_continue_processes",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_stop_threads",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_continue_threads",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_read_thread_register",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_write_thread_register",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_process_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_thread_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_thread_info",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_spu_thread_read_from_ls",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_spu_thread_write_to_ls",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_kill_process",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_process_info",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_set_run_control_bit_to_spu",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_spu_thread_get_exception_cause",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_create_kernel_event_queue",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_read_kernel_event_queue",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_destroy_kernel_event_queue",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_process_event_ctrl_flag",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_set_process_event_cntl_flag",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_spu_thread_group_event_cntl_flag",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_set_spu_thread_group_event_cntl_flag",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_module_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_raw_spu_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_initialize_scratch_executable_area",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_terminate_scratch_executable_area",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_initialize_scratch_data_area",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_terminate_scratch_data_area",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_user_memory_stat",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_shared_memory_attribute_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_mutex_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_mutex_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_cond_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_cond_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_rwlock_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_rwlock_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_lwmutex_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_address_from_dabr",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_set_address_to_dabr",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_lwmutex_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_event_queue_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_event_queue_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_initialize_ppu_exception_handler",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_finalize_ppu_exception_handler",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_semaphore_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_semaphore_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_kernel_thread_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_kernel_thread_info",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_lwcond_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_lwcond_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_create_scratch_data_area_ext",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_vm_get_page_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_vm_get_info",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_enable_floating_point_enabled_exception",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_disable_floating_point_enabled_exception",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_process_memory_container_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#959",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_control_performance_monitor",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_performance_monitor_hidden",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_performance_monitor_bookmark",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_lv1_pc_trace_create",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_lv1_pc_trace_start",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_lv1_pc_trace_stop",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_lv1_pc_trace_get_status",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_lv1_pc_trace_destroy",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_rsx_trace_ioctl",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#969",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_event_flag_list",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_event_flag_information",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#972",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#974",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_read_spu_thread_context2",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_create",
+      "why": "todo puis CELL_OK; aucun moteur créé, l'id n'est pas écrit."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_destroy",
+      "why": "todo puis CELL_OK; aucun moteur détruit."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_hasher_prepare",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_hasher_run",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_hasher_get_hash",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_cipher_prepare",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_cipher_run",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_cipher_get_hash",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_crypto_engine_random_generate",
+      "why": "todo puis CELL_OK; le buffer n'est pas rempli."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_dbg_get_console_type",
+      "why": "NULL_FUNC : non implémenté, log puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#986",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#987",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#988",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#989",
+      "why": "null_func sans nom : log générique puis CELL_OK."
+    }
+  ],
+  "absent": [
+    {
+      "module": "lv2_syscall",
+      "name": "#768",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#769",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#770",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#771",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#772",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#773",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#774",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#775",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#776",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#777",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#778",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#779",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#780",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#781",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#782",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#783",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#784",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#785",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#786",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#787",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#788",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#789",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#790",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#791",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#792",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#793",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#794",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#795",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#796",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#797",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#798",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#799",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#848",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#849",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#850",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#851",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#852",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#853",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#854",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#855",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#856",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#857",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#858",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#859",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#886",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#887",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#888",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#898",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#958",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#973",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#990",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#991",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#992",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#993",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#994",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#995",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#996",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#997",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#998",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#999",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1000",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1001",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1002",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1003",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1004",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1005",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1006",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1007",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1008",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1009",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1010",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1011",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1012",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1013",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1014",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1015",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1016",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1017",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1018",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1019",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1020",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1021",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1022",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#1023",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    }
+  ],
+  "extra": {
+    "range": [
+      768,
+      1023
+    ],
+    "source": "positional table g_ppu_syscall_table[lv2.cpp:138-963]",
+    "state_counts": {
+      "absent": 84,
+      "implemented": 39,
+      "stub": 131,
+      "partial": 2
+    },
+    "syscalls": [
+      {
+        "num": 768,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 769,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 770,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 771,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 772,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 773,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 774,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 775,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 776,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 777,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 778,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 779,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 780,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 781,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 782,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 783,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 784,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 785,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 786,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 787,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 788,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 789,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 790,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 791,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 792,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 793,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 794,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 795,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 796,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 797,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 798,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 799,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 800,
+        "name": "sys_fs_test",
+        "state": "implemented",
+        "notes": "Lit le nom du fichier d'un fd; exige arg1=6, arg2=0, arg4=4; EFAULT/EBADF."
+      },
+      {
+        "num": 801,
+        "name": "sys_fs_open",
+        "state": "implemented",
+        "notes": "Ouvre un chemin VFS, résout le montage, applique flags/mode et renvoie un fd."
+      },
+      {
+        "num": 802,
+        "name": "sys_fs_read",
+        "state": "implemented",
+        "notes": "Lit sur le fd, avance la position, EAGAIN si non bloquant et rien à lire."
+      },
+      {
+        "num": 803,
+        "name": "sys_fs_write",
+        "state": "implemented",
+        "notes": "Écrit sur le fd, avance la position, gère les fichiers splittés et la taille max."
+      },
+      {
+        "num": 804,
+        "name": "sys_fs_close",
+        "state": "implemented",
+        "notes": "Flush puis ferme le fd et libère l'objet fichier."
+      },
+      {
+        "num": 805,
+        "name": "sys_fs_opendir",
+        "state": "implemented",
+        "notes": "Ouvre un répertoire en fd de type dir, refuse un fichier ordinaire."
+      },
+      {
+        "num": 806,
+        "name": "sys_fs_readdir",
+        "state": "implemented",
+        "notes": "Remplit CellFsDirent (d_name/d_type), produit . et .. puis les entrées."
+      },
+      {
+        "num": 807,
+        "name": "sys_fs_closedir",
+        "state": "implemented",
+        "notes": "Ferme un fd de répertoire et libère son état."
+      },
+      {
+        "num": 808,
+        "name": "sys_fs_stat",
+        "state": "implemented",
+        "notes": "Remplit CellFsStat; gère fichiers splittés (.66600/.66601) et montages virtuels."
+      },
+      {
+        "num": 809,
+        "name": "sys_fs_fstat",
+        "state": "implemented",
+        "notes": "Même remplissage que stat mais depuis un fd ouvert."
+      },
+      {
+        "num": 810,
+        "name": "sys_fs_link",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun lien créé sur l'hôte."
+      },
+      {
+        "num": 811,
+        "name": "sys_fs_mkdir",
+        "state": "implemented",
+        "notes": "Crée le répertoire avec le mode demandé; mappe les erreurs hôte en CELL_*."
+      },
+      {
+        "num": 812,
+        "name": "sys_fs_rename",
+        "state": "implemented",
+        "notes": "Renomme via l'hôte, gère les fichiers splittés et les chemins relatifs."
+      },
+      {
+        "num": 813,
+        "name": "sys_fs_rmdir",
+        "state": "implemented",
+        "notes": "Supprime un répertoire vide; erreurs hôte traduites."
+      },
+      {
+        "num": 814,
+        "name": "sys_fs_unlink",
+        "state": "implemented",
+        "notes": "Supprime un fichier, y compris ses parties splittées."
+      },
+      {
+        "num": 815,
+        "name": "sys_fs_utime",
+        "state": "implemented",
+        "notes": "Écrit actime/modtime; EROFS, EISDIR, ENOENT, ENOTDIR selon le montage."
+      },
+      {
+        "num": 816,
+        "name": "sys_fs_access",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; ne teste pas réellement les droits."
+      },
+      {
+        "num": 817,
+        "name": "sys_fs_fcntl",
+        "state": "implemented",
+        "notes": "Traite de nombreuses opérations (F_GETFL, statfs, allocation, etc.) sur le fd."
+      },
+      {
+        "num": 818,
+        "name": "sys_fs_lseek",
+        "state": "implemented",
+        "notes": "Positionne le curseur (SET/CUR/END) et renvoie la nouvelle position."
+      },
+      {
+        "num": 819,
+        "name": "sys_fs_fdatasync",
+        "state": "implemented",
+        "notes": "Vide les données du fichier vers l'hôte."
+      },
+      {
+        "num": 820,
+        "name": "sys_fs_fsync",
+        "state": "implemented",
+        "notes": "Vide données et métadonnées du fichier vers l'hôte."
+      },
+      {
+        "num": 821,
+        "name": "sys_fs_fget_block_size",
+        "state": "implemented",
+        "notes": "Renvoie taille de secteur, de bloc, octets par bloc et flags du montage."
+      },
+      {
+        "num": 822,
+        "name": "sys_fs_get_block_size",
+        "state": "implemented",
+        "notes": "Même information de blocage mais depuis un chemin."
+      },
+      {
+        "num": 823,
+        "name": "sys_fs_acl_read",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune ACL lue."
+      },
+      {
+        "num": 824,
+        "name": "sys_fs_acl_write",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune ACL écrite."
+      },
+      {
+        "num": 825,
+        "name": "sys_fs_lsn_get_cda_size",
+        "state": "stub",
+        "notes": "Vérifie le fd puis écrit 0 (TODO) et renvoie CELL_OK."
+      },
+      {
+        "num": 826,
+        "name": "sys_fs_lsn_get_cda",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; ne remplit pas la CDA."
+      },
+      {
+        "num": 827,
+        "name": "sys_fs_lsn_lock",
+        "state": "implemented",
+        "notes": "Prend le verrou LSN du fichier; no-op explicite sur /dev_hdd0."
+      },
+      {
+        "num": 828,
+        "name": "sys_fs_lsn_unlock",
+        "state": "implemented",
+        "notes": "Relâche le verrou LSN, même logique de no-op que lock."
+      },
+      {
+        "num": 829,
+        "name": "sys_fs_lsn_read",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; ne lit rien."
+      },
+      {
+        "num": 830,
+        "name": "sys_fs_lsn_write",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; n'écrit rien."
+      },
+      {
+        "num": 831,
+        "name": "sys_fs_truncate",
+        "state": "implemented",
+        "notes": "Tronque par chemin; EISDIR, EROFS, ENOENT selon le montage."
+      },
+      {
+        "num": 832,
+        "name": "sys_fs_ftruncate",
+        "state": "implemented",
+        "notes": "Tronque par fd, met à jour la taille et la position."
+      },
+      {
+        "num": 833,
+        "name": "sys_fs_symbolic_link",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun lien symbolique créé."
+      },
+      {
+        "num": 834,
+        "name": "sys_fs_chmod",
+        "state": "stub",
+        "notes": "Valide chemin et droits puis CELL_OK; ne change pas le mode."
+      },
+      {
+        "num": 835,
+        "name": "sys_fs_chown",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; ne change pas le propriétaire."
+      },
+      {
+        "num": 836,
+        "name": "sys_fs_newfs",
+        "state": "implemented",
+        "notes": "Efface le contenu du périphérique; root requis, EBUSY si monté, EROFS si lecture seule."
+      },
+      {
+        "num": 837,
+        "name": "sys_fs_mount",
+        "state": "implemented",
+        "notes": "Monte un périphérique sur un chemin VFS avec protection et flags."
+      },
+      {
+        "num": 838,
+        "name": "sys_fs_unmount",
+        "state": "implemented",
+        "notes": "Démonte un chemin; EPERM hors root/usb, EBUSY sauf force, EINVAL sur no_device."
+      },
+      {
+        "num": 839,
+        "name": "sys_fs_sync",
+        "state": "stub",
+        "notes": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 840,
+        "name": "sys_fs_disk_free",
+        "state": "implemented",
+        "notes": "Renvoie l'espace libre total et disponible du montage."
+      },
+      {
+        "num": 841,
+        "name": "sys_fs_get_mount_info_size",
+        "state": "implemented",
+        "notes": "Écrit le nombre d'entrées de montage disponibles."
+      },
+      {
+        "num": 842,
+        "name": "sys_fs_get_mount_info",
+        "state": "implemented",
+        "notes": "Remplit un tableau de CellFsMountInfo et renvoie le compte écrit."
+      },
+      {
+        "num": 843,
+        "name": "sys_fs_get_fs_info_size",
+        "state": "stub",
+        "notes": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 844,
+        "name": "sys_fs_get_fs_info",
+        "state": "stub",
+        "notes": "NULL_FUNC : répertorié mais non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 845,
+        "name": "sys_fs_mapped_allocate",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune zone mappée allouée."
+      },
+      {
+        "num": 846,
+        "name": "sys_fs_mapped_free",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune zone libérée."
+      },
+      {
+        "num": 847,
+        "name": "sys_fs_truncate2",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune troncature."
+      },
+      {
+        "num": 848,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 849,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 850,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 851,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 852,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 853,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 854,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 855,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 856,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 857,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 858,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 859,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 860,
+        "name": "sys_ss_get_cache_of_analog_sunset_flag",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 861,
+        "name": "sys_ss_protected_file_db",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 862,
+        "name": "sys_ss_virtual_trm_manager",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune action."
+      },
+      {
+        "num": 863,
+        "name": "sys_ss_update_manager",
+        "state": "partial",
+        "notes": "EEPROM et version système réelles; les autres codes 0x6001-0x600A sortent en CELL_OK sans effet."
+      },
+      {
+        "num": 864,
+        "name": "sys_ss_sec_hw_framework",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 865,
+        "name": "sys_ss_random_number_generator",
+        "state": "implemented",
+        "notes": "pkg 2 remplit depuis /dev/urandom; pkg 1 root renvoie des zéros; code de pkg invalide sinon."
+      },
+      {
+        "num": 866,
+        "name": "sys_ss_secure_rtc",
+        "state": "implemented",
+        "notes": "cmd 0x3002 renvoie le temps timebased et un statut 0; 0x3001/0x3003 OK; sinon 0x80010500."
+      },
+      {
+        "num": 867,
+        "name": "sys_ss_appliance_info_manager",
+        "state": "implemented",
+        "notes": "Codes AIM (type, id console...) écrits dans le buffer; root requis."
+      },
+      {
+        "num": 868,
+        "name": "sys_ss_individual_info_manager",
+        "state": "partial",
+        "notes": "0x17001 renvoie la taille 0x100; 0x17002 écrit une taille (TODO); CELL_OK."
+      },
+      {
+        "num": 869,
+        "name": "sys_ss_factory_data_manager",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 870,
+        "name": "sys_ss_get_console_id",
+        "state": "implemented",
+        "notes": "Délègue à appliance_info_manager avec le code 0x19003."
+      },
+      {
+        "num": 871,
+        "name": "sys_ss_access_control_engine",
+        "state": "implemented",
+        "notes": "Renvoie l'authority id du SELF selon le pkg 1/2/3; ENOSYS hors debug/root."
+      },
+      {
+        "num": 872,
+        "name": "sys_ss_get_open_psid",
+        "state": "implemented",
+        "notes": "Écrit la PSID configurée (high/low) dans la structure."
+      },
+      {
+        "num": 873,
+        "name": "sys_ss_get_cache_of_product_mode",
+        "state": "stub",
+        "notes": "Écrit la constante 0xFF (erreur hyperviseur) puis CELL_OK."
+      },
+      {
+        "num": 874,
+        "name": "sys_ss_get_cache_of_flash_ext_flag",
+        "state": "stub",
+        "notes": "Écrit la constante 0xFE (nand/nor) puis CELL_OK."
+      },
+      {
+        "num": 875,
+        "name": "sys_ss_get_boot_device",
+        "state": "stub",
+        "notes": "Écrit la constante 0x190 puis CELL_OK."
+      },
+      {
+        "num": 876,
+        "name": "sys_ss_disc_access_control",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 877,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom (sys_ss_~utoken_if) : log générique puis CELL_OK."
+      },
+      {
+        "num": 878,
+        "name": "sys_ss_ad_sign",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 879,
+        "name": "sys_ss_media_id",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 880,
+        "name": "sys_deci3_open",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 881,
+        "name": "sys_deci3_create_event_path",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 882,
+        "name": "sys_deci3_close",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 883,
+        "name": "sys_deci3_send",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 884,
+        "name": "sys_deci3_receive",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 885,
+        "name": "sys_deci3_open2",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 886,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 887,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 888,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 889,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 890,
+        "name": "sys_deci3_initialize",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 891,
+        "name": "sys_deci3_terminate",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 892,
+        "name": "sys_deci3_debug_mode",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 893,
+        "name": "sys_deci3_show_status",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 894,
+        "name": "sys_deci3_echo_test",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 895,
+        "name": "sys_deci3_send_dcmp_packet",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 896,
+        "name": "sys_deci3_dump_cp_register",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 897,
+        "name": "sys_deci3_dump_cp_buffer",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 898,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 899,
+        "name": "sys_deci3_test",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 900,
+        "name": "sys_dbg_stop_processes",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 901,
+        "name": "sys_dbg_continue_processes",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 902,
+        "name": "sys_dbg_stop_threads",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 903,
+        "name": "sys_dbg_continue_threads",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 904,
+        "name": "sys_dbg_read_process_memory",
+        "state": "implemented",
+        "notes": "Copie la mémoire guest demandée vers le buffer; pid 1 seulement, EFAULT hors zone."
+      },
+      {
+        "num": 905,
+        "name": "sys_dbg_write_process_memory",
+        "state": "implemented",
+        "notes": "Écrit dans la mémoire guest avec vérifications et gestion spéciale de la pile."
+      },
+      {
+        "num": 906,
+        "name": "sys_dbg_read_thread_register",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 907,
+        "name": "sys_dbg_write_thread_register",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 908,
+        "name": "sys_dbg_get_process_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 909,
+        "name": "sys_dbg_get_thread_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 910,
+        "name": "sys_dbg_get_thread_info",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 911,
+        "name": "sys_dbg_spu_thread_read_from_ls",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 912,
+        "name": "sys_dbg_spu_thread_write_to_ls",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 913,
+        "name": "sys_dbg_kill_process",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 914,
+        "name": "sys_dbg_get_process_info",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 915,
+        "name": "sys_dbg_set_run_control_bit_to_spu",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 916,
+        "name": "sys_dbg_spu_thread_get_exception_cause",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 917,
+        "name": "sys_dbg_create_kernel_event_queue",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 918,
+        "name": "sys_dbg_read_kernel_event_queue",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 919,
+        "name": "sys_dbg_destroy_kernel_event_queue",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 920,
+        "name": "sys_dbg_get_process_event_ctrl_flag",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 921,
+        "name": "sys_dbg_set_process_event_cntl_flag",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 922,
+        "name": "sys_dbg_get_spu_thread_group_event_cntl_flag",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 923,
+        "name": "sys_dbg_set_spu_thread_group_event_cntl_flag",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 924,
+        "name": "sys_dbg_get_module_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 925,
+        "name": "sys_dbg_get_raw_spu_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 926,
+        "name": "sys_dbg_initialize_scratch_executable_area",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 927,
+        "name": "sys_dbg_terminate_scratch_executable_area",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 928,
+        "name": "sys_dbg_initialize_scratch_data_area",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 929,
+        "name": "sys_dbg_terminate_scratch_data_area",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 930,
+        "name": "sys_dbg_get_user_memory_stat",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 931,
+        "name": "sys_dbg_get_shared_memory_attribute_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 932,
+        "name": "sys_dbg_get_mutex_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 933,
+        "name": "sys_dbg_get_mutex_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 934,
+        "name": "sys_dbg_get_cond_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 935,
+        "name": "sys_dbg_get_cond_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 936,
+        "name": "sys_dbg_get_rwlock_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 937,
+        "name": "sys_dbg_get_rwlock_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 938,
+        "name": "sys_dbg_get_lwmutex_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 939,
+        "name": "sys_dbg_get_address_from_dabr",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 940,
+        "name": "sys_dbg_set_address_to_dabr",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 941,
+        "name": "sys_dbg_get_lwmutex_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 942,
+        "name": "sys_dbg_get_event_queue_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 943,
+        "name": "sys_dbg_get_event_queue_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 944,
+        "name": "sys_dbg_initialize_ppu_exception_handler",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 945,
+        "name": "sys_dbg_finalize_ppu_exception_handler",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 946,
+        "name": "sys_dbg_get_semaphore_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 947,
+        "name": "sys_dbg_get_semaphore_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 948,
+        "name": "sys_dbg_get_kernel_thread_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 949,
+        "name": "sys_dbg_get_kernel_thread_info",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 950,
+        "name": "sys_dbg_get_lwcond_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 951,
+        "name": "sys_dbg_get_lwcond_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 952,
+        "name": "sys_dbg_create_scratch_data_area_ext",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 953,
+        "name": "sys_dbg_vm_get_page_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 954,
+        "name": "sys_dbg_vm_get_info",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 955,
+        "name": "sys_dbg_enable_floating_point_enabled_exception",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 956,
+        "name": "sys_dbg_disable_floating_point_enabled_exception",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 957,
+        "name": "sys_dbg_get_process_memory_container_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 958,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 959,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 960,
+        "name": "sys_control_performance_monitor",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 961,
+        "name": "sys_performance_monitor_hidden",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 962,
+        "name": "sys_performance_monitor_bookmark",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 963,
+        "name": "sys_lv1_pc_trace_create",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 964,
+        "name": "sys_lv1_pc_trace_start",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 965,
+        "name": "sys_lv1_pc_trace_stop",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 966,
+        "name": "sys_lv1_pc_trace_get_status",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 967,
+        "name": "sys_lv1_pc_trace_destroy",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 968,
+        "name": "sys_rsx_trace_ioctl",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 969,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 970,
+        "name": "sys_dbg_get_event_flag_list",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 971,
+        "name": "sys_dbg_get_event_flag_information",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 972,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 973,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 974,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 975,
+        "name": "sys_dbg_read_spu_thread_context2",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 976,
+        "name": "sys_crypto_engine_create",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun moteur créé, l'id n'est pas écrit."
+      },
+      {
+        "num": 977,
+        "name": "sys_crypto_engine_destroy",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun moteur détruit."
+      },
+      {
+        "num": 978,
+        "name": "sys_crypto_engine_hasher_prepare",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 979,
+        "name": "sys_crypto_engine_hasher_run",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 980,
+        "name": "sys_crypto_engine_hasher_get_hash",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 981,
+        "name": "sys_crypto_engine_cipher_prepare",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 982,
+        "name": "sys_crypto_engine_cipher_run",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 983,
+        "name": "sys_crypto_engine_cipher_get_hash",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 984,
+        "name": "sys_crypto_engine_random_generate",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; le buffer n'est pas rempli."
+      },
+      {
+        "num": 985,
+        "name": "sys_dbg_get_console_type",
+        "state": "stub",
+        "notes": "NULL_FUNC : non implémenté, log puis CELL_OK."
+      },
+      {
+        "num": 986,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 987,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 988,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 989,
+        "name": "",
+        "state": "stub",
+        "notes": "null_func sans nom : log générique puis CELL_OK."
+      },
+      {
+        "num": 990,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 991,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 992,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 993,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 994,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 995,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 996,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 997,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 998,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 999,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1000,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1001,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1002,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1003,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1004,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1005,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1006,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1007,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1008,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1009,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1010,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1011,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1012,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1013,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1014,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1015,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1016,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1017,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1018,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1019,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1020,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1021,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1022,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 1023,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      }
+    ]
+  }
+}

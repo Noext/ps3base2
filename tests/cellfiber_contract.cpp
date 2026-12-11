@@ -163,11 +163,16 @@ int main() {
         CHECK(j != 0, "JoinFiber(null, null) refuses instead of returning CELL_OK");
     }
 
-    /* 3. The unimplemented exports refuse; none of them may return CELL_OK. */
+    /* 3. The exports with no body refuse. WaitFlag no longer belongs here: it
+     * has one now, and cellFiber.cpp:251-261 answers CELL_OK for any non-null
+     * flag without reading it -- so a null pointer is the only refusal it can
+     * produce, and returning an error for an unmapped address would be a code
+     * the console never gives. */
     if (wait_flag) {
-        /* A non-null flag address that is not mapped still must not be CELL_OK. */
+        const int32_t nul = call(wait_flag, ctx, 0, 0);
+        CHECK(nul != 0, "WaitFlag(null) refuses instead of returning CELL_OK");
         const int32_t w = call(wait_flag, ctx, 0xDEADBEE0u, 0);
-        CHECK(w != 0, "WaitFlag on an unmapped flag refuses instead of CELL_OK");
+        CHECK(w == 0, "WaitFlag(non-null) answers CELL_OK, as the console does");
     }
     if (check_stack) {
         const int32_t c = call(check_stack, ctx);

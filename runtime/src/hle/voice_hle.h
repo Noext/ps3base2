@@ -230,6 +230,10 @@ uint32_t queue_create(uint64_t key, uint32_t size, const char* name);
  * (RPCS3's lv2_event_queue::find test at :252, :693, :754). */
 bool queue_send(uint64_t key, uint64_t source, uint64_t data1, uint64_t data2, uint64_t data3);
 
+/* Whether an lv2 queue is registered under key -- RPCS3's lv2_event_queue::find
+ * in cellVoiceSetNotifyEventQueue (:631). */
+bool queue_exists(uint64_t key);
+
 /* --- helpers -------------------------------------------------------------- */
 
 /* Guest memory is only touched when it is mapped: RPCS3 dereferences these
@@ -464,6 +468,58 @@ inline int32_t set_port_attr(Manager& m, uint32_t port_id, uint32_t /*attr*/, ui
  * reference changes, one place changes. */
 inline int32_t get_port_attr(Manager& m, uint32_t port_id, uint32_t attr, uint32_t attr_value) {
     return set_port_attr(m, port_id, attr, attr_value);
+}
+
+/* --- cellVoiceGetMuteFlag, :293-311 / SetMuteFlag, :582-600 --------------
+ * The mute flag is the one per-port field these two touch. GetMuteFlag reads it
+ * into a u16; SetMuteFlag stores the caller's u16 verbatim (RPCS3 does not clamp
+ * it to 0/1, so neither does this). */
+inline int32_t get_mute_flag(Manager& m, uint32_t port_id, uint32_t muted_out) {
+    if (!m.is_init) return ERR_LIBVOICE_NOT_INIT;      /* :301-302 */
+    Port* port = m.access_port(port_id);
+    if (!port) return ERR_TOPOLOGY;                    /* :306-307 */
+    if (!readable(muted_out, 2)) return ERR_ARGUMENT_INVALID;
+    vm::write16(muted_out, port->b_mute);              /* :309 */
+    return 0;                                          /* :310 */
+}
+
+inline int32_t set_mute_flag(Manager& m, uint32_t port_id, uint16_t muted) {
+    if (!m.is_init) return ERR_LIBVOICE_NOT_INIT;      /* :590-591 */
+    Port* port = m.access_port(port_id);
+    if (!port) return ERR_TOPOLOGY;                    /* :595-596 */
+    port->b_mute = muted;                              /* :598 */
+    return 0;                                          /* :599 */
+}
+
+/* --- cellVoiceResetPort, :493-510 ----------------------------------------
+ * Validates the port and answers CELL_OK. Nothing is reset in the reference:
+ * the body ends at the topology check, so writing a default over the port here
+ * would be a state change the console never makes. */
+inline int32_t reset_port(Manager& m, uint32_t port_id) {
+    if (!m.is_init) return ERR_LIBVOICE_NOT_INIT;      /* :501-502 */
+    if (!m.access_port(port_id)) return ERR_TOPOLOGY;  /* :506-507 */
+    return 0;                                          /* :509 */
+}
+
+/* --- cellVoiceSetNotifyEventQueue, :617-643 -------------------------------
+ * The key must already exist as an lv2 queue (:631-632); enqueueing it twice is
+ * legal and appends a second source (:628). A zero source is replaced by a
+ * generated one, the same shape as sys_event_port_send with name == 0
+ * (:636-640): the port id space is 0x0e000000 with step 1 (sys_event.h:120,
+ * IdManager.h:157) and the process part is 1 because this runtime models a
+ * single process. id_count is NOT modelled: the counter wraps at 64, the value
+ * a console's event port table has, and the constant is stated here rather than
+ * discovered from a header that does not carry it in refs/. */
+inline int32_t set_notify_event_queue(Manager& m, uint64_t key, uint64_t source) {
+    if (!m.is_init) return ERR_LIBVOICE_NOT_INIT;      /* :625-626 */
+    if (!queue_exists(key)) return ERR_EVENT_QUEUE;    /* :631-632 */
+    if (!source) {                                     /* :634-640 */
+        source = (static_cast<uint64_t>(1) << 32) |
+                 (0x0e000000ull + static_cast<uint64_t>(m.port_source));
+        m.port_source = (m.port_source + 1) % 64;
+    }
+    m.queue_keys[key].push_back(source);               /* :642 */
+    return 0;                                          /* :643 */
 }
 
 /* --- cellVoiceReadFromOPort, :855-876 ------------------------------------

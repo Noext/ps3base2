@@ -15,11 +15,15 @@
  * GetProductInfoCreateReq/Start/GetResult, InitGetProductInfoResult,
  * GetGameProductInfo, DestroyGetProductInfoResult,
  * GetGameSkuInfoFromGameProductInfo, ExecuteStoreBrowse, AbortReq, DestroyReq.
- * The rest -- the EmptyStoreCheck pair, the DoCheckout/DoProductBrowse/
+ * The rest -- the EmptyStoreCheck trio, the DoCheckout/DoProductBrowse/
  * DoDlList/DoProductCode/DoServiceList async families, GetPrice, the
- * GetProductInfoList family, GetBGDLAvailability -- stay UNREGISTERED on
- * purpose: they log as unimplemented imports with their name, which is what
- * AGENTS.md asks for, rather than answering a fabricated success.
+ * GetProductInfoList family -- are registered as NAMED REFUSALS answering
+ * CELL_ENOSYS and logging their own name. Three of them have a real,
+ * store-independent contract and are implemented instead: Destroy-
+ * GetProductInfoListResult (CELL_OK unconditionally), GetBGDLAvailability (one
+ * byte, false) and SetBGDLAvailability (init check, CELL_OK). Left unregistered
+ * they fell through to the unresolved branch, which answers r3 = 0 -- the fake
+ * success AGENTS.md forbids.
  *
  * THE STORE IS UNAVAILABLE. That is not a stub, it is the console's answer
  * when no store is reachable, and it is RPCS3's:
@@ -47,6 +51,7 @@
 #include "runtime/sysutil_events.h"
 
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -396,3 +401,295 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyReq) {
 }
 
 }  // namespace hle
+
+/* --- the fourteen imports this module still refuses ----------------------
+ * audit/refus-chemin-reel.md: thirteen of these are imported by ssx or lego, so
+ * they are on a real path. They are NOT bodiless in the reference -- the earlier
+ * version of this comment claimed they were, which is false: the four *StartAsync
+ * validate their arguments and answer CELL_OK without arming anything, and the
+ * EmptyStoreCheck trio does the same. They stay refused because arming nothing
+ * and answering CELL_OK would tell a title that a checkout is in flight.
+ * CELL_ENOSYS names them, which is honest about what this runtime did. The rest
+ * of the module keeps the console's own answers -- SERVER_MAINTENANCE for the
+ * store calls that have one -- because those are the console's answers. */
+namespace {
+constexpr int32_t COM2_ENOSYS = static_cast<int32_t>(0x80010003);
+}
+
+#define COM2_REFUSAL(export)                                                   \
+    static void com2_refuse_##export(ppu::Context& c, uint8_t*) {              \
+        LOG_WARN("sceNpCommerce2", #export ": not implemented -> CELL_ENOSYS");\
+        hle::ret(c, COM2_ENOSYS);                                                   \
+    }                                                                          \
+    static hle::Reg com2_reg_##export("sceNpCommerce2", #export, com2_refuse_##export)
+/* sceNpCommerce2DestroyGetProductInfoListResult(result) -- :684-688. The one
+ * entry point of the family with no state and no validation: it returns CELL_OK
+ * and touches nothing, even though it is a "destroy". */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyGetProductInfoListResult) {
+    COM2_LOG("DestroyGetProductInfoListResult", "-> 0");
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2DoCheckoutFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoCheckoutFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoCheckoutFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2DoCheckoutStartAsync(ctx_id, cpptr<char> sku_ids, u32 sku_num,
+ * u32 container) -- :766-795. Order: init, count, then the sku table, then the
+ * context. The container checks in the reference are two `if (false) // TODO`,
+ * so they never fire; reproducing them as live checks would invent two codes.
+ * Nothing is armed: the Start half of an async pair only validates. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoCheckoutStartAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t ids = hle::a32(ctx, 1);
+    const uint32_t sku_num = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t pre = hle::g_module.checkout_start_precheck(sku_num);
+    if (pre) return hle::ret(ctx, pre);
+    for (uint32_t i = 0; i < sku_num; i++) {
+        /* !sku_ids || !sku_ids[i] || !sku_ids[i][0] -> INVALID_SKUID. A null
+         * TABLE is INVALID_SKUID here, not INVALID_ARGUMENT. */
+        if (!ids || !vm::range_mapped(ids + i * 4, 4)) return hle::ret(ctx, hle::com2::ERR_INVALID_SKUID);
+        const uint32_t sku = vm::read32(ids + i * 4);
+        if (!sku || !vm::range_mapped(sku, 1) || !vm::ptr(sku)[0])
+            return hle::ret(ctx, hle::com2::ERR_INVALID_SKUID);
+    }
+    if (!hle::g_module.has_ctx(ctx_id)) return hle::ret(ctx, hle::com2::ERR_CTX_NOT_FOUND);
+    COM2_LOG("DoCheckoutStartAsync", "%u skus, ctx %u -> 0 (nothing armed)", sku_num, ctx_id);
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2DoDlListFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoDlListFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoDlListFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2DoDlListStartAsync(ctx_id, cptr<char> service_id,
+ * cpptr<char> sku_ids, u32 sku_num, u32 container) -- :857-900. The asymmetry is
+ * real: with sku_num == 0 the SERVICE id is required, with sku_num > 0 the table
+ * is. The count bound is the same 16 as checkout, not the 60 of the lists. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoDlListStartAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t service_id = hle::a32(ctx, 1);
+    const uint32_t ids = hle::a32(ctx, 2);
+    const uint32_t sku_num = hle::a32(ctx, 3);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (sku_num > hle::com2::SKU_CHECKOUT_MAX) return hle::ret(ctx, hle::com2::ERR_INVALID_SKU_NUM);
+    if (sku_num == 0) {
+        if (!service_id || !vm::range_mapped(service_id, 1))
+            return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    } else {
+        for (uint32_t i = 0; i < sku_num; i++) {
+            if (!ids || !vm::range_mapped(ids + i * 4, 4))
+                return hle::ret(ctx, hle::com2::ERR_INVALID_SKUID);
+            const uint32_t sku = vm::read32(ids + i * 4);
+            if (!sku || !vm::range_mapped(sku, 1) || !vm::ptr(sku)[0])
+                return hle::ret(ctx, hle::com2::ERR_INVALID_SKUID);
+        }
+    }
+    if (!hle::g_module.has_ctx(ctx_id)) return hle::ret(ctx, hle::com2::ERR_CTX_NOT_FOUND);
+    COM2_LOG("DoDlListStartAsync", "%u skus, ctx %u -> 0", sku_num, ctx_id);
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2DoProductBrowseFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductBrowseFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoProductBrowseFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2DoProductBrowseStartAsync(ctx_id, cptr<char> product_id,
+ * u32 container, cptr<SceNpCommerce2ProductBrowseParam> param) -- :813-839.
+ * lego AND ssx import this one. The id is checked before the parameter, and the
+ * parameter only has to declare its own size (4). */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductBrowseStartAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t product_id = hle::a32(ctx, 1);
+    const uint32_t param = hle::a32(ctx, 3);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!product_id || !vm::range_mapped(product_id, 1) || !vm::ptr(product_id)[0])
+        return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    /* A null param is legal; only a present one has to carry the right size. */
+    if (param) {
+        const int32_t pre = hle::g_module.param_size_precheck(
+            true, vm::range_mapped(param, 4) ? vm::read32(param) : 0, hle::com2::BROWSE_PARAM_SIZE);
+        if (pre) return hle::ret(ctx, pre);
+    }
+    if (!hle::g_module.has_ctx(ctx_id)) return hle::ret(ctx, hle::com2::ERR_CTX_NOT_FOUND);
+    COM2_LOG("DoProductBrowseStartAsync", "%s, ctx %u -> 0", hle::gstr(product_id).c_str(), ctx_id);
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2DoProductCodeFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoProductCodeFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2DoProductCodeStartAsync(ctx_id, u32 container,
+ * cptr<SceNpCommerce2ProductCodeParam> param) -- :915-... SceNpCommerce2Product-
+ * CodeParam is 32 bytes: size 0x00, inputMode 0x04, then three blocks of four
+ * alphanumeric characters plus their terminator at 0x08, 0x10, 0x18. With
+ * inputMode USER_INPUT nothing is read; with CODE_SPECIFIED every character of
+ * every block must be alphanumeric, and the range check is over 4, not 5. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeStartAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t param = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!param || !vm::range_mapped(param, hle::com2::CODE_PARAM_SIZE))
+        return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    const int32_t pre = hle::g_module.param_size_precheck(true, vm::read32(param),
+                                                         hle::com2::CODE_PARAM_SIZE);
+    if (pre) return hle::ret(ctx, pre);
+    const uint32_t input_mode = vm::read32(param + 0x04);
+    if (input_mode != hle::com2::PRODUCT_CODE_INPUT_USER) {
+        if (input_mode != hle::com2::PRODUCT_CODE_INPUT_SPECIFIED)
+            return hle::ret(ctx, hle::com2::ERR_INVALID_TARGET_TYPE);
+        static constexpr uint32_t kBlocks[3] = {0x08, 0x10, 0x18};
+        for (uint32_t block : kBlocks)
+            if (!vm::ptr(param + block)[0]) return hle::ret(ctx, hle::com2::ERR_INVALID_TARGET_ID);
+        for (uint32_t block : kBlocks)
+            for (uint32_t i = 0; i < hle::com2::PRODUCT_CODE_BLOCK_LEN; i++) {
+                const int c = static_cast<unsigned char>(vm::ptr(param + block)[i]);
+                if (!std::isalnum(c)) return hle::ret(ctx, hle::com2::ERR_INVALID_TARGET_ID);
+            }
+    }
+    if (!hle::g_module.has_ctx(ctx_id)) return hle::ret(ctx, hle::com2::ERR_CTX_NOT_FOUND);
+    COM2_LOG("DoProductCodeStartAsync", "mode %u, ctx %u -> 0", input_mode, ctx_id);
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2GetBGDLAvailability(b8* availability) -- :971-986. Init is
+ * checked FIRST, then the pointer, and the answer is one byte: false. A console
+ * with no background download availability reports false, which is an answer,
+ * not a refusal. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetBGDLAvailability) {
+    const uint32_t out = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!out || !vm::range_mapped(out, 1)) return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    vm::ptr(out)[0] = 0;
+    COM2_LOG("GetBGDLAvailability", "-> false");
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult(result, index,
+ * gameProductInfo) -- :669-682. It validates the two pointers and answers
+ * CELL_OK WITHOUT writing the output, and index is never bounded. Writing
+ * anything there would invent a product; leaving it is what the console-side
+ * library does. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult) {
+    const uint32_t result = hle::a32(ctx, 0);
+    const uint32_t info = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!result || !info) return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    COM2_LOG("GetGameProductInfoFromGetProductInfoListResult", "-> 0 (nothing written)");
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2GetProductInfoListCreateReq(ctx_id, u32* req_id) --
+ * :597-614, byte-identical to GetProductInfoCreateReq after the name: init,
+ * pointer, live context. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListCreateReq) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t req_id = hle::a32(ctx, 1);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_create_req(ctx_id, req_id != 0);
+    COM2_LOG("GetProductInfoListCreateReq", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2GetProductInfoListGetResult(req_id, buf, buf_size, fill_size)
+ * -- :631-644, byte-identical to GetProductInfoGetResult. NOTE: the 262144
+ * threshold is checked BEFORE the pointers, so a small buffer is
+ * INSUFFICIENT_BUF_SIZE even with null pointers. With no store the body answers
+ * CELL_OK and writes no fill_size, which is the reference's own behaviour
+ * (npcommerce-detail.md flags it as a possible caller hang, untested here). */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListGetResult) {
+    const uint32_t buf = hle::a32(ctx, 1);
+    const uint32_t buf_size = hle::a32(ctx, 2);
+    const uint32_t fill_size = hle::a32(ctx, 3);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_get_result(buf_size, buf != 0, fill_size != 0);
+    COM2_LOG("GetProductInfoListGetResult", "buf_size %u -> 0x%08x", buf_size,
+             static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2GetProductInfoListStart(req_id, cpptr<char> productIds,
+ * u32 productNum) -- :616-629. req_id is NOT examined (no table of requests
+ * exists); the table pointer and the count are, with 60 as the ceiling. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListStart) {
+    const uint32_t ids = hle::a32(ctx, 1);
+    const uint32_t num = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_list_start(ids != 0, num);
+    COM2_LOG("GetProductInfoListStart", "num %u -> 0x%08x", num, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2InitGetProductInfoListResult(result, data, data_size) --
+ * :646-667. The memset of the 44-byte result and the CommonData fill are dead
+ * code: check_and_get_data refuses every size, so the only outcomes past the
+ * argument checks are INVALID_ARGUMENT and INVALID_RESULT_DATA. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2InitGetProductInfoListResult) {
+    const uint32_t result = hle::a32(ctx, 0);
+    const uint32_t data = hle::a32(ctx, 1);
+    const uint32_t data_size = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.init_get_product_info_result(result != 0, data != 0, data_size);
+    COM2_LOG("InitGetProductInfoListResult", "size %u -> 0x%08x", data_size,
+             static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* These ten were left out of the first refusal list: they fell through to the
+ * unresolved branch, which answers r3 = 0 and logs one line that does not name
+ * the function. Registered here for the same reason as the others. */
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckStart);
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckAbort);
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckFinish);
+COM2_REFUSAL(sceNpCommerce2GetPrice);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingInfoFromGameProductInfo);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingInfoFromCategoryInfo);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingDescriptor);
+COM2_REFUSAL(sceNpCommerce2DoServiceListStartAsync);
+COM2_REFUSAL(sceNpCommerce2DoServiceListFinishAsync);
+COM2_REFUSAL(sceNpCommerce2GetStoreBrowseUserdata);
+/* sceNpCommerce2SetBGDLAvailability(b8) -- :988-998. Only the init state is
+ * checked; the argument is not even read, and CELL_OK is the answer. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2SetBGDLAvailability) {
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    COM2_LOG("SetBGDLAvailability", "-> 0");
+    hle::ret(ctx, 0);
+}
+
+

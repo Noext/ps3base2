@@ -828,8 +828,12 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
      * zeroed 0x1D8 bytes PAST it and destroyed the caller's stack frame (see the layout
      * note below) -- the guard is what keeps that from coming back. */
     if (!vm::range_mapped(out, kDeviceInfoSize)) return ret(ctx, static_cast<int32_t>(0x8002b222));
-    if (video_out != 0) return ret(ctx, static_cast<int32_t>(0x8002b224));  /* CELL_VIDEO_OUT_ERROR_ILLEGAL_PARAMETER */
-    if (index != 0) return ret(ctx, static_cast<int32_t>(0x8002b225));  /* no such device */
+    /* The device count decides the index check, and both codes were wrong here:
+     * 0x8002b224 is DEVICE_NOT_FOUND, 0x8002b225 is UNSUPPORTED_VIDEO_OUT, and
+     * ILLEGAL_PARAMETER is 0x8002b222 (cellVideoOut.h:8-16). */
+    const int32_t device_count = video_out == 0 ? 1 : (video_out == 1 ? 0 : -1);
+    if (device_count < 0) return ret(ctx, static_cast<int32_t>(0x8002b225));
+    if (static_cast<int64_t>(index) >= device_count) return ret(ctx, static_cast<int32_t>(0x8002b224));
 
     /* Zero first: the caller may read fields this runtime has nothing to say
      * about, and a stale stack value would be read as a capability. */
@@ -838,7 +842,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     uint8_t* p = vm::ptr(out);
     p[0] = 1;    /* portType: HDMI */
     p[1] = 1;    /* colorSpace: RGB */
-    vm::write16(out + 2, 0);            /* latency */
+    vm::write16(out + 2, 100);          /* latency, as the reference reports it */
     p[4] = static_cast<uint8_t>(sizeof(kModes) / sizeof(kModes[0]));
     p[5] = 0;    /* state: 0 means "this device is available" */
     p[6] = 1;    /* rgbOutputRange: full */
@@ -864,6 +868,53 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     LOG_INFO("cellSysutil",
              "cellVideoOutGetDeviceInfo -> %u modes, first %ux%u",
              (unsigned)p[4], 1920u, 1080u);
+    ret(ctx, 0);
+}
+
+/* cellVideoOutGetNumberOfDevice(videoOut) -> s32 -- cellVideoOut.cpp:425-438.
+ * A positive count in r3, not a code: the primary output has one device, the
+ * secondary none, and any other videoOut is UNSUPPORTED_VIDEO_OUT. gta calls it
+ * while enumerating displays, and the unresolved branch answered 0 both times,
+ * which reads as "this console has no display". */
+HLE_FUNC(cellSysutil, cellVideoOutGetNumberOfDevice) {
+    const uint32_t video_out = a32(ctx, 0);
+    switch (video_out) {
+    case 0: ret(ctx, 1); break;    /* CELL_VIDEO_OUT_PRIMARY */
+    case 1: ret(ctx, 0); break;    /* CELL_VIDEO_OUT_SECONDARY */
+    default: ret(ctx, static_cast<int32_t>(0x8002b225)); break;  /* UNSUPPORTED_VIDEO_OUT */
+    }
+    LOG_INFO("cellSysutil", "cellVideoOutGetNumberOfDevice(%u) -> %d", video_out,
+             static_cast<int32_t>(ctx.gpr[3]));
+}
+
+/* --- the web browser, imported by lego --------------------------------
+ * cellWebBrowser.cpp:31-35, :85-89, :229-237. This runtime has no browser: the
+ * three calls that precede one are configuration and an estimate of the heap,
+ * so they answer what a console answers when the browser is never created --
+ * the config is accepted and Estimate2 reports the 1 MiB the console reserves.
+ *
+ * Estimate2 matters most: it is the one whose OUTPUT the title uses, to size a
+ * buffer it then allocates. Left to the unresolved branch it returned 0 and the
+ * title allocated whatever its own uninitialised word said.
+ */
+HLE_FUNC(cellSysutil, cellWebBrowserConfig2) {
+    LOG_INFO("cellSysutil", "cellWebBrowserConfig2: no browser in this runtime -> accepted");
+    ret(ctx, 0);
+}
+
+HLE_FUNC(cellSysutil, cellWebBrowserConfigSetFunction2) {
+    LOG_INFO("cellSysutil", "cellWebBrowserConfigSetFunction2(0x%x): no browser -> accepted",
+             a32(ctx, 1));
+    ret(ctx, 0);
+}
+
+/* cellWebBrowserEstimate2(config, u32* memSize): writes 1 MiB, the value the
+ * reference reports, and validates the pointer rather than faulting on it. */
+HLE_FUNC(cellSysutil, cellWebBrowserEstimate2) {
+    const uint32_t mem_size = a32(ctx, 1);
+    if (!mem_size || !vm::range_mapped(mem_size, 4)) return ret(ctx, su::SYSUTIL_ERR_VALUE);
+    vm::write32(mem_size, 1024u * 1024u);
+    LOG_INFO("cellSysutil", "cellWebBrowserEstimate2 -> 1 MiB, no browser to launch");
     ret(ctx, 0);
 }
 

@@ -607,9 +607,19 @@ inline float clamp_volume(float v) {
     return std::clamp(v, -16.0f, 16.0f);
 }
 
+/* The block Add*Data writes into is the one the GUEST names in its read-index
+ * slot (be u64 at p.index), not our own cur_pos: the console reads the slot at
+ * every Add (scan/audio-ring.json, "Add*Data relit le slot a l'appel"). A title
+ * that writes its own index must land in the block it asked for; falling back
+ * to cur_pos sends its samples to a block the mixer is about to reset. */
+inline uint64_t guest_index(const Port& p) {
+    if (p.index && vm::range_mapped(p.index, 8)) return vm::read64(p.index);
+    return p.cur_pos;
+}
+
 inline float* current_block(Manager& m, Port& p) {
     if (!p.num_blocks) return nullptr;
-    const uint32_t block = static_cast<uint32_t>(p.cur_pos) & (p.num_blocks - 1);
+    const uint32_t block = static_cast<uint32_t>(guest_index(p)) & (p.num_blocks - 1);
     return reinterpret_cast<float*>(vm::ptr(p.addr + block * static_cast<uint32_t>(p.num_channels) * BLOCK_BYTES_PER_CHANNEL));
 }
 

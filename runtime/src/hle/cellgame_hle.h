@@ -117,6 +117,58 @@ inline StringKey key_for(uint32_t id) {
     return {nullptr, 0, 0};
 }
 
+/* --- cellGameGetParamInt -------------------------------------------------
+ * Fiche docs/conformite/scan/boot-cellgame.json, cellGame::cellGameGetParamInt.
+ * The integer ids are a different, much smaller set than the string ones:
+ * 102 PARENTAL_LEVEL, 103 RESOLUTION, 104 SOUND_FORMAT, and nothing else.
+ * Every other id is INVALID_ID -- not NOTSUPPORTED, not a default value. A key
+ * absent from the SFO is not an error: the console writes 0 and answers OK.
+ * The value pointer is checked first, so a null out with an unknown id is
+ * PARAM. That order is part of the answer a title can tell apart. */
+constexpr uint32_t PARAMID_PARENTAL_LEVEL = 102;
+constexpr uint32_t PARAMID_RESOLUTION = 103;
+constexpr uint32_t PARAMID_SOUND_FORMAT = 104;
+
+inline const char* int_key_for(uint32_t id) {
+    switch (id) {
+    case PARAMID_PARENTAL_LEVEL: return "PARENTAL_LEVEL";
+    case PARAMID_RESOLUTION: return "RESOLUTION";
+    case PARAMID_SOUND_FORMAT: return "SOUND_FORMAT";
+    default: return nullptr;
+    }
+}
+
+/* The decision without the guest: null out -> PARAM, unknown id -> INVALID_ID,
+ * otherwise OK and *out gets the SFO value, or 0 when the key is absent. */
+inline int32_t get_param_int(uint32_t id, bool has_key, uint32_t value, uint32_t* out) {
+    if (!out) return ERR_PARAM;
+    if (!int_key_for(id)) return ERR_INVALID_ID;
+    *out = has_key ? value : 0;
+    return RET_OK;
+}
+
+/* cellGameGetSizeKB answers in whole KiB, and it zeroes the caller's word
+ * BEFORE taking the lock, so a failure leaves 0 rather than a stale value
+ * (fiche gamedata.json, cellGameGetSizeKB). */
+inline int32_t kb_of(uint64_t bytes) { return static_cast<int32_t>(bytes / 1024); }
+
+/* cellGameGetSizeKB sums each file ROUNDED UP to a whole KiB, then divides once
+ * (cellGame.cpp:1680, File.cpp:2870). Summing raw bytes first reports 0 KB for
+ * a directory of a hundred one-byte files. */
+inline uint64_t align_file_bytes(uint64_t bytes) { return (bytes + 1023u) & ~uint64_t(1023); }
+
+/* The wait the console spends measuring: 200 ms total, or 1 ms when the
+ * measurement failed early. Returned as the remaining sleep. */
+inline uint32_t size_kb_remaining_us(bool measured) {
+    return measured ? 200000u : 1000u;
+}
+
+/* The 200 ms is the TOTAL the console spends, not a constant added after the
+ * measurement: what is left is the budget minus the time already used. */
+inline uint32_t remaining_us(uint32_t budget_us, uint64_t elapsed_us) {
+    return elapsed_us < budget_us ? budget_us - static_cast<uint32_t>(elapsed_us) : 0u;
+}
+
 /* Which SFO the last Check call established. RPCS3 content_permission::check_mode
  * (refs/.../cellGame.cpp:60-80). */
 enum class CheckMode { NotSet, DiscGame, Patch, HddGame, GameData };

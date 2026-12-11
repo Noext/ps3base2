@@ -1,0 +1,1783 @@
+{
+  "family": "net",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellNetCtl.cpp",
+    "rpcs3/Emu/Cell/Modules/cellNetCtl.h",
+    "rpcs3/Emu/Cell/Modules/cellHttp.cpp",
+    "rpcs3/Emu/Cell/Modules/cellHttpUtil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSsl.cpp",
+    "rpcs3/Emu/Cell/Modules/cellNetAoi.cpp",
+    "rpcs3/Emu/Cell/Modules/cellRudp.cpp",
+    "rpcs3/Emu/Cell/Modules/cellDaisy.cpp",
+    "rpcs3/Emu/Cell/Modules/cellDtcpIpUtility.cpp",
+    "rpcs3/Emu/Cell/Modules/cellRemotePlay.cpp",
+    "rpcs3/Emu/NP/np_handler.cpp",
+    "rpcs3/Emu/NP/np_handler.h"
+  ],
+  "modules": {
+    "cellNetCtl": {
+      "state": "partial",
+      "notes": "27 exports. Init/Term posent un simple drapeau is_netctl_init dans np_handler ; GetState ecrit l'etat courant (0 ou 3) ; GetInfo est reel pour 15 codes mais renvoie NOT_CONNECTED pour tout hors ETHER_ADDR quand l'etat est Disconnected ; Dialog Load/Unload et GetNatInfo ecrivent leurs sorties et envoient les commandes sysutil. A cote : AddHandler/DelHandler ne stockent rien, les 8 *GameInt et les 9 cellGameUpdate* sont des squelettes."
+    },
+    "cellHttp": {
+      "state": "stub",
+      "notes": "123 exports enregistres, 125 definitions (2 non enregistrees). Tous les corps sont des squelettes : log todo, verrou sur http_manager, test initialized, validations de pointeurs, puis CELL_OK. Aucun client, transaction, connexion, en-tete, cookie ni cache n'existe : cellHttpCreateClient n'ecrit pas *clientId, cellHttpSendRequest n'envoie rien et n'ecrit pas *sent, aucun getter n'ecrit sa sortie. Seul etat reel : mtx et 5 booleens dans http_manager."
+    },
+    "cellHttps": {
+      "state": "absent",
+      "notes": "Module declare par un DECLARE(ppu_module_manager::cellHttps) vide : zero export. Ses fonctions (cellHttpsInit, cellHttpsEnd) sont enregistrees sous 'cellHttp'. Un titre qui importe cellHttps ne trouve aucune fonction."
+    },
+    "cellHttpUtil": {
+      "state": "partial",
+      "notes": "20 exports. 6 font un vrai travail (ParseUri, BuildRequestLine, BuildHeader, BuildUri, FormUrlEncode, FormUrlDecode). 2 sont partielles (SweepPath ne traite que le cas sans '/' initial ; EscapeUri n'echappe rien car sa branche %-encodage est en if(false)). 12 sont des squelettes qui valident puis rendent CELL_OK sans ecrire."
+    },
+    "cellSsl": {
+      "state": "partial",
+      "notes": "99 exports. Init/End tiennent un booleen ssl_manager et CertificateLoader lit reellement /dev_flash/data/cert/. Les 12 cellSslCertGet* valident init/certificat/buffer puis rendent CELL_OK sans ecrire un octet. Les 84 SSL_*/BIO_*/SSLCERT_*/ERR_*/EVP_*/R_time_*/BER_* et les 5 _cellSsl* sont UNIMPLEMENTED_FUNC."
+    },
+    "cellNetAoi": {
+      "state": "stub",
+      "notes": "9 exports, 9 UNIMPLEMENTED_FUNC. Rien n'existe : ni init, ni peer, ni session Aoi ; chaque appel journalise son nom et rend CELL_OK."
+    },
+    "cellRudp": {
+      "state": "partial",
+      "notes": "31 exports. Seuls Init, End et SetEventHandler ont un corps (allocateur et handler dans rudp_info). Les 27 autres sont UNIMPLEMENTED_FUNC, sauf SetMaxSegmentSize qui journalise et rend CELL_OK en ignorant mss."
+    },
+    "cellDaisy": {
+      "state": "stub",
+      "notes": "23 fonctions enregistrees par FNID demangle (52 REG_FNID, chaque symbole en variante _Z et _Q) : LFQueue2 (7), Lock (9), ScatterGatherInterlock (6), _snprintf. Toutes journalisent en todo ; les 18 qui rendent un code rendent CELL_OK, les 5 void ne touchent a rien. Aucune queue lock-free, aucun verrou, aucun interlock SPU n'existe."
+    },
+    "cellDtcpIpUtility": {
+      "state": "stub",
+      "notes": "13 exports, 13 UNIMPLEMENTED_FUNC : aucun dechiffrement DTCP-IP, aucun contexte de lecture."
+    },
+    "cellRemotePlay": {
+      "state": "stub",
+      "notes": "8 exports. 7 journalisent en todo et rendent CELL_OK sans ecrire leur sortie ; seule GetComparativeVolume ecrit 1.0f dans *p quand p est non nul."
+    }
+  },
+  "stubs": [
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlAddHandler",
+      "why": "todo : valide init et hid, n'enregistre pas le handler, n'ecrit jamais *hid, CELL_OK"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlDelHandler",
+      "why": "todo : hid > 3 -> INVALID_ID (0x80130105), sinon CELL_OK ; ID_NOT_FOUND inatteignable"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlGetInfo",
+      "why": "partiel : reel pour les 15 codes servis quand l'etat n'est pas Disconnected ; hors ligne tout sauf ETHER_ADDR rend NOT_CONNECTED (0x80130108) et les 10 codes non servis rendent CELL_OK sans ecrire"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlAddHandlerGameInt",
+      "why": "todo + CELL_OK, aucun handler"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlConnectGameInt",
+      "why": "todo + CELL_OK, aucune connexion"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlDelHandlerGameInt",
+      "why": "todo + CELL_OK, aucun handler"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlDisconnectGameInt",
+      "why": "todo + CELL_OK, aucune deconnexion"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlGetInfoGameInt",
+      "why": "todo + CELL_OK, n'ecrit rien"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlGetScanInfoGameInt",
+      "why": "todo + CELL_OK, n'ecrit rien"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlGetStateGameInt",
+      "why": "todo + CELL_OK, n'ecrit rien"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellNetCtlScanGameInt",
+      "why": "todo + CELL_OK, aucun scan"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateInit",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateTerm",
+      "why": "todo + CELL_OK"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckStartAsync",
+      "why": "todo puis callback sysutil immediat cb(NO_UPDATE=0, CELL_OK, userdata)"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckFinishAsync",
+      "why": "todo puis callback sysutil immediat cb(FINISHED=5, CELL_OK, userdata)"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckStartWithoutDialogAsync",
+      "why": "todo puis callback sysutil immediat cb(NO_UPDATE=0, CELL_OK, userdata)"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckAbort",
+      "why": "todo + CELL_OK, n'annule rien"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckStartAsyncEx",
+      "why": "todo puis callback Ex avec CellGameUpdateResult{NO_UPDATE, CELL_OK}"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckFinishAsyncEx",
+      "why": "todo puis callback Ex avec CellGameUpdateResult{FINISHED, CELL_OK}"
+    },
+    {
+      "module": "cellNetCtl",
+      "name": "cellGameUpdateCheckStartWithoutDialogAsyncEx",
+      "why": "todo puis callback Ex avec CellGameUpdateResult{NO_UPDATE, CELL_OK}"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAuthCacheExport",
+      "why": "todo : valide len >= 9, ecrit *outsize = 0 (cache toujours vide)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAuthCacheFlush",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAuthCacheGetEntryMax",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAuthCacheImport",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAuthCacheSetEntryMax",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpsEnd",
+      "why": "exige _cellSslIsInitd() qui rend false en dur : rend toujours CELL_SSL_ERROR_NOT_INITIALIZED (0x80740001) et laisse https_initialized a true"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpSetProxy",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpGetCookie",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpGetProxy",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpInitCookie",
+      "why": "todo, valide init, CELL_OK : bascule seulement cookie_initialized, aucun cookie store"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpEndCookie",
+      "why": "todo, valide init, CELL_OK : bascule seulement cookie_initialized, aucun cookie store"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpAddCookieWithClientId",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpSessionCookieFlush",
+      "why": "todo, valide init et pointeurs, CELL_OK : aucun cookie n'est exporte, importe ou efface"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCookieExport",
+      "why": "todo, valide init et pointeurs, CELL_OK : aucun cookie n'est exporte, importe ou efface"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCookieExportWithClientId",
+      "why": "todo, valide init et pointeurs, CELL_OK : aucun cookie n'est exporte, importe ou efface"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCookieFlush",
+      "why": "todo, valide init et pointeurs, CELL_OK : aucun cookie n'est exporte, importe ou efface"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCookieImport",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCookieImportWithClientId",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetCookieSendCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetCookieRecvCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCreateClient",
+      "why": "todo, valide init et *clientId : *clientId n'est jamais ecrit, aucun client cree"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpDestroyClient",
+      "why": "todo, valide init, CELL_OK : BAD_CLIENT est en if(false)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetAuthenticationCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetTransactionStateCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetRedirectCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetCacheStatus",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetProxy",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetProxy",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetVersion",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetVersion",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetPipeline",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetPipeline",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetKeepAlive",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetKeepAlive",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetAutoRedirect",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetAutoRedirect",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetAutoAuthentication",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetAutoAuthentication",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetAuthenticationCacheStatus",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetAuthenticationCacheStatus",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetCookieStatus",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetCookieStatus",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetUserAgent",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetUserAgent",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetResponseBufferMax",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetResponseBufferMax",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientCloseAllConnections",
+      "why": "todo, valide init et transId, CELL_OK : aucune connexion a fermer ou surveiller"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientCloseConnections",
+      "why": "todo, valide init et transId, CELL_OK : aucune connexion a fermer ou surveiller"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientPollConnections",
+      "why": "todo, valide init et transId, CELL_OK : aucune connexion a fermer ou surveiller"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetConnectionStateCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetConnectionWaitStatus",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetConnectionWaitStatus",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetConnectionWaitTimeout",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetConnectionWaitTimeout",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetRecvTimeout",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetRecvTimeout",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSendTimeout",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetSendTimeout",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetConnTimeout",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetConnTimeout",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetTotalPoolSize",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetTotalPoolSize",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetPerHostPoolSize",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetPerHostPoolSize",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetPerHostKeepAliveMax",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetPerHostKeepAliveMax",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetPerPipelineMax",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetPerPipelineMax",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetRecvBufferSize",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetRecvBufferSize",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSendBufferSize",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetSendBufferSize",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetAllHeaders",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetHeader",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetHeader",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientAddHeader",
+      "why": "todo, valide init et pointeur, CELL_OK : aucune liste d'en-tetes n'existe"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientDeleteHeader",
+      "why": "todo, valide init et pointeur, CELL_OK : aucune liste d'en-tetes n'existe"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSslCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSslClientCertificate",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpCreateTransaction",
+      "why": "todo, valide init et uri->hostname non vide (INVALID_URI), CELL_OK : *transId n'est jamais ecrit"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpDestroyTransaction",
+      "why": "todo, valide init, CELL_OK : BAD_TRANS est en if(false)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetUri",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionSetUri",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionCloseConnection",
+      "why": "todo, valide init, CELL_OK : aucune transaction n'existe, BAD_TRANS est en if(false)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionReleaseConnection",
+      "why": "todo, valide init, CELL_OK : aucune transaction n'existe, BAD_TRANS est en if(false)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionAbortConnection",
+      "why": "todo, valide init, CELL_OK : aucune transaction n'existe, BAD_TRANS est en if(false)"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpSendRequest",
+      "why": "todo, valide init, CELL_OK : rien n'est envoye et *sent n'est jamais ecrit"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestSetContentLength",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestGetContentLength",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestSetChunkedTransferStatus",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestGetChunkedTransferStatus",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestGetAllHeaders",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestSetHeader",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestGetHeader",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestAddHeader",
+      "why": "todo, valide init et pointeur, CELL_OK : aucune liste d'en-tetes n'existe"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRequestDeleteHeader",
+      "why": "todo, valide init et pointeur, CELL_OK : aucune liste d'en-tetes n'existe"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpRecvResponse",
+      "why": "todo, valide init, CELL_OK : rien n'est lu et *recvd n'est jamais ecrit"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpResponseGetAllHeaders",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpResponseGetHeader",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpResponseGetContentLength",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpResponseGetStatusCode",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpResponseGetStatusLine",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslCipherName",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslCipherId",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslCipherVersion",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslCipherBits",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslCipherString",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslVersion",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpTransactionGetSslId",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetMinSslVersion",
+      "why": "todo : refuse tout sauf TLS1/SSL3 (INVALID_VALUE 0x80710027) puis delegue a SetSslVersion"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetMinSslVersion",
+      "why": "todo : delegue a GetSslVersion, transforme 2 en CELL_SSL_VERSION_SSL3"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSslVersion",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientGetSslVersion",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpClientSetSslIdDestroyCallback",
+      "why": "todo, valide init et pointeurs, CELL_OK : la valeur est ignoree, rien n'est stocke"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpFlushCache",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpEndCache",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpEndExternalCache",
+      "why": "todo, valide init et pointeurs, CELL_OK : squelette"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpInitCache",
+      "why": "todo, valide init/cache_initialized, CELL_OK : aucun cache reel"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpGetCacheInfo",
+      "why": "todo, valide init et le pointeur de sortie (NO_BUFFER sinon), CELL_OK : la sortie n'est jamais ecrite"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpGetMemoryInfo",
+      "why": "todo : ecrit *param_2 = *param_3 (dereference param_3 sans test) et rend CELL_OK, heapSize jamais ecrit"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilParseUriPath",
+      "why": "todo, valide str/pool/path, CELL_OK : n'ecrit rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilParseProxy",
+      "why": "todo, valide str/pool/uri, CELL_OK : n'ecrit rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilParseStatusLine",
+      "why": "todo, valide str/pool/resp, CELL_OK : n'ecrit rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilParseHeader",
+      "why": "todo, valide str/pool/header, CELL_OK : n'ecrit rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilCopyUri",
+      "why": "todo, valide src/pool/dest, CELL_OK : ne copie rien (seule fonction declaree dans cellHttpUtil.h)"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilMergeUriPath",
+      "why": "todo, valide path/src/pool/uri, CELL_OK : ne fusionne rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilSweepPath",
+      "why": "partiel : ne traite que le cas src[0] != '/' (copie brute) ; le cas chemin absolu tombe sur TODO et laisse dst non ecrit"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilCopyStatusLine",
+      "why": "todo, valide src/pool/dest, CELL_OK : ne copie rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilCopyHeader",
+      "why": "todo, valide src/pool/dest, CELL_OK : ne copie rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilAppendHeaderValue",
+      "why": "todo, valide src/pool/dest, CELL_OK : n'ajoute rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilEscapeUri",
+      "why": "partiel : compte et recopie les octets, mais n'echappe rien (branche %-encodage en if(false))"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilUnescapeUri",
+      "why": "todo, valide in/out, ecrit *required = 0 : ne decode rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilBase64Encoder",
+      "why": "todo, valide input/len/out, CELL_OK : n'encode rien"
+    },
+    {
+      "module": "cellHttpUtil",
+      "name": "cellHttpUtilBase64Decoder",
+      "why": "todo, refuse len non multiple de 4 (INVALID_LENGTH), CELL_OK : ne decode rien"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslGetMemoryInfo",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, n'ecrit rien"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetSerialNumber",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetPublicKey",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetRsaPublicKeyModulus",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetRsaPublicKeyExponent",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetNotBefore",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetNotAfter",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetSubjectName",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetIssuerName",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetNameEntryCount",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetNameEntryInfo",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "cellSslCertGetMd5Fingerprint",
+      "why": "todo : valide is_init (NOT_INITIALIZED), sslCert (INVALID_CERTIFICATE 0x80740005), pointeur de sortie (NO_BUFFER 0x80740004) puis CELL_OK sans rien ecrire"
+    },
+    {
+      "module": "cellSsl",
+      "name": "_cellSslConvertCipherId",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "_cellSslConvertSslVersion",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "_cellSslIsInitd",
+      "why": "UNIMPLEMENTED_FUNC, rend false en dur : casse cellHttpsEnd"
+    },
+    {
+      "module": "cellSsl",
+      "name": "_cellSslPemReadPrivateKey",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "_cellSslPemReadX509",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BER_read_item",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_ctrl",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_dump",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_get_cb_arg",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_get_retry_reason",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_new_mem",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_new_socket",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_printf",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_ptr_ctrl",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "BIO_set_cb_arg",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "ERR_clear_error",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "ERR_get_error",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "ERR_error_string",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "ERR_func_error_string",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "ERR_peek_error",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "EVP_PKEY_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time_cmp",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time_export",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time_import",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "R_time_new",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CIPHER_description",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CIPHER_get_bits",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CIPHER_get_id",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CIPHER_get_name",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CIPHER_get_version",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_ctrl",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_new",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_set_app_verify_cb",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_set_info_cb",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_set_options",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_set_verify_mode",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_use_certificate",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_CTX_use_PrivateKey",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_SESSION_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_alert_desc_string_long",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_alert_type_string_long",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_clear",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_do_handshake",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_get_current_cipher",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_get_error",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_get_rbio",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_get_version",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_new",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_peek",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_read",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_set_bio",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_set_connect_state",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_set_session",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_set_ssl_method",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_shutdown",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_state",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_state_string_long",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_version",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_want",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSL_write",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_free",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_from_binary",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_check_private_key",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_basic_constraints_int",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_extension",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_issuer_name",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_notAfter",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_notBefore",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_pubkey",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_get_subject_name",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_NAME_cmp",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_NAME_ENTRY_get_info",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_NAME_get_entry",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_NAME_get_entry_count",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_NAME_oneline",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_OID_to_string",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLCERT_verify",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "SSLv3_client_method",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellSsl",
+      "name": "TLSv1_client_method",
+      "why": "UNIMPLEMENTED_FUNC + CELL_OK, aucun corps"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpEnableInternalIOThread",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpSetMaxSegmentSize",
+      "why": "todo : ignore mss et rend CELL_OK"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetMaxSegmentSize",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpCreateContext",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpSetOption",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetOption",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetContextStatus",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetStatus",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetLocalInfo",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetRemoteInfo",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpAccept",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpBind",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpListen",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpInitiate",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpActivate",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpTerminate",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpRead",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpWrite",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetSizeReadable",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpGetSizeWritable",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpFlush",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpPollCreate",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpPollDestroy",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpPollControl",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpPollWait",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpPollCancel",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpNetReceived",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRudp",
+      "name": "cellRudpProcessEvents",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiDeletePeer",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiInit",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiGetPspTitleId",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiTerm",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiStop",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiGetRemotePeerInfo",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiStart",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiGetLocalInfo",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellNetAoi",
+      "name": "cellNetAoiAddPeer",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpRead",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpFinalize",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpActivate",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpOpen",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpCheckActivation",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpInitialize",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpGetDecryptedData",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpStopSequence",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpSeek",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpStartSequence",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpSetEncryptedData",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpClose",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellDtcpIpUtility",
+      "name": "cellDtcpIpSuspendActivationForDebug",
+      "why": "UNIMPLEMENTED_FUNC"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayGetStatus",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlaySetComparativeVolume",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayGetPeerInfo",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayGetSharedMemory",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayEncryptAllData",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayStopPeerVideoOut",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellRemotePlay",
+      "name": "cellRemotePlayBreak",
+      "why": "todo + CELL_OK, n'ecrit pas sa sortie"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2GetPopPointer",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2CompletePopPointer",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PushOpen",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PushClose",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PopOpen",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2PopClose",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLFQueue2HasUnfinishedConsumer",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisy_snprintf",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_initialize",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_getNextHeadPointer",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_getNextTailPointer",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_completeConsume",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_completeProduce",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_pushOpen",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_pushClose",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_popOpen",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyLock_popClose",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_1",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_2",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_9tor",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_probe",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_release",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    },
+    {
+      "module": "cellDaisy",
+      "name": "cellDaisyScatterGatherInterlock_proceedSequenceNumber",
+      "why": "todo ; rendus CELL_OK, les void ne touchent a rien"
+    }
+  ],
+  "absent": [
+    {
+      "module": "cellHttp",
+      "name": "cellHttpInitExternalCache",
+      "why": "defini dans cellHttp.cpp (memset du buffer puis ext_cache_initialized=true), jamais enregistre : aucun REG_FUNC"
+    },
+    {
+      "module": "cellHttp",
+      "name": "cellHttpFlushExternalCache",
+      "why": "defini dans cellHttp.cpp (valide ext_cache_initialized puis CELL_OK), jamais enregistre : aucun REG_FUNC"
+    }
+  ],
+  "extra": {
+    "cellNetCtl": {
+      "etat_hors_ligne": "np_handler::is_connected vaut false par defaut, donc get_net_status() rend CELL_NET_CTL_STATE_Disconnected (0). is_netctl_init est un drapeau independant : cellNetCtlInit reussit hors ligne et GetState rend 0.",
+      "cellNetCtlGetInfo_hors_ligne": "Seul CELL_NET_CTL_INFO_ETHER_ADDR (code 2) repond : ecrit 6 octets (FF:FF:FF:FF:FF:FF par defaut dans np_handler) puis CELL_OK. Tout autre code rend CELL_NET_CTL_ERROR_NOT_CONNECTED (0x80130108) sans ecrire un octet dans CellNetCtlInfo.",
+      "cellNetCtlGetInfo_connecte": "Avec is_connected=true : DEVICE=WIRED(0), MTU=1500, LINK=CONNECTED(1), LINK_TYPE=100BASE_FULL(4), RSSI=100, CHANNEL=1, IP_CONFIG=STATIC(1), DHCP_HOSTNAME=hostname ('localhost' par defaut), IP_ADDRESS/NETMASK/DEFAULT_ROUTE/PRIMARY_DNS/SECONDARY_DNS en texte via ip_to_string, HTTP_PROXY_CONFIG=0, UPNP_CONFIG=(UPNP_ON=0 si le mapping UPnP est VALID sinon UPNP_OFF=1).",
+      "cellNetCtlGetInfo_non_servis": "BSSID(6), SSID(7), WLAN_SECURITY(8), 8021X_TYPE(9), 8021X_AUTH_NAME(10), PPPOE_AUTH_NAME(15), HTTP_PROXY_SERVER(22), HTTP_PROXY_PORT(23), RESERVED1(25), RESERVED2(26) journalisent une erreur et rendent CELL_OK sans ecrire. Un code hors 1..26 suit le meme chemin : CELL_NET_CTL_ERROR_INVALID_CODE (0x80130106) n'est jamais rendu.",
+      "cellNetCtlAddHandler": "ne stocke rien : handler et arg sont perdus et *hid n'est jamais ecrit. Aucun evenement n'est jamais envoye, alors que la signature attendue est void(s32 prev_state, s32 new_state, s32 event, s32 error_code, vm::ptr<u32> arg).",
+      "cellNetCtlDelHandler": "hid > 3 -> CELL_NET_CTL_ERROR_INVALID_ID (0x80130105) ; tout hid <= 3 rend CELL_OK, y compris une valeur jamais distribuee : ID_NOT_FOUND (0x80130104) est inatteignable.",
+      "cellNetCtlNetStartDialogLoadAsync": "valide init, param non nul, type < NETSTART_TYPE_MAX(2) (INVALID_TYPE), size == 12 (INVALID_SIZE), puis arme netstart_hack : environ 500 ms plus tard CELL_SYSUTIL_NET_CTL_NETSTART_LOADED (0x0801) puis CELL_SYSUTIL_NET_CTL_NETSTART_FINISHED (0x0802) sont envoyes par sysutil_send_system_cmd. Le dialogue n'existe pas.",
+      "cellNetCtlNetStartDialogUnloadAsync": "size != 8 -> INVALID_SIZE ; result->result = 0 si l'etat est IPObtained, sinon CELL_NET_CTL_ERROR_DIALOG_CANCELED (0x80130190) ; envoie ensuite NETSTART_UNLOADED (0x0803) et rend CELL_OK. Hors ligne un titre recoit donc DIALOG_CANCELED avec un code de succes.",
+      "cellNetCtlGetNatInfo": "size doit valoir 16 ou 20 ; ecrit nat_type=CELL_NET_CTL_NATINFO_NAT_TYPE_2 (2), stun_status=CELL_NET_CTL_NATINFO_STUN_OK (2) et upnp_status=get_upnp_status(), qui rend SCE_NP_SIGNALING_NETINFO_UPNP_STATUS_VALID (2) si le mapping UPnP est actif, INVALID (1) sinon. Ces valeurs tombent sur CELL_NET_CTL_NATINFO_UPNP_USED=2 / NO=1 mais le type ecrit est l'enum sceNp.",
+      "cellGameUpdate": "les six Check* enregistrent un callback sysutil qui rappelle cb_func avec NO_UPDATE (0) pour les Start, FINISHED (5) pour les Finish, et CELL_OK : aucun acces reseau, un titre conclut 'pas de mise a jour'.",
+      "codes_erreur": "0x80130101 NOT_INITIALIZED, 0x80130102 NOT_TERMINATED, 0x80130103 HANDLER_MAX, 0x80130104 ID_NOT_FOUND, 0x80130105 INVALID_ID, 0x80130106 INVALID_CODE, 0x80130107 INVALID_ADDR, 0x80130108 NOT_CONNECTED, 0x80130109 NOT_AVAIL, 0x8013010a INVALID_TYPE, 0x8013010b INVALID_SIZE, 0x80130181 NET_DISABLED, 0x80130182 NET_NOT_CONNECTED, 0x80130183 NP_NO_ACCOUNT, 0x80130184 NP_RESERVED1, 0x80130185 NP_RESERVED2, 0x80130186 NET_CABLE_NOT_CONNECTED, 0x80130190 DIALOG_CANCELED, 0x80130191 DIALOG_ABORTED, 0x80130137 WLAN_DEAUTHED, 0x8013013d WLAN_KEYINFO_EXCHNAGE_TIMEOUT, 0x8013013e WLAN_ASSOC_FAILED, 0x8013013f WLAN_AP_DISAPPEARED, 0x80130409..0x80130414 PPPOE, 0x80130504 DHCP_LEASE_TIME. Seuls NOT_INITIALIZED, NOT_TERMINATED, INVALID_ID, INVALID_ADDR, NOT_CONNECTED, INVALID_TYPE, INVALID_SIZE et DIALOG_CANCELED sont effectivement produits.",
+      "etats": "CELL_NET_CTL_STATE_Disconnected=0, Connecting=1, IPObtaining=2, IPObtained=3 : GetState ne rend jamais que 0 ou 3, les deux etats intermediaires ne sont jamais produits.",
+      "structs": "CellNetCtlInfo est une union (adresses IPv4 en texte CELL_NET_CTL_IPV4_ADDR_STR_LEN, ether_addr 6 octets + 2 de padding) ; CellNetCtlNetStartDialogParam = {size=12, type, cid} ; CellNetCtlNetStartDialogResult = {size=8, result} ; CellNetCtlNatInfo = {size, upnp_status, stun_status, nat_type, mapped_addr} = 20 octets (16 acceptes pour la forme courte)."
+    },
+    "cellHttp": {
+      "init_hors_ligne": "cellHttpInit(pool, poolSize) ne teste que initialized (ALREADY_INITIALIZED), puis !pool || !poolSize -> CELL_HTTP_ERROR_NO_BUFFER (0x80710004), sinon initialized=true et CELL_OK. Aucune socket, aucun pool memoire, aucun thread : seul un pool nul ou de taille nulle echoue, et ce n'est pas lie au reseau.",
+      "cellHttpsEnd": "rend TOUJOURS CELL_SSL_ERROR_NOT_INITIALIZED (0x80740001) : il exige _cellSslIsInitd(), qui rend false en dur. https_initialized n'est jamais remis a false, donc chaque appel repasse par la meme erreur.",
+      "appels_qui_echouent": "Aucun appel n'echoue a cause de l'absence de reseau. Hors init les seuls codes rendus sont NOT_INITIALIZED (0x80710002), NO_BUFFER (0x80710004), INVALID_URI (0x80710007), INVALID_VALUE (0x80710027), CACHE_NOT_INITIALIZED (0x80710044) et CACHE_ALREADY_INITIALIZED (0x80710043) ; tout le reste rend CELL_OK.",
+      "clients_et_transactions": "cellHttpCreateClient ne valide que *clientId non nul et ne l'ecrit jamais : l'appelant repasse une valeur non initialisee a DestroyClient, qui rend CELL_OK sans rien detruire (le test BAD_CLIENT est en if(false)). Meme chose pour CreateTransaction : *transId jamais ecrit, seul uri->hostname vide est refuse (INVALID_URI).",
+      "send_recv": "cellHttpSendRequest rend CELL_OK sans envoyer un octet et sans ecrire *sent ; cellHttpRecvResponse rend CELL_OK sans ecrire *recvd ; ContentLength, StatusCode, StatusLine, version/cipher SSL, proxy et headers ne sont jamais ecrits.",
+      "etat": "le seul etat est http_manager : mutex + 5 booleens (initialized, cookie_initialized, cache_initialized, ext_cache_initialized, https_initialized). Aucun client, transaction, connexion, en-tete, cookie ni cache n'a de representation.",
+      "cookie": "InitCookie/EndCookie tiennent cookie_initialized ; Import/Export/ExportWithClientId/Flush/AddCookieWithClientId/SessionCookieFlush valident les pointeurs et rendent CELL_OK : aucun cookie n'est stocke, et CookieImport appelle CookieFlush qui rend CELL_OK.",
+      "authcache": "AuthCacheExport valide buf/len (len < 9 -> INSUFFICIENT 0x80710006) puis ecrit *outsize = 0 : le cache d'authentification est toujours vide.",
+      "cache": "InitCache/EndCache tiennent cache_initialized ; InitExternalCache met le buffer a zero et pose ext_cache_initialized. GetCacheInfo et FlushCache ne remplissent rien ; GetMemoryInfo rend CELL_OK sans ecrire heapSize (le calcul est commente).",
+      "enregistrement": "123 REG_FUNC sous 'cellHttp'. cellHttpInitExternalCache et cellHttpFlushExternalCache existent dans le .cpp mais n'ont aucun REG_FUNC."
+    },
+    "cellHttpUtil": {
+      "cellHttpUtilParseUri": "seule fonction completement reelle : LUrlParser decoupe scheme/user/password/host/port/path/query/fragment et recopie dans le pool fourni, port 80 par defaut. En cas d'echec de parsing elle rend -1, pas un code CELL_HTTP_UTIL_*.",
+      "cellHttpUtilBuildUri": "reconstitue scheme (http par defaut, https si port 443), credentials, host, port, path, en respectant CELL_HTTP_UTIL_URI_FLAG_NO_SCHEME/NO_CREDENTIALS/NO_PASSWORD/NO_PATH ; le port est toujours ajoute (TODO avoue dans le code).",
+      "codes": "CELL_HTTP_UTIL_ERROR_NO_MEMORY, NO_BUFFER, NO_STRING, INSUFFICIENT, INVALID_URI, INVALID_HEADER, INVALID_REQUEST, INVALID_RESPONSE, INVALID_LENGTH, INVALID_CHARACTER : ce sont les seules valeurs rendues par les fonctions reelles."
+    },
+    "cellSsl": {
+      "init_hors_ligne": "cellSslInit(pool, poolSize) ignore le pool et pose ssl_manager.is_init ; deja init -> ALREADY_INITIALIZED (0x80740002), End sans init -> NOT_INITIALIZED (0x80740001). Aucun certificat, aucune cle, aucun contexte SSL n'est cree.",
+      "cellSslCertificateLoader": "reelle : le flag est un bit_set de 58 bits, chaque bit i charge /dev_flash/data/cert/CAxx.cer (numerotation decalee pour Baltimore=6, Class3G2V2 et EntrustNet), concatene les fichiers. Si required est non nul il recoit la taille, sinon buffer est zero-rempli sur size-1 octets puis rempli. Sans firmware installe, getCert journalise 'do you have the PS3 firmware installed?' et rend une chaine vide : CELL_OK avec zero octet copie.",
+      "cellSslCertGet": "les 12 getters valident is_init (NOT_INITIALIZED 0x80740001), sslCert (INVALID_CERTIFICATE 0x80740005), le pointeur de sortie (NO_BUFFER 0x80740004) puis rendent CELL_OK sans ecrire sboData/sboLength/certName/buf : l'appelant garde des pointeurs et une longueur non initialises.",
+      "appels_qui_echouent": "seuls NOT_INITIALIZED, ALREADY_INITIALIZED, INVALID_CERTIFICATE et NO_BUFFER sont produits. GetMemoryInfo, les 5 _cellSsl* et les 84 SSL_*/BIO_*/SSLCERT_*/ERR_*/EVP_*/R_time_*/BER_* sont UNIMPLEMENTED_FUNC et rendent CELL_OK (false pour _cellSslIsInitd)."
+    },
+    "cellNetAoi": {
+      "enregistrement": "9 REG_FUNC : DeletePeer, Init, GetPspTitleId, Term, Stop, GetRemotePeerInfo, Start, GetLocalInfo, AddPeer.",
+      "consequence": "un titre qui appelle cellNetAoiInit croit avoir initialise la couche Aoi et continue ; aucun pair, aucun titre PSP, aucune session n'existe."
+    },
+    "cellRudp": {
+      "init": "cellRudpInit(allocator) installe deux std::function : celles de l'appelant (app_malloc/app_free) ou des lambdas sur vm::alloc/vm::dealloc ; deja init -> CELL_RUDP_ERROR_ALREADY_INITIALIZED (0x80770002). End rend NOT_INITIALIZED (0x80770001) si malloc est vide, sinon efface malloc/free/handler.",
+      "seteventhandler": "stocke handler et arg dans rudp_info apres le test d'init, mais aucun evenement n'est jamais genere puisque aucune autre fonction n'a de corps.",
+      "codes": "CELL_RUDP_ERROR_NOT_INITIALIZED 0x80770001, ALREADY_INITIALIZED 0x80770002, INVALID_CONTEXT_ID 0x80770003, INVALID_ARGUMENT 0x80770004, INVALID_OPTION 0x80770005, INVALID_MUXMODE 0x80770006."
+    },
+    "cellDaisy": {
+      "enregistrement": "23 fonctions, 52 REG_FNID (chaque symbole en variante _Z et _Q) : LFQueue2 (GetPopPointer, CompletePopPointer, PushOpen, PushClose, PopOpen, PopClose, HasUnfinishedConsumer), Lock (initialize, getNextHeadPointer, getNextTailPointer, completeConsume, completeProduce, pushOpen, pushClose, popOpen, popClose), ScatterGatherInterlock (2 constructeurs, destructeur, probe, release, proceedSequenceNumber) et _snprintf.",
+      "codes": "CELL_DAISY_ERROR_NO_BEGIN 0x80410501, INVALID_PORT_ATTACH 0x80410502, NOT_IMPLEMENTED 0x80410503, PERM 0x80410509, STAT 0x8041050F, AGAIN 0x80410511, INVAL 0x80410512, BUSY 0x8041051A : aucun n'est jamais rendu."
+    },
+    "cellDtcpIpUtility": {
+      "enregistrement": "13 REG_FUNC, 13 UNIMPLEMENTED_FUNC : Read, Finalize, Activate, Open, CheckActivation, Initialize, GetDecryptedData, StopSequence, Seek, StartSequence, SetEncryptedData, Close, SuspendActivationForDebug."
+    },
+    "cellRemotePlay": {
+      "cellRemotePlayGetComparativeVolume": "seule fonction avec un effet : ecrit 1.0f dans *p si p est non nul, puis CELL_OK.",
+      "codes": "CELL_REMOTEPLAY_ERROR_INTERNAL 0x80029830, jamais rendu."
+    }
+  }
+}
