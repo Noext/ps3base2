@@ -244,15 +244,26 @@ HLE_FUNC(cellPamf, cellPamfStreamTypeToEsFilterId) {
     const uint32_t type = a32(ctx, 0), ch = a32(ctx, 1), out = a32(ctx, 2);
     if (!out || !vm::range_mapped(out, 16)) return ret(ctx, PAMF_INVALID_ARG);
     pgw::fill(out, 0, 16);
+    /* CellCodecEsFilterId: filterIdMajor is a be32 at 0x00, filterIdMinor a
+     * be32 at 0x04 (scan/pamf-offsets.md). Writing single bytes at 0x08/0x09 put
+     * the ids where nothing reads them. */
+    uint32_t major = 0, minor = 0;
     switch (type) {
-    case 0: vm::ptr(out)[8] = static_cast<uint8_t>(0xe0 | (ch & 0x0f)); break;   /* AVC */
-    case 1: vm::ptr(out)[8] = static_cast<uint8_t>(0xe0 | (ch & 0x0f)); break;   /* M2V */
-    case 2: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(ch & 0x0f); break;
-    case 3: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x40 | (ch & 0x0f)); break;
-    case 4: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x30 | (ch & 0x0f)); break;
-    case 5: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x20 | (ch & 0x0f)); break;
+    case 0:            /* AVC  */
+    case 1:            /* M2V  */
+        major = 0xe0; minor = ch & 0x0f; break;
+    case 2:            /* ATRAC3+ */
+        major = 0xbd; minor = ch & 0x0f; break;
+    case 3:            /* LPCM */
+        major = 0xbd; minor = 0x40 | (ch & 0x0f); break;
+    case 4:            /* AC3  */
+        major = 0xbd; minor = 0x30 | (ch & 0x0f); break;
+    case 5:            /* USER_DATA */
+        major = 0xbd; minor = 0x20 | (ch & 0x0f); break;
     default: return ret(ctx, PAMF_INVALID_ARG);
     }
+    vm::write32(out + 0x00, major);
+    vm::write32(out + 0x04, minor);
     ret(ctx, 0);
 }
 
