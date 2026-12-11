@@ -325,10 +325,17 @@ std::atomic<uint64_t> g_method_counts[0x4000];
 uint64_t g_sema_ticks = 0, g_sema_waits = 0;
 
 void execute(uint32_t reg, uint32_t arg) {
-    std::atomic<uint64_t>& mc = g_method_counts[(reg >> 2) & 0x3FFF];
-    mc.store(mc.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-    g_rsx.last_method.store(reg, std::memory_order_relaxed);
-    g_rsx.last_arg.store(arg, std::memory_order_relaxed);
+    /* 0.8.205.0: compteurs de diagnostic (histogramme par registre +
+     * dernier registre/arg) derriere un drapeau lu une fois. En production
+     * UWP ils ne sont jamais poses: execute() ne paie plus 3 atomiques
+     * par methode. Pose, comportement identique a avant. */
+    static const bool method_stats = std::getenv("PS3BASE_RSX_METHOD_STATS") != nullptr;
+    if (method_stats) {
+        std::atomic<uint64_t>& mc = g_method_counts[(reg >> 2) & 0x3FFF];
+        mc.store(mc.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        g_rsx.last_method.store(reg, std::memory_order_relaxed);
+        g_rsx.last_arg.store(arg, std::memory_order_relaxed);
+    }
     if (reg >= 0xE000) LOG_DEBUG("rsx", "driver method 0x%04x arg 0x%08x", reg, arg);
     static const double trace_at = std::getenv("GOWA_RSX_TRACE") ? std::atof(std::getenv("GOWA_RSX_TRACE")) : -1.0;
     static const double trace_end = std::getenv("GOWA_RSX_TRACE_END") ? std::atof(std::getenv("GOWA_RSX_TRACE_END")) : 1e9;
