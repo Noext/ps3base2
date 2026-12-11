@@ -52,6 +52,7 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <set>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
 namespace gpu {
@@ -4320,14 +4321,18 @@ void draw(const DrawInputs& in) {
         static Ent ring[64];
         static uint64_t head = 0;
         static std::atomic<uint32_t> dumps{0};
-        const bool sh =
-            (in.vp_hash == 0x097b8c6b8be0dec3ull && in.fp_hash == 0x88f36af86d95d527ull) ||
-            (in.vp_hash == 0xcb94d92b5035401full && in.fp_hash == 0xbbd249481d735b21ull) ||
-            (in.vp_hash == 0x25c3203e54f90703ull && in.fp_hash == 0x5d631af8cd4cb5f2ull) ||
-            (in.vp_hash == 0x9e3625306bd4c35cull && in.fp_hash == 0xe1ac759ac890b422ull) ||
-            (in.vp_hash == 0x83b6f23c1e335a44ull && in.fp_hash == 0x88f36af86d95d527ull);
+        /* 0.8.259.0: en 0.8.258 les 5 programmes choisis etaient tous des
+         * sprites hors ecran (main 0, cible 256x256) : les ombres du monde
+         * sont sur la cible principale. On ne garde donc que main, tous les
+         * cmp, une entree par programme (budget 24), vp copie exclu. */
+        static std::set<std::pair<uint64_t, uint64_t>> sh_seen;
+        const bool sh = in.target_main &&
+            in.vp_hash != 0x1123da4b4ae7dbe3ull &&
+            in.blend_enable && !in.depth_write && in.index_count > 6 &&
+            sh_seen.size() < 24 &&
+            sh_seen.insert(std::make_pair(uint64_t(in.vp_hash), uint64_t(in.fp_hash))).second;
         if (sh) g_shadow_live.store(1, std::memory_order_relaxed);
-        if (sh && dumps.fetch_add(1, std::memory_order_relaxed) < 8) {
+        if (sh && dumps.fetch_add(1, std::memory_order_relaxed) < 24) {
             LOG_INFO("shadowprobe", "OMB draw %llu vp %016llx fp %016llx idx %u wr %u cmp %u bl %u tgt 0x%x main %u cf %u df %u %ux%u",
                      (unsigned long long)s.draws, (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
                      unsigned(in.index_count), unsigned(in.depth_write), unsigned(in.depth_compare),
@@ -4421,10 +4426,11 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
     static std::atomic<uint32_t> shadow_clears{0};
     if (nclears >= 100 && ((nclears % 100) == 0 ||
         (g_shadow_live.load(std::memory_order_relaxed) && shadow_clears.fetch_add(1) < 200))) {
-        LOG_INFO("wgpu", "game clear #%llu mask 0x%x color %.4f %.4f %.4f %.4f depth %.4f (draws %llu)",
+        LOG_INFO("wgpu", "game clear #%llu mask 0x%x color %.4f %.4f %.4f %.4f depth %.4f (draws %llu) tgt 0x%x main %u %ux%u",
                  (unsigned long long)nclears, mask,
                  double(color[0]), double(color[1]), double(color[2]), double(color[3]),
-                 double(depth), (unsigned long long)s.draws);
+                 double(depth), (unsigned long long)s.draws, unsigned(target_offset),
+                 unsigned(target_main), unsigned(width), unsigned(height));
     }
     if (!g.ready || !g.color_view) return;
     if (target_offset && width && height) {
