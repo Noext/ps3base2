@@ -1949,21 +1949,8 @@ if(PS3BASE_BUILD_UWP_DLL)
     target_sources(ps3base_uwp PRIVATE
         runtime/src/game/profile_gta.cpp
         runtime/src/game/profile_lego.cpp)
-    # A profile is identity: a second point of extension is how per-game
-    # behaviour comes back. Fail the configure if one grows one.
-    foreach(_idp runtime/src/game/profile_gta.cpp runtime/src/game/profile_lego.cpp
-                  runtime/src/game/profile_gowa.cpp)
-        file(READ "${CMAKE_SOURCE_DIR}/${_idp}" _idt)
-        foreach(_bad self_path address_hooks install_spu_natives install_ppu_shims)
-            string(FIND "${_idt}" "${_bad}" _idpos)
-            if(NOT _idpos EQUAL -1)
-                message(FATAL_ERROR
-                    "${_idp} overrides ${_bad}: a profile is identity only "
-                    "(runtime/src/game/README.md). A title that needs a fix needs "
-                    "a fix the runtime owes every title.")
-            endif()
-        endforeach()
-    endforeach()
+    # A profile is identity. tools/check_no_game_conditions.py also rejects a
+    # behaviour override inside runtime/src/game/ (ctest check_no_game_conditions).
     target_include_directories(ps3base_uwp PRIVATE runtime/include third_party/volk third_party/stb)
     target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
     target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops

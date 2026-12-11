@@ -130,6 +130,17 @@ def main():
             continue
         inside = path.relative_to(root).as_posix()
         if inside.startswith("game/"):
+            # Identity lives here, but identity is the ONLY thing it may carry.
+            # A second point of extension is how per-game behaviour comes back.
+            files += 1
+            text = strip_comments(path.read_text(errors="replace"))
+            for label in ("self_path", "address_hooks", "install_spu_natives",
+                          "install_ppu_shims"):
+                for n, line in enumerate(text.splitlines(), 1):
+                    if label in line:
+                        total += 1
+                        print("%s:%d: profile behaviour override '%s'"
+                              % (path.relative_to(ROOT).as_posix(), n, label))
             continue
         files += 1
         try:
