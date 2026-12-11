@@ -131,7 +131,11 @@ std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0},
  * production UWP: les horloges steady_clock par draw/chunk et leurs
  * fetch_add sont sautes; le rendu est inchange (aucune horloge ne
  * gate un effet de bord GPU). Pose (PS3BASE_LEDGER_PROBE): identique. */
-static const bool ledger_probe_on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr;
+/* 0.8.264.0 MESURE TEMPORAIRE: l environnement est pose par uwp_entry.cpp
+ * APRES le chargement de la DLL, donc un static initialise au chargement ne
+ * voit jamais PS3BASE_LEDGER_PROBE. Lecture paresseuse (au premier draw). */
+static bool ledger_probe_cached() { static const bool on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr; return on; }
+#define ledger_probe_on ledger_probe_cached()
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
 std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
