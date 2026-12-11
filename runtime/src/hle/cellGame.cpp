@@ -515,6 +515,18 @@ HLE_FUNC(cellGame, cellGameSetParamString) {
  * preparing a disc-installed game, so it is on a real path. Our answer is the
  * truthful one: an empty path, which a caller reads as "no update available".
  * The deviation is stated rather than hidden. */
+/* cellGameDeleteGameData(dirName) -- cellGame.cpp:1336+. lego imports it and it
+ * had NO handler: the export fell through to the unresolved branch, which answers
+ * r3 = 0 (CELL_OK) without deleting anything -- a title told the game data was
+ * gone when every byte was still on disk. A refusal is the honest answer until
+ * the validator (PARAM.SFO CATEGORY, the boot-patch exclusion and the permission
+ * lock, cellGame.cpp:1340-1410) exists here. */
+HLE_FUNC(cellGame, cellGameDeleteGameData) {
+    LOG_WARN("cellGame", "DeleteGameData(\"%s\"): not implemented -> CELL_ENOSYS",
+             gstr(a32(ctx, 0)).c_str());
+    ret(ctx, static_cast<int32_t>(0x80010003));
+}
+
 HLE_FUNC(cellGame, cellGameGetDiscContentInfoUpdatePath) {
     const uint32_t path = a32(ctx, 0);
     if (!path) return ret(ctx, 0x8002cb07);   /* CELL_GAME_ERROR_PARAM */

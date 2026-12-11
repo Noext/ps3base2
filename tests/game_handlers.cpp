@@ -147,6 +147,14 @@ int main() {
         CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, 0)) ==
                   0x8002cb07u,
               "a null pointer -> CELL_GAME_ERROR_PARAM (0x8002cb07), not a fake CELL_OK");
+        /* DeleteGameData has no body yet; it must SAY so rather than answer
+         * CELL_OK without deleting anything. */
+        const uint32_t name = vm::alloc(vm::Region::Stack, 0x20, 0x8);
+        std::strcpy(reinterpret_cast<char*>(vm::ptr(name)), "BLES00680");
+        CHECK(low32(call(ctx, hle::hle_cellGame_cellGameDeleteGameData, name)) == 0x80010003u,
+              "DeleteGameData -> CELL_ENOSYS by name, not a fake CELL_OK");
+        CHECK(std::strcmp(reinterpret_cast<char*>(vm::ptr(name)), "BLES00680") == 0,
+              "the caller's dirName is not touched");
     }
 
     std::printf("game_handlers: %d checks, %d failures\n", checks, fails);
