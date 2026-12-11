@@ -1437,3 +1437,48 @@ de GTA unifié.
 Le partage, lui, n'a **pas** de `gta-unif\Game` : la lecture depuis le NAS n'est donc
 pas encore ce que fait cette DLL, et c'est sans conséquence pour l'instant puisque
 les données sont locales.
+
+## Milestone: GTA en jeu sur Xbox avec la DLL du partage, niveau 3 à l'écran
+
+**Critère :** le partage contient une DLL construite depuis la tête de `unifie`,
+et une capture ouverte montre le monde avec l'overlay à niveaux.
+
+```
+$ smbclient … get ps3base_uwp.dll ; md5sum
+87c793b2ecbe03a0297bbc19fce9eb69        # build de 50eeb8da, wgpu importé
+
+$ md5sum /tmp/unif/preuve/console-en-jeu-niveau3-87c793b2.png
+3abc867edab064e8f2af4ad94b65024a        (1 628 975 o, 1920x1080)
+```
+
+Capture ouverte et décrite : la scène d'introduction dans le monde (l'allée de
+Grove Street, la voiture de police, le dialogue « I thought you said you were
+innocent, Carl? That you don't bang? »), avec le panneau **niveau 3** complet :
+`FPS 23 43MS`, `MIN 33 AVG 58 MAX 300 MS`, `CPU 307% THR 16 MEM 75MB`,
+`DRAW 1107 TOT 3845183 SINCE L3`, `PIPE 0/175 SHAD 0/73 0KW`,
+`TEX 0N/4076N 0/916193KB BUF 6N/53370N 32121/151133290KB`,
+`READ 0F 0KB TOT 9009F 99198KB`, `SLOWSC 18/218211 WORST #141 10056US`,
+`SPUGRP 0`, la ligne rouge `LVL 3 SPIKE 71MS/1F … DRAW 2003 SC 36 #141 …` et un
+graphe majoritairement rouge.
+
+### Ce que le niveau 3 dit des chutes
+
+`PIPE 0/175` et `SHAD 0/73` : **175 pipelines et 73 modules de shader créés**
+depuis l'entrée au niveau 3, tous au premier usage, sur le thread RSX. Le journal
+le date :
+
+```
+W   6.158584 wgpu: SLOWCREATE shader 2467 words 93.5 ms
+W   6.303283 wgpu: SLOWCREATE pipeline vp a3eca64… fp 2b5e76a… 143.7 ms
+W  21.750533 wgpu: SLOWCREATE pipeline vp 1123da4… fp 88f36af… 156.7 ms
+W  21.926664 wgpu: SLOWCREATE pipeline vp c4de2e7… fp d962a5a… 134.8 ms
+16 × SLOWCREATE pipeline, 1 × SLOWCREATE shader dans ce run
+```
+
+Corroboré sur les journaux longs (`r8.log`) : 9 chutes > 500 ms en phase de
+marche, **97,7 % du temps dans `draw()`**, 150 pipelines créés pendant la marche,
+**72 ms par pipeline**, et un coût par draw qui retombe de 13,9 ms à 0,022 ms une
+fois le programme en cache (`wgpu: chunk 424: 400 draws in 5572.5 ms (13.931
+ms/draw)` contre `chunk 1524: 5.8 ms (0.015 ms/draw)`). La cause n'est donc ni le
+streaming ni le disque : c'est la création de pipeline au premier usage, dans la
+trame qui en a besoin.
