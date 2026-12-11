@@ -331,30 +331,24 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
-                /* 0.8.221.0: draw plein ecran source 1280x720 -> back 1920x1080. */
-                if (g_fs_ready && g_src_srv) {
-                    static ComPtr<ID3D11RenderTargetView> fs_rtv;
-                    if (!fs_rtv) { g_dev->CreateRenderTargetView(back.Get(), nullptr, &fs_rtv); }
-                    if (fs_rtv) {
-                        D3D11_VIEWPORT vp{}; vp.Width = float(g_w); vp.Height = float(g_h); vp.MaxDepth = 1.0f;
-                        g_ctx->RSSetViewports(1, &vp);
-                        g_ctx->OMSetRenderTargets(1, fs_rtv.GetAddressOf(), nullptr);
-                        g_ctx->IASetInputLayout(g_fs_layout.Get());
-                        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                        UINT stride = sizeof(float) * 5; UINT offset = 0;
-                        g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &offset);
-                        g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
-                        g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
-                        g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
-                        g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
-                        if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());
-                        if (g_fs_blend) g_ctx->OMSetBlendState(g_fs_blend.Get(), nullptr, 0xFFFFFFFF);
-                        g_ctx->Draw(3, 0);
-                        g_ctx->PSSetShaderResources(0, 1, nullptr);
-                        ComPtr<ID3D11RenderTargetView> none;
+                /* 0.8.222.0 TEST ISOLE ROUGE (borne Maxime, avant le quad):
+                 * prouver la chaine RTV->Present en 1920x1080 sans aucun draw.
+                 * RTV cree a chaque trame depuis le back courant (FLIP_SEQUENTIAL:
+                 * jamais de RTV conserve entre deux presents), clear rouge uni,
+                 * detach, Present1. Le quad echantillonnant ne reviendra que si
+                 * le rouge couvre tout l ecran sur capture. */
+                {
+                    ComPtr<ID3D11RenderTargetView> rtv;
+                    const HRESULT hrtv = g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv);
+                    static bool said = false;
+                    if (!said) { said = true; char mm[128]; snprintf(mm, sizeof mm, "dx: test rouge RTV 0x%08lx ok=%d back=%ux%u", (unsigned long)hrtv, rtv!=nullptr, g_w, g_h); grove_log_appdata(mm); }
+                    if (rtv) {
+                        const float RED[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+                        g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+                        g_ctx->ClearRenderTargetView(rtv.Get(), RED);
                         g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
                     } else g_ctx->CopyResource(back.Get(), g_src_tex.Get());
-                } else g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                }
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
                 const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
