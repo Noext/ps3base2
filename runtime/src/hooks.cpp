@@ -1353,6 +1353,18 @@ static bool scanloop_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
     if (up >= 45.0) return false;
     const uint32_t fn = static_cast<uint32_t>(ctx.lr);
+    /* Manche 281: a lr 0x16ecc4 (site d appel direct de f_0016ec4c vers
+     * f_00d16668), [sp+304] est le lr d entree sauvegarde par le prologue
+     * de f_0016ec4c = appelant indirect reel (aucun direct, manche 276).
+     * Une seule garde par adresse (add_guard ecrase), donc ce meme garde
+     * compte ET lit la pile. */
+    if (fn == 0x0016ecc4u) {
+        const uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
+        auto rd64lo2 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 8) ? vm::read32(ea) : 0xdeadbeefu; };
+        static std::atomic<int> stk_n{0};
+        if (stk_n.fetch_add(1) < 40)
+            LOG_INFO("ec4cstack", "t=%.3f caller_lr=0x%08x arg_saved=0x%08x sp=0x%08x r3=0x%08x", up, rd64lo2(sp + 304), rd64lo2(sp + 232), sp, static_cast<uint32_t>(ctx.gpr[3]));
+    }
     struct SKey { int sec; uint32_t fn; bool operator<(SKey const& o) const { return std::tie(sec,fn) < std::tie(o.sec,o.fn); } };
     static std::map<SKey,unsigned long long> agg;
     static std::mutex agg_m;
