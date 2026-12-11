@@ -4093,6 +4093,10 @@ bool draw() {
         win.uniform[3] = &fs;
         win.uniform_size[3] = sizeof fs;
         for (uint32_t tu = 0; tu < 16; tu++) win.texture_scale[tu] = tex_scales[tu];
+        /* 0.8.207.0: releve des TextureRegs des unites touchees, reutilise
+         * plus bas pour texture_offset/main (un texture_regs par unite). */
+        uint32_t mir_tex_offset[16] = {};
+        bool mir_tex_main[16] = {};
         /* The decoded images, taken from the Texture objects the Vulkan path
          * just bound, so both APIs sample the same bytes. */
         for (uint32_t tu = 0; tu < 16; tu++) {
@@ -4140,6 +4144,8 @@ bool draw() {
              * sampler does. */
             {
                 const TextureRegs tr = texture_regs(tu);
+                mir_tex_offset[tu] = tr.offset;
+                mir_tex_main[tu] = ((tr.format & 3) - 1) == 1;
                 win.texture[tu].sampler.address = tr.address;
                 win.texture[tu].sampler.control0 = tr.control0;
                 win.texture[tu].sampler.filter = tr.filter;
@@ -4220,11 +4226,16 @@ bool draw() {
         win.target_height = up(h, ps);
         win.target_offset = colors.empty() ? 0 : colors[0]->offset;
         win.target_main = !colors.empty() && colors[0]->main;
+        /* 0.8.207.0: les TextureRegs des unites deja lues plus haut (meme
+         * draw, meme etat de registres) sont reutilises ici au lieu d un
+         * second texture_regs() par unite: un seul relevé de registres par
+         * unite et par draw. (Les unites declarees sans donnees hote sont
+         * absentes du releve mais restent dans texture_mask via
+         * fp_texture_mask; le backend lie alors le dummy comme avant.) */
         for (uint32_t tu = 0; tu < 16; tu++) {
             if (fp->textures & (1u << tu)) {
-                const TextureRegs tr = texture_regs(tu);
-                win.texture_offset[tu] = tr.offset;
-                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
+                win.texture_offset[tu] = mir_tex_offset[tu];
+                win.texture_main[tu] = mir_tex_main[tu];
             }
         }
         /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so
