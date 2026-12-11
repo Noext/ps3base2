@@ -4800,82 +4800,117 @@ void start_capture_thread() {
     g_cap_thread = std::thread(capture_thread_main);
 }
 
-void capture_frame_for_host() {
-    /* self_test from capture: this path runs for sure on the console (the shell
-     * receives frames), while present_frame() is never called there. Painting a
-     * magenta full-screen triangle tells us whether the mirror pipeline works at
-     * all, independently of the game's geometry. */
-    {
-        static bool once = false;
-        if (!once) {
-            once = true;
-            /* self-test DISABLED: it paints GREEN by design, and the console showed
-             * green -- so the green could be the bench and not the game. Verify by
-             * turning it off before claiming anything about the game image. */
-            if (std::getenv("PS3BASE_WGPU_SELFTEST")) self_test();
-        }
-    }
-    /* the capture thread is NOT used: it published exactly one frame and then
-     * stalled (measured on the console: "frame published #1" and nothing more), so
-     * the game thread captures inline -- the path that works under Wine. */
-    if (!g.ready || !g.color) return;
-    std::vector<uint8_t> px;
+/* 0.8.177.0 READ_FRAME ASYNCHRONE PIPELINE: au flip N, on encode seulement
+ * la copie GPU->tampon de relecture dans un anneau (3 tampons) et on rend
+ * la main; le MapAsync + memcpy du tampon N se font au flip suivant quand
+ * son WorkDone est passe, SANS attente bloquante sur le thread FIFO.
+ * La coquille affiche donc la trame N avec 1 trame de retard: meme image,
+ * seule la latence change. Base 0.8.176 conservee en secours. */
+namespace {
+struct ReadMapCtx { bool* done; bool* ok; };
+struct ReadSlot {
+    WGPUBuffer buf = nullptr;
     uint32_t w = 0, h = 0;
-    if (!read_frame(px, w, h) || !w || !h) return;
-    /* Measurement: is the frame handed to the host BLACK? On the console the
-     * panel was black and every layer could be blamed -- the mirror's target,
-     * the readback, the shell's copy or the DXGI present. Counting the nonblack
-     * pixels of the published buffer splits the chain in two: everything up to
-     * this line, or everything after it. The PPM is the same evidence in a form
-     * that can be looked at on the host. */
-    {
-        static std::atomic<uint32_t> np{0};
-        const uint32_t k = np.fetch_add(1, std::memory_order_relaxed);
-        if ((k % 30) == 0) {
-            uint64_t nb = 0;
-            for (size_t i = 0; i + 3 < px.size(); i += 4) {
-                if (px[i] || px[i + 1] || px[i + 2]) nb++;
-            }
-            LOG_INFO("wgpu", "host frame %u: %llu/%zu nonblack", k, static_cast<unsigned long long>(nb), px.size() / 4);
-            if (w >= 16 && h >= 16) {
-                auto pxat = [&](uint32_t x, uint32_t y) {
-                    const size_t o = (size_t(y) * w + x) * 4;
-                    return (o + 3 < px.size()) ? std::array<int,4>{px[o],px[o+1],px[o+2],px[o+3]} : std::array<int,4>{-1,-1,-1,-1};
-                };
-                const auto c00 = pxat(0,0), cc = pxat(w/2,h/2), cbr = pxat(w-1,h-1), c01 = pxat(0,h-1), c10 = pxat(w-1,0);
-                LOG_INFO("wgpu", "host frame %u pixels: (0,0)=%d,%d,%d,%d centre=%d,%d,%d,%d (max,max)=%d,%d,%d,%d (0,max)=%d,%d,%d,%d (max,0)=%d,%d,%d,%d",
-                    k, c00[0],c00[1],c00[2],c00[3], cc[0],cc[1],cc[2],cc[3], cbr[0],cbr[1],cbr[2],cbr[3], c01[0],c01[1],c01[2],c01[3], c10[0],c10[1],c10[2],c10[3]);
-                uint64_t magenta = 0, black = 0, white = 0, other = 0;
-                for (size_t i = 0; i + 3 < px.size(); i += 4) {
-                    if (px[i]==255 && px[i+1]==0 && px[i+2]==255) magenta++;
-                    else if (!px[i] && !px[i+1] && !px[i+2]) black++;
-                    else if (px[i]==255 && px[i+1]==255 && px[i+2]==255) white++;
-                    else other++;
+    uint64_t size = 0;
+    uint64_t submit_no = 0;
+    bool in_use = false;
+    bool done = false;
+    bool ok = false;
+    void* cb_ctx = nullptr;
+};
+ReadSlot g_read_ring[3];
+uint64_t g_read_next = 0;
+void publish_read_slot(ReadSlot& sl);
+}  // namespace
+
+void capture_frame_for_host() {
+    if (!g.ready || !g.color || !g.device) return;
+    /* 0.8.177.0: liberer le contexte du callback map precedent (alloue au
+     * flip precedent, complete par le poll ci-dessous). */
+    for (auto& sl0 : g_read_ring) { (void)sl0; }
+    /* 0.8.177.0: poll non bloquant -- complete les maps demandes aux flips
+     * precedents, sans jamais attendre sur le thread FIFO. */
+    ring_poll_done_once();
+    for (auto& sl : g_read_ring) {
+        if (sl.in_use && sl.done && sl.ok && sl.buf) {
+            const void* mapped = wgpuBufferGetConstMappedRange(sl.buf, 0, sl.size);
+            if (mapped) {
+                std::vector<uint8_t> px(size_t(sl.w) * 4 * sl.h);
+                const uint32_t row_bytes = sl.w * 4;
+                const uint32_t padded = uint32_t((sl.size + sl.h - 1) / (sl.h ? sl.h : 1));
+                for (uint32_t y = 0; y < sl.h; y++) {
+                    std::memcpy(px.data() + size_t(y) * row_bytes,
+                                static_cast<const uint8_t*>(mapped) + size_t(y) * padded, row_bytes);
                 }
-                LOG_INFO("wgpu", "host frame %u colours: magenta %llu black %llu white %llu other %llu",
-                    k, (unsigned long long)magenta, (unsigned long long)black, (unsigned long long)white, (unsigned long long)other);
+                wgpuBufferUnmap(sl.buf);
+                std::lock_guard<std::mutex> lk(g_frame_mu);
+                g_frame_buf.swap(px);
+                g_frame_w = sl.w; g_frame_h = sl.h;
+                const uint32_t sq = g_frame_seq.fetch_add(1) + 1;
+                if ((sq % 30) == 1) { char pm[96]; snprintf(pm, sizeof pm, "frame published #%u %ux%u", sq, sl.w, sl.h); LOG_INFO("wgpu", "%s", pm); }
+            } else {
+                wgpuBufferUnmap(sl.buf);
             }
-            if ((k % 300) == 0) {
-                char name[64];
-                std::snprintf(name, sizeof name, "host_frame_%06u.ppm", k);
-                if (FILE* f = std::fopen(name, "wb")) {
-                    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
-                    for (size_t i = 0; i + 3 < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f);
-                    std::fclose(f);
-                }
-            }
+            wgpuBufferRelease(sl.buf); sl.buf = nullptr; sl.in_use = false; sl.done = false; sl.ok = false; sl.submit_no = 0;
+            delete static_cast<struct ReadMapCtx*>(sl.cb_ctx); sl.cb_ctx = nullptr;
         }
     }
-    std::lock_guard<std::mutex> lk(g_frame_mu);
-    g_frame_buf.swap(px);
-    g_frame_w = w;
-    g_frame_h = h;
-    const uint32_t sq = g_frame_seq.fetch_add(1) + 1;
-    if ((sq % 30) == 1) {
-        char pm[96];
-        std::snprintf(pm, sizeof pm, "frame published #%u %ux%u", sq, w, h);
-        LOG_INFO("wgpu", "%s", pm);
+    /* Puis encoder la copie de CE flip dans le prochain tampon libre de
+     * l anneau, et rendre la main immediatement (aucun map, aucune attente). */
+    ReadSlot& sl = g_read_ring[g_read_next % 3];
+    g_read_next++;
+    if (sl.in_use) {
+        /* Anneau plein (GPU en retard): ne pas attendre, ne pas ecraser un
+         * tampon non termine -- on saute cette capture (la coquille garde
+         * la derniere image publiee). Compteur pour le journal. */
+        static std::atomic<uint64_t> skipped{0};
+        const uint64_t k = skipped.fetch_add(1, std::memory_order_relaxed);
+        if ((k % 300) == 0) LOG_INFO("wgpu", "read async: anneau plein, capture sautee #%llu", (unsigned long long)k);
+        return;
     }
+    const uint32_t row_bytes = g.width * 4;
+    const uint32_t padded = ((row_bytes + 255) / 256) * 256;
+    const uint64_t size = uint64_t(padded) * g.height;
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.size = size;
+    bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer buf = wgpuDeviceCreateBuffer(g.device, &bd);
+    if (!buf) return;
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = g.color; src.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dst.buffer = buf; dst.layout.bytesPerRow = padded; dst.layout.rowsPerImage = g.height;
+    WGPUExtent3D sz = {g.width, g.height, 1};
+    wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &sz);
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuCommandEncoderRelease(enc);
+    if (!cb) { wgpuBufferRelease(buf); return; }
+    { c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }
+    wgpuCommandBufferRelease(cb);
+    sl.buf = buf; sl.w = g.width; sl.h = g.height; sl.size = size; sl.in_use = true; sl.done = false; sl.ok = false;
+    /* Fence de cette soumission: le map ne sera demande qu a la boucle
+     * suivante, quand submits_done aura depasse ce numero (aucune attente). */
+    sl.submit_no = ++g.submits_issued;
+    WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    wi.mode = WGPUCallbackMode_AllowSpontaneous;
+    wi.callback = ring_submit_done_cb;
+    wi.userdata1 = &g.submits_done;
+    wgpuQueueOnSubmittedWorkDone(g.queue, wi);
+    /* MapAsync demande maintenant: wgpu complete le callback sans que le
+     * thread FIFO attende (poll non bloquant aux tetes de trame suivantes). */
+    /* Contexte du callback map: alloue sur le tas (doit survivre jusqu au
+     * poll du flip suivant), stocke dans le slot, libere a la publication. */
+    auto* heap_cb = new ReadMapCtx{&sl.done, &sl.ok};
+    sl.cb_ctx = heap_cb;
+    WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    mci.mode = WGPUCallbackMode_AllowSpontaneous;
+    mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* u1, void*) {
+        auto* st = static_cast<ReadMapCtx*>(u1);
+        if (st) { *st->done = true; *st->ok = status == WGPUMapAsyncStatus_Success; }
+    };
+    mci.userdata1 = heap_cb;
+    wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, size, mci);
 }
 
 void request_frame() { g_frame_want.store(true, std::memory_order_relaxed); }
