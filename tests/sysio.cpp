@@ -249,6 +249,20 @@ int main() {
         CHECK(pad.set_port_setting(100, 0) == 0,
               "a port in 7..126 is CELL_OK and stores nothing -- not NO_DEVICE");
 
+        /* cellPadSetPressMode / cellPadSetSensorMode set the SAME bits, and
+         * each preserves the other: dropping SENSOR_ON when the title sets the
+         * press mode would shrink CellPadData.len from 24 to 20 behind its back
+         * (audit/pad.md: these two handlers were missing entirely). */
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON) == 0,
+              "both bits set");
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_SENSOR_ON) == 0, "press mode off keeps sensor on");
+        CHECK(pad.port_setting[0] == sio::PAD_SETTING_SENSOR_ON,
+              "clearing PRESS leaves SENSOR set");
+        CHECK(pad.set_port_setting(0, sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON) == 0,
+              "press mode on with sensor already on");
+        CHECK(pad.port_setting[0] == (sio::PAD_SETTING_PRESS_ON | sio::PAD_SETTING_SENSOR_ON),
+              "turning PRESS on keeps SENSOR on");
+
         /* cellPadSetActDirect, refs/.../cellPad.cpp:871-904. */
         CHECK(pad.set_act_direct(0, 0x430001, true, true) == 0,
               "cellPadSetActDirect on the host pad is CELL_OK (it has an actuator)");

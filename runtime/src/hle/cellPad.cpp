@@ -508,6 +508,44 @@ HLE_FUNC(sys_io, cellPadSetPortSetting) {
     ret(ctx, rc);
 }
 
+/* cellPadSetPressMode( u32 port_no, u32 mode ) and
+ * cellPadSetSensorMode( u32 port_no, u32 mode ).
+ *
+ * These two set the same PRESS/SENSOR bits cellPadSetPortSetting does, and it is
+ * those bits that decide CellPadData.len (8 / 20 / 24): without them a title that
+ * asks for pressure or sensor data is served len=8 forever, and its pressure
+ * array is never filled. The audit docs/conformite/audit/pad.md lists them among
+ * the handlers that were missing entirely, so the import answered r3=0 without
+ * storing anything -- a success that changed nothing.
+ *
+ * mode is CELL_PAD_SETTING_PRESS_ON / _OFF (1 / 0), same encoding as the
+ * setting bit (refs/.../cellPad.h:129-132). The state change goes through
+ * PadState::set_port_setting, which is the function tests/sysio.cpp already
+ * drives. */
+HLE_FUNC(sys_io, cellPadSetPressMode) {
+    const uint32_t port = a32(ctx, 0), mode = a32(ctx, 1);
+    /* The other bit is preserved: setting the press mode must not silently
+     * drop SENSOR_ON, which would shrink len from 24 to 20 behind the title. */
+    const uint32_t idx = port < sysio::PAD_MAX_PORT_NUM ? port : 0;
+    const uint32_t setting = (g_pad.port_setting[idx] & sysio::PAD_SETTING_SENSOR_ON) |
+                             ((mode & sysio::PAD_SETTING_PRESS_ON) ? sysio::PAD_SETTING_PRESS_ON : 0);
+    const int32_t rc = g_pad.set_port_setting(port, setting);
+    LOG_INFO("pad", "cellPadSetPressMode(port %u, mode %u) -> 0x%x", port, mode,
+             static_cast<unsigned>(rc));
+    ret(ctx, rc);
+}
+
+HLE_FUNC(sys_io, cellPadSetSensorMode) {
+    const uint32_t port = a32(ctx, 0), mode = a32(ctx, 1);
+    const uint32_t bit = (mode & sysio::PAD_SETTING_SENSOR_ON) ? sysio::PAD_SETTING_SENSOR_ON : 0;
+    const uint32_t setting = (g_pad.port_setting[port < sysio::PAD_MAX_PORT_NUM ? port : 0] &
+                              sysio::PAD_SETTING_PRESS_ON) | bit;
+    const int32_t rc = g_pad.set_port_setting(port, setting);
+    LOG_INFO("pad", "cellPadSetSensorMode(port %u, mode %u) -> 0x%x", port, mode,
+             static_cast<unsigned>(rc));
+    ret(ctx, rc);
+}
+
 /* cellPadSetActDirect( u32 port_no, CellPadActParam* param ),
  * refs/.../cellPad.cpp:867. The pad motor values are not reproduced -- this
  * runtime has no rumble to drive and no host call for it -- but the answer is
