@@ -743,7 +743,7 @@ bool park_enabled() {
      * 3.43M. Forcing the futex park is the correct default for this target. */
     return true;
 #else
-    static const bool on = env_long("GOWA_SPU_PARK", 0) != 0;
+    static const bool on = env_long("PS3BASE_SPU_PARK", env_long("GOWA_SPU_PARK", 0)) != 0;
     return on;
 #endif
 }
