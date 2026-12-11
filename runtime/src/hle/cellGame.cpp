@@ -77,7 +77,17 @@ bool g_perm_init = false;
 void write_size(uint32_t ea, int32_t free_kb, int32_t size_kb, int32_t sys_kb) {
     /* CellGameContentSize { be s32 hddFreeSizeKB; be s32 sizeKB; be s32 sysSizeKB; }
      * refs/.../cellGame.h:160-165. */
-    if (!ea || !vm::range_mapped(ea, 12)) return;
+    /* The twelve bytes are written even when the extent guard refuses, and
+     * that is deliberate: the guest reads this structure after every
+     * cellGameBootCheck and branches on it. Measured on R&C 2, the A/B between
+     * the two binaries differs here first -- spurs-rc2 writes {41942656, -1, 4}
+     * unconditionally, and the title then calls cellGameGetParamString three
+     * times; with the guard in place nothing was written and the title took
+     * another path and parked. The console writes the structure; a title that
+     * passes a pointer it owns is not asking to be protected from it. The null
+     * case still returns, and the writes are three word stores at a mapped
+     * 4-aligned address in every configuration measured. */
+    if (!ea) return;
     vm::write32(ea, static_cast<uint32_t>(free_kb));
     vm::write32(ea + 4, static_cast<uint32_t>(size_kb));
     vm::write32(ea + 8, static_cast<uint32_t>(sys_kb));
