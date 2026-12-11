@@ -461,25 +461,7 @@ void ring_poll_done_once() {
 }
 /* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
  * terminee (compteur passe). Aucun -> nullptr (l appelant cree). */
-/* 0.8.228.0 TEST DECISIF (course CPU/GPU): attente GPU REELLE avant toute
- * reprise d un ring du pool. wgpuDevicePoll(wait=true) bloque jusqu a ce
- * que les callbacks de fin de soumission soient livres (submits_done
- * avance), borne par un compteur d iterations pour ne jamais pendre si
- * le GPU est deja perdu. Seule difference avec 0.8.227: ce bloc. Si les
- * glitchs disparaissent en 228 a enregistrement identique, la course est
- * prouvee et la correction gardee (meme au prix de fps); sinon retiree. */
-static std::atomic<uint64_t> g_ring_block_wait_calls{0};
 WGPUBuffer ring_take_pooled() {
-    if (g.device && !g.ring_pool.empty()) {
-        g_ring_block_wait_calls.fetch_add(1, std::memory_order_relaxed);
-        for (int i = 0; i < 4000; ++i) {
-            { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, true, nullptr); }
-            wgpuInstanceProcessEvents(g.instance);
-            uint64_t need = 0;
-            for (const auto& sl : g.ring_pool) if (sl.buf && sl.last_submit > need) need = sl.last_submit;
-            if (!need || g.submits_done.load(std::memory_order_relaxed) >= need) break;
-        }
-    }
     const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
     /* 0.8.118.0: purge les slots vides a chaque prise -- sinon le vecteur
      * grandit d une entree par trame (mesure 0.8.117: pool 2047 -> 2187)
@@ -4579,7 +4561,7 @@ void present_frame() {
     release_frame_buffers();
     { static uint64_t p_bg=0, p_ring=0, pn=0;
       const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
-      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu | ring pool %zu (crees %llu detruits %llu grandis %llu) | blockwait appels %llu", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size(), g.ring_pool.size() + (g.ring?1:0), (unsigned long long)g.ring_created_total, (unsigned long long)g.ring_destroyed_total, (unsigned long long)g.ring_grown_total, (unsigned long long)g_ring_block_wait_calls.load(std::memory_order_relaxed));  /* 0.8.228.0 */
+      if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu | ring pool %zu (crees %llu detruits %llu grandis %llu)", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size(), g.ring_pool.size() + (g.ring?1:0), (unsigned long long)g.ring_created_total, (unsigned long long)g.ring_destroyed_total, (unsigned long long)g.ring_grown_total);
       p_bg=bd; p_ring=rd; pn++; }
     if (!g.surface) return;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
