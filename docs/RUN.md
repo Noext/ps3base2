@@ -28,6 +28,10 @@ to get the launcher (which is where the disc folder is picked and saved).
 | `PS3BASE_LOG` | `error`, `warn`, `info`, `debug`, `trace`. `info` is what the measurements in this repository were taken with. |
 | `PS3BASE_DUMP_FRAMES` | Write every Nth presented buffer to disk. See *Looking at a frame*. |
 | `PS3BASE_FRAME_DIR` | Where those frames go. Default `frames`. |
+| `PS3BASE_BENCH_EVENTS` | Append structured JSONL events (boot stages and successful presents) to this path. Unset means no file and no per-frame I/O. |
+| `PS3BASE_BENCH_EVENTS_EVERY` | Sample present events: `N` writes only ordinals that are multiples of `N`. Default (and `0`/`1`) writes every successful present. |
+| `GOWA_PRESENT_SNAP` | Capture the presented image every N seconds. See *Present snapshots*. |
+| `GOWA_PRESENT_SNAP_NAMES` | `present` (or `counter`) names captures `present_<ordinal>.ppm` instead of `present_<seconds>.ppm`. |
 | `DISPLAY`, `XDG_RUNTIME_DIR` | Needed for a window and for the Vulkan loader. Use the real `/run/user/<uid>`, not a scratch directory. |
 
 **Do not set `VK_ICD_FILENAMES`.** Without it the runtime picks the machine's
@@ -49,6 +53,37 @@ frame: flip 0 1280x720 nonblack 0/921600 (0.00%)
 ```
 
 Under `GOWA_HEADLESS` that number is always zero, for the reason above.
+
+## Structured bench events
+
+`PS3BASE_BENCH_EVENTS=/tmp/run.jsonl` appends one JSON object per line and
+flushes each line, so the file is readable while the run is alive and after a
+kill. Nothing is written when the variable is unset.
+
+```
+{"v":1,"t":"stage","ts_ns":412345678,"stage":"gpu"}
+{"v":1,"t":"present","ts_ns":512345678,"n":1,"img":0,"frame":2}
+```
+
+`stage` records generic boot landmarks (`boot`, `trace`, `hooks`, `gpu`,
+`presenter_ready`, `vm`, `images`, `main_thread`, `run`, `exit`).
+`present` is written after `vkQueuePresentKHR` accepted the image (including
+`VK_SUBOPTIMAL_KHR`): `n` is the monotonic present ordinal, not the guest flip
+count, `img` is the swapchain image index and `frame` is the presenter frame
+serial. Events never carry a title path, disc id, seed or licence text.
+
+`PS3BASE_BENCH_EVENTS_EVERY=30` keeps every 30th present event while the
+in-process ordinal keeps counting every present; the getter
+`gpu::presented_count()` always reports the unsampled total.
+
+## Present snapshots
+
+`GOWA_PRESENT_SNAP=<seconds>` copies the composed swapchain image (after the
+OSD is drawn) to `GOWA_SNAP_DIR` (default `.`) as a `.ppm`. With
+`GOWA_PRESENT_SNAP_NAMES=present` the file is named after the present ordinal,
+`present_0000123.ppm`, instead of elapsed time. The copy is flushed right after
+the present submission completes, so the last capture is on disk even when the
+process is killed immediately afterwards.
 
 ## Judging a run
 

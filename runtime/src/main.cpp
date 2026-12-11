@@ -1,3 +1,4 @@
+#include "runtime/bench_events.h"
 #include "runtime/placement.h"
 #include "runtime/pgwrite.h"
 #include "runtime/cbwatch.h"
@@ -239,10 +240,16 @@ int main(int argc, char** argv) {
     if (launcher::wanted(argc, argv) && launcher::run() == launcher::Result::Quit) return 0;
 #endif
     settings::apply_env();
+    /* Opt-in bench event stream (PS3BASE_BENCH_EVENTS): generic boot landmarks
+     * and successful presentations, no title or licence data. Unset means no
+     * file is opened and the only cost is the in-process present counter. */
+    bench_events::init();
+    bench_events::stage("boot");
     session::begin();
     crash::install();
     check_layout_fingerprint();
     trace::init();
+    bench_events::stage("trace");
     cw::current_context = [] {
         cw::Context c{0, 0, nullptr};
         guest::Thread* t = guest::current();
@@ -262,8 +269,10 @@ int main(int argc, char** argv) {
     cw::init();
     critpath::init();
     hooks::init();
+    bench_events::stage("hooks");
     host::init_timers();
     gpu::init();
+    bench_events::stage(gpu::enabled() ? "gpu" : "gpu_headless");
     if (const char* root = std::getenv("GOWA_ROOT")) loader::g_root = root;
     if (const char* lvl = std::getenv("GOWA_LOG")) {
         if (!std::strcmp(lvl, "trace")) logging::set_level(logging::Level::Trace);
@@ -283,6 +292,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!vm::init()) return 1;
+    bench_events::stage("vm");
     /* PS3BASE_GUARD=lo-hi[,...]: arm the non-fatal diagnostic page guard, which
      * reports every guest load and store on a page and cannot kill the run. This
      * is the read watch: GOWA_TRAP can only watch addresses named before the run
@@ -312,6 +322,7 @@ int main(int argc, char** argv) {
     int game = want ? loader::find_image(want) : 0;
     int lv2 = loader::find_image("liblv2");
     if (game < 0 || lv2 < 0 || !loader::load_image(game) || !loader::load_image(lv2)) return 1;
+    bench_events::stage("images");
     const loader::ProcessInfo& pi = loader::g_process;
     LOG_INFO("main", "sdk 0x%x prio %d stack 0x%x malloc page 0x%x tls 0x%x/0x%x/0x%x", pi.sdk_version, pi.primary_prio, pi.primary_stacksize, pi.malloc_pagesize, pi.tls_vaddr, pi.tls_filesz, pi.tls_memsz);
     uint32_t stack_size = pi.primary_stacksize;
@@ -327,6 +338,7 @@ int main(int argc, char** argv) {
     }
     auto main_thread = guest::create("main_thread", image::images[lv2].entry, 0, 0, pi.primary_prio, stack_size, 0, true);
     if (!main_thread) return 1;
+    bench_events::stage("main_thread");
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     /* argv[0] for the CRT. A profile may override it; otherwise it is derived
      * from the disc metadata, which is what a generic boot wants. */
@@ -369,6 +381,7 @@ int main(int argc, char** argv) {
     int watch_delay = std::getenv("GOWA_TRAP_AT") ? std::atoi(std::getenv("GOWA_TRAP_AT")) : std::getenv("GOWA_WATCH_DELAY") ? std::atoi(std::getenv("GOWA_WATCH_DELAY")) : 0;
     if (!watch_delay) crash::arm_watch();
     guest::start(main_thread);
+    bench_events::stage("run");
     bool status = std::getenv("GOWA_STATUS") != nullptr;
     int memdump_at = std::getenv("GOWA_MEMDUMP_AT") ? std::atoi(std::getenv("GOWA_MEMDUMP_AT")) : -1;
     if (const char* e = std::getenv("GOWA_HITCH_DUMP_MS")) {
@@ -554,6 +567,8 @@ int main(int argc, char** argv) {
                      static_cast<unsigned long long>(sc), static_cast<unsigned long long>(spu::aot::shadow_diffs()),
                      spu::aot::shadow_diffs() == 0 ? "zero divergence" : "DIVERGENCE FOUND");
     }
+    bench_events::stage("exit");
+    bench_events::shutdown();
     trace::shutdown();
     return 0;
 }

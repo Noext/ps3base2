@@ -7,6 +7,7 @@
 #include "dlssg.h"
 #include "dlssnr.h"
 #include "osd.h"
+#include "runtime/bench_events.h"
 #include "runtime/log.h"
 #include "runtime/regions.h"
 #include "runtime/memory.h"
@@ -309,6 +310,7 @@ struct PresentSnap {
     VkDeviceSize size = 0;
     uint32_t w = 0, h = 0;
     bool pending = false;
+    bool by_count = false;
     char path[512] = {};
 };
 
@@ -336,6 +338,17 @@ void snap_write() {
     LOG_INFO("gpu", "present snapshot %s", g_snap.path);
 }
 
+/* The capture is recorded after osd::draw() in blit_to_swapchain(), so what is
+ * copied is the composed image and not the game frame underneath it. Writing it
+ * on the next begin_frame() used to leave the last capture pending forever when
+ * the run ended right after a present; submit_and_present() now flushes the copy
+ * as soon as the submission fence signals. */
+void snap_flush() {
+    if (!g_snap.pending) return;
+    if (g.device && g.fence) vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, UINT64_MAX);
+    snap_write();
+}
+
 bool snap_due() {
     if (!g_snap.freq) {
         g_snap.freq = host::qpf();
@@ -343,6 +356,11 @@ bool snap_due() {
         const char* e = std::getenv("GOWA_PRESENT_SNAP");
         g_snap.every = e ? std::atof(e) : 0.0;
         g_snap.next = g_snap.every;
+        /* GOWA_PRESENT_SNAP_NAMES=present names a capture after the present it
+         * is about to become (present_0000123.ppm) instead of the elapsed
+         * seconds since init. The default stays time-based. */
+        const char* names = std::getenv("GOWA_PRESENT_SNAP_NAMES");
+        g_snap.by_count = names && (std::strcmp(names, "present") == 0 || std::strcmp(names, "counter") == 0);
     }
     if (g_snap.every <= 0.0) return false;
     uint64_t now;
@@ -351,7 +369,14 @@ bool snap_due() {
     if (t < g_snap.next) return false;
     while (g_snap.next <= t) g_snap.next += g_snap.every;
     const char* d = std::getenv("GOWA_SNAP_DIR");
-    std::snprintf(g_snap.path, sizeof g_snap.path, "%s/present_%07.1f.ppm", d ? d : ".", t);
+    if (g_snap.by_count) {
+        /* The capture is queued before the present call, so the ordinal of the
+         * frame being copied is the next successful present. */
+        std::snprintf(g_snap.path, sizeof g_snap.path, "%s/present_%07llu.ppm", d ? d : ".",
+                      static_cast<unsigned long long>(bench_events::present_count() + 1));
+    } else {
+        std::snprintf(g_snap.path, sizeof g_snap.path, "%s/present_%07.1f.ppm", d ? d : ".", t);
+    }
     return true;
 }
 
@@ -861,12 +886,16 @@ bool init() {
     load_slot(0);
     g.ready = true;
     g_enabled = true;
+    bench_events::stage("presenter_ready");
     LOG_INFO("gpu", "Vulkan presenter on %s, swapchain %ux%u", props.deviceName, g.swap_extent.width, g.swap_extent.height);
     return true;
 }
 
 void shutdown() {
     if (!g.device) return;
+    /* A capture recorded but not yet written describes the last frame on screen;
+     * flush it before the device goes away so the final image survives exit. */
+    if (!g.recording) snap_flush();
     vkDeviceWaitIdle(g.device);
     dlssnr::shutdown();
     dlssg::shutdown();
@@ -882,6 +911,10 @@ void set_display_buffer(uint32_t id, uint32_t offset, uint32_t pitch, uint32_t w
 const VkCtx& vk() { return g.ctx; }
 
 uint64_t frame_serial() { return g_frame_serial; }
+
+/* Frames the display actually received: successful vkQueuePresentKHR calls,
+ * not guest flips and not queued submits. */
+uint64_t presented_count() { return bench_events::present_count(); }
 
 VkCommandBuffer frame_cmd() {
     begin_frame();
@@ -967,7 +1000,8 @@ void submit_and_present(uint32_t index) {
     si.pCommandBuffers = cmds;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &g.rendered;
-    if (VkResult sr = vkQueueSubmit(g.queue, 1, &si, g.fence); sr != VK_SUCCESS) {
+    const VkResult sr = vkQueueSubmit(g.queue, 1, &si, g.fence);
+    if (sr != VK_SUCCESS) {
         static int reported = 0;
         if (reported++ < 5) LOG_ERROR("gpu", "vkQueueSubmit failed %d", int(sr));
     }
@@ -982,6 +1016,14 @@ void submit_and_present(uint32_t index) {
     dlssg::present_begin();
     VkResult r = vkQueuePresentKHR(g.queue, &pi);
     dlssg::present_end();
+    /* Count what the display actually received. A flip is a guest request; the
+     * present is the frame that reached the swapchain. VK_SUBOPTIMAL still
+     * displayed the image, VK_ERROR_OUT_OF_DATE_KHR did not. */
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) bench_events::present(index, g_frame_serial);
+    /* Waiting is only meaningful when the submission was queued; a failed
+     * submit leaves the fence unsignalled and the next begin_frame() reports
+     * it, which is the pre-existing recovery path. */
+    if (sr == VK_SUCCESS) snap_flush();
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g.resized = true;
 }
 

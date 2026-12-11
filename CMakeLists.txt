@@ -459,6 +459,13 @@ target_include_directories(wgpu_map PRIVATE runtime/include)
 target_compile_options(wgpu_map PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME wgpu_map COMMAND wgpu_map)
 
+# The opt-in bench event stream: one JSON object per line, sampled present
+# records and a monotonic ordinal, checked without a GPU.
+add_executable(bench_events tests/bench_events.cpp runtime/src/bench_events.cpp)
+target_include_directories(bench_events PRIVATE runtime/include)
+target_compile_options(bench_events PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME bench_events COMMAND bench_events)
+
 # How much guest address space a real session needs: the number that decides
 # whether wasm32 can hold the map or wasm64 is required.
 add_executable(memspace tests/memspace.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/cycles.cpp)
