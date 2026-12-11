@@ -134,8 +134,9 @@ int main() {
               "PeriphGetInfo -> CELL_OK");
         CHECK(vm::read32(pi + 0) == 2, "max_connect is the RAW value (2)");
         CHECK(vm::read32(pi + 4) == 1, "now_connect counts the reported pad");
+        CHECK(vm::read32(pi + 8) == 0, "system_info is 0, not 1: 1 means a pad is intercepted");
         CHECK(vm::read32(pi + hle::sysio::PAD_PERIPH_PCLASS_TYPE) == 0,
-              "pclass_type is zero for a standard pad, not the caller's garbage");
+              "pclass_type[0] (offset 124) is zero for a standard pad");
         CHECK(vm::read32(pi + 179 - 3) == 0, "the tail of the 180 bytes is zeroed");
     }
 
@@ -184,12 +185,17 @@ int main() {
         CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddGetPortNo, 0)) ==
                   static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
               "LddGetPortNo(0) -> FATAL: handle 0 is not an LDD pad");
+        /* the other three answer NO_DEVICE on the reference, and validate their
+         * arguments FIRST -- (0,0) is an argument error, not a missing device */
         CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddDataInsert, 0, 0)) ==
-                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
-              "LddDataInsert(0) -> FATAL");
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_INVALID_PARAMETER),
+              "LddDataInsert(0, NULL) -> INVALID_PARAMETER (argument checked first)");
         CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddUnregisterController, 0)) ==
-                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
-              "LddUnregisterController(0) -> FATAL");
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_NO_DEVICE),
+              "LddUnregisterController(0) -> NO_DEVICE (the reference's answer)");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddUnregisterController, -1)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_INVALID_PARAMETER),
+              "LddUnregisterController(-1) -> INVALID_PARAMETER");
     }
 
     /* ---- 3. InfoPressMode / InfoSensorMode answer 1 for a standard pad -- */

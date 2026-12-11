@@ -516,21 +516,29 @@ HLE_FUNC(sys_io, cellPadLddRegisterController) {
 }
 
 HLE_FUNC(sys_io, cellPadLddDataInsert) {
+    const int32_t handle = s32(ctx, 0);
+    const uint32_t data = a32(ctx, 1);
     if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
-    LOG_WARN("pad", "cellPadLddDataInsert(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
-    ret(ctx, sysio::PAD_ERROR_FATAL);
+    if (handle < 0 || !data) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddDataInsert(handle %d): no LDD pad -> NO_DEVICE", handle);
+    ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
 }
 
 HLE_FUNC(sys_io, cellPadLddGetPortNo) {
+    const int32_t handle = s32(ctx, 0);
     if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
-    LOG_WARN("pad", "cellPadLddGetPortNo(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
+    if (handle < 0 || static_cast<uint32_t>(handle) >= sysio::PAD_MAX_PORT_NUM)
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddGetPortNo(handle %d): not an LDD pad -> FATAL", handle);
     ret(ctx, sysio::PAD_ERROR_FATAL);
 }
 
 HLE_FUNC(sys_io, cellPadLddUnregisterController) {
+    const int32_t handle = s32(ctx, 0);
     if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
-    LOG_WARN("pad", "cellPadLddUnregisterController(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
-    ret(ctx, sysio::PAD_ERROR_FATAL);
+    if (handle < 0) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    LOG_WARN("pad", "cellPadLddUnregisterController(handle %d): no LDD pad -> NO_DEVICE", handle);
+    ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
 }
 
 /* cellPadGetRawData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:813-840.
@@ -581,8 +589,9 @@ HLE_FUNC(sys_io, cellPadPeriphGetInfo) {
     if (!out || !vm::range_mapped(out, sysio::PAD_PERIPH_INFO_SIZE))
         return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
     pgw::fill(out, 0, sysio::PAD_PERIPH_INFO_SIZE);
+    /* system_info stays 0: the reference sets it to 1 only when a pad is
+     * INTERCEPTED, and 1 makes GetData report len 0 (audit/pad-lld-review.md). */
     vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.max_connect);
-    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
     vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
     for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
         vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
