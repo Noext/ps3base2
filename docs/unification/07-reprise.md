@@ -96,3 +96,34 @@ reflogs), et les données des quatre jeux en place et vérifiées par empreinte
 Pas prouvé : **aucun jeu n'a atteint son menu avec `unifie`**, donc aucune image
 présentée n'existe. Les builds SSX, LEGO et GTA n'ont pas lié. R&C 2 s'arrête
 avant `ContentPermit` pour la raison ci-dessus.
+
+## 5. GTA : la référence a tourné, et elle va jusqu'en jeu
+
+Un agent a produit, juste avant l'arrêt, une mesure qui change le point de
+départ de la reprise : dans `unif-gpu`, le binaire de référence du port
+(`/workspace/ref-gta/ps3base`, md5 `eb08f913…`, 277 623 080 B, identique à celui
+de la sandbox du port) atteint **le jeu** sur ce disque et ce lift :
+
+```
+gpu: Vulkan presenter on AMD Radeon RX 6600 (RADV NAVI23), swapchain 1208x680
+flip 1381 @44.82 -> 1441 @47.22   = 60 flips / 2.396 s = 25.0 fps
+flip 1741 @76.04 -> 1801 @78.51   = 60 flips / 2.467 s = 24.3 fps
+2101 flips, dernier a t=98.73 s
+```
+
+Les captures sont dans `/workspace/ref-run/window/` : `w92_menu.ppm` montre
+**CJ à pied à Grove Street**, HUD 06:40, 350 $, barre de vie, radar, et les
+invites « Use … to move Carl. » / « Get on the bike. » ; `w80.ppm` montre un
+intérieur (« Los Santos International Airport », sous-titre « Carl, It's
+Sweet. »). Le menu pause n'a pas été ouvert : `start 200 1500` n'a pas pris, le
+fichier d'entrée étant drainé au chargement.
+
+**Conséquence pour la reprise** : la chaîne « disque + lift + Vulkan + données »
+fonctionne dans `unif-gpu` pour GTA. Il ne manque que le binaire de `unifie`,
+dont le build était à 64/287 objets. La comparaison sera donc directe : même
+sandbox, même commande, même `GOWA_AUTOPAD`, à 2,4 s par 60 flips près.
+
+Note d'environnement à conserver : chaque `ps3base` doit être lancé avec
+l'affinité du port et la ligne `place: thread placement` citée ; le même binaire
+fait 1141 flips avec `taskset -c 8,9,10,14,16,18,22` et 0 avec le masque par
+défaut de 40 cœurs.
