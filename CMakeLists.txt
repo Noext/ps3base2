@@ -203,7 +203,7 @@ list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/ppu_ops.c
 # title's manifest and main returns 1 before loading liblv2. It is added back
 # explicitly, with PS3BASE_PROFILE_GTA, by the UWP target below.
 # profile_gowa.cpp keeps its own #ifdef because GoWA is the reference profile.
-list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_gta.cpp")
+list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_gta.cpp" "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_lego.cpp")
 
 
 set(PS3BASE_SPU_NATIVE_GEN_DIR "${CMAKE_SOURCE_DIR}/out/gen/spu" CACHE PATH "Directory with generated native SPU sources (tools/setup.py)")
@@ -1825,13 +1825,27 @@ if(PS3BASE_BUILD_UWP_DLL)
                 "${PS3BASE_GENERATED_DIR}/table.cpp"
                 $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
     set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
-    target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1)
-    # The GTA profile is compiled HERE, not in the shared object library: the
-    # file is removed from the runtime glob above, so this is the only target
-    # that carries a profile, and it is the only build that is a GTA build.
-    target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_gta.cpp)
-    set_source_files_properties(runtime/src/game/profile_gta.cpp PROPERTIES
-                                COMPILE_DEFINITIONS PS3BASE_PROFILE_GTA=1)
+    # One profile per package, and no game tuning in the common code: the
+    # profile source is compiled HERE, not in the shared object library, and the
+    # package picks which one with PS3BASE_UWP_PROFILE. The UWP entry reads the
+    # two macros: the guest image is named after the profile, and a PSN title
+    # needs its own id to find /dev_hdd0/game/<id>.
+    set(PS3BASE_UWP_PROFILE "gta" CACHE STRING "Game profile compiled into the UWP DLL (gta|lego)")
+    set(PS3BASE_UWP_TITLE_ID "BLES02219" CACHE STRING "Title id of the game packaged as UWP")
+    target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1
+        PS3BASE_UWP_PROFILE="${PS3BASE_UWP_PROFILE}"
+        PS3BASE_UWP_TITLE_ID="${PS3BASE_UWP_TITLE_ID}")
+    if(PS3BASE_UWP_PROFILE STREQUAL "gta")
+        target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_gta.cpp)
+        set_source_files_properties(runtime/src/game/profile_gta.cpp PROPERTIES
+                                    COMPILE_DEFINITIONS PS3BASE_PROFILE_GTA=1)
+    elseif(PS3BASE_UWP_PROFILE STREQUAL "lego")
+        target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_lego.cpp)
+        set_source_files_properties(runtime/src/game/profile_lego.cpp PROPERTIES
+                                    COMPILE_DEFINITIONS PS3BASE_PROFILE_LEGO=1)
+    else()
+        message(FATAL_ERROR "PS3BASE_UWP_PROFILE must be gta or lego, not '${PS3BASE_UWP_PROFILE}'")
+    endif()
     target_include_directories(ps3base_uwp PRIVATE runtime/include third_party/volk third_party/stb)
     target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
     target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops

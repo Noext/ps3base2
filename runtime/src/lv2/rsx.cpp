@@ -1067,6 +1067,18 @@ LV2_SYSCALL(670, sys_rsx_context_allocate) {
          * kGlslCap below. So start it without the pthread_attr dance. */
         std::thread(fifo_thread).detach();
         LOG_WARN("rsx", "fifo and vblank threads started with default stacks");
+#elif defined(_WIN32)
+        /* No pthread in the UWP DLL. CreateThread takes the stack size, which
+         * the FIFO thread needs: the decompiler builds multi-megabyte GLSL
+         * strings and the CRT default would overflow. */
+        std::thread t([] {
+            HANDLE h = CreateThread(nullptr, 32u * 1024 * 1024,
+                                    [](LPVOID) -> DWORD { fifo_thread(); return 0; },
+                                    nullptr, 0, nullptr);
+            if (h) CloseHandle(h);
+        });
+        t.detach();
+        std::thread(vblank_thread).detach();
 #else
         /* A dedicated stack for the FIFO thread: the vertex decompiler builds
          * multi-megabyte GLSL strings, and the default 8 MiB was not enough --

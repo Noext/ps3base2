@@ -58,8 +58,14 @@ HLE_FUNC(sysPrxForUser, sys_lwmutex_trylock) {
  * load; this is the one place where the HLE is strictly cheaper and does the same thing. */
 HLE_FUNC(sysPrxForUser, sys_ppu_thread_get_id) {
     const uint32_t out = a32(ctx, 0);
-    if (!vm::range_mapped(out, 4)) return ret(ctx, lv2::CELL_EFAULT);
-    vm::write32(out, static_cast<uint32_t>(lv2::current_thread_id()));
+    /* The PS3 signature is int sys_ppu_thread_get_id(u64* id): the guest reads
+     * it back with `ld`, so all 8 bytes must be written. The previous 32-bit
+     * store left the high half as stack garbage; on Linux that half happened to
+     * be zero, on Xbox it was not -- get_priority then received 0x0100000000020400
+     * and returned ESRCH, which aborted MultiStream init (flag 0x2235998 = 0)
+     * and produced the MULTISTREAM assert / spin at 0x1673fa8. */
+    if (!vm::range_mapped(out, 8)) return ret(ctx, lv2::CELL_EFAULT);
+    vm::write64(out, static_cast<uint64_t>(lv2::current_thread_id()));
     ret(ctx, 0);
 }
 

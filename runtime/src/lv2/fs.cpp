@@ -292,10 +292,20 @@ LV2_SYSCALL(802, sys_fs_read) {
     /* Refuse a console-encrypted file here rather than hand the title noise it will
      * dereference: measured as signal 11 on the auto_load thread, 3 ms after the first
      * read of SYS-DATA. The check in cellSaveData never fired on a real save, which is
-     * why it moved here -- this is the path the title actually takes. */
+     * why it moved here -- this is the path the title actually takes.
+     *
+     * SAVE TREE ONLY. The test is an entropy heuristic, and a compressed game archive
+     * scores just as high as an encrypted save: LEGO Avengers' GAME.DAT measures 7.64
+     * bits/byte against a 7.5 threshold, so the guard refused the title's main archive
+     * on the first read (m_readThread, 1 ms after open) with CELL_EACCES. The reader
+     * parked on its event flag, the decode threads never got work, and the game sat in
+     * a poll loop on a black frame for the whole run. Save data lives under
+     * /dev_hdd0/home/<user>/savedata; a title's own files never do. */
     if (fd && !fd->checked_encryption) {
         fd->checked_encryption = true;
-        if (::hle::savedata::looks_encrypted(fd->host)) {
+        static const bool all_files = std::getenv("PS3BASE_ENCRYPTION_GUARD_ALL") != nullptr;
+        const bool save_tree = fd->guest.find("/dev_hdd0/home/") == 0;
+        if ((all_files || save_tree) && ::hle::savedata::looks_encrypted(fd->host)) {
             LOG_WARN("fs", "%s is encrypted (a console save); this port cannot decrypt it",
                      fd->guest.c_str());
             return CELL_EACCES;

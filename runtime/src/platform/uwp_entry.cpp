@@ -17,6 +17,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+
+/* The profile and the title id come from the build, never from a default that
+ * would silently boot the wrong image: a UWP DLL is one game. CMake sets both
+ * (PS3BASE_UWP_PROFILE / PS3BASE_UWP_TITLE_ID); the fallbacks keep a manual
+ * build working and are the values of the first package. */
+#ifndef PS3BASE_UWP_PROFILE
+#define PS3BASE_UWP_PROFILE "gta"
+#endif
+#ifndef PS3BASE_UWP_TITLE_ID
+#define PS3BASE_UWP_TITLE_ID "BLES02219"
+#endif
 
 // The runtime's own entry, renamed by -Dmain=ps3base_main. C++ linkage, so it is
 // declared without extern "C" -- that mismatch cost one build.
@@ -48,15 +60,46 @@ extern "C" int __stdcall SetCurrentDirectoryW(const wchar_t*);
 
 
 
+/* Wide copies of the two build strings. The macros are narrow literals so
+ * CMake can pass them with a plain -D; wide printf's %hs converts them. */
+static const wchar_t* wide_profile() {
+    static wchar_t w[64];
+    static bool ready = false;
+    if (!ready) { swprintf(w, 64, L"%hs", PS3BASE_UWP_PROFILE); ready = true; }
+    return w;
+}
+static const wchar_t* wide_title_id() {
+    static wchar_t w[64];
+    static bool ready = false;
+    if (!ready) { swprintf(w, 64, L"%hs", PS3BASE_UWP_TITLE_ID); ready = true; }
+    return w;
+}
+
 // A packaged app starts with an empty writable folder: the runtime expects
 // <root>/bin/<profile>/EBOOT.elf and <disc dir>, so the tree is created here
 // rather than by hand over the Device Portal (whose folder API refused).
+// The Game/ and vfs/dev_hdd0/game/<id>/ leaves are the paths the lift names and
+// the installed-title VFS reads; the file API cannot create directories, so
+// without them nothing could be uploaded.
 void make_tree(const wchar_t* dir) {
     wchar_t path[MAX_PATH_LIKE];
     int base = 0;
     for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
     path[base] = 0;
-    const wchar_t* leaves[] = {L"bin", L"bin\\gta", L"disc", L"out-gta", L"out-gta\\gen", L"out-gta\\gen\\reloc", L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR"};
+    wchar_t bin[64], out[80], out_gen[96], out_reloc[112];
+    wchar_t game_dir[160], game_usrdir[192];
+    swprintf(bin, 64, L"bin\\%ls", wide_profile());
+    swprintf(out, 80, L"out-%ls", wide_profile());
+    swprintf(out_gen, 96, L"out-%ls\\gen", wide_profile());
+    swprintf(out_reloc, 112, L"out-%ls\\gen\\reloc", wide_profile());
+    swprintf(game_dir, 160, L"vfs\\dev_hdd0\\game\\%ls", wide_title_id());
+    swprintf(game_usrdir, 192, L"vfs\\dev_hdd0\\game\\%ls\\USRDIR", wide_title_id());
+    const wchar_t* leaves[] = {L"bin", bin, L"disc", out, out_gen, out_reloc, L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR",
+                               L"Game", L"Game\\fw",
+                               L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\game", game_dir, game_usrdir,
+                               L"vfs\\dev_hdd0\\home", L"vfs\\dev_hdd0\\home\\00000001",
+                               L"vfs\\dev_hdd0\\home\\00000001\\savedata",
+                               L"vfs\\dev_hdd1", L"vfs\\dev_usb000"};
     for (const wchar_t* leaf : leaves) {
         int i = base;
         for (const wchar_t* s = leaf; *s && i < MAX_PATH_LIKE - 1; ++s) path[i++] = *s;
@@ -215,12 +258,46 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         SetCurrentDirectoryW(writable_dir);
         set_env(L"GOWA_ROOT", writable_dir, L"");
         set_env_crt("GOWA_ROOT", writable_dir, L"");
-        set_env(L"PS3BASE_PROFILE", L"", L"gta");
-        set_env_crt("PS3BASE_PROFILE", L"", L"gta");
+        set_env(L"PS3BASE_PROFILE", L"", wide_profile());
+        set_env_crt("PS3BASE_PROFILE", L"", wide_profile());
         set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
+        /* ESSAI 0.1.0.1 : le port PC qui atteint le menu tourne avec
+         * GOWA_AUDIO=0, et la console s'arrete juste apres l'ouverture du port
+         * audio sur un MULTISTREAM ASSERT que Linux n'imprime pas. Aucun
+         * peripherique audio n'est de toute facon prouve dans le conteneur :
+         * on desactive l'audio pour isoler la cause. A retirer/parametrer une
+         * fois le menu atteint. */
+        set_env(L"GOWA_AUDIO", L"", L"0");
+        set_env_crt("GOWA_AUDIO", L"", L"0");
+        /* DIAGNOSTIC 0.1.0.2 : le guest s'auto-bloque dans
+         * cellMSCoreRoutingInit (0x1673f64) parce que l'octet « MultiStream
+         * initialise » a 0x2235998 vaut 0. On surveille les ecritures de cette
+         * ligne et l'etat des threads. A retirer une fois la cause nommee. */
+        set_env(L"PS3BASE_SYSCALL_LOG", L"", L"300");
+        set_env_crt("PS3BASE_SYSCALL_LOG", L"", L"300");
+        set_env(L"PS3BASE_SYSCALL_AFTER", L"", L"0.4");
+        set_env_crt("PS3BASE_SYSCALL_AFTER", L"", L"0.4");
+        set_env(L"PS3BASE_SYSCALL_THREAD", L"", L"0x1000000");
+        set_env_crt("PS3BASE_SYSCALL_THREAD", L"", L"0x1000000");
+        set_env(L"GOWA_STATUS", L"", L"1");
+        set_env_crt("GOWA_STATUS", L"", L"1");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
+        /* An installed (PSN) title has no disc: its data is the VFS folder
+         * below. The runtime reads the starting PARAM.SFO OUTSIDE the VFS (the
+         * "update folder" setting), so both have to point at the installation
+         * or every question about the title answers ''. Measured on LEGO under
+         * Linux: without PATCH_DIR, CATEGORY '' and ContentPermit
+         * '/dev_bdvd/PS3_GAME' for a title that has no disc. */
+        wchar_t patch_leaf[160];
+        swprintf(patch_leaf, 160, L"vfs\\dev_hdd0\\game\\%ls", wide_title_id());
+        set_env(L"PS3BASE_TITLE_ID", L"", wide_title_id());
+        set_env_crt("PS3BASE_TITLE_ID", L"", wide_title_id());
+        set_env(L"PS3BASE_VFS_DIR", writable_dir, L"vfs");
+        set_env_crt("PS3BASE_VFS_DIR", writable_dir, L"vfs");
+        set_env(L"PS3BASE_PATCH_DIR", writable_dir, patch_leaf);
+        set_env_crt("PS3BASE_PATCH_DIR", writable_dir, patch_leaf);
         /* 0.8.281.0 SONDE OMBRES: dump de tous les shaders GLSL (VP/FP) dans
          * <LocalState>\dumps pour analyser l'echantillonnage des ombres.
          * Journal seul, aucun effet de rendu. */
