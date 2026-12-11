@@ -1423,6 +1423,15 @@ target_include_directories(tus_handlers PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(tus_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(tus_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME tus_handlers COMMAND tus_handlers)
+# celp_handlers: the eight cellCelpEnc exports ssx imports, all NAMED refusals.
+# The encoder lives in libcelpdec.sprx, which fw/4.91 holds only encrypted: no
+# decrypted module exports the core-ops pointer libadec imports, so a refusal is
+# the honest answer and a CELL_OK would claim audio was encoded.
+add_executable(celp_handlers tests/celp_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(celp_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(celp_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(celp_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME celp_handlers COMMAND celp_handlers)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context
