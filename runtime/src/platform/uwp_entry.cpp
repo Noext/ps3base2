@@ -97,6 +97,7 @@ void make_tree(const wchar_t* dir) {
     const wchar_t* leaves[] = {L"bin", bin, L"disc", out, out_gen, out_reloc, L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR",
                                L"Game", L"Game\\fw",
                                L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\game", game_dir, game_usrdir,
+                               L"vfs\\dev_hdd0\\home", L"vfs\\dev_hdd0\\home\\00000001",
                                L"vfs\\dev_hdd0\\home\\00000001\\savedata",
                                L"vfs\\dev_hdd1", L"vfs\\dev_usb000"};
     for (const wchar_t* leaf : leaves) {
