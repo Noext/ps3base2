@@ -3056,20 +3056,6 @@ bool bind_for(const DrawInputs& in) {
           t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
         WGPUSampler dsampler = dummy_sampler();
-        /* 0.8.184.0 CACHE UNITES (correction unique): memo par unite de la derniere
-         * vue+echantillonneur resolus, indexe par (pixels ptr, texture_offset,
-         * mask, sampler cle). Si l unite est identique au draw precedent, on
-         * reutilise ses deux entrees au lieu de re-resoudre (upload_texture fait
-         * un hash echantillonne + un find map a chaque appel: 20 unites/draw).
-         * Meme image: les entrees reutilisees sont exactement celles calculees.
-         * Invalide par vidage du cache BG (clear_bind_cache) et a chaque frame. */
-        struct UnitMemo { const void* pix = nullptr; uint32_t toff = 0; bool tmain = false; uint32_t mask_bit = 0; uint64_t skey = 0; WGPUTextureView view = nullptr; WGPUSampler samp = nullptr; bool valid = false; };
-        static UnitMemo g_unit_memo[16];
-        static uint64_t g_unit_memo_frame = ~0ull;
-        if (g_unit_memo_frame != g_frame_no.load(std::memory_order_relaxed)) {
-            for (auto& m : g_unit_memo) m.valid = false;
-            g_unit_memo_frame = g_frame_no.load(std::memory_order_relaxed);
-        }
         /* FINAL-BIND STATE, per unit, for the world draws. The capture shows a
          * magenta world with a sharp HUD: the world draws sample the stand-in, so
          * the question is WHICH units and WHY, decided here and not at request
@@ -3122,28 +3108,7 @@ bool bind_for(const DrawInputs& in) {
                         se2.binding = binding + 64;
                         se2.sampler = dsampler;
                         be.push_back(se2);
-                        if (unit < 16) {
-                            UnitMemo& mm = g_unit_memo[unit];
-                            const auto& rs2 = in.texture[unit].sampler;
-                            mm.pix = (const void*)in.texture[unit].pixels; mm.toff = toff; mm.tmain = tmain; mm.mask_bit = in.texture_mask;
-                            mm.skey = (uint64_t(rs2.address) << 32) ^ rs2.control0 ^ (uint64_t(rs2.filter) << 16) ^ (uint64_t(rs2.levels) << 48) ^ (rs2.shadow ? 1ull << 60 : 0) ^ (uint64_t(unit) << 56);
-                            mm.view = view; mm.samp = dsampler; mm.valid = true;
-                        }
                         return;
-                }
-            }
-            /* 0.8.184.0: unite inchangee depuis le draw precedent -> entrees memo. */
-            if (unit < 16 && g_unit_memo[unit].valid) {
-                UnitMemo& mm = g_unit_memo[unit];
-                const auto& rs0 = in.texture[unit].sampler;
-                const uint64_t sk0 = (uint64_t(rs0.address) << 32) ^ rs0.control0 ^ (uint64_t(rs0.filter) << 16) ^ (uint64_t(rs0.levels) << 48) ^ (rs0.shadow ? 1ull << 60 : 0) ^ (uint64_t(unit) << 56);
-                if (mm.pix == (const void*)in.texture[unit].pixels && mm.toff == in.texture_offset[unit] && mm.tmain == in.texture_main[unit] && mm.skey == sk0 && in.texture_mask == mm.mask_bit) {
-                    WGPUBindGroupEntry te3 = WGPU_BIND_GROUP_ENTRY_INIT;
-                    te3.binding = binding; te3.textureView = mm.view; be.push_back(te3);
-                    WGPUBindGroupEntry se3 = WGPU_BIND_GROUP_ENTRY_INIT;
-                    se3.binding = binding + 64; se3.sampler = mm.samp ? mm.samp : dsampler; be.push_back(se3);
-                    if (unit < 16) ust[unit] = mm.view ? 2 : 0;
-                    return;
                 }
             }
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
@@ -3225,14 +3190,6 @@ bool bind_for(const DrawInputs& in) {
             if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
             be.push_back(se);
-            /* 0.8.184.0: memoriser l unite resolue pour le draw suivant. */
-            if (unit < 16) {
-                UnitMemo& mm = g_unit_memo[unit];
-                const auto& rs1 = in.texture[unit].sampler;
-                mm.pix = (const void*)in.texture[unit].pixels; mm.toff = in.texture_offset[unit]; mm.tmain = in.texture_main[unit]; mm.mask_bit = in.texture_mask;
-                mm.skey = (uint64_t(rs1.address) << 32) ^ rs1.control0 ^ (uint64_t(rs1.filter) << 16) ^ (uint64_t(rs1.levels) << 48) ^ (rs1.shadow ? 1ull << 60 : 0) ^ (uint64_t(unit) << 56);
-                mm.view = view; mm.samp = unit_sampler; mm.valid = true;
-            }
             if (sampled) {
                 /* One line per distinct (unit, register set) so the derivation is
                  * auditable from the log rather than from the source alone. */
