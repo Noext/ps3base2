@@ -633,3 +633,33 @@ perdu. Le fil `GameContent` est garé après deux appels d'import, et `main_thre
 tourne. La comparaison qui tranchera est le binaire de contrôle `spurs-rc2`
 construit sur le même lift (`/workspace/build-spurs`, en cours) : s'il ne dépasse
 pas `cellGameBootCheck` non plus, la limite est le port/lift et pas la fusion.
+
+---
+
+## E-14 — L'A/B contre `spurs-rc2` nomme l'écart : un appel de retard
+
+Binaire de contrôle construit sur le même lift et les mêmes données
+(`/workspace/build-spurs`, branche `spurs-rc2` à `183a2adc`), même commande,
+même minute :
+
+| | `spurs-rc2` | `unifie` |
+|---|---|---|
+| `cellGameBootCheck` | 2 appels | 1 appel |
+| `cellGameGetParamString` | 3 appels | **0** |
+| `rsx: flip` | 0 | 0 |
+
+Conclusion, et elle est précise : **ni l'une ni l'autre des deux branches
+n'atteint le menu dans cette sandbox** — le chiffre de référence de `spurs-rc2`
+(menu à `t=131,6 s`) a été pris dans le port, pas ici, et l'absence d'AOT comme
+celle des réglages du port suffisent à l'expliquer. Mais `spurs-rc2` va **un
+appel plus loin** : il lit `cellGameGetParamString(1)` (`'Ratchet & Clank™:
+Going Commando'`) et `unifie` non. C'est donc un écart réel de la fusion, et il
+commence entre `cellGameBootCheck` et `cellGameGetParamString` — pas dans le GPU,
+pas dans le SPU, pas dans le SPURS.
+
+**Où chercher** : `cellGameBootCheck` répond identiquement dans les deux
+(`type 2 attrs 0x0 (CATEGORY 'HG', dir 'NPUA80644')`), donc la différence est
+dans ce que le titre appelle entre les deux — le candidat le plus direct est le
+handler que la fusion a changé de réponse, `cellGameGetDiscContentInfoUpdatePath`
+(`NOTSUPPORTED` ici, `CELL_OK` + chaîne vide sur `gta-sa`), et le second est
+`cellSaveDataListSave2` (`CELL_CANCEL` contre `CELL_OK`).
