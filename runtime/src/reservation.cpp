@@ -22,8 +22,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#endif
+/* Windows-only: inside the guard, because an LTO link reads this directive
+ * from the bitcode on Linux too and fails on a library that does not exist
+ * there (measured with ld.lld: "unable to find library ... Synchronization.lib"). */
 #pragma comment(lib, "Synchronization.lib")
+#endif
 
 namespace rsv {
 
