@@ -120,6 +120,11 @@ std::atomic<uint64_t> t_bg_create_us{0}, t_bg_set_us{0}, t_bg_poll_us{0}, t_bg_s
  * four slices, and the remainder outside draw() -- the four slices plus that
  * remainder must add up to the window. */
 std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0}, lg_n{0};
+/* 0.8.214.0: gate ledger/chunkprof (sondes 0.8.163/168/169). Non pose en
+ * production UWP: les horloges steady_clock par draw/chunk et leurs
+ * fetch_add sont sautes; le rendu est inchange (aucune horloge ne
+ * gate un effet de bord GPU). Pose (PS3BASE_LEDGER_PROBE): identique. */
+static const bool ledger_probe_on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr;
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
 std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
@@ -4074,8 +4079,8 @@ void draw(const DrawInputs& in) {
     };
     static DrawProfTailState prof;
     const auto t3 = std::chrono::steady_clock::now();
-    lg_pre_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t0 - lg_entry).count()), std::memory_order_relaxed);
-    lg_prof_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t3 - t0).count()), std::memory_order_relaxed);
+    if (ledger_probe_on) lg_pre_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t0 - lg_entry).count()), std::memory_order_relaxed);
+    if (ledger_probe_on) lg_prof_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t3 - t0).count()), std::memory_order_relaxed);
     auto ms_tail = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
     prof.tb += ms_tail(t0, t1);   /* pipeline lookup */
     prof.tv += ms_tail(t1, t2);   /* bind group + vertex uploads */
@@ -4155,7 +4160,7 @@ void draw(const DrawInputs& in) {
     if (issued++ < 3) std::fprintf(stderr, "wgpu: issued DrawIndexed(%u, 1, 0, %d, 0)\n", in.index_count, in.base_vertex);
     {
         const auto t_end = std::chrono::steady_clock::now();
-        lg_tail_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t_end - t3).count()), std::memory_order_relaxed);
+        if (ledger_probe_on) lg_tail_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t_end - t3).count()), std::memory_order_relaxed);
         lg_after_tail = t_end;
         prof.ttail += ms_tail(t3, t_end);
         prof.ttail_enc += ms_tail(t4, t_end);  /* 0.8.132.0: DrawIndexed + compteurs */
@@ -4174,7 +4179,7 @@ void draw(const DrawInputs& in) {
      * closed-budget line every 1000 draws (~one in-game frame). */
     {
         const auto lg_exit = std::chrono::steady_clock::now();
-        lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
+        if (ledger_probe_on) lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
         static std::atomic<uint64_t> nwin{0};
         const uint64_t n = lg_n.fetch_add(1, std::memory_order_relaxed) + 1;
         if (n % 1000 == 0) {
@@ -4233,16 +4238,16 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
-                { const auto _ck0 = std::chrono::steady_clock::now(); stageu_flush(); lg_ck_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck0).count()), std::memory_order_relaxed); }  /* 0.8.157.0 */
+                { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
                 if (g.encoder) {
-                    { const auto _ck1 = std::chrono::steady_clock::now(); end_pass(); lg_ck_endpass_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck1).count()), std::memory_order_relaxed); }
+                    { end_pass(); }  /* 0.8.214.0 */
                     WGPUCommandBuffer cb = nullptr;
-                    { const auto _ck2 = std::chrono::steady_clock::now(); cb = wgpuCommandEncoderFinish(g.encoder, nullptr); lg_ck_finish_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck2).count()), std::memory_order_relaxed); }
+                    cb = wgpuCommandEncoderFinish(g.encoder, nullptr);  /* 0.8.214.0: horloge chunk gatee */
                     wgpuCommandEncoderRelease(g.encoder);
                     g.encoder = nullptr;
                     if (cb) {
-                        { const auto _ck3 = std::chrono::steady_clock::now(); if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); lg_ck_submit_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck3).count()), std::memory_order_relaxed); }  /* 0.8.151.0 */
-                        { const auto _ck4 = std::chrono::steady_clock::now(); ring_note_submit(); lg_ck_note_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck4).count()), std::memory_order_relaxed); }
+                        { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0/0.8.214.0 */
+                        ring_note_submit();  /* 0.8.214.0 */
                         wgpuCommandBufferRelease(cb);
                     }
                 }
@@ -4252,7 +4257,7 @@ void draw(const DrawInputs& in) {
     /* 0.8.168.0 SONDE POST-LEDGER (mesure seule): temps du bloc chunk
      * attribue a ce draw. Explique l ecart drawprof2 (~31 us/draw)
      * vs ledger in-draw (~13,6 ms/1000 draws). */
-    lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);
+    if (ledger_probe_on) lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);  /* 0.8.214.0 */
     s.draws++;
     s.last_fp = in.fp_hash;
     s.last_mask = in.texture_mask;
