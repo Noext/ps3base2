@@ -4195,7 +4195,7 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
-                { const auto _ck0 = std::chrono::steady_clock::now(); if (!g_stageu.active || g_stageu.buf.size() >= (8ull << 20)) stageu_flush(); lg_ck_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck0).count()), std::memory_order_relaxed); }  /* 0.8.196.0: flush seulement si tampon plein */
+                { const auto _ck0 = std::chrono::steady_clock::now(); stageu_flush(); lg_ck_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck0).count()), std::memory_order_relaxed); }  /* 0.8.157.0 */
                 if (g.encoder) {
                     { const auto _ck1 = std::chrono::steady_clock::now(); end_pass(); lg_ck_endpass_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _ck1).count()), std::memory_order_relaxed); }
                     WGPUCommandBuffer cb = nullptr;
