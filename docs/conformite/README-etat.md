@@ -10,7 +10,7 @@ arbre propre (4 journaux non suivis : `bgdl_test.log`, `reasons_test.log`,
 | quoi | chiffre | preuve |
 |---|---|---|
 | imports des 4 jeux | **558 distincts, 0 sans reponse** : 322 corps, 22 refus nommes, 214 servis par une image liftee | `docs/conformite/data/console-map.json` ; compte du code au tip dans `docs/progress.md` |
-| ecarts | **62 lignes, 59 soldees, 3 ouvertes** (3.1 cxml, 10.4 cellFont, 9.1 SPU) | `01-ecarts.md`, `audit/correspondance-finale.md` |
+| ecarts | **62 lignes, 60 soldees, 2 ouvertes** (3.1 cxml, 10.4 cellFont ; 9.1 SPU ferme par decision le 2026-12-11) | `01-ecarts.md`, `audit/correspondance-finale.md` |
 | LLE des 3 ports | 6 modules, chaque NID importe resout vers un OPD dont le corps est lifte ; 1 342 exports | `audit/lle-apres-lifts.md`, `audit/lle-trois-ports.md` |
 | tests | np **155**, reasons **98**, var_import **15**, spu91 76, vdec 82, savedata 33, unresolved 24 -- 0 echec | `ctest -R` sur ces sept cibles, sortie de chacune dans son en-tete |
 
@@ -56,9 +56,12 @@ contre `write_attr`, table de raisons) sont fermes. `audit/mutations-tests.md`.
 
 ## 3. Ce qui reste
 
-- **Les 3 ecarts ouverts**, tous hors parc et mesures a 0 import : 3.1 `cxml`
+- **Les 2 ecarts ouverts**, tous hors parc et mesures a 0 import : 3.1 `cxml`
   (35 symboles), 10.4 `cellFont`/`cellFontFT`/`cell_FreeType2` (85+43+155
-  fonctions), 9.1 commande/canal SPU inconnus.
+  fonctions). 9.1 (commande/canal SPU inconnus) est **ferme par decision**
+  depuis le 2026-12-11 : aucune trace sur les titres dont on garde le journal,
+  aucun lift ne touche le canal 9, le defaut journalise et compte,
+  `PS3BASE_SPU_STRICT_CHANNELS=1` reproduit l'arret de la reference.
 - **Les 21 imports medias de libsail** : cellDmux 13 + cellAdec 8. La chaine de
   liaison des variables est complete depuis `1da4f3dd` et `cca1d5a2` ; il reste
   a lifter `libdmuxpamf` (59 fonctions, 21 imports servis) et a decider

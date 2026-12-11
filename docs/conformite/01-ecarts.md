@@ -12,6 +12,12 @@
 > (cxml, sys_fs StRead/Aio, spurs Queue/LFQueue, MFC) tient.
 > Source : `runtime/src/hle/`, `runtime/src/lv2/`, commits `d3802eb1`,
 > `98a0fb2f`, `d0d73f71`, `d59122e4`, `deb43d5d`.
+>
+> **2026-12-11 -- 9.1 (canal/commande SPU inconnus) ferme par decision** : aucun
+> journal conserve ne montre un titre sur ces chemins et les deux lifts SPU ne
+> touchent jamais le canal 9 ; le defaut journalise et compte,
+> `PS3BASE_SPU_STRICT_CHANNELS=1` reproduit l'arret de la reference. Details et
+> preuve au §9.
 
 Chaque ligne vient d'une fiche de comportement ecrite par un lecteur RPCS3
 (`docs/conformite/scan/*.json`) et, quand il existe, d'un audit de notre
@@ -163,9 +169,39 @@ Fiche : `scan/spu-mfc.json` (39 commandes, 14 canaux).
 
 | ecart | classe | etat |
 | --- | --- | --- |
-| Les variantes « S » (`PUTS/PUTBS/PUTFS` 0x28/29/2a, `GETS/GETBS/GETFS` 0x48/49/4a) et `SDCRS/SDCRF` (0x8d/0x8f) n'ont aucun `case` chez RPCS3 et tombent dans `throw_exception("Unknown command")` ; `MFC_WrMSSyncReq` (canal 9) leve sur WRCH. Un portage qui les utilise doit lever, pas ignorer. | douteux | verifie |
+| Les variantes « S » (`PUTS/PUTBS/PUTFS` 0x28/29/2a, `GETS/GETBS/GETFS` 0x48/49/4a) et `SDCRS/SDCRF` (0x8d/0x8f) n'ont aucun `case` chez RPCS3 et tombent dans `throw_exception("Unknown command")` ; `MFC_WrMSSyncReq` (canal 9) leve sur WRCH. Un portage qui les utilise doit lever, pas ignorer. | douteux | verifie, **ferme par decision le 2026-12-11** (voir ci-dessous) |
 | Tags sur 32 valeurs (`TagID & 0x1f`), 16 requetes max par tag, `MFC_Cmd` RCHCNT = 16 - queued ; `MFC_RdTagStat` bloque tant qu'une attente ANY/ALL n'est pas satisfaite. | douteux | verifie |
 | `GETLLAR` ecrit 4, `PUTLLC` 0 (succes) ou 1 (reservation perdue) sur 128 octets, `PUTLLUC` 2 ; la perte se signale par `SPU_EVENT_LR`, jamais par le statut. | douteux | verifie |
+
+**2026-12-11 -- 9.1 ferme par decision, pas par silence.** Ce que l'arbre
+conserve ne montre aucun titre sur ces chemins : les 8 journaux de run GoW ne
+contiennent ni `unknown MFC command`, ni `to unknown channel`, ni
+`unknown WrOutIntrMbox`, ni `REFUSED channel` (les seules lignes `REFUSED` sont
+les refus DMA, motif distinct) ; RDR, GTA et MC n'ont **aucun journal de run
+conserve** (les leurs vivaient dans `/tmp`) et GTA/MC n'ont pas de lift SPU
+(manifeste vide, SPU interprete), donc pour eux la mesure vaut « pas de trace »,
+pas « jamais ». En revanche les deux seuls lifts SPU de l'arbre (GoW, 170
+fichiers, 4 139 `WRCH` ; RDR, 130 fichiers, 2 939 `WRCH`), dans les blocs qu'ils
+couvrent, ne touchent **jamais** le canal 9 en WRCH/RDCH/RCHCNT -- canaux vus :
+1, 2, 8, 11-13, 16-24, 27, 28, 30 : la commande `MFC_WrMSSyncReq` n'apparait
+dans aucune image liftee. Le defaut journalise et compte les 6 motifs
+(`spu::ChannelFaults`, 8 lignes par motif, compteur qui continue de monter,
+`PS3BASE_SPU_REFUSAL_DUMP` imprime le tableau) et ne change ni valeur de retour
+ni file MFC ; `PS3BASE_SPU_STRICT_CHANNELS=1`
+reproduit l'arret de la reference au meme point (RCHCNT exclu, RPCS3 n'y leve
+pas : `SPUThread.cpp:5555`). Le strict reste **opt-in** pour deux raisons, dont
+aucune n'est l'oubli : (1) meme regle que `event_unimplemented` --
+`SPUThread.cpp:5406` leve, nous nommons et continuons, parce que tuer le fil SPU
+sur une demande qu'on ne sait pas servir eloigne la panne de sa cause ; (2) la
+semantique de ces commandes n'est pas dans la reference : `PUTS/PUTBS/PUTFS` et
+`GETS/GETBS/GETFS` sont declarees par son `MFC.h` et **executees par son chemin
+RawSPU** (`RawSPUThread.cpp:149-172`) comme le meme transfert que `PUT/GET`,
+tandis que `MFC_WrMSSyncReq`, `SDCRS` et `SDCRF` n'ont aucun corps nulle part.
+Arreter par defaut affirmerait donc « illegal » la ou la reference execute, sans
+preuve, et sur trois motifs dont personne n'a la semantique. Cout du choix,
+mesure : nul sur les titres dont on a la trace ; le strict est a un `export`
+pres pour une passe de conformite. Preuve et raisonnement :
+`/tmp/opencode/fiches/spu91-decision.md`.
 
 ## 10. Decodeurs, UI, NP, PRX
 
