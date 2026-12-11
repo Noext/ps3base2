@@ -470,6 +470,37 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
     ret(ctx, 0);
 }
 
+/* cellPadGetDataExtra( u32 port_no, u32* device_type, CellPadData* data ),
+ * refs/.../cellPad.cpp:843-864.
+ *
+ * It is cellPadGetData plus two things: *device_type receives
+ * CELL_PAD_DEV_TYPE_STANDARD for a standard pad (a NULL pointer is not an
+ * error), and the two BD/CEC remote words button[24]/button[25] are zeroed.
+ * Anything the pad read reports -- NO_DEVICE included -- is returned before the
+ * device type is written, which is why a caller that seeds its buffer sees no
+ * change when there is no pad. */
+static void hle_sys_io_cellPadGetData(ppu::Context&, uint8_t*);
+
+HLE_FUNC(sys_io, cellPadGetDataExtra) {
+    const uint32_t port = a32(ctx, 0), devtype = a32(ctx, 1), data = a32(ctx, 2);
+    /* Re-enter the ordinary read with its own argument registers: one code path
+     * for the pad, so the two calls cannot drift apart. */
+    const uint64_t saved3 = ctx.gpr[3], saved4 = ctx.gpr[4];
+    ctx.gpr[3] = port;
+    ctx.gpr[4] = data;
+    hle_sys_io_cellPadGetData(ctx, nullptr);
+    const int32_t rc = static_cast<int32_t>(ctx.gpr[3]);
+    ctx.gpr[3] = saved3;
+    ctx.gpr[4] = saved4;
+    if (rc != 0) return ret(ctx, rc);
+    if (devtype && vm::range_mapped(devtype, 4)) vm::write32(devtype, sysio::PAD_DEV_TYPE_STANDARD);
+    if (data && vm::range_mapped(data, 132)) {
+        vm::write16(data + 4 + 24 * 2, 0);
+        vm::write16(data + 4 + 25 * 2, 0);
+    }
+    ret(ctx, 0);
+}
+
 /* cellPadGetInfo( CellPadInfo* info ), refs/.../cellPad.cpp:900.
  *
  * Two things separate it from GetInfo2 and both are measured in

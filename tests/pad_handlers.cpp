@@ -65,9 +65,10 @@ static int checks = 0;
 
 namespace {
 int64_t call(ppu::Context& ctx, void (*fn)(ppu::Context&, uint8_t*), uint64_t a0 = 0,
-             uint64_t a1 = 0) {
+             uint64_t a1 = 0, uint64_t a2 = 0) {
     ctx.gpr[3] = a0;
     ctx.gpr[4] = a1;
+    ctx.gpr[5] = a2;
     fn(ctx, nullptr);
     return static_cast<int64_t>(ctx.gpr[3]);
 }
@@ -107,6 +108,22 @@ int main() {
         CHECK(vm::read32(cap) != 0, "info[0] carries the capability mask");
         CHECK(vm::read32(cap + 4) == 0, "info[1] is zero, not the caller's garbage");
         CHECK(vm::read32(cap + 124) == 0, "the last word of the 128 is zero");
+    }
+
+    /* ---- 2b. GetDataExtra: the ordinary read plus the BD/CEC words ------- */
+    {
+        const uint32_t data = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        const uint32_t devtype = vm::alloc(vm::Region::Stack, 0x10, 0x10);
+        std::memset(vm::ptr(data), 0xEE, 0x100);
+        vm::write32(devtype, 0xDEADBEEF);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetDataExtra, 0, devtype, data)) == 0,
+              "GetDataExtra -> CELL_OK");
+        CHECK(vm::read32(devtype) == hle::sysio::PAD_DEV_TYPE_STANDARD,
+              "device_type is CELL_PAD_DEV_TYPE_STANDARD, not the caller's seed");
+        CHECK(vm::read16(data + 4 + 24 * 2) == 0 && vm::read16(data + 4 + 25 * 2) == 0,
+              "the two BD/CEC words are zeroed");
+        CHECK(vm::read16(data + 4 + 1 * 2) != 0,
+              "the ordinary button block is filled, so the read really happened");
     }
 
     /* ---- 3. InfoPressMode / InfoSensorMode answer 1 for a standard pad -- */
