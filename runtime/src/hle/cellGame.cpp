@@ -366,6 +366,38 @@ HLE_FUNC(cellGame, cellGameGetParamString) {
     ret(ctx, RET_OK);
 }
 
+/* cellGameGetParamInt(id, value)
+ * Fiche docs/conformite/scan/boot-cellgame.json (cellGame.cpp:1630-1672).
+ *
+ * The integer ids are 102/103/104 only; anything else is INVALID_ID. A key
+ * absent from the SFO writes 0 and answers OK -- a title that asks for a
+ * resolution the SFO does not carry is told "0", not "error". With no Check
+ * behind it, the answer is FAILURE, because there is no SFO to read. */
+HLE_FUNC(cellGame, cellGameGetParamInt) {
+    const uint32_t id = a32(ctx, 0);
+    const uint32_t out = a32(ctx, 1);
+    if (!out) return ret(ctx, ERR_PARAM);
+
+    Permission& p = perm();
+    if (p.mode == CheckMode::NotSet) {
+        LOG_WARN("cellGame", "cellGameGetParamInt(%u): no Check established content permission", id);
+        return ret(ctx, ERR_FAILURE);
+    }
+    const char* key = int_key_for(id);
+    if (!key) {
+        LOG_WARN("cellGame", "cellGameGetParamInt: invalid id %u", id);
+        return ret(ctx, ERR_INVALID_ID);
+    }
+    const bool has = p.sfo.ints.count(key) != 0;
+    const uint32_t value = has ? p.sfo.num(key, 0) : 0;
+    uint32_t written = 0;
+    const int32_t rc = get_param_int(id, has, value, &written);
+    if (rc < 0) return ret(ctx, rc);
+    vm::write32(out, written);
+    LOG_INFO("cellGame", "cellGameGetParamInt(%u) -> %u%s", id, written, has ? "" : " (absent)");
+    ret(ctx, RET_OK);
+}
+
 /* cellGameSetParamString(id, buf)
  * refs/.../cellGame.cpp:1593-1628. Not in this title's 343-import table, but
  * part of the module and on the game-data creation path. */

@@ -177,6 +177,29 @@ int main() {
         CHECK(!cg::parse_psf(junk, keys), "arbitrary bytes are not a PSF");
     }
 
+    /* --- cellGameGetParamInt: the integer ids, and only those -----------
+     * Fiche docs/conformite/scan/boot-cellgame.json. 102/103/104 exist;
+     * 100 (TITLE_ID), 105 (PS3_SYSTEM_VER) and 0 are string/long ids and
+     * must be INVALID_ID here, not a silent zero. */
+    CHECK(cg::int_key_for(102) != nullptr, "id 102 (PARENTAL_LEVEL) is an int id");
+    CHECK(cg::int_key_for(103) != nullptr, "id 103 (RESOLUTION) is an int id");
+    CHECK(cg::int_key_for(104) != nullptr, "id 104 (SOUND_FORMAT) is an int id");
+    CHECK(cg::int_key_for(100) == nullptr, "id 100 (TITLE_ID) is not an int id");
+    CHECK(cg::int_key_for(105) == nullptr, "id 105 (PS3_SYSTEM_VER) is not an int id");
+    CHECK(cg::int_key_for(0) == nullptr, "id 0 (TITLE) is not an int id");
+    {
+        uint32_t v = 0xdeadbeef;
+        CHECK(cg::get_param_int(102, true, 7, nullptr) == cg::ERR_PARAM,
+              "a null value pointer is PARAM, even for a valid id");
+        CHECK(cg::get_param_int(100, true, 7, &v) == cg::ERR_INVALID_ID,
+              "an id outside 102..104 is INVALID_ID, not NOTSUPPORTED");
+        CHECK(cg::get_param_int(102, false, 0, &v) == cg::RET_OK && v == 0,
+              "a key absent from the SFO writes 0 and answers OK");
+        v = 0;
+        CHECK(cg::get_param_int(103, true, 720, &v) == cg::RET_OK && v == 720,
+              "a present key is copied out unchanged");
+    }
+
     std::printf("cellgame: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

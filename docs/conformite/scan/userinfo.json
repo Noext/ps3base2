@@ -1,0 +1,52 @@
+{
+  "family": "userinfo",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellUserInfo.cpp",
+    "rpcs3/Emu/Cell/Modules/cellUserInfo.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h"
+  ],
+  "modules": {
+    "cellUserInfo": {
+      "state": "implemented",
+      "notes": "Cinq fonctions enregistrees sous la chaine de module \"cellUserInfo\" (identique au nom de fichier, pas de divergence DECLARE/nom) : GetStat, SelectUser_ListType, SelectUser_SetList, EnableOverlay, GetList. Toutes ont un corps reel, aucune UNIMPLEMENTED_FUNC. Le module ne delegue rien a cellSysutil : cellUserInfo n'apparait pas dans cellSysutil.cpp, il n'utilise que deux primitives sysutil (sysutil_send_system_cmd avec DRAWING_BEGIN 0x0121 / DRAWING_END 0x0122, et sysutil_register_cb pour differer le callback invite). L'utilisateur courant n'est pas interroge aupres de sysutil : c'est Emu.GetUsrId() (l'utilisateur de boot de la config). Toute la donnee utilisateur vient du disque : /dev_hdd0/home/<8 chiffres>/localusername. Etat partage : deux atomiques, enable_overlay et dialog_opened (un seul dialogue a la fois dans tout le titre)."
+    }
+  },
+  "stubs": [],
+  "absent": [
+    {
+      "module": "cellUserInfo",
+      "name": "cellUserInfoSelectUser_Force",
+      "why": "aucune occurrence dans Emu/Cell/Modules/ : ni declare, ni enregistre par RPCS3. Presente comme export du module dans certaines listes de NID ; si on l'expose, l'etat doit etre tire du header Sony du SDK, pas d'ici."
+    },
+    {
+      "module": "cellUserInfo",
+      "name": "cellUserInfoSelectUser_Current",
+      "why": "aucune occurrence dans Emu/Cell/Modules/ : ni declare, ni enregistre par RPCS3. Meme remarque que _Force : le nom est a confirmer contre le header Sony avant exposition."
+    }
+  ],
+  "extra": {
+    "cellUserInfo": {
+      "surface": "5 fonctions, pas de variante 32/64 bits, pas de flag PRX particulier, pas de raison LLE connue.",
+      "module_name": "la chaine passee a DECLARE est \"cellUserInfo\" ; REG_FUNC(cellUserInfo, X) enregistre donc X sous cellUserInfo.X, sans prefixe ni renommage.",
+      "donnee_utilisateur": "source unique = les dossiers /dev_hdd0/home/<8 chiffres numeriques>/ contenant un fichier localusername. Aucun utilisateur en memoire, aucun etat de session : un utilisateur \"existe\" si son dossier et son localusername existent. Le pseudo est lu dans localusername (redimensionne a 64 octets cote RPCS3), et tronque a 63 caracteres + NUL a l'ecriture chez l'appelant.",
+      "utilisateur_courant": "Emu.GetUsrId() : l'id de boot choisi dans la config, jamais lu depuis le firmware ni depuis cellSysutil. C'est la seule notion de \"current\" du module.",
+      "CellUserInfoUserStat": "deux champs seulement, dans cet ordre : id en be32, puis name de 64 octets (CELL_USERINFO_USERNAME_SIZE). Un handler qui ecrit cette structure ecrit les deux champs et rien d'autre ; aucun champ supplementaire a zeroer n'existe.",
+      "CellUserInfoUserList": "tableau de 16 id en be32 (CELL_USERINFO_USER_MAX), pas de compteur : le compte voyage separement dans *listNum.",
+      "cellUserInfoGetStat": "Contrat : id > CELL_SYSUTIL_USERID_MAX (99999999) -> CELL_USERINFO_ERROR_PARAM (0x8002c303) avec le detail informatif \"1\" (parametre userinfo sysutil). id == CELL_SYSUTIL_USERID_CURRENT (0) -> remplace par l'id de boot. Dossier /dev_hdd0/home/%08d/ absent -> CELL_USERINFO_ERROR_NOUSER (0x8002c304). Dossier present mais localusername absent -> CELL_USERINFO_ERROR_INTERNAL (0x8002c302). Sinon CELL_OK et ecriture de stat->id (id effectif, donc l'id de boot si 0 a ete passe) et stat->name (pseudo localusername). stat == nullptr est tolere : CELL_OK sans rien ecrire. Aucun autre code, aucun BUSY.",
+      "cellUserInfoGetStat_pieges": "Le test de validite de id ne verifie pas que l'utilisateur existe avant de construire le chemin ; le cas \"pas de dossier\" est donc NOUSER et non PARAM. Et 0 n'est pas un id invalide, c'est le selecteur \"courant\".",
+      "cellUserInfoGetList": "Contrat : si listNum est nul, PARAM (0x8002c303) sauf si listBuf est nul ET currentUserId non nul -- donc la seule requete toleree sans listNum est \"donne-moi juste l'id courant\". Avec listNum, balaye home/, retient les dossiers a 8 chiffres numeriques portant un localusername, plafonne a 16 entrees et journalise un warning pour chaque utilisateur en trop (il n'est pas renvoye et ne provoque pas d'erreur). Ecrit *listNum = nombre d'utilisateurs, remplit listBuf->userId[0..15] et met a zero les entrees au-dela, ecrit *currentUserId = id de boot. Chaque pointeur de sortie est optionnel et teste separement : on peut ne demander que listNum, ou listNum + listBuf, etc. Ne renvoie jamais NOUSER : sans aucun utilisateur, n = 0 et CELL_OK. Ne renvoie jamais BUSY : l'enumeration ne touche pas dialog_opened.",
+      "cellUserInfoGetList_ordre": "L'ordre des id renvoyes est l'ordre de lecture du repertoire home/ (fs::dir), pas un tri : deux appels successifs peuvent donner un ordre different apres creation/suppression d'un utilisateur, et le titre ne doit pas s'y fier.",
+      "cellUserInfoSelectUser_ListType": "Selection par type. PARAM (0x8002c303) si listType ou funcSelect est nul. BUSY (0x8002c301) si un dialogue est deja ouvert. Construit la liste selon listType->type : CELL_USERINFO_LISTTYPE_ALL (0) = tous les utilisateurs valides, CELL_USERINFO_LISTTYPE_NOCURRENT (1) = tous sauf l'id de boot ; toute autre valeur est traitee comme ALL (le test n'exclut que le cas NOCURRENT). Si le display manager RSX existe, ouvre le dialogue overlay user_list_dialog avec title = listType->title (chaine vide si pointeur nul ; le pointeur interne n'est pas valide cote vm, seul le pointeur de structure est teste), focus = listType->focus (id d'utilisateur ; CELL_USERINFO_FOCUS_LISTHEAD 0xffffffff = tete de liste) et le drapeau enable_overlay. Pose dialog_opened avant d'ouvrir, et le remet a false en cas d'echec de DRAWING_BEGIN.",
+      "cellUserInfoSelectUser_ListType_callback": "Le contrat du callback, dans cet ordre exact : 1) le dialogue se ferme, 2) dialog_opened repasse a false, 3) CELL_SYSUTIL_DRAWING_END (0x0122) est envoye, 4) seulement ensuite funcSelect est planifie via sysutil_register_cb et s'execute sur le thread de dispatch sysutil, pas sur celui de l'appel. Arguments : resultat = CELL_USERINFO_RET_OK (0) si un utilisateur a ete choisi, CELL_USERINFO_RET_CANCEL (1) si annulation ; stat = un CellUserInfoUserStat qui porte id + name (localusername) si OK, et qui reste a zero (id 0, name vide) si annulation ; userdata = celui de l'appel. Aucun autre code n'est transmis dans ce parametre.",
+      "cellUserInfoSelectUser_SetList": "Selection sur liste imposee. Memes PARAM/BUSY que _ListType. Lit jusqu'a 16 entrees de setList->fixedList->userId (les 0 sont ignores), sans valider l'existence des id ni les pointeurs internes. Cas liste vide (apres filtrage des 0) : la fonction renvoie CELL_OK immediatement, mais funcSelect est appele en differe avec resultat = CELL_USERINFO_ERROR_NOUSER (0x8002c304) et stat a zero -- le code d'erreur passe donc par le callback, pas par la valeur de retour, ce qui est le piege principal de cette fonction. Sinon meme overlay et meme ordre de callback que _ListType, avec title = setList->title et focus = setList->focus.",
+      "repli_sans_overlay": "Quand le display manager RSX est absent (interface native desactivee en config, ou execution headless), _ListType et _SetList ne montrent aucun dialogue : ils journalisent une erreur et planifient un callback qui renvoie l'utilisateur de boot avec CELL_USERINFO_RET_OK, en ignorant le type demande comme la liste fixe. Consequence a respecter : dans ce mode il n'existe aucun chemin CANCEL, le titre recoit toujours un utilisateur \"choisi\", et _SetList n'honore jamais sa liste. Retour CELL_OK.",
+      "valeur_de_retour_overlay": "_ListType et _SetList renvoient l'error_code de la creation/ouverture du dialogue : un retour negatif signifie \"le dialogue n'a pas ete ouvert\", pas \"l'utilisateur a annule\". L'annulation est exclusivement le parametre du callback.",
+      "cellUserInfoEnableOverlay": "void, sans code de retour et sans validation : memorise (enable != 0) dans un atomique et rien d'autre. Ne prend effet que pour les dialogues ouverts ensuite ; pilote la presence du bouton overlay du dialogue, pas le choix utilisateur. Ne renvoie pas BUSY, ne journalise qu'un notice.",
+      "codes_erreur": "CELL_USERINFO_ERROR_BUSY=0x8002c301, CELL_USERINFO_ERROR_INTERNAL=0x8002c302, CELL_USERINFO_ERROR_PARAM=0x8002c303, CELL_USERINFO_ERROR_NOUSER=0x8002c304. Ce sont les seuls codes du module ; il n'existe pas de code CELL_USERINFO_OK distinct de 0.",
+      "codes_divers": "CELL_USERINFO_RET_OK=0, CELL_USERINFO_RET_CANCEL=1 (resultat de callback, pas un error_code) ; CELL_USERINFO_LISTTYPE_ALL=0, CELL_USERINFO_LISTTYPE_NOCURRENT=1 ; CELL_USERINFO_USER_MAX=16, CELL_USERINFO_USERNAME_SIZE=64, CELL_USERINFO_TITLE_SIZE=256 ; CELL_SYSUTIL_USERID_CURRENT=0, CELL_SYSUTIL_USERID_MAX=99999999 ; CELL_USERINFO_FOCUS_LISTHEAD=0xffffffff.",
+      "commandes_sysutil_utilisees": "cellUserInfo n'appelle que CELL_SYSUTIL_DRAWING_BEGIN (0x0121) et CELL_SYSUTIL_DRAWING_END (0x0122) via sysutil_send_system_cmd. Une deuxieme DRAWING_BEGIN sans END est refusee cote sysutil (CELL_SYSUTIL_ERROR_BUSY) : le module repasse donc dialog_opened a false et renvoie BUSY plutot que de laisser l'etat bloque.",
+      "parametre_container": "container est journalise puis ignore dans _ListType comme dans _SetList : RPCS3 ne l'utilise pas, aucune validation."
+    }
+  }
+}
