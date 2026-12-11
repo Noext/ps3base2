@@ -134,3 +134,35 @@ Note d'environnement à conserver : chaque `ps3base` doit être lancé avec
 l'affinité du port et la ligne `place: thread placement` citée ; le même binaire
 fait 1141 flips avec `taskset -c 8,9,10,14,16,18,22` et 0 avec le masque par
 défaut de 40 cœurs.
+
+## 6. État au moment de la reprise Xbox
+
+**Fait** :
+- `unifie` = `048c6dd9`, trois fusions de plus (hle-conformite 3e passe,
+  lego-xbox, plus les hunks `9629ead7`/`3c2c1753`), build vert et **129/129
+  tests**.
+- **GTA PC en jeu** avec `unifie` : 8041 flips, 19-20 img/s, capture
+  `snap_00270.1` décrite dans `09-gta-pc-en-jeu.md` (CJ à pied à Grove Street,
+  HUD 07:07 / $350 / radar).
+- **DLL Xbox UWP construite depuis `unifie`** dans `unif-uwp-xl` :
+  `BUILD_EXIT=0`, PE32+ x86-64, profil GTA (`PS3BASE_UWP_PROFILE=gta`,
+  `BLES02219`), importe `wgpu_native.dll`, 596 MB avec symboles / 67 MB
+  `--strip-debug`. Voir `10-dll-xbox.md`.
+- Recette DLL LEGO pour l'agent LEGO Xbox : `08-recette-dll-lego.md`.
+
+**En cours** : le build **Windows exe** (`/workspace/win-build`, mingw, wgpu
+réel, `-O1` sur le code généré) dans `unif-xl`, désormais seule machine à
+compiler : 55 objets sur ~300. Il a fallu nettoyer la sandbox (huit builds
+concurrents, 191 compilateurs, OOM à répétition) et retirer `-j` à 10 parce que
+chaque fichier PPU lifté coûte 2,5-3 Go.
+
+**Prêt à partir** : `/tmp/unif/vm/` contient `deploy.sh`, `capture.sh`,
+`run-unifie.bat` (CRLF), la séquence `vpad.txt` et un README. Le VM
+`192.168.100.13` répond en SSH (`maxime@`, clé `id_winpc`), session 1 active,
+ffmpeg + `cap-region.ps1` en place. Tout geste graphique doit passer par
+`schtasks /ru maxime /it` : une commande SSH est en session 0 et ne capture rien.
+
+**Piège corrigé** : `WGPU_DIR` pointait sur `third_party/wgpu-native`, absent de
+l'arbre de build, donc le CMake prenait la branche `else()`, compilait le stub et
+aurait produit un exe qui ne rend rien, sans message. Le drop y a été copié et le
+configure définit maintenant `PS3BASE_HAVE_WGPU`.
