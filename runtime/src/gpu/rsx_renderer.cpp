@@ -4201,13 +4201,6 @@ bool draw() {
         win.topology = k.topology_class;
         win.depth_test = dtest;
         win.depth_write = dtest && R(DEPTH_MASK);
-        /* 0.8.278.0 EXPERIENCE (diagnostic ombres): le "caster" du vp d'ombre
-         * (meme vp, ecriture profondeur) est dessine juste avant l'ombre sur
-         * la cible du monde. S'il ecrit la profondeur de la geometrie projetee,
-         * l'ombre qui suit (meme geometrie, LessEqual) passe par egalite. On
-         * coupe son ecriture depth pour trancher. GOWA_SHADOW_NO_CASTER_W=1. */
-        if (std::getenv("GOWA_SHADOW_NO_CASTER_W") && vp->hash == 0xcb94d92b5035401full && win.depth_write)
-            win.depth_write = false;
         win.depth_compare = uint32_t(wgpu::compare_for(depth_op));
         /* 0.8.254.0: meme polygon offset que le vkCmdSetDepthBias Vulkan
          * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU

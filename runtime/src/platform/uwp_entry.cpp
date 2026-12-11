@@ -275,9 +275,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
-    /* 0.8.278.0 EXPERIENCE ombres: coupe l'ecriture profondeur du caster. */
-    SetEnvironmentVariableW(L"GOWA_SHADOW_NO_CASTER_W", L"1");
-    _putenv_s("GOWA_SHADOW_NO_CASTER_W", "1");
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
      * position des draws d'ombre. Journal seul, aucun effet de rendu. */
     SetEnvironmentVariableW(L"GOWA_PASS_TRACE", L"1");
