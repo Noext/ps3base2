@@ -11,9 +11,9 @@ Chiffres du relevé :
 |---|---|
 | modules declares dans le registre HLE de RPCS3 | 153 |
 | fonctions enregistrees (REG_FUNC/REG_FNID) | 3823 |
-| dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2118 |
+| dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2120 |
 | fonctions cachees (REG_HIDDEN_FUNC, sans NID) | 69 |
-| handlers HLE dans notre runtime | 356 |
+| handlers HLE dans notre runtime | 357 |
 | syscalls lv2 implementes chez nous | 191/451 |
 
 Les etats `chez nous` comptent les fonctions que les jeux importent
@@ -27,16 +27,16 @@ n'appelle n'est pas un risque de boot.
 
 | module | RPCS3 | fns | stubs | vars | chez nous | jeux | risque |
 |---|---|---|---|---|---|---|---|
-| `cellSysutil` | partial | 220 | 46 | 1 | 39/48 | 4 | douteux |
+| `cellSysutil` | stub | 220 | 48 | 1 | 39/48 | 4 | douteux |
 | `cellGcmSys` | partial | 100 | 37 | 0 | 40/40 | 4 | cosmétique |
 | `sysPrxForUser` | implemented | 129 | 9 | 9 | 40/40 | 4 | cosmétique |
 | `sys_fs` | partial | 82 | 50 | 0 | 25/25 | 4 | cosmétique |
 | `sys_io` | implemented | 52 | 0 | 0 | 14/19 | 4 | douteux |
 | `sceNpTrophy` | implemented | 22 | 7 | 0 | 13/13 | 4 | cosmétique |
 | `cellAudio` | implemented | 23 | 3 | 0 | 12/12 | 4 | cosmétique |
-| `cellGame` | implemented | 15 | 2 | 4 | 8/12 | 4 | douteux |
+| `cellGame` | implemented | 15 | 2 | 4 | 9/12 | 4 | douteux |
 | `cellSysmodule` | implemented | 18 | 3 | 1 | 6/6 | 4 | cosmétique |
-| `sceNp` | partial | 239 | 77 | 0 | 30/49 | 3 | douteux |
+| `sceNp` | stub | 239 | 77 | 0 | 30/49 | 3 | douteux |
 | `cellSpurs` | partial | 141 | 44 | 0 | 47/47 | 3 | cosmétique |
 | `sys_net` | partial | 95 | 63 | 0 | 2/25 | 3 | douteux |
 | `cellHttp` | stub | 123 | 120 | 0 | 0/20 | 3 | bloquant probable |
@@ -423,7 +423,7 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellGameDataCheck` | gta,lego,rc2,ssx | partial | implemented |
 | `cellGameDeleteGameData` | lego | implemented | absent |
 | `cellGameGetDiscContentInfoUpdatePath` | gta | stub | absent |
-| `cellGameGetParamInt` | gta,rc2,ssx | partial | absent |
+| `cellGameGetParamInt` | gta,rc2,ssx | partial | implemented |
 | `cellGameGetParamString` | gta,lego,rc2,ssx | partial | implemented |
 | `cellGameGetSizeKB` | gta,rc2,ssx | partial | absent |
 | `cellGamePatchCheck` | gta,lego | partial | implemented |
@@ -990,7 +990,7 @@ ou rien.
 | `sys_io` | `cellPadSetActDirect` | 4 | partial | implemented |
 | `sys_io` | `cellPadSetPortSetting` | 4 | implemented | implemented |
 | `cellGame` | `cellGameContentErrorDialog` | 3 | implemented | implemented |
-| `cellGame` | `cellGameGetParamInt` | 3 | partial | absent |
+| `cellGame` | `cellGameGetParamInt` | 3 | partial | implemented |
 | `cellGame` | `cellGameGetSizeKB` | 3 | partial | absent |
 | `cellGame` | `cellGameSetParamString` | 3 | implemented | implemented |
 | `cellGcmSys` | `cellGcmBindTile` | 3 | implemented | LLE |
@@ -1327,10 +1327,10 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | rang | module | fns RPCS3 | stubs RPCS3 | nous | jeux | pourquoi |
 |---|---|---|---|---|---|---|
 | 1 | `sys_fs` | 82 | 50 | 0 | 4 | toute lecture de fichier passe par lui ; nos jeux l'importent deja |
-| 2 | `cellSysutil` | 220 | 46 | 51 | 4 | file de callbacks, cxml (31 symboles), resolution video |
+| 2 | `cellSysutil` | 220 | 48 | 51 | 4 | file de callbacks, cxml (31 symboles), resolution video |
 | 3 | `cellGcmSys` | 100 | 37 | 8 | 4 | initialisation graphique ; deja importe par les quatre |
 | 4 | `cellSaveData` | 12 | 8 | 2 | 3 | sauvegarde : premier ecran de presque tout titre |
-| 5 | `cellGame` | 15 | 2 | 8 | 4 | PARAM.SFO, game data, disque |
+| 5 | `cellGame` | 15 | 2 | 9 | 4 | PARAM.SFO, game data, disque |
 | 6 | `sys_io` | 52 | 0 | 16 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
 | 8 | `cellSpurs` | 141 | 44 | 15 | 3 | job system ; deja importe par trois ports |
 | 9 | `cellFont` | 85 | 69 | 0 | 0 | texte a l'ecran hors GCM |

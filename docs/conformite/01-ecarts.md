@@ -19,7 +19,7 @@ Ordre de lecture : ce qui touche le boot et les sauvegardes d'abord.
 | --- | --- | --- | --- |
 | `ca880504` | cellGame | `cellGameGetParamInt` absent (id invalide rendait OK) : ids 102/103/104, INVALID_ID 0x8002cb25, cle absente -> 0 + OK, pas de Check -> FAILURE | `tests/cellgame.cpp`, 76 checks |
 | `ce5c63c3` | cellNetCtl | le slot de callback etait fige au post : un titre qui s'enregistre apres `NetStartDialogLoadAsync` ne recevait ni LOADED ni FINISHED | `tests/cellNetCtl.cpp`, 141 checks |
-| `3939a9c6` | cellSaveData | `funcStat` : le `result` ecrit par le callback etait ignore, `OK_LAST` n'arretait pas la boucle fichier ; `funcDone` n'etait jamais appele ; `ListDelete` ignorait `fixedList` et rendait `CELL_CANCEL` sans supprimer | `tests/savedata.cpp`, 72 checks |
+| `3939a9c6` + `89ad6f6e` + `c488281a` | cellSaveData | `funcStat` : le `result` ecrit par le callback etait ignore (`OK_LAST` n'arretait pas la boucle fichier) ; `funcDone` n'etait jamais appele ; `ListDelete` ignorait `fixedList`. La revue (`audit/save-review.md`) a refute la suppression directe : `fixedList` est une preselection, la console confirme par dialogue. Suppression desormais **desactivee par defaut** (`PS3BASE_SAVEDATA_DELETE=1`), `sizeKB` mesure avant `remove_all`, `stat_outcome` n'accepte que 1 comme fin | `tests/savedata.cpp`, 80 checks |
 | `6a95b351` | cellOskDialog | `call_guest(code, arg)` envoyait le userdata du titre dans `param` et NULL dans `userdata` ; slot resolu au vidage | `tests/osk_event.cpp`, 14 checks |
 
 Les trois passent dans le sandbox dedie `hle-conformite-xl` (g++, sources du
@@ -36,7 +36,7 @@ Audit de notre code : `audit/save.md`.
 | --- | --- | --- |
 | `funcStat` : un `result` a 1 (`OK_LAST`) ou 2 (`OK_LAST_NOCONFIRM`) **n'arretait pas** la boucle fichier ; nous appelions `funcFile` quand la console n'appelait rien. **Corrige** par `3939a9c6`. | bloquant probable | corrige |
 | `funcDone` n'etait **jamais** appele : `func_done` etait valide puis abandonne. Il est desormais rempli (`CellSaveDataDoneGet`, sizeKB arrondi au KiB) et delivre par entree de `fixedList`. **Corrige** par `3939a9c6`. | bloquant probable | corrige |
-| `cellSaveDataListDelete` ignorait `fixedList` : un titre qui avait choisi ses entrees recevait `CELL_CANCEL` et aucune suppression n'avait lieu. **Corrige** par `3939a9c6` (suppression reelle, `NODATA` si deja absent). | bloquant probable | corrige |
+| `cellSaveDataListDelete` ignorait `fixedList`. **Corrige partiellement** : la preselection est validee et le nom doit appartenir a la liste enumeree ; la suppression reste derriere `PS3BASE_SAVEDATA_DELETE=1` parce que la console confirme par dialogue et que ce runtime n'en a pas. Reponse par defaut : `CELL_CANCEL`, rien de detruit. | douteux | corrige (gated) |
 | Les 8 `cellSaveDataUserFixedImport/Export`, `...ListImport/Export`, `...FixedImport/Export`, `...UserListImport/Export` valident les arguments puis rendent `CELL_OK` **sans copier un octet**. Un jeu qui fait un cross-save croit le transfert fait et lit ensuite un fichier absent. | bloquant probable | verifie |
 | Toute operation `LIST_*` passe par le dialogue bloquant `ShowSaveDataList`. Sans GUI (mode headless, ou overlay refuse), le selecteur vaut `-2` et l'appel rend `CELL_CANCEL` : un `ListSave`/`ListLoad` au demarrage echoue, et le code n'est pas un `CELL_SAVEDATA_*`. | bloquant probable | verifie |
 | `cellSaveDataGetEnableOverlay` rend 0 (`todo` + constante), donc « overlay desactive » en permanence, quelle que soit la configuration du jeu. | douteux | verifie |

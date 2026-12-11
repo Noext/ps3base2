@@ -2,9 +2,9 @@
  "rpcs3_root": "/root/Dev/ps3/refs/rpcs3",
  "rpcs3_modules": 153,
  "rpcs3_functions": 3823,
- "rpcs3_stubs": 2118,
+ "rpcs3_stubs": 2120,
  "rpcs3_hidden": 69,
- "ours_hle": 356,
+ "ours_hle": 357,
  "ours_syscalls": 191,
  "ours_syscalls_total": 451,
  "modules": {
@@ -1156,7 +1156,7 @@
   },
   "cellSysutil": {
    "fns": 220,
-   "stubs": 46,
+   "stubs": 48,
    "vars": 1,
    "ours": 39,
    "ours_absent": 9,
@@ -1277,7 +1277,7 @@
      "name": "cellHddGameSetSystemVer",
      "nid": "9CA9FFA7",
      "kind": "function",
-     "rpcs3_state": "partial",
+     "rpcs3_state": "stub",
      "file": "cellGame.cpp"
     },
     {
@@ -1301,7 +1301,7 @@
      "name": "cellGameDataSetSystemVer",
      "nid": "523A96C4",
      "kind": "function",
-     "rpcs3_state": "partial",
+     "rpcs3_state": "stub",
      "file": "cellGame.cpp"
     },
     {
@@ -2929,7 +2929,7 @@
      "file": "cellWebBrowser.cpp"
     }
    ],
-   "fiche": "partial"
+   "fiche": "stub"
   },
   "cellAuthDialogUtility": {
    "fns": 3,
@@ -6598,8 +6598,8 @@
    "fns": 15,
    "stubs": 2,
    "vars": 4,
-   "ours": 8,
-   "ours_absent": 4,
+   "ours": 9,
+   "ours_absent": 3,
    "games": [
     "gta",
     "lego",
@@ -27674,7 +27674,7 @@
      "file": "sceNp.cpp"
     }
    ],
-   "fiche": "partial"
+   "fiche": "stub"
   },
   "sceNp2": {
    "fns": 80,
@@ -35761,8 +35761,8 @@
      "module": "cellGame",
      "name": "cellGameGetParamInt",
      "nid": "B7A45CAF",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetParamInt"
     },
     {
      "module": "cellGame",
@@ -37663,8 +37663,8 @@
      "module": "cellGame",
      "name": "cellGameGetParamInt",
      "nid": "B7A45CAF",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetParamInt"
     },
     {
      "module": "cellGame",
@@ -41677,8 +41677,8 @@
      "module": "cellGame",
      "name": "cellGameGetParamInt",
      "nid": "B7A45CAF",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetParamInt"
     },
     {
      "module": "cellGame",
@@ -44269,6 +44269,407 @@
     }
    }
   },
+  "cxml.json": {
+   "family": "cxml",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/Cell/Modules/sceNp.cpp",
+    "rpcs3/Emu/Cell/PPUModule.cpp"
+   ],
+   "modules": {
+    "cellSysutil": {
+     "state": "stub",
+     "notes": "La bibliotheque cxml n'est pas un module: ce sont 31 symboles C++ enregistres dans le PRX cellSysutil avec REG_FUNC sur leur nom mangla. Les 31 ont un corps unique, UNIMPLEMENTED_FUNC puis CELL_OK. Aucun en-tete cxml n'existe dans le depot (aucun .h, aucun fichier cxml*, seule autre trace: 8 _sce_np_sysutil_*_packet dans sceNp.cpp, elles aussi en todo). RPCS3 ne documente donc que la SURFACE (noms, arite, types), pas le comportement du parseur: le contrat ci-dessous est deduit du mangling, jamais d'un corps."
+    },
+    "sceNp": {
+     "state": "stub",
+     "notes": "8 fonctions _sce_np_sysutil_* (_Z27/_Z29/_Z31/_Z32/_Z33/_Z36/_Z40) prennent un cxml::Document&, un cxml::Element& et/ou un sysutil_cxmlutil::FixedMemory*: ce sont les producteurs/consommateurs NP des documents cxml (paquets de presence et de commerce). Toutes en todo, aucune n'ecrit de document."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml7Element11AppendChildERS0_",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8DocumentC1Ev",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8DocumentD1Ev",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document5ClearEv",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document5WriteEPFiPKvjPvES3_",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, writer jamais appele"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document12RegisterFileEPKvjPNS_4FileE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document13CreateElementEPKciPNS_7ElementE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, Element non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document14SetHeaderMagicEPKc",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document16CreateFromBufferEPKvjb",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK: succes annonce sans parse"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN4cxml8Document18GetDocumentElementEv",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0: racine nulle"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml4File7GetAddrEv",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml7Element12GetAttributeEPKcPNS_9AttributeE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, Attribute non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml7Element13GetFirstChildEv",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml7Element14GetNextSiblingEv",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml9Attribute6GetIntEPi",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, int non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZNK4cxml9Attribute7GetFileEPNS_4FileE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil6SetIntERKN4cxml7ElementEPKci",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil6GetIntERKN4cxml7ElementEPKcPi",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, int non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil7SetFileERKN4cxml7ElementEPKcRKNS0_4FileE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil8GetFloatERKN4cxml7ElementEPKcPf",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, float non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil8SetFloatERKN4cxml7ElementEPKcf",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil9GetStringERKN4cxml7ElementEPKcPS5_Pj",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, ni pointeur ni taille"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil9SetStringERKN4cxml7ElementEPKcS5_",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil16CheckElementNameERKN4cxml7ElementEPKc",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0 = tout nom accepte"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil16FindChildElementERKN4cxml7ElementEPKcS5_S5_",
+     "why": "UNIMPLEMENTED_FUNC, renvoie 0"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN8cxmlutil7GetFileERKN4cxml7ElementEPKcPNS0_4FileE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, File non ecrit"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN16sysutil_cxmlutil11FixedMemory3EndEi",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN16sysutil_cxmlutil11FixedMemory5BeginEi",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, aucun pool cree"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN16sysutil_cxmlutil11FixedMemory8AllocateEN4cxml14AllocationTypeEPvS3_jPS3_Pj",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, ni adresse ni taille"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN16sysutil_cxmlutil12PacketWriter5WriteEPKvjPv",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK, aucun octet emis"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "_ZN16sysutil_cxmlutil12PacketWriterC1EiiRN4cxml8DocumentE",
+     "why": "UNIMPLEMENTED_FUNC, CELL_OK"
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellSysutil",
+     "name": "cxml::Element::GetText (ou equivalent)",
+     "why": "aucun accesseur de texte parmi les 31: un titre qui lit le contenu textuel d'un noeud appelle une fonction que RPCS3 n'enregistre pas; son NID restera non resolu"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cxml::Element::GetName",
+     "why": "aucun REG_FUNC; la discrimination de nom passe par cxmlutil::CheckElementName, pas par un getter"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cxml::Attribute::GetString / GetFloat",
+     "why": "seuls GetInt et GetFile existent pour Attribute; l'asymetrie avec cxmlutil (qui a GetString/GetFloat sur Element) laisse penser que la console exporte d'autres accesseurs, non enregistres ici"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cxml::Element::GetAttributeCount / GetChildCount",
+     "why": "aucun compteur exporte: le parcours est obligatoirement first-child / next-sibling"
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cxml 2eme generation (Document2, Node)",
+     "why": "aucun symbole cxml2/Node dans le depot; les noms Node/Attribute cites en amont n'existent pas comme exports"
+    }
+   ],
+   "extra": {
+    "registration": "Les NID ne sont pas ecrits en dur: REG_FUNC(cellSysutil, nom_mangl) calcule le NID par ppu_generate_id (PPUModule.cpp:58), c'est-a-dire les 4 premiers octets du SHA-1 de (nom mangla ++ 0x6759659904250490566427499489741A) lus en little-endian. Les noms mangl\u00e9s ci-dessous sont donc la source du NID: les renommer change le NID.",
+    "abi": "Fonctions membres C++ Itanium: this dans r3, arguments suivants en r4..r10, valeur de retour dans r3. RPCS3 declare les 31 en error_code et renvoie 0: pour les getters sans parametre de sortie (GetDocumentElement, GetFirstChild, GetNextSibling, File::GetAddr) le 0 est la valeur de retour elle-meme, donc un pointeur nul; pour les constructeurs/destructeurs (C1/D1) il n'y a pas de valeur de retour contractuelle et r3 ne doit pas etre lu comme un code.",
+    "contract": "Un Document est un pool d'allocation sur un buffer fourni par le titre; CreateFromBuffer(buf,size,bool) le remplit d'un arbre, GetDocumentElement rend la racine (pointeur, pas de parametre de sortie), et tout parcours se fait uniquement par GetFirstChild/GetNextSibling + CheckElementName + GetAttribute/GetInt, sans compteur ni acces par nom. RPCS3 ne fournit aucun corps: il renvoie CELL_OK partout et n'ecrit aucune sortie.",
+    "call_order": "Ordre typique deduit de la seule surface exportee, non observe dans RPCS3: FixedMemory::Begin(taille) sur un buffer du titre -> Document::Document() -> CreateFromBuffer(blob, taille, drapeau) -> GetDocumentElement() -> boucle GetFirstChild/GetNextSibling avec CheckElementName, GetAttribute + Attribute::GetInt, cxmlutil::GetString/GetFloat -> Document::~Document() -> FixedMemory::End(). Le chemin d'ecriture est l'inverse: CreateElement/AppendChild/SetString/SetInt puis Write(writer,arg) ou PacketWriter.",
+    "fixed_memory": "Aucune taille n'est fixee par RPCS3 (aucun en-tete cxml dans le depot): le buffer appartient au jeu, FixedMemory::Begin/End ne font que l'encadrer et Allocate(cxml::AllocationType, void*, void*, u32, void**, u32*) y repond une adresse et une taille. Toute constante de taille presente dans un code PS3 vient de l'en-tete SDK (cell/sysutil_cxmlutil.h), absent d'ici: elle ne doit pas etre inventee, elle doit etre relevee chez le titre ou dans le SDK.",
+    "error_codes": "Exposes: aucun. Aucune constante CXML_E* n'existe dans le depot; le seul code observable est 0 (CELL_OK), y compris pour un buffer non parse et pour un nom d'element faux. Les valeurs reelles sont dans l'en-tete SDK, non vendore ici: a etablir avant de coder des refus, sans les deviner.",
+    "today": "Ce qu'un jeu obtient aujourd'hui, sans changement: CreateFromBuffer renvoie CELL_OK, GetDocumentElement renvoie 0, donc la racine est NULL. Un titre qui teste la racine prend sa branche d'erreur; un titre qui la dereference fault. GetFirstChild/GetNextSibling rendent 0 donc la boucle de parcours s'arrete au premier tour: le document est vide. GetAttribute/GetInt/GetString/GetFloat ecrivent leurs sorties mais pas le pointeur: ils renvoient CELL_OK et laissent la pile de l'appelant intacte, donc les valeurs lues sont indeterminees. CheckElementName renvoie 0 pour tout nom, donc tout test de nom reussit. Write n'appelle jamais le writer. C'est le cas 'succes faux' type: tout dit OK, rien n'existe.",
+    "minimal_parser": "Ce qu'un parseur minimal doit accepter pour qu'un titre cesse de lire un document vide: XML texte avec declaration <?xml ... ?>, commentaires, elements imbriques, balises auto-fermantes, attributs en guillemets simples ou doubles, entites nommees et numeriques (&lt; &gt; &amp; &quot; &apos; &#NN; &#xNN;) et contenu textuel entre balises conserve; une liste chainee first-child / next-sibling en ordre document pour que le parcours du jeu visite tous les noeuds; comparaison de noms a l'octet pres; GetInt en decimal (et 0x si un titre en depend), GetFloat en notation C. Le meme arbre doit etre constructible par CreateElement/AppendChild et serialisable par Write, sinon les paquets NP restent vides. Un buffer qui ne parse pas doit renvoyer un code non nul et le logguer, jamais CELL_OK.",
+    "symbols": [
+     {
+      "name": "_ZN4cxml7Element11AppendChildERS0_",
+      "nid": "58B963E5",
+      "state": "stub",
+      "notes": "Element::AppendChild(Element&): renvoie 0 sans lier le noeud; l'arbre construit par le jeu reste inchange."
+     },
+     {
+      "name": "_ZN4cxml8DocumentC1Ev",
+      "nid": "CFAD36DE",
+      "state": "stub",
+      "notes": "Document::Document(): ne pose aucun pointeur interne; l'objet reste dans l'etat du buffer appelant, souvent zero."
+     },
+     {
+      "name": "_ZN4cxml8DocumentD1Ev",
+      "nid": "5EC145E2",
+      "state": "stub",
+      "notes": "Document::~Document(): ne libere rien; sans effet, y compris apres un vrai parse."
+     },
+     {
+      "name": "_ZN4cxml8Document5ClearEv",
+      "nid": "7F4E4139",
+      "state": "stub",
+      "notes": "Document::Clear(): ne detruit aucun noeud; le pool n'est pas remis a zero."
+     },
+     {
+      "name": "_ZN4cxml8Document5WriteEPFiPKvjPvES3_",
+      "nid": "75AA7373",
+      "state": "stub",
+      "notes": "Document::Write(writer,arg): le callback n'est jamais appele; la serialisation produit zero octet."
+     },
+     {
+      "name": "_ZN4cxml8Document12RegisterFileEPKvjPNS_4FileE",
+      "nid": "D3CDD694",
+      "state": "stub",
+      "notes": "Document::RegisterFile(blob,size,File*): rien n'est enregistre et le File* de sortie n'est pas ecrit."
+     },
+     {
+      "name": "_ZN4cxml8Document13CreateElementEPKciPNS_7ElementE",
+      "nid": "6BA1D72F",
+      "state": "stub",
+      "notes": "Document::CreateElement(nom,int,Element*): aucun noeud alloue, sortie non ecrite."
+     },
+     {
+      "name": "_ZN4cxml8Document14SetHeaderMagicEPKc",
+      "nid": "2CD62587",
+      "state": "stub",
+      "notes": "Document::SetHeaderMagic(char*): le magic n'est memorise nulle part; Write ne l'ecrira pas."
+     },
+     {
+      "name": "_ZN4cxml8Document16CreateFromBufferEPKvjb",
+      "nid": "6EEE1B61",
+      "state": "stub",
+      "notes": "Document::CreateFromBuffer(buf,size,bool): point de rupture. Renvoie CELL_OK, donc 'parse reussi', alors qu'aucun noeud n'existe."
+     },
+     {
+      "name": "_ZN4cxml8Document18GetDocumentElementEv",
+      "nid": "8AD11D24",
+      "state": "stub",
+      "notes": "Document::GetDocumentElement(): pas de parametre de sortie, la racine EST la valeur de retour; RPCS3 renvoie 0, donc Element* nul."
+     },
+     {
+      "name": "_ZNK4cxml4File7GetAddrEv",
+      "nid": "79EFF338",
+      "state": "stub",
+      "notes": "File::GetAddr() const: renvoie 0 au lieu de l'adresse du blob enregistre."
+     },
+     {
+      "name": "_ZNK4cxml7Element12GetAttributeEPKcPNS_9AttributeE",
+      "nid": "1C5F3492",
+      "state": "stub",
+      "notes": "Element::GetAttribute(nom,Attribute*): CELL_OK sans ecrire la sortie; le jeu lit sa propre pile."
+     },
+     {
+      "name": "_ZNK4cxml7Element13GetFirstChildEv",
+      "nid": "54CC1C3F",
+      "state": "stub",
+      "notes": "Element::GetFirstChild() const: renvoie 0, donc aucun premier fils; la boucle de parcours s'arrete."
+     },
+     {
+      "name": "_ZNK4cxml7Element14GetNextSiblingEv",
+      "nid": "E7D9F074",
+      "state": "stub",
+      "notes": "Element::GetNextSibling() const: renvoie 0, donc pas de frere suivant."
+     },
+     {
+      "name": "_ZNK4cxml9Attribute6GetIntEPi",
+      "nid": "D526FD70",
+      "state": "stub",
+      "notes": "Attribute::GetInt(int*): CELL_OK sans ecrire l'entier."
+     },
+     {
+      "name": "_ZNK4cxml9Attribute7GetFileEPNS_4FileE",
+      "nid": "4D89A149",
+      "state": "stub",
+      "notes": "Attribute::GetFile(File*): CELL_OK sans ecrire la sortie."
+     },
+     {
+      "name": "_ZN8cxmlutil6SetIntERKN4cxml7ElementEPKci",
+      "nid": "E77FAFB5",
+      "state": "stub",
+      "notes": "cxmlutil::SetInt(Element const&,nom,int): n'ecrit aucun attribut."
+     },
+     {
+      "name": "_ZN8cxmlutil6GetIntERKN4cxml7ElementEPKcPi",
+      "nid": "134034CE",
+      "state": "stub",
+      "notes": "cxmlutil::GetInt(Element const&,nom,int*): CELL_OK, sortie non ecrite; les valeurs lues par le jeu sont indeterminees."
+     },
+     {
+      "name": "_ZN8cxmlutil7SetFileERKN4cxml7ElementEPKcRKNS0_4FileE",
+      "nid": "35F7ED00",
+      "state": "stub",
+      "notes": "cxmlutil::SetFile: sans effet."
+     },
+     {
+      "name": "_ZN8cxmlutil8GetFloatERKN4cxml7ElementEPKcPf",
+      "nid": "A971E5A3",
+      "state": "stub",
+      "notes": "cxmlutil::GetFloat: CELL_OK, float non ecrit."
+     },
+     {
+      "name": "_ZN8cxmlutil8SetFloatERKN4cxml7ElementEPKcf",
+      "nid": "933B103D",
+      "state": "stub",
+      "notes": "cxmlutil::SetFloat: sans effet."
+     },
+     {
+      "name": "_ZN8cxmlutil9GetStringERKN4cxml7ElementEPKcPS5_Pj",
+      "nid": "0633EDC2",
+      "state": "stub",
+      "notes": "cxmlutil::GetString(...,char**,u32*): ni le pointeur ni la taille ne sont ecrits."
+     },
+     {
+      "name": "_ZN8cxmlutil9SetStringERKN4cxml7ElementEPKcS5_",
+      "nid": "FB1E70A0",
+      "state": "stub",
+      "notes": "cxmlutil::SetString: sans effet."
+     },
+     {
+      "name": "_ZN8cxmlutil16CheckElementNameERKN4cxml7ElementEPKc",
+      "nid": "4986187C",
+      "state": "stub",
+      "notes": "cxmlutil::CheckElementName(Element const&,char*): renvoie 0 pour n'importe quel nom, donc tout test de discrimination reussit."
+     },
+     {
+      "name": "_ZN8cxmlutil16FindChildElementERKN4cxml7ElementEPKcS5_S5_",
+      "nid": "6AF9FD89",
+      "state": "stub",
+      "notes": "cxmlutil::FindChildElement: renvoie 0, ne cherche rien. Arite 4 (element + 3 chaines) certaine par le mangling, semantique non etablie."
+     },
+     {
+      "name": "_ZN8cxmlutil7GetFileERKN4cxml7ElementEPKcPNS0_4FileE",
+      "nid": "505FA917",
+      "state": "stub",
+      "notes": "cxmlutil::GetFile: CELL_OK, File non ecrit."
+     },
+     {
+      "name": "_ZN16sysutil_cxmlutil11FixedMemory3EndEi",
+      "nid": "40719C8C",
+      "state": "stub",
+      "notes": "FixedMemory::End(int): ne rend rien, le pool ne revient pas a son etat initial."
+     },
+     {
+      "name": "_ZN16sysutil_cxmlutil11FixedMemory5BeginEi",
+      "nid": "B47470E1",
+      "state": "stub",
+      "notes": "FixedMemory::Begin(int): n'initialise aucun pool dans le buffer du jeu; les Allocate suivants ne peuvent rien rendre."
+     },
+     {
+      "name": "_ZN16sysutil_cxmlutil11FixedMemory8AllocateEN4cxml14AllocationTypeEPvS3_jPS3_Pj",
+      "nid": "B59872EF",
+      "state": "stub",
+      "notes": "FixedMemory::Allocate(type,void*,void*,u32,void**,u32*): CELL_OK, ni adresse ni taille allouee; le type est un enum cxml::AllocationType non defini dans le depot."
+     },
+     {
+      "name": "_ZN16sysutil_cxmlutil12PacketWriter5WriteEPKvjPv",
+      "nid": "7FC8F72C",
+      "state": "stub",
+      "notes": "PacketWriter::Write(buf,size,arg): n'emet aucun octet vers le packet sysutil."
+     },
+     {
+      "name": "_ZN16sysutil_cxmlutil12PacketWriterC1EiiRN4cxml8DocumentE",
+      "nid": "20957CD4",
+      "state": "stub",
+      "notes": "PacketWriter::PacketWriter(int,int,Document&): ne lie pas le document au packet; les deux int sont la taille et un mode suppose."
+     }
+    ]
+   }
+  },
   "fs.json": {
    "family": "fs",
    "rpcs3_files": [
@@ -44916,6 +45317,366 @@
      "enregistrement": "27 REG_FUNC sous 'cellUsbPspcm' : Init, End, CalcPoolSize, Register, Unregister, GetAddr, puis Bind/BindAsync/WaitBindAsync/PollBindAsync/CancelBind, Close, Send/SendAsync/WaitSendAsync/PollSendAsync, Recv/RecvAsync/WaitRecvAsync/PollRecvAsync, Reset/ResetAsync/WaitResetAsync/PollResetAsync, WaitData/PollData/CancelWaitData.",
      "codes_erreur": "CellUsbpspcmError : 0x80110401 NOT_INITIALIZED, 0x80110402 ALREADY, 0x80110403 INVALID, 0x80110404 NO_MEMORY, 0x80110405 BUSY, 0x80110406 INPROGRESS, 0x80110407 NO_SPACE, 0x80110408 CANCELED, 0x80110409 RESETTING, 0x8011040A RESET_END, 0x8011040B CLOSED, 0x8011040C NO_DATA. Aucun n'est jamais renvoye : chaque fonction rend CELL_OK."
     }
+   }
+  },
+  "gamedata.json": {
+   "family": "gamedata",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellGame.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGame.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Loader/PSF.h",
+    "rpcs3/Loader/PSF.cpp"
+   ],
+   "modules": {
+    "cellGame": {
+     "state": "partial",
+     "notes": "Chez nous : BootCheck, PatchCheck, DataCheck, ContentPermit, CreateGameData, GetParamString, SetParamString, ContentErrorDialog et GetParamInt ont un corps reel. Toute la creation/verification de game data manque : aucune occurrence de GameDataCheckCreate/CheckCreate2, GetSizeKB, DeleteGameData, SetSystemVer, ExitBroken ni des variantes HddGame dans runtime/src. Cote RPCS3 ces fonctions sont enregistrees, mais pas dans le meme module : les quatre Check/ExitBroken/SetSystemVer vivent sous cellSysutil, DeleteGameData et GetSizeKB sous cellGame."
+    },
+    "cellSysutil": {
+     "state": "implemented",
+     "notes": "Le sous-ensemble game data de cellSysutil (cellSysutil_GameData_init) est absent chez nous : rien n'y correspond. Deux pieges de lecture RPCS3 a ne pas recopier tels quels : cellHddGameCheck fait un ensure(game_dir.size()==9) (un dirName de longueur differente tue l'emulateur au lieu de rendre une erreur), et sa branche de creation est entierement commentee (le dossier USRDIR n'est jamais cree et PARAM.SFO jamais ecrit) alors qu'elle retourne CELL_OK : c'est un faux succes assume, a remplacer par la vraie creation. Les quatres variables g_stat_get/g_stat_set/g_file_param/g_cb_result sont des gvar cachees du module cellGame : les trois pointeurs passes au callback pointent sur ces buffers fixes et sont reutilises a chaque appel."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameSetSystemVer",
+     "why": "chez RPCS3 : log todo puis simple validation de forme, aucun stockage (rien n'est conserve ni ecrit dans PARAM.SFO). Le nom 'cellGameSetSystemVer' n'existe pas : la paire est cellHddGameSetSystemVer / cellGameDataSetSystemVer."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataSetSystemVer",
+     "why": "chez RPCS3 : log todo puis simple validation de forme, aucun stockage. Meme remarque que cellHddGameSetSystemVer."
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataCheckCreate2",
+     "why": "aucune occurrence dans runtime/src : ni declare, ni enregistre. NID 0xC9645C41 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataCheckCreate",
+     "why": "aucune occurrence dans runtime/src. NID 0xE7951DEE (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameCheck",
+     "why": "aucune occurrence dans runtime/src. NID 0x9117DF20 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameCheck2",
+     "why": "aucune occurrence dans runtime/src. NID 0x4BDEC82A (cellSysutil) ; strictement identique a cellHddGameCheck cote RPCS3."
+    },
+    {
+     "module": "cellGame",
+     "name": "cellGameGetSizeKB",
+     "why": "aucune occurrence dans runtime/src. NID 0xEF9D42D5 (cellGame)."
+    },
+    {
+     "module": "cellGame",
+     "name": "cellGameDeleteGameData",
+     "why": "aucune occurrence dans runtime/src. NID 0xB367C6E3 (cellGame)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameSetSystemVer",
+     "why": "aucune occurrence dans runtime/src. NID 0x9CA9FFA7 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataSetSystemVer",
+     "why": "aucune occurrence dans runtime/src. NID 0x523A96C4 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameExitBroken",
+     "why": "aucune occurrence dans runtime/src. NID 0xAFD605B3 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataExitBroken",
+     "why": "aucune occurrence dans runtime/src. NID 0x9949BF82 (cellSysutil)."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellGameDataGetSizeKB",
+     "why": "voisin de la famille, absent aussi chez nous. NID 0xA9B0C1D9 (cellSysutil). Mesure le dossier du dernier cellGameDataCheckCreate2, pas la permission courante."
+    },
+    {
+     "module": "cellSysutil",
+     "name": "cellHddGameGetSizeKB",
+     "why": "voisin de la famille, absent aussi chez nous. NID 0xF82E2EF7 (cellSysutil). Mesure Emu.GetDir() (le dossier de boot HDD game)."
+    }
+   ],
+   "extra": {
+    "functions": [
+     {
+      "name": "cellGameDataCheckCreate2",
+      "args": [
+       "version : u32 \u2014 doit valoir CELL_GAMEDATA_VERSION_CURRENT (0), sinon PARAM",
+       "dirName : const char* \u2014 non NULL, 1..31 caracteres, alphabet [A-Z0-9_-], premier caractere != '_' ; longueur 32 refusee",
+       "errDialog : u32 \u2014 0 = ERRDIALOG_NONE, 1 = ERRDIALOG_ALWAYS (test d'egalite stricte a 1 ; les valeurs 100/101/102 ne declenchent PAS le dialogue ici)",
+       "funcStat : pointeur CellGameDataStatCallback \u2014 non NULL, appele sur le thread appelant",
+       "container : u32 \u2014 journalise puis totalement ignore, aucune validation"
+      ],
+      "out_fields": "CellGameCBResult* (16 octets : result s32, errNeedSizeKB s32, invalidMsg ptr, reserved ptr) ; CellGameDataStatGet* (0x1448 octets, memset a 0 avant remplissage) : hddFreeSizeKB=41942784 (40*1024*1024-256), isNewData=CELL_GAMEDATA_ISNEWDATA_YES(1) si /dev_hdd0/game/<dirName>/PARAM.SFO est absent (erreur de flux) sinon 0, contentInfoPath=\"/dev_hdd0/game/<dirName>\" tronque a 1054+NUL, gameDataPath=le meme +\"/USRDIR\", st_atime_/st_mtime_/st_ctime_=0, sizeKB=-1 (CELL_GAMEDATA_SIZEKB_NOTCALC), sysSizeKB=0, getParam.attribute=0 (ATTR_NORMAL, force meme si le SFO existant en contient un), getParam.parentalLevel=PARENTAL_LEVEL ou 0, getParam.dataVersion=APP_VER sinon VERSION sinon vide, getParam.titleId=TITLE_ID, getParam.title=TITLE, getParam.titleLang[0..19]=TITLE_00..TITLE_19, getParam.resolution et getParam.soundFormat restent a 0 (non lus) ; CellGameDataStatSet* (8 octets : setParam ptr, reserved u32) : setParam pointe sur le gvar g_file_param remis a zero, reserved=0. Les trois pointeurs de sortie sont des adresses fixes (g_cb_result, g_stat_get, g_stat_set) reutilisees d'un appel a l'autre.",
+      "sleep_us": 5000,
+      "cbresult_map": "5000 us avant funcStat (latence disque simulee) puis 2000 us dans la branche OK. result==0 (OK) : si isNewData, setParam NULL -> CELL_GAMEDATA_ERROR_PARAM, sinon creation de <dir>/USRDIR (echec -> CELL_GAME_ERROR_ACCESS_ERROR) puis, si setParam non NULL, reecriture de PARAM.SFO (CATEGORY=\"GD\" seulement en creation, TITLE_ID 16 octets, TITLE, VERSION=dataVersion, PARENTAL_LEVEL, TITLE_00..19 non vides) ; registre invalide -> log + CELL_OK sans ecrire. result==1 (OK_CANCEL) : CELL_OK immediat, rien n'est cree ni ecrit. result==-1 (NOSPACE) / -3 (BROKEN) / -4 (NODATA) / -5 (INVALID) et toute valeur inconnue, y compris -2 qui n'est pas defini : message localise (errNeedSizeKB ou invalidMsg), puis si errDialog==1 dialogue modal d'erreur bloquant (echec du dialogue -> CELL_GAMEDATA_ERROR_INTERNAL), sinon 2000 us ; retour CELL_GAMEDATA_ERROR_CBRESULT dans tous les cas \u2014 le code du callback n'est jamais propage.",
+      "errors": [
+       [
+        "CELL_GAMEDATA_ERROR_PARAM",
+        "0x8002b604"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_BROKEN",
+        "0x8002b606"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_CBRESULT",
+        "0x8002b601"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_INTERNAL",
+        "0x8002b603"
+       ],
+       [
+        "CELL_GAME_ERROR_ACCESS_ERROR",
+        "0x8002cb09"
+       ]
+      ]
+     },
+     {
+      "name": "cellGameDataCheckCreate",
+      "args": [
+       "version : u32",
+       "dirName : const char*",
+       "errDialog : u32",
+       "funcStat : pointeur CellGameDataStatCallback",
+       "container : u32"
+      ],
+      "out_fields": "Identique a cellGameDataCheckCreate2 : RPCS3 delegue sans aucune difference. Le TODO du source annonce que la vraie fonction calcule toujours la taille du game data (la ou CheckCreate2 laisse sizeKB a -1), mais ce comportement n'est pas implemente : ne pas l'inventer.",
+      "sleep_us": 5000,
+      "cbresult_map": "Identique a cellGameDataCheckCreate2 (delegation directe, memes 5000/2000 us, meme mapping OK/OK_CANCEL/erreurs vers CELL_GAMEDATA_ERROR_CBRESULT).",
+      "errors": [
+       [
+        "CELL_GAMEDATA_ERROR_PARAM",
+        "0x8002b604"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_BROKEN",
+        "0x8002b606"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_CBRESULT",
+        "0x8002b601"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_INTERNAL",
+        "0x8002b603"
+       ],
+       [
+        "CELL_GAME_ERROR_ACCESS_ERROR",
+        "0x8002cb09"
+       ]
+      ]
+     },
+     {
+      "name": "cellHddGameCheck",
+      "args": [
+       "version : u32 \u2014 doit valoir 0 (CELL_GAMEDATA_VERSION_CURRENT)",
+       "dirName : const char* \u2014 non NULL, nom valide au sens sysutil (1..31 car., [A-Z0-9_-], pas de '_' en tete) ; RPCS3 ajoute un ensure de longueur exactement 9",
+       "errDialog : u32 \u2014 0 = NONE, 1 = ALWAYS (egalite stricte)",
+       "funcStat : pointeur CellHddGameStatCallback (= CellGameDataStatCallback) \u2014 non NULL",
+       "container : u32 \u2014 ignore"
+      ],
+      "out_fields": "Memes structures que CheckCreate2 (CellHddGameStatGet/Set/Result sont des alias). CellHddGameStatGet : hddFreeSizeKB=41942784, isNewData=CELL_HDDGAME_ISNEWDATA_EXIST(0) si le DOSSIER /dev_hdd0/game/<dirName> existe, NODIR(1) sinon \u2014 attention, ce n'est PAS le critere de creation : la creation est decidee par la presence de PARAM.SFO (new_data), donc un dossier present sans PARAM.SFO donne isNewData=0 avec une branche de creation armee ; sysSizeKB=0, st_*=0, sizeKB=-1, contentInfoPath=dossier, gameDataPath=dossier+\"/USRDIR\". Si le dossier existe, getParam est rempli depuis PARAM.SFO : PARENTAL_LEVEL, ATTRIBUTE, RESOLUTION, SOUND_FORMAT, TITLE, dataVersion=APP_VER sinon VERSION, TITLE_ID, titleLang[0..19] ; si le dossier n'existe pas, getParam est entierement nul. setParam pointe sur g_file_param zeroe.",
+      "sleep_us": 5000,
+      "cbresult_map": "5000 us avant funcStat puis 2000 us dans la branche OK. result==0 (OK) : si new_data (PARAM.SFO absent) et setParam NULL -> CELL_GAMEDATA_ERROR_PARAM ; sinon CELL_OK sans rien creer ni ecrire (la creation de USRDIR et l'ecriture du SFO sont commentees dans RPCS3). result==1 (OK_CANCEL) -> CELL_OK. Autres valeurs (-1/-3/-4/-5/inconnue, -2 non defini) : message localise puis dialogue si errDialog==1 (echec dialogue -> CELL_GAMEDATA_ERROR_INTERNAL), sinon 2000 us, et retour CELL_HDDGAME_ERROR_CBRESULT.",
+      "errors": [
+       [
+        "CELL_HDDGAME_ERROR_PARAM",
+        "0x8002ba04"
+       ],
+       [
+        "CELL_HDDGAME_ERROR_CBRESULT",
+        "0x8002ba01"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_BROKEN",
+        "0x8002b606"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_PARAM",
+        "0x8002b604"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_INTERNAL",
+        "0x8002b603"
+       ]
+      ]
+     },
+     {
+      "name": "cellHddGameCheck2",
+      "args": [
+       "version : u32",
+       "dirName : const char*",
+       "errDialog : u32",
+       "funcStat : pointeur CellHddGameStatCallback",
+       "container : u32"
+      ],
+      "out_fields": "Identique a cellHddGameCheck (delegation directe, aucune difference de RPCS3).",
+      "sleep_us": 5000,
+      "cbresult_map": "Identique a cellHddGameCheck.",
+      "errors": [
+       [
+        "CELL_HDDGAME_ERROR_PARAM",
+        "0x8002ba04"
+       ],
+       [
+        "CELL_HDDGAME_ERROR_CBRESULT",
+        "0x8002ba01"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_BROKEN",
+        "0x8002b606"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_PARAM",
+        "0x8002b604"
+       ],
+       [
+        "CELL_GAMEDATA_ERROR_INTERNAL",
+        "0x8002b603"
+       ]
+      ]
+     },
+     {
+      "name": "cellGameGetSizeKB",
+      "args": [
+       "size : s32* \u2014 non NULL, ecrit avant tout test de verrou (0 en cas d'echec)"
+      ],
+      "out_fields": "*size = taille du dossier / 1024 en KB, s32. Dossier mesure : le dossier temporaire _GDATA_* s'il existe (juste apres cellGameCreateGameData), sinon /dev_hdd0/game/<dir de la derniere permission>. *size est remis a 0 des l'entree, avant la prise du verrou, donc un echec laisse 0 et non la valeur precedente.",
+      "sleep_us": 200000,
+      "cbresult_map": "Aucun callback. Prise d'un verrou d'acces partage non bloquant sur content_permission : indisponible -> CELL_GAME_ERROR_FAILURE (pas BUSY). Puis mesure recursive du dossier puis sommeil egal a 200000 us moins le temps deja consomme (1000 us si la mesure a echoue). Dossier absent -> CELL_OK avec *size=0 (cas normal avant la creation effective). Mesure impossible alors que le dossier existe -> CELL_GAME_ERROR_ACCESS_ERROR.",
+      "errors": [
+       [
+        "CELL_GAME_ERROR_PARAM",
+        "0x8002cb07"
+       ],
+       [
+        "CELL_GAME_ERROR_FAILURE",
+        "0x8002cb22"
+       ],
+       [
+        "CELL_GAME_ERROR_ACCESS_ERROR",
+        "0x8002cb09"
+       ]
+      ]
+     },
+     {
+      "name": "cellGameDeleteGameData",
+      "args": [
+       "dirName : const char* \u2014 non NULL, nom valide au sens sysutil (1..31 car., [A-Z0-9_-], pas de '_' en tete)"
+      ],
+      "out_fields": "Aucune structure de sortie, seulement un code. Suppression recursive de /dev_hdd0/game/<dirName> via le VFS hdd0 (fichiers reels).",
+      "sleep_us": 0,
+      "cbresult_map": "Aucun callback, aucun sommeil. Verrou : tente d'abord un verrou exclusif non bloquant sur content_permission ; s'il est indisponible, tente un verrou d'acces puis, si celui-ci echoue aussi, recommence en boucle serree (pas de sommeil). Regles : suppression de son propre dossier de boot (CATEGORY GD et nom egal au dossier de boot) -> NOTSUPPORTED ; dossier deja verifie par cellGameDataCheck comme game data creatable (meme nom, can_create) -> NOTSUPPORTED ; PARAM.SFO absent -> NOTFOUND (rien a supprimer) ; CATEGORY du SFO != \"GD\" et erreur de chargement != flux -> NOTSUPPORTED (un game data HG n'est pas supprimable, malgre le commentaire ERROR_BROKEN) ; TITLE_ID different du titre courant -> simple log d'erreur, la suppression a lieu ; echec de la suppression -> ACCESS_ERROR.",
+      "errors": [
+       [
+        "CELL_GAME_ERROR_PARAM",
+        "0x8002cb07"
+       ],
+       [
+        "CELL_GAME_ERROR_NOTFOUND",
+        "0x8002cb04"
+       ],
+       [
+        "CELL_GAME_ERROR_NOTSUPPORTED",
+        "0x8002cb21"
+       ],
+       [
+        "CELL_GAME_ERROR_ACCESS_ERROR",
+        "0x8002cb09"
+       ]
+      ]
+     },
+     {
+      "name": "cellHddGameSetSystemVer",
+      "args": [
+       "systemVersion : const char* \u2014 non NULL, exactement 7 caracteres de la forme \"NN.NNNN\" (chiffres en 0,1,3,4,5,6 et '.' en 2)"
+      ],
+      "out_fields": "Aucune sortie. La valeur n'est ni conservee ni ecrite dans PARAM.SFO : l'appel est une pure validation de forme.",
+      "sleep_us": 0,
+      "cbresult_map": "Aucun callback. Forme invalide ou pointeur NULL -> CELL_HDDGAME_ERROR_PARAM ; sinon CELL_OK. Le log RPCS3 est un todo, ce qui ne doit pas faire croire a un stockage.",
+      "errors": [
+       [
+        "CELL_HDDGAME_ERROR_PARAM",
+        "0x8002ba04"
+       ]
+      ]
+     },
+     {
+      "name": "cellGameDataSetSystemVer",
+      "args": [
+       "systemVersion : const char* \u2014 non NULL, exactement 7 caracteres \"NN.NNNN\""
+      ],
+      "out_fields": "Aucune sortie, aucun stockage : validation de forme uniquement.",
+      "sleep_us": 0,
+      "cbresult_map": "Aucun callback. Forme invalide ou NULL -> CELL_GAMEDATA_ERROR_PARAM ; sinon CELL_OK.",
+      "errors": [
+       [
+        "CELL_GAMEDATA_ERROR_PARAM",
+        "0x8002b604"
+       ]
+      ]
+     },
+     {
+      "name": "cellHddGameExitBroken",
+      "args": [],
+      "out_fields": "Aucune sortie. Ouvre un dialogue d'erreur modal (type erreur, bouton OK, annulation desactivee) avec le message localise CELL_HDD_GAME_EXIT_BROKEN et un callback qui demande la sortie du jeu (CELL_SYSUTIL_REQUEST_EXITGAME). L'appel bloque jusqu'a la fermeture du dialogue.",
+      "sleep_us": 0,
+      "cbresult_map": "Aucun funcStat. Retourne toujours CELL_OK, y compris si l'ouverture du dialogue echoue : dans ce cas la sortie du jeu est demandee directement, sans code d'erreur.",
+      "errors": []
+     },
+     {
+      "name": "cellGameDataExitBroken",
+      "args": [],
+      "out_fields": "Aucune sortie. Meme dialogue modal que cellHddGameExitBroken avec le message localise CELL_GAME_DATA_EXIT_BROKEN, callback de sortie du jeu.",
+      "sleep_us": 0,
+      "cbresult_map": "Aucun funcStat. Retourne toujours CELL_OK, dialogue ouvert ou non.",
+      "errors": []
+     },
+     {
+      "name": "cellGameGetParamInt",
+      "args": [
+       "id : s32 \u2014 102 PARENTAL_LEVEL, 103 RESOLUTION, 104 SOUND_FORMAT ; tout autre id -> CELL_GAME_ERROR_INVALID_ID",
+       "value : s32* \u2014 non NULL, ecrit apres 2000 us et lecture du PARAM.SFO en memoire"
+      ],
+      "out_fields": "*value = valeur entiere du SFO, 0 si la cle est absente (avec un simple warning). Non detaille : deja corrige chez nous.",
+      "sleep_us": 2000,
+      "cbresult_map": "Aucun callback. Verrou d'acces indisponible -> CELL_GAME_ERROR_FAILURE ; id hors des trois valeurs entieres -> CELL_GAME_ERROR_INVALID_ID ; sinon CELL_OK.",
+      "errors": [
+       [
+        "CELL_GAME_ERROR_PARAM",
+        "0x8002cb07"
+       ],
+       [
+        "CELL_GAME_ERROR_FAILURE",
+        "0x8002cb22"
+       ],
+       [
+        "CELL_GAME_ERROR_INVALID_ID",
+        "0x8002cb25"
+       ]
+      ]
+     }
+    ],
+    "sfo_rules": "PARAM.SFO est lu a l'entree de cellHddGameCheck et de cellGameDataCheckCreate2 depuis /dev_hdd0/game/<dirName>/PARAM.SFO, et son absence (erreur de flux, et elle seule) est ce qui definit isNewData/new_data=YES ; un fichier present mais non-PSF ou corrompu n'est pas \"nouveau\" : il donne un registre vide et CATEGORY=\"\" donc CELL_GAMEDATA_ERROR_BROKEN. Quand les donnees existent, la CATEGORY est verifiee avant tout callback : HDD exige une categorie HDD (2 caracteres, second != 'D', ni \"DG\" ni \"MS\", donc \"GD\" est accepte), GD exige exactement \"GD\" ou \"DG\" ; CATEGORY incoherente -> BROKEN immediat, sans callback. RPCS3 n'ecrit le SFO que dans cellGameDataCheckCreate2 et seulement sur CBRESULT_OK avec setParam non NULL : CATEGORY=\"GD\" uniquement en creation, puis TITLE_ID (16 octets, troncature autorisee), TITLE, VERSION=dataVersion, PARENTAL_LEVEL et TITLE_00..19 non vides, reecriture par fichier temporaire + commit ; si check_registry refuse le registre produit, l'ecriture est abandonnee, CELL_OK est retourne et le prochain chargement verra un SFO inutilisable donc BROKEN. cellHddGameCheck n'ecrit jamais le SFO (code commente) et ne cree pas USRDIR tout en retournant CELL_OK."
    }
   },
   "gcm.json": {
@@ -55119,6 +55880,431 @@
     ]
    }
   },
+  "lv2-fcntl.json": {
+   "family": "lv2",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/sys_fs.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_fs.h"
+   ],
+   "modules": {
+    "sys_fs_fcntl": {
+     "state": "partial",
+     "notes": "syscall 817. Le switch couvre 47 valeurs d'op mais n'a AUCUN label default: les ops non listees, et une bonne moitie des ops listees qui ne font qu'un break, sortent du switch et tombent dans un epilogue commun qui journalise en error 'Unknown operation 0x%08x' et renvoie CELL_OK sans ecrire dans arg. Le contrat n'est donc pas 'un op inconnu echoue' mais 'un op inconnu reussit en silence avec les sorties de l'appelant intactes'. Les ops a corps reel sont: 0x80000004, 0x80000009, 0x8000000a, 0x8000000b, 0xc0000002, 0xc0000006, 0xc0000007, 0xc0000008, 0xc0000015, 0xc000001c, 0xc000001a, 0xe0000012, 0xe0000017, 0xe0000025. Les 33 autres valeurs listees sont des no-op (break) et se comportent exactement comme un op inconnu. Le mode d'echec n'est pas un code de retour mais une structure de sortie non ecrite: l'appelant lit out_code/out_size/out_fd non initialises."
+    }
+   },
+   "stubs": [],
+   "absent": [],
+   "extra": {
+    "ops": [
+     {
+      "op": "0x80000004",
+      "name": "sans nom (commentaire RPCS3: Unknown)",
+      "arg_layout": "aucune structure: un seul u32 a l'adresse arg. 0x00 = u32 valeur (sortie). Aucune en-tete, aucun champ op, aucun fd a l'interieur.",
+      "success": "_size <= 4: ecrit 0 dans le u32, puis break: le controle tombe dans l'epilogue commun, donc retour CELL_OK accompagne du log error 'Unknown operation 0x80000004'. Succes et 'op inconnu' sont ici la meme branche.",
+      "failures": "_size > 4 -> CELL_EINVAL, rien n'est ecrit. Aucun controle de fd (le parametre fd est ignore), aucun controle du pointeur: _arg non mappe provoque un defaut de page invite, pas un code CELL_*.",
+      "out_code": "pas de champ out_code: la valeur ecrite est le u32 lui-meme, toujours 0."
+     },
+     {
+      "op": "0x8000000A",
+      "name": "cellFsReadWithOffset",
+      "arg_layout": "lv2_file_op_rw, 0x38 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd (IGNORE: le code utilise le parametre fd du syscall), 0x14 buf, 0x18 offset u64, 0x20 size u64, 0x28 out_code s32, 0x30 out_size u64.",
+      "success": "lit size octets depuis offset absolu sans deplacer la position du fichier, out_size = octets lus, out_code = CELL_OK, retour CELL_OK. Pour un fd non regulier et size >= 0x100000 le thread est endormi le temps de la lecture (emulation de vitesse).",
+      "failures": "_size < 0x38 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; fichier ouvert en CELL_FS_O_WRONLY -> CELL_EBADF; file->file vide -> CELL_EBADF; file->lock == 2 -> CELL_EIO.",
+      "out_code": "ecrit a CELL_OK uniquement sur le chemin de succes; jamais ecrit sur les chemins d'erreur, donc la structure garde la valeur de l'appelant."
+     },
+     {
+      "op": "0x8000000B",
+      "name": "cellFsWriteWithOffset",
+      "arg_layout": "lv2_file_op_rw, 0x38 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd (ignore), 0x14 buf, 0x18 offset u64, 0x20 size u64, 0x28 out_code s32, 0x30 out_size u64.",
+      "success": "positionne le fichier sur offset, ecrit size octets, restaure la position d'origine, out_size = octets ecrits, out_code = CELL_OK, retour CELL_OK.",
+      "failures": "_size < 0x38 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; fd sans bit d'acces (CELL_FS_O_ACCMODE nul, donc ouvert en lecture seule) -> CELL_EBADF; fichier ouvert en CELL_FS_O_APPEND -> CELL_EBADF; montage read-only (file->mp.read_only ou flag lv2_mp_flag::read_only) -> CELL_EROFS; file->file vide -> CELL_EBADF; file->lock == 2 -> CELL_EIO; file->lock != 0 -> CELL_EBUSY.",
+      "out_code": "ecrit a CELL_OK uniquement sur le chemin de succes; les erreurs sont portees par le retour du syscall, out_code et out_size restent ceux de l'appelant."
+     },
+     {
+      "op": "0x80000009",
+      "name": "cellFsSdataOpenByFd",
+      "arg_layout": "lv2_file_op_09, 0x40 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd, 0x18 offset u64, 0x20 _vtabl2, 0x24 arg1 (0x180), 0x28 arg2 (0x10), 0x2C arg_size, 0x30 arg_ptr, 0x34 _x34, 0x38 out_code s32, 0x3C out_fd u32.",
+      "success": "ouvre une vue EDATA chiffree sur le fd existant a partir de offset, lit l'en-tete SData, cree un nouveau fd de type sdata en lecture seule, out_code = CELL_OK, out_fd = nouveau fd, retour CELL_OK. Le nouveau fd consomme un quota de 16 fd NPDRM.",
+      "failures": "_size < 0x40 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; file->file vide -> CELL_EBADF; en-tete EDATA illisible -> CELL_EFSSPECIFIC; quota de fd epuise -> CELL_EMFILE (out_code et out_fd non ecrits).",
+      "out_code": "CELL_OK + out_fd seulement au succes; le code d'erreur de l'echec est le retour du syscall, pas out_code. Un appelant qui ne teste que out_code lit une valeur non initialisee."
+     },
+     {
+      "op": "0xE0000012",
+      "name": "cellFsGetDirectoryEntries",
+      "arg_layout": "PAS l'enveloppe de 0x1C: le code caste _arg directement sur dir_info (0x10): 0x00 _code s32, 0x04 _size u32, 0x08 ptr (tableau de CellFsDirectoryEntry), 0x0C max u32. Dans l'enveloppe lv2_file_op_dir ce dir_info est place a 0x0C, apres _vtable/op/_x8 (0x1C au total).",
+      "success": "lit AU PLUS UNE entree par appel (meme si max > 1); remplit attribute (mode, uid/gid, atime, mtime, ctime, size, blksize) et entry_name (d_type, d_namlen, d_name); si le montage est read-only les bits d'ecriture du mode sont retires; les max-1 entrees restantes sont zeroisees; _size = nombre lu (0 ou 1), _code = CELL_OK, retour CELL_OK.",
+      "failures": "_size < 0x10 -> CELL_EINVAL; fd qui n'est pas un lv2_dir (fd de fichier) -> CELL_EBADF. Aucun controle du pointeur ptr: un ptr non mappe est un defaut de page invite.",
+      "out_code": "_code = CELL_OK y compris quand 0 entree est lue: la fin de repertoire se lit sur _size == 0, pas sur un code d'erreur. Ne pas attendre CELL_ENOENT."
+     },
+     {
+      "op": "0xE0000017",
+      "name": "cellFsAllocateFileAreaWithoutZeroFill",
+      "arg_layout": "lv2_file_e0000017, 0x28 octets: 0x00 size u32 (doit valoir 0x28), 0x04 _x4 u32 (doit valoir 0x10), 0x08 _x8 u32 (doit valoir 0x20), 0x0C _xc, 0x10 file_path, 0x18 file_size u64, 0x20 out_code u32.",
+      "success": "appelle en interne sys_fs_truncate(file_path, file_size), copie son code dans out_code et renvoie CELL_OK dans TOUS les cas (succes comme echec de troncature).",
+      "failures": "_size < 0x28, ou _x4 != 0x10, ou _x8 != 0x20 -> CELL_EINVAL, rien n'est ecrit. Troncature refusee (chemin absent, droits, etc.): out_code recoit le code d'erreur et le syscall renvoie quand meme CELL_OK.",
+      "out_code": "seul op ou out_code porte le resultat reel (code CELL_* de la troncature, CELL_OK si elle a reussi). C'est le champ a lire, pas le retour du syscall."
+     },
+     {
+      "op": "0xC0000002",
+      "name": "cellFsGetFreeSize (commentaire RPCS3: TODO)",
+      "arg_layout": "lv2_file_c0000002, 0x28 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C path, 0x10 _x10, 0x14 _x14, 0x18 out_code u32, 0x1C out_block_size u32, 0x20 out_block_count u64.",
+      "success": "out_block_size = block_size du montage /dev_hdd0, out_block_count = (40 Gio - 1) / block_size, retour CELL_OK.",
+      "failures": "aucun controle: ni _size, ni fd, ni le champ path (toujours /dev_hdd0), ni les champs _x10/_x14. Ne peut pas echouer autrement que par un defaut de page sur arg.",
+      "out_code": "NON ecrit. Le commentaire du header annonce CELL_ENOSYS mais le corps ne le pose pas: out_code reste la valeur de l'appelant, alors que size/count sont remplis."
+     },
+     {
+      "op": "0xC0000006",
+      "name": "sans nom (commentaire RPCS3: Unknown; appele avant cellFsOpen)",
+      "arg_layout": "lv2_file_c0000006, 0x20 octets: 0x00 size u32 (doit valoir 0x20), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C name_size, 0x10 name, 0x14 _x14 (0), 0x18 out_code u32, 0x1C out_id u32.",
+      "success": "path valide: out_code = CELL_ENOTSUP, out_id = 0, retour CELL_OK. La branche qui rendrait CELL_OK + out_id 0x1b5 pour /dev_hdd1, /dev_usb000, /dev_flash est presente mais desactivee par un if (false).",
+      "failures": "size != 0x20, ou _x4 != 0x10, ou _x8 != 0x18 -> log error puis break, donc retour CELL_OK avec arg intact (out_code/out_id non ecrits).",
+      "out_code": "CELL_ENOTSUP quand les champs de tete sont valides; jamais ecrit quand ils ne le sont pas."
+     },
+     {
+      "op": "0xC0000007",
+      "name": "cellFsArcadeHddSerialNumber",
+      "arg_layout": "lv2_file_c0000007, 0x1C: 0x00 out_code, 0x04 device, 0x08 device_size (0x14), 0x0C model, 0x10 model_size (0x29), 0x14 serial, 0x18 serial_size (0x15).",
+      "success": "out_code = CELL_OK; model et serial sont remplis depuis la configuration de l'emulateur, tronques a la taille fournie. Retour CELL_OK.",
+      "failures": "serial_size == 0 -> CELL_EFAULT (seul cas ou ce code apparait).",
+      "out_code": "CELL_OK des l'entree, avant meme les remplissages."
+     },
+     {
+      "op": "0xC0000008",
+      "name": "cellFsSetDefaultContainer / cellFsSetIoBuffer / cellFsSetIoBufferFromDefaultContainer",
+      "arg_layout": "lv2_file_c0000008, 0x28: 0x00 _x0, 0x04 op, 0x08 _x8, 0x10 container_id u64, 0x18 size u32, 0x1C page_type u32 (0x4000 | CELL_FS_IO_BUFFER_PAGE_SIZE_*), 0x20 out_code.",
+      "success": "fd == 0xFFFFFFFF: fixe le conteneur par defaut (id, cap, used remis a 0), out_code = CELL_OK. Sinon: rend au conteneur la memoire du fd, alloue size aligne sur 0x10000 ou 0x100000, rattache le fd au conteneur, out_code = CELL_OK. Alignement reduit size a 0 -> out_code = CELL_OK sans allocation.",
+      "failures": "fd inconnu -> CELL_EBADF; depassement de la capacite du conteneur par defaut -> CELL_ENOMEM; conteneur inexistant -> CELL_ESRCH; conteneur plein -> CELL_ENOMEM. Ces codes sont des retours, out_code n'est alors pas ecrit.",
+      "out_code": "CELL_OK sur les chemins de succes, y compris le cas degenere size aligne a 0."
+     },
+     {
+      "op": "0xC0000015",
+      "name": "requete USB vid/pid",
+      "arg_layout": "lv2_file_c0000015, 0x20: 0x00 size (0x20), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C path_size, 0x10 path, 0x14 _x14, 0x18 vendorID u16, 0x1A productID u16, 0x1C out_code.",
+      "success": "chemin sur un montage USB: vendorID/productID remplis, out_code = CELL_OK, retour CELL_OK.",
+      "failures": "size != 0x20 ou _x4 != 0x10 ou _x8 != 0x18 -> log error puis break, donc CELL_OK avec arg intact; chemin vide -> CELL_ENOMEM; chemin hors USB: out_code = CELL_ENOTMOUNTED (valeur posee avant le test) et retour CELL_OK.",
+      "out_code": "CELL_ENOTMOUNTED par defaut, CELL_OK seulement si le montage est dev_usb."
+     },
+     {
+      "op": "0xC000001C",
+      "name": "requete USB vid/pid/serial",
+      "arg_layout": "lv2_file_c000001c, 0x60: 0x00 size (0x60), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C path_size, 0x10 path, 0x14 unk1, 0x18 vendorID u16, 0x1A productID u16, 0x1C out_code, 0x20 serial[32] u16.",
+      "success": "comme 0xC0000015, plus le serial encode en UTF-16BE et copie dans serial[32] (tronque); out_code = CELL_OK.",
+      "failures": "meme jeu que 0xC0000015 avec size == 0x60; CELL_ENOMEM sur chemin vide, CELL_ENOTMOUNTED hors USB.",
+      "out_code": "identique a 0xC0000015."
+     },
+     {
+      "op": "0xC000001A",
+      "name": "cellFsSetDiscReadRetrySetting (5731DF45)",
+      "arg_layout": "lv2_file_c000001a, 0x18: 0x00 disc_retry_type, 0x04 _x4, 0x08 _x8 (0x186A0), 0x0C _xC, 0x10 _x10, 0x14 _x14. Aucun out_code.",
+      "success": "retour CELL_OK immediat, sans lire ni ecrire arg et SANS journaliser: c'est le seul op du switch qui ne passe pas par l'epilogue 'Unknown operation'.",
+      "failures": "aucun. Ne peut echouer que sur un defaut de page, et encore: arg n'est jamais dereference.",
+      "out_code": "n'existe pas."
+     },
+     {
+      "op": "0xE0000025",
+      "name": "cellFsSdataOpenWithVersion",
+      "arg_layout": "lv2_file_e0000025, 0x30: 0x00 size (0x30), 0x04 _x4 (0x10), 0x08 _x8 (0x28), 0x0C name_size, 0x10 name, 0x14 _x14, 0x18 _x18, 0x1C _x1c, 0x20 _x20 (16), 0x24 _x24, 0x28 out_code, 0x2C fd.",
+      "success": "ouvre le chemin SData avec l'identifiant 0x18000000010, cree un fd de type sdata, out_code = CELL_OK, fd = nouvel id, retour CELL_OK.",
+      "failures": "size != 0x30 ou _x4 != 0x10 ou _x8 != 0x28 -> log error puis break donc CELL_OK arg intact; echec d'ouverture -> le code de l'ouverture est retourne tel quel (out_code non ecrit); quota epuise -> CELL_EMFILE.",
+      "out_code": "CELL_OK + fd au succes seulement."
+     },
+     {
+      "op": "0x80000006",
+      "name": "cellFsAllocateFileAreaByFdWithInitialData",
+      "arg_layout": "aucune: pas de cast, le corps est vide.",
+      "success": "break: epilogue commun, log error 'Unknown operation 0x80000006', retour CELL_OK. Arg totalement ignore.",
+      "failures": "aucun: l'op ne peut jamais echouer autrement que par un defaut de page sur arg, et arg n'est jamais dereference.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0x80000007",
+      "name": "cellFsAllocateFileAreaByFdWithoutZeroFill",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error 'Unknown operation 0x80000007', retour CELL_OK, arg ignore.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0x80000008",
+      "name": "cellFsChangeFileSizeByFdWithoutAllocation",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error 'Unknown operation 0x80000008', retour CELL_OK, arg ignore.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xC0000003",
+      "name": "cellFsUtilitySetFakeSize",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK, arg ignore.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xC0000004",
+      "name": "cellFsUtilityGetFakeSize",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK, arg ignore: la taille factice n'est jamais rendue.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xC0000016",
+      "name": "ps2disc_8160A811",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xC0000021",
+      "name": "9FDBBA89",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000000",
+      "name": "inconnu (commentaire: cellFsGetBlockSize)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error 'Unknown operation 0xE0000000', retour CELL_OK. La taille de bloc demandee n'est jamais ecrite.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000001",
+      "name": "inconnu (commentaire: cellFsStat)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK. La structure CellFsStat de sortie est laissee intacte.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000003",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000004",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000005",
+      "name": "inconnu (commentaire: cellFsMkdir)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK: la console repond OK meme si le repertoire n'est pas cree.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000006",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000007",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000008",
+      "name": "inconnu (commentaire: cellFsAclRead)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000009",
+      "name": "inconnu (commentaire: cellFsAccess)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK: un test d'acces repond toujours OK, y compris sur un chemin absent.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000A",
+      "name": "inconnu (E3D28395)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000B",
+      "name": "inconnu (commentaire: cellFsRename, FF29F478)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK: le renommage n'est pas fait et l'appelant croit avoir reussi.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000C",
+      "name": "inconnu (commentaire: cellFsTruncate)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000D",
+      "name": "inconnu (commentaire: cellFsUtime)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000E",
+      "name": "inconnu (commentaire: cellFsAclWrite)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000000F",
+      "name": "inconnu (commentaire: cellFsChmod)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK: le mode n'est pas applique.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000010",
+      "name": "inconnu (commentaire: cellFsChown)",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000011",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000015",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000016",
+      "name": "cellFsAllocateFileAreaWithInitialData",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK: aucune allocation n'a lieu.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000018",
+      "name": "cellFsChangeFileSizeWithoutAllocation",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000019",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000001B",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000001D",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000001E",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE000001F",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     },
+     {
+      "op": "0xE0000020",
+      "name": "inconnu",
+      "arg_layout": "aucune: corps vide.",
+      "success": "break: log error, retour CELL_OK.",
+      "failures": "aucun.",
+      "out_code": "aucun champ ecrit."
+     }
+    ],
+    "unknown_op": "Il n'y a aucun label default: le switch se termine et le controle tombe dans un epilogue commun qui journalise au niveau error 'sys_fs_fcntl(): Unknown operation 0x%08x (fd=%d, arg=*0x%x, size=0x%x)' puis renvoie CELL_OK sans avoir touche a arg. Un op non liste n'echoue donc pas: il reussit, ne fait rien, et laisse les structures de sortie de l'appelant dans leur etat anterieur.",
+    "sources": [
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2446 (signature sys_fs_fcntl)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2450 (log trace d'entree)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2454-2464 (0x80000004)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2481-2591 (0x8000000a/0x8000000b)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2593-2644 (0x80000009)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2646-2655 (0xc0000002)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2664-2703 (0xc0000006)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2705-2718 (0xc0000007)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2722-2805 (0xc0000008)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2807-2860 (0xc0000015 / 0xc000001c)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2857-2860 (0xc0000016, 0xc000001a)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2962-3023 (0xe0000012)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3030-3040 (0xe0000017)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3080-3124 (0xe0000025)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3126-3128 (epilogue: log error + return CELL_OK, absence de default)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:402-437 (lv2_file_op, vtable, lv2_file_op_rw 0x38)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:439-461 (lv2_file_op_09 0x40)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:463-486 (lv2_file_e0000025 0x30)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:488-506 (lv2_file_op_dir / dir_info 0x10, enveloppe 0x1c)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:508-519 (lv2_file_c0000002 0x28)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:521-534 (lv2_file_c0000006 0x20)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:536-546 (lv2_file_c0000007 0x1c)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:548-565 (lv2_file_c0000008 0x28)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:568-579 (lv2_file_c0000015 0x20)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:581-610 (lv2_file_c000001a 0x18, lv2_file_c000001c 0x60)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:612-624 (lv2_file_e0000017 0x28)",
+     "rpcs3/Emu/Cell/lv2/sys_fs.h:662 (declaration du syscall)"
+    ]
+   }
+  },
   "media.json": {
    "family": "media",
    "rpcs3_files": [
@@ -63423,6 +64609,238 @@
     }
    }
   },
+  "storage.json": {
+   "family": "storage",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellStorage.cpp",
+    "rpcs3/Emu/Cell/Modules/cellStorage.h",
+    "rpcs3/Emu/Cell/Modules/cellSysCache.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_fs.cpp",
+    "rpcs3/Emu/Cell/ErrorCodes.h"
+   ],
+   "modules": {
+    "cellStorage": {
+     "state": "stub",
+     "notes": "Trois fonctions, toutes enregistrees dans la table d'export du module cellSysutil (cellSysutil_Storage_init appele depuis DECLARE(cellSysutil)), donc aucun PRX cellStorage distinct cote RPCS3. Chacune logue todo, renvoie CELL_OK immediatement et n'arme qu'un funcFinish(CELL_OK, userdata) differe. Aucun octet n'est lu ni ecrit : pas de copie, pas de dialogue overlay, pas de lecture du support, pas de validation d'argument."
+    },
+    "cellSysCache": {
+     "state": "implemented",
+     "notes": "Mount et Clear font un vrai travail sur /dev_hdd1 : repertoire par titre sous <hdd1>/caches/<TITLEID>_<cacheId>/, montage VFS de /dev_hdd1 dessus, suppression du cache precedent, fichier indicateur d'inachevement, et empoisonnement des fichiers ouverts. Les deux fonctions sont enregistrees dans la table d'export cellSysutil (cellSysutil_SysCache_init). GetCacheId n'existe pas du tout chez RPCS3."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellStorage",
+     "name": "cellStorageDataImportMove",
+     "why": "todo, CELL_OK immediat ; seule la copie du nom de destination (version 1) distingue cette variante de cellStorageDataImport, et RPCS3 ne la traite pas non plus"
+    },
+    {
+     "module": "cellStorage",
+     "name": "cellStorageDataImport",
+     "why": "todo, CELL_OK immediat ; aucun fichier importe, aucun callback d'erreur possible"
+    },
+    {
+     "module": "cellStorage",
+     "name": "cellStorageDataExport",
+     "why": "todo, CELL_OK immediat ; aucun fichier exporte, aucun dialogue de selection de support"
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellSysCache",
+     "name": "cellSysCacheGetCacheId",
+     "why": "aucun handler, aucune mention dans le depot : ni enregistre ni declare. La fonction existe sur la console (libsysutil) mais RPCS3 ne la documente pas"
+    }
+   ],
+   "extra": {
+    "cellStorage": {
+     "enregistrement": "REG_FUNC(cellSysutil, ...) pour les trois ; le module hote est cellSysutil, pas cellStorage. Aucune fonction cachee, aucun NID inconnu a cote.",
+     "functions": [
+      {
+       "name": "cellStorageDataImportMove",
+       "state": "stub",
+       "args": [
+        "version : 0 = CELL_STORAGEDATA_VERSION_CURRENT, 1 = CELL_STORAGEDATA_VERSION_DST_FILENAME (permet d'imposer le nom de fichier de destination) ; ignore",
+        "srcMediaFile : chemin du fichier source sur le support (BDVD/USB) ; lu uniquement pour le log (%s), jamais ouvert",
+        "dstHddDir : repertoire de destination sur HDD ; lu uniquement pour le log, jamais cree",
+        "param : CellStorageDataSetParam* ; jamais dereference",
+        "funcFinish : callback unique ; appele par la file sysutil",
+        "container : id de conteneur (0, ou 0xFF pour aucun) ; ignore",
+        "userdata : rendu tel quel au callback"
+       ],
+       "returns": "CELL_OK immediat, sans condition, sans toucher au disque",
+       "callback": "un seul funcFinish(CELL_OK, userdata)"
+      },
+      {
+       "name": "cellStorageDataImport",
+       "state": "stub",
+       "args": [
+        "version : 0 ou 1 ; ignore",
+        "srcMediaFile : fichier du support a importer ; log seulement",
+        "dstHddDir : repertoire HDD cible ; log seulement",
+        "param : CellStorageDataSetParam* ; jamais dereference",
+        "funcFinish : callback unique",
+        "container : ignore",
+        "userdata : rendu tel quel"
+       ],
+       "returns": "CELL_OK immediat",
+       "callback": "un seul funcFinish(CELL_OK, userdata)"
+      },
+      {
+       "name": "cellStorageDataExport",
+       "state": "stub",
+       "args": [
+        "version : 0 ou 1 ; ignore",
+        "srcHddFile : fichier HDD a exporter ; log seulement, jamais ouvert",
+        "dstMediaDir : repertoire du support de destination ; log seulement, jamais cree",
+        "param : CellStorageDataSetParam* ; jamais dereference",
+        "funcFinish : callback unique",
+        "container : ignore",
+        "userdata : rendu tel quel"
+       ],
+       "returns": "CELL_OK immediat",
+       "callback": "un seul funcFinish(CELL_OK, userdata)"
+      }
+     ],
+     "callback_order": "Un seul callback, funcFinish, arme dans la file sysutil et appele au prochain cellSysutilCheckCallback (donc jamais pendant l'appel). Il recoit le pointeur de thread PPU en premier argument cache, puis CELL_OK et userdata ; le resultat est toujours CELL_OK, aucune branche d'echec. cellStorage n'a pas de funcStat : le couple funcStat/ordre LIST-LOAD-SAVE appartient a cellSaveData, pas ici. Un funcFinish nul n'est pas valide non plus : RPCS3 ne le verifie pas et dereference au moment du dispatch.",
+     "pas_de_validation": "version, container, taille de fileSizeMax, nullabilite des chemins et du callback : rien n'est teste. Aucun des cinq codes CELL_STORAGEDATA_ERROR_* n'est produit par RPCS3.",
+     "structures": {
+      "CellStorageDataSetParam": "12 octets : fileSizeMax (be u32, borne haute du fichier a produire), title (pointeur char), reserved (pointeur void). Jamais lu ni ecrit par RPCS3 ; la console s'en sert pour le libelle affiche par l'utilitaire systeme.",
+      "CellStorageDataFinishCallback": "void callback(s32 result, void* userdata), result = code CELL_* ; cote PPU le premier argument visible est le resultat, le pointeur de thread etant passe par l'ABI d'appel RPCS3."
+     },
+     "codes": [
+      [
+       "CELL_STORAGEDATA_ERROR_BUSY",
+       "0x8002BE01"
+      ],
+      [
+       "CELL_STORAGEDATA_ERROR_INTERNAL",
+       "0x8002BE02"
+      ],
+      [
+       "CELL_STORAGEDATA_ERROR_PARAM",
+       "0x8002BE03"
+      ],
+      [
+       "CELL_STORAGEDATA_ERROR_ACCESS_ERROR",
+       "0x8002BE04"
+      ],
+      [
+       "CELL_STORAGEDATA_ERROR_FAILURE",
+       "0x8002BE05"
+      ],
+      [
+       "CELL_STORAGEDATA_VERSION_CURRENT",
+       "0x00000000"
+      ],
+      [
+       "CELL_STORAGEDATA_VERSION_DST_FILENAME",
+       "0x00000001"
+      ],
+      [
+       "CELL_STORAGEDATA_HDD_PATH_MAX",
+       "0x41F (1055)"
+      ],
+      [
+       "CELL_STORAGEDATA_MEDIA_PATH_MAX",
+       "0x400 (1024)"
+      ],
+      [
+       "CELL_STORAGEDATA_FILENAME_MAX",
+       "0x40 (64)"
+      ],
+      [
+       "CELL_STORAGEDATA_FILESIZE_MAX",
+       "0x40000000 (1 Gio)"
+      ],
+      [
+       "CELL_STORAGEDATA_TITLE_MAX",
+       "0x600 (256)"
+      ],
+      [
+       "CELL_STORAGEDATA_IMPORT_FILENAME",
+       "\"IMPORT.BIN\" (constante declaree, jamais utilisee)"
+      ],
+      [
+       "CELL_STORAGEDATA_EXPORT_FILENAME",
+       "\"EXPORT.BIN\" (constante declaree, jamais utilisee)"
+      ]
+     ],
+     "consequence_pour_nous": "Un jeu qui exporte une sauvegarde PS1/PS2 recoit CELL_OK et un callback de succes alors qu'aucun fichier n'existe sur le support. La console, elle, ecrit vraiment le fichier (IMPORT.BIN/EXPORT.BIN nommes dans l'en-tete SDK) et affiche son propre utilitaire de selection de support : ce comportement n'est documente nulle part dans RPCS3. Reproduire RPCS3 a la lettre, c'est mentir au jeu ; la cible console demande la copie reelle."
+    },
+    "cellSysCache": {
+     "enregistrement": "REG_FUNC(cellSysutil, cellSysCacheMount) et REG_FUNC(cellSysutil, cellSysCacheClear) via cellSysutil_SysCache_init. Aucun autre symbole. cellSysCacheGetCacheId absent.",
+     "functions": [
+      {
+       "name": "cellSysCacheMount",
+       "state": "implemented",
+       "args": [
+        "param : CellSysCacheParam* ; nul -> CELL_SYSCACHE_ERROR_PARAM",
+        "param->cacheId : lu comme chaine bornee a 32 octets ; vide autorise (= cache par defaut du titre) ; non vide doit passer sysutil_check_name_string(nom, 1, 32) : [A-Z0-9-_] seulement, pas de '_' en tete, longueur 1 a 31 (sdk > 0x36FFFF) sinon PARAM",
+        "param->getCachePath : recoit la chaine \"/dev_hdd1\" (1055 octets) avant toute autre operation, y compris sur le chemin de reutilisation",
+        "param->reserved : jamais touche"
+       ],
+       "returns": "0 (OK_CLEARED) quand un nouveau cache est cree et monte ; 1 (OK_RELAYED) quand le meme cacheId est deja celui du titre et que le montage VFS est refait ; 0x8002BC03 si param nul ou cacheId invalide",
+       "effets": "repertoire <hdd1>/caches/<TITLEID>_<cacheId>/ cree si absent, cache precedent supprime avec sa racine, fichier indicateur d'inachevement ecrit, /dev_hdd1 monte sur ce repertoire"
+      },
+      {
+       "name": "cellSysCacheClear",
+       "state": "implemented",
+       "args": [
+        "aucun"
+       ],
+       "returns": "0 (OK_CLEARED) apres suppression ; 0x8002BC04 (NOTMOUNTED) si le verrou d'initialisation n'est pas pris, c'est-a-dire si aucun cache n'est monte et qu'aucun cache herite n'a ete repris au demarrage",
+       "effets": "si cacheId non vide, supprime le contenu du repertoire de cache en gardant la racine ; ne demonte pas /dev_hdd1 et ne remet pas cacheId a zero (un Mount ulterieur du meme id repondra donc OK_RELAYED sur un repertoire vide)"
+      }
+     ],
+     "codes": [
+      [
+       "CELL_SYSCACHE_RET_OK_CLEARED",
+       "0x00000000"
+      ],
+      [
+       "CELL_SYSCACHE_RET_OK_RELAYED",
+       "0x00000001"
+      ],
+      [
+       "CELL_SYSCACHE_ERROR_ACCESS_ERROR",
+       "0x8002BC01"
+      ],
+      [
+       "CELL_SYSCACHE_ERROR_INTERNAL",
+       "0x8002BC02"
+      ],
+      [
+       "CELL_SYSCACHE_ERROR_PARAM",
+       "0x8002BC03"
+      ],
+      [
+       "CELL_SYSCACHE_ERROR_NOTMOUNTED",
+       "0x8002BC04"
+      ],
+      [
+       "CELL_SYSCACHE_ID_SIZE",
+       "0x20 (32)"
+      ],
+      [
+       "CELL_SYSCACHE_PATH_MAX",
+       "0x41F (1055)"
+      ],
+      [
+       "CELL_EIO",
+       "0x8001002B"
+      ]
+     ],
+     "structure": "CellSysCacheParam : cacheId[32] a l'offset 0, getCachePath[1055] a l'offset 32, reserved (pointeur) a l'offset 1088, taille 1092. Aucun champ de taille ni de version : la longueur du cacheId est implicitement limitee par le tableau.",
+     "systeme_de_fichiers": "/dev_hdd1 est declare des le depart comme point de montage FAT avec le drapeau cache (taille de bloc 0x3FFFF8, cluster 32768, sans uid/gid) et pointe par defaut sur le repertoire hdd1 de la config. Mount le remonte sur le repertoire du titre. Clear(false) supprime le contenu sans demonter ; la destruction du cache (remove_root) passe par un chemin qui empoisonne les fichiers deja ouverts sur /dev_hdd1 : leur drapeau de verrou passe a 2 et toute lecture/ecriture ulterieure renvoie CELL_EIO (0x8001002B). Un cache dont le fichier indicateur est present au demarrage est considere incomplet : il est supprime et non repris.",
+     "fichier_indicateur": "nom fixe \"/\uff04hdd0_temp_state_indicator\" (le caractere est un dollar pleine chasse U+FF04, pas un '$' ASCII), ecrit a la creation du cache et retire seulement quand le cache est conserve volontairement a l'arret. Sa presence signifie \"etat incomplet\" pour le demarrage suivant.",
+     "note_console": "Le nom et les valeurs des deux codes de retour (0 and 1, non negatifs, donc pas des erreurs) sont des faits d'interface : un Mount reussi ne renvoie pas toujours 0 et un jeu peut tester == 1. Les commentaires de RPCS3 indiquent que ACCESS_ERROR et INTERNAL ne sont jamais produits."
+    },
+    "verdict": "Deux situations opposees. cellSysCache est reellement implemente et observable : creation et suppression d'un repertoire par titre sous /dev_hdd1, montage VFS, fichier indicateur d'inachevement, fichiers ouverts empoisonnes en CELL_EIO, et deux codes de succes distincts (0 cree, 1 reutilise). cellStorage, en revanche : RPCS3 ne fait rien du tout. Les trois fonctions renvoient CELL_OK sans valider un seul argument et n'arment qu'un funcFinish(CELL_OK) differe par la file sysutil ; aucun fichier n'est lu, copie ou ecrit, aucun dialogue n'apparait, aucune des cinq erreurs CELL_STORAGEDATA_* n'est atteignable. La console importe/exporte reellement (fichiers IMPORT.BIN/EXPORT.BIN, utilitaire systeme de selection de support) mais ce comportement n'est documente nulle part dans RPCS3 : donc, pour cellStorage, la console n'est pas documentee ici, RPCS3 ne fait rien. Un runtime qui copie ce stub annonce une sauvegarde exportee qui n'existe pas."
+   }
+  },
   "sweep-modules.json": {
    "family": "sweep",
    "rpcs3_files": [
@@ -69357,7 +70775,7 @@
  "ours_by_module": {
   "cellAudio": 23,
   "cellFiber": 28,
-  "cellGame": 8,
+  "cellGame": 9,
   "cellGameExec": 1,
   "cellGcmSys": 8,
   "cellPngDec": 7,
