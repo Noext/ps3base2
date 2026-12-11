@@ -18,9 +18,16 @@ BLES02219), le lift dans `/workspace/gta-src/out-gta` (85 fichiers `ppu`,
 build `/workspace/gta-build` était à **64 objets sur 287** quand tout a été
 arrêté. `strip` n'a pas eu lieu, donc `/workspace/bin/ps3base-gta` n'existe pas.
 
+**Le binaire de `unifie` existe maintenant** : `/workspace/bin/ps3base-gta`,
+63,8 Mio, `strip`é, `ldd` propre (47 bibliothèques, aucune manquante), lié à
+`[62/63]` avec `BUILD_RC=0` après l'installation de `libsdl3-dev` dans
+`unif-gpu`. Le build était donc plus avancé que les 64/287 objets comptés : il a
+fini avant l'arrêt. **La comparaison GTA tient en une commande** — la même que
+celle de la référence, avec ce binaire.
+
 **Reprise** :
-1. `ninja -C /workspace/gta-build -j20 ps3base` dans `unif-gpu`, puis
-   `strip -o /workspace/bin/ps3base-gta /workspace/gta-build/ps3base`.
+1. (le build est fait ; sinon `ninja -C /workspace/gta-build -j20 ps3base` puis
+   `strip -o /workspace/bin/ps3base-gta /workspace/gta-build/ps3base`).
 2. Build de référence : `git archive gta-sa-runtime` est déjà dans
    `unif-xl:/workspace/tars/gtasa-ref.tar.gz` (188 Mo). Le sortir, configurer
    contre le même lift GTA et lancer `ps3base`, pour l'A/B.
