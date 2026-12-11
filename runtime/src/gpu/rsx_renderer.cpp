@@ -1825,6 +1825,13 @@ public:
         cv_.notify_one();
     }
     void sync() {
+        /* 0.8.206.0: sortie rapide si aucun travail en attente. sync() est
+         * appele depuis execute() sur les registres de release, les copies
+         * et la presentation; sans cette garde, chaque appel payait une
+         * charge atomique acquire. En regime stable (plus aucun decode en
+         * vol), c est un test sur un compteur deja a zero. Meme semantique:
+         * on ne sort que si pending_ est nul, donc aucun job n est saute. */
+        if (!pending_.load(std::memory_order_relaxed)) return;
         while (pending_.load(std::memory_order_acquire)) {
             std::function<void()> job;
             {
