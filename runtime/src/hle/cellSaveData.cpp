@@ -803,7 +803,11 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
     const uint32_t func_fixed = a32(ctx, 5);
     const uint32_t func_stat = a32(ctx, 6);
     const uint32_t func_file = a32(ctx, 7);
-    const uint32_t container = a32(ctx, 8);
+    /* TEN arguments: container is the 9th (stack sp+0x70) and userdata the
+     * 10th (sp+0x78), both as big-endian doublewords. a32(ctx,8) is r11, which
+     * is not an argument at all (scan/savedata-variants-impl.md:100). */
+    const uint32_t sp_now = static_cast<uint32_t>(ctx.gpr[1]);
+    const uint32_t container = static_cast<uint32_t>(vm::read64(sp_now + 0x70) & 0xffffffffu);
     (void)err_dialog;
     (void)container;
     /* The tenth argument is a STACK argument under the PPU ABI, not a register
@@ -812,9 +816,8 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
      * not an argument at all, and reading 32 bits at slot+0 returns the HIGH
      * half of the doubleword the title stores on big-endian POWER. RPCS3 reads
      * the whole be_t<u64> and keeps the low bits. */
-    const uint32_t sp_now = static_cast<uint32_t>(ctx.gpr[1]);
     const uint32_t stack_userdata =
-        static_cast<uint32_t>(vm::read64(sp_now + 0x70) & 0xffffffffu);
+        static_cast<uint32_t>(vm::read64(sp_now + 0x78) & 0xffffffffu);
     LOG_INFO("savedata",
              "UserListAutoLoad version 0x%x user %u errDialog 0x%x setList 0x%08x setBuf 0x%08x "
              "funcFixed 0x%08x funcStat 0x%08x funcFile 0x%08x userdata 0x%x",
@@ -844,10 +847,12 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoSave) {
     const uint32_t func_stat = a32(ctx, 5);
     const uint32_t func_file = a32(ctx, 6);
     const uint32_t container = a32(ctx, 7);
-    /* Argument 9 onward lives on the caller's stack, above the frame header. */
-    /* 9th argument (userdata) is at sp+0x70, not sp+0x60: see the note in
-     * cellSaveDataUserAutoLoad. */
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    /* 9th argument (userdata) is on the stack at sp+0x70, and the title stores
+     * it as a big-endian doubleword: read32(sp+0x70) took the HIGH half (always
+     * 0), so funcList/funcStat/funcDone received a null userdata
+     * (scan/savedata-variants-impl.md:99). Read the doubleword, keep the low. */
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
 
     std::string name = gstr(dir_name_ea, 32);
     LOG_INFO("savedata",
