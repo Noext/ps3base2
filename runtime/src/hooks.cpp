@@ -1131,6 +1131,26 @@ static bool arg40_probe(ppu::Context& ctx) {
         if (s_a1 > s_maxa1) s_maxa1 = s_a1;
         if (s_b1 > s_maxb1) s_maxb1 = s_b1;
     }
+    /* SSX manche 291: etat du singleton EA [0x1ADBF54] -> vtable -> +44
+     * (le method Update que les wrappers f_005cb5bc/f_005cb5f8 appellent,
+     * = f_006f82c0). Echantillonne par main a chaque passage (325/s) mais
+     * journalise une ligne par seconde, pour voir si le pointeur/vtable
+     * change pendant le trou sec4-17. */
+    if (ctx.thread_id == 0x1000000u) {
+        auto rd = [](uint32_t ea) { return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0u; };
+        (void)rd;
+        static int u_sec = -1;
+        static uint32_t u_ptr = 0, u_vt = 0, u_m44 = 0;
+        const int usec = static_cast<int>(up);
+        if (usec != u_sec) {
+            if (u_sec >= 0)
+                LOG_INFO("updstate", "sec=%d ptr=0x%08x vt=0x%08x m44=0x%08x", u_sec, u_ptr, u_vt, u_m44);
+            u_sec = usec;
+        }
+        u_ptr = rd(0x1ADBF54u);
+        u_vt = rd(u_ptr);
+        u_m44 = rd(u_vt ? (u_vt + 44) : 0);
+    }
     const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
     struct AKey { int sec; uint32_t th; uint32_t arg; uint32_t field; bool operator<(AKey const& o) const { return std::tie(sec,th,arg,field) < std::tie(o.sec,o.th,o.arg,o.field); } };
     static std::map<AKey,unsigned long long> agg;
