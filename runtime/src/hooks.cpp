@@ -1498,12 +1498,15 @@ static bool taskobj_probe(ppu::Context& ctx) {
      * peut designer l appelant). Le site d appel est le lr : be54 a trois
      * sites connus (a6d14c/a6e58c/a6ead4), b96c trois autres. */
     const bool is_be54 = (ctx.lr == 0xa6d14cu || ctx.lr == 0xa6e58cu || ctx.lr == 0xa6ead4u);
+    const bool is_b96c = (ctx.lr == 0xa6bb34u || ctx.lr == 0xa6e528u || ctx.lr == 0xa6ed3cu);
     const uint32_t val = is_be54 ? static_cast<uint32_t>(ctx.gpr[4]) : static_cast<uint32_t>(ctx.gpr[5]);
-    /* SSX manche 284: debit global des poses d etat (plusieurs adresses
+    /* SSX manche 284/287: debit global des poses d etat (plusieurs adresses
      * d objet, pas seulement 0x13aa3f18) pour Load/Unpack/Translate/main.
+     * be54 pose 0/1/2 (valeur en r4), b96c pose la fin de tache 4 (manche
+     * 283) : les deux sont comptes ici pour voir si le 2->4 tient le debit.
      * add_guard n accepte qu une garde par adresse : la sonde setstate est
      * fusionnee ici car taskobj_probe est enregistree apres elle. */
-    if (is_be54) {
+    if (is_be54 || is_b96c) {
         const uint32_t th = ctx.thread_id;
         if (th == 0x100000cu || th == 0x100000du || th == 0x100000eu || th == 0x1000000u) {
             struct SKey { int sec; uint32_t th; uint32_t val; bool operator<(SKey const& o) const { return std::tie(sec,th,val) < std::tie(o.sec,o.th,o.val); } };
@@ -1523,7 +1526,7 @@ static bool taskobj_probe(ppu::Context& ctx) {
                 }
                 ++slast_sec;
             }
-            sagg[{sec,th,val & 0xfu}]++;
+            sagg[{sec,th,is_b96c ? 4u : (val & 0xfu)}]++;
         }
     }
     if (obj != 0x13aa3f18u) return false;
