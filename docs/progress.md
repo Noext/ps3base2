@@ -1310,3 +1310,28 @@ $ git merge-base --is-ancestor 6ce30d1e HEAD; echo $?
 
 La DLL de la capture console est donc bien un binaire produit par `unifie` (commit
 `6ce30d1e`), et non un binaire d'un autre arbre.
+
+### DLL Xbox construite depuis HEAD, prête pour l'essai manette
+
+```
+$ git clone -b unifie /workspace/head.bundle /workspace/unifie3
+$ git -C /workspace/unifie3 log --oneline -1
+50eeb8da tests: le rasteriseur de l'overlay a son test, et pad_handlers a ses stubs
+$ cmake -S unifie3 -B uwp3 -G Ninja -DCMAKE_TOOLCHAIN_FILE=.../toolchain-mingw64.cmake \
+    -DPS3BASE_BUILD_UWP_DLL=ON ... -DWGPU_DIR=/workspace/wgpu-hdr
+-- WebGPU backend: wgpu-native at /workspace/wgpu-hdr
+$ ninja -C uwp3 ps3base_uwp.dll        ->  B3_RC=0, 0 erreur
+$ stat -c %s uwp3/ps3base_uwp.dll      ->  69055814
+$ md5sum uwp3/ps3base_uwp.dll          ->  87c793b2ecbe03a0297bbc19fce9eb69
+$ objdump -p uwp3/ps3base_uwp.dll | grep -c 'DLL Name: wgpu_native.dll'  ->  1
+$ strings uwp3/ps3base_uwp.dll | grep -c 'overlay level'                 ->  2
+```
+
+C'est la première DLL dont la provenance est un commit précis de `unifie`
+(`50eeb8da`), construite dans un clone neuf avec `WGPU_DIR` explicite. Elle porte
+les deux chemins de l'overlay (`hotkey: select+L1+R1 held 1s -> overlay level %d`
+et `runtime: LocalState fps_overlay -> overlay level %d`).
+
+Le dépôt sur le partage et l'essai de la combinaison manette demandent la console :
+le verrou `/root/Dev/ps3/console.lock` est tenu par `xboxprep` depuis 00:06 avec
+une application en cours (`Grove.exe` pid 1568), donc l'essai attend son tour.
