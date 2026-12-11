@@ -88,8 +88,8 @@ bool make_swapchain(void* panel_unknown) {
      * DXGI_SCALING_STRETCH; CopyResource direct, le systeme etire au
      * plein ecran. Abandon du draw fullscreen D3D11 (noir 122-128,
      * mesures faussees par l HDMI debranche depuis ~18h12). */
-    d.Width = 1280;
-    d.Height = 720;
+    d.Width = 1920;  /* 0.8.221.0 plein ecran: back buffer ecran, echelle par le draw */
+    d.Height = 1080;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
@@ -128,8 +128,8 @@ bool make_swapchain(void* panel_unknown) {
     grove_log_appdata("dx: swapchain set on the panel");
 
     D3D11_TEXTURE2D_DESC td{};
-    td.Width = d.Width;
-    td.Height = d.Height;
+    td.Width = 1280;  /* 0.8.221.0 staging reste a la taille trame */
+    td.Height = 720;
     td.MipLevels = 1;
     td.ArraySize = 1;
     td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -150,7 +150,7 @@ bool make_swapchain(void* panel_unknown) {
         /* 0.8.124.0: DEFAULT sans CPU access - DYNAMIC+WRITE est refuse sur
          * console ("src texture refused" au journal 0.8.122/123, ecran noir).
          * L upload passe par UpdateSubresource sur la texture DEFAULT. */
-        sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = 0; sd.CPUAccessFlags = 0;  /* 0.8.130.0 CopyResource seul */
+        sd.Usage = D3D11_USAGE_DEFAULT; sd.BindFlags = D3D11_BIND_SHADER_RESOURCE; sd.CPUAccessFlags = 0;  /* 0.8.221.0 SRV pour le draw plein ecran */
         const HRESULT hrs = g_dev->CreateTexture2D(&sd, nullptr, &g_src_tex);
         if (FAILED(hrs)) {
             char mm[96];
@@ -166,11 +166,11 @@ bool make_swapchain(void* panel_unknown) {
                 "struct O{float4 p:SV_POSITION; float2 uv:TEXCOORD0;};"
                 "O main(float4 p:POSITION, float2 uv:TEXCOORD0):O{O o;"
                 "o.p = p; o.uv = uv; return o;}";
-            /* 0.8.128.0 ISOLATION: PS sans texture (magenta constant).
+            /* 0.8.221.0 PS reel (voir ligne PS): echantillonne la source. /* 0.8.128.0 ISOLATION: PS sans texture (magenta constant).
              * Si l ecran reste noir: le draw ne rasterise pas du tout.
              * Si magenta: la texture/upload est en cause ensuite. */
             static const char* PS =
-                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return float4(1.0,0.0,1.0,1.0);}";
+                "Texture2D t; SamplerState s; float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return t.Sample(s,uv);}";  /* 0.8.221.0 PS reel */
             ComPtr<ID3DBlob> vsb, psb, err;
             const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
@@ -331,8 +331,30 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
-                /* 0.8.130.0: CopyResource direct (aucun draw, aucun RTV lie). */
-                g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                /* 0.8.221.0: draw plein ecran source 1280x720 -> back 1920x1080. */
+                if (g_fs_ready && g_src_srv) {
+                    static ComPtr<ID3D11RenderTargetView> fs_rtv;
+                    if (!fs_rtv) { g_dev->CreateRenderTargetView(back.Get(), nullptr, &fs_rtv); }
+                    if (fs_rtv) {
+                        D3D11_VIEWPORT vp{}; vp.Width = float(g_w); vp.Height = float(g_h); vp.MaxDepth = 1.0f;
+                        g_ctx->RSSetViewports(1, &vp);
+                        g_ctx->OMSetRenderTargets(1, fs_rtv.GetAddressOf(), nullptr);
+                        g_ctx->IASetInputLayout(g_fs_layout.Get());
+                        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        UINT stride = sizeof(float) * 5; UINT offset = 0;
+                        g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &offset);
+                        g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
+                        g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
+                        g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
+                        g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
+                        if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());
+                        if (g_fs_blend) g_ctx->OMSetBlendState(g_fs_blend.Get(), nullptr, 0xFFFFFFFF);
+                        g_ctx->Draw(3, 0);
+                        g_ctx->PSSetShaderResources(0, 1, nullptr);
+                        ComPtr<ID3D11RenderTargetView> none;
+                        g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+                    } else g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                } else g_ctx->CopyResource(back.Get(), g_src_tex.Get());
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
                 const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
