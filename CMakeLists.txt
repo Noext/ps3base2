@@ -1234,6 +1234,15 @@ add_executable(spu91_test tests/spu91_test.cpp)
 target_include_directories(spu91_test PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(spu91_test PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME spu91_test COMMAND spu91_test)
+# reasons_test: an unresolved import says WHICH module is missing and why, from a
+# static table (libhttp not in files.firmware, cxml has no parser, ...). The code
+# returned is unchanged (CELL_ENOSYS); the reason is a diagnostic string, never a
+# branch, and the exit summary groups the count per module.
+add_executable(reasons_test tests/reasons_test.cpp runtime/src/hle_unresolved.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(reasons_test PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(reasons_test PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(reasons_test PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME reasons_test COMMAND reasons_test)
 
 # error_codes_ref: the same name-to-value comparison as the table above, run
 # against refs/rpcs3 instead of a frozen copy, and extended to the constants that

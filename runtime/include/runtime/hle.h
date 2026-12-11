@@ -41,6 +41,13 @@ int32_t unresolved_import(std::atomic<bool>& warned, const char* module, const c
  * "#n" ordinals, so a run and its log cannot disagree. */
 uint32_t unresolved_import_count();
 
+/* Why a module is absent, from the static table in runtime/src/hle_unresolved.cpp:
+ * "libhttp.prx not loaded (LLE); 181 exports, the transport is in the PRX" for
+ * cellHttp, and nullptr for a module the table does not know. This is a
+ * diagnostic string, not a decision: the caller logs it and never branches on
+ * it, and an unknown module is reported as unknown instead of guessed. */
+const char* unresolved_reason(const char* module);
+
 /* Called at process exit and in the status dump, like lv2::syscall_error_report
  * next to it: "0" is a measurement, silence is not. */
 void unresolved_import_report(const char* where);

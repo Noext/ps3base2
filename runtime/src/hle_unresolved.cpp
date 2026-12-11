@@ -54,6 +54,26 @@
  *   that gets a log read backwards (docs/conformite/audit/resolve-fallback.md
  *   :1.2). The answer is 0x80010003 by name, so it cannot be mistaken for it.
  *
+ * ---------------------------------------------------------------------------
+ * 3. Why the module is absent: a table, not 24 refusal handlers
+ * ---------------------------------------------------------------------------
+ *   "unimplemented cellHttp::cellHttpInit" says where the title fell, not what
+ *   to do about it, and the answer differs per module: libhttp is a PRX that is
+ *   already decrypted and should be LLE (docs/conformite/scan/http-decision.md
+ *   :8-21), sys_net's missing names are libnet exports and not lv2 syscalls
+ *   (docs/conformite/scan/sysnet-resolution.md:6-9), cellAdec is a dispatcher
+ *   whose codec core lives in another PRX that is not decrypted
+ *   (docs/conformite/scan/adec-justification.md:14-22), and cxml has no header
+ *   anywhere in refs (docs/conformite/scan/cxml-sources.md:19-27). Writing an
+ *   HLE handler that returns an error would answer none of that.
+ *
+ *   So the census carries the reason: kAbsentModules holds one short line per
+ *   known-absent module, the log line ends with it, and the exit summary groups
+ *   by module so a run says "these are the modules to lift, and why". The list
+ *   is documentation in code and goes stale; every entry cites the scan that
+ *   decided it, and a module that is not in the table gets a line with no
+ *   reason rather than an invented one.
+ *
  * Nothing here writes guest memory and nothing here returns 0: the failure is
  * the answer, and it is delivered where the caller reads it.
  */
@@ -64,28 +84,120 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <mutex>
 
 namespace hle {
 
 namespace {
 
+/* Known-absent modules and what lifting them would take. Kept to one line: it
+ * is printed inside a log line and inside the exit summary, and a paragraph
+ * there reads as a crash. The citation is in the comment above each group. */
+struct AbsentModule {
+    const char* module;
+    const char* why;
+};
+
+constexpr AbsentModule kAbsentModules[] = {
+    /* libhttp.prx carries both: 181 cellHttp exports + 20 cellHttpUtil, all
+     * pointing into its own text, and the transport is inside the PRX rather
+     * than in an HLE layer (docs/conformite/scan/http-decision.md:8-21,36-52). */
+    {"cellHttp", "libhttp.prx not loaded (LLE); 181 exports, the transport is in the PRX"},
+    {"cellHttpUtil", "libhttp.prx not loaded (LLE); 20 exports in the same PRX as cellHttp"},
+    /* libssl.prx: 114 exports, the firmware's own OpenSSL, which libhttp imports
+     * (docs/conformite/scan/http-decision.md:14-18,46-52). */
+    {"cellSsl", "libssl.prx not loaded (LLE); 114 exports, the firmware's OpenSSL"},
+    /* libsail.prx: 137 exports, and it needs cellPamf, cellDmux and cellVdec
+     * before it can run (docs/conformite/scan/sail-decision.md:1-10,20-30). */
+    {"cellSail", "libsail.prx not loaded; 137 exports, needs cellPamf and cellDmux first"},
+    /* socket/bind/connect are exports of libnet.sprx, not lv2 syscalls; the
+     * dispatcher cannot answer them and the title never loaded libnet
+     * (docs/conformite/scan/sysnet-resolution.md:6-9). */
+    {"sys_net", "libnet.prx not loaded: these are libnet exports, not lv2 syscalls"},
+    /* libadec.prx imports the codec's CellAdecCoreOps table as a variable; the
+     * decoder itself is libcelpdec for the title measured
+     * (docs/conformite/scan/adec-justification.md:14-22). */
+    {"cellAdec", "libadec.prx is a dispatcher without a core; the core is in lib<codec>dec, not decrypted"},
+    /* CELP encoder: dev_flash/external/libcelpenc.sprx, still SCE-encrypted, so
+     * there is no export table to lift (docs/conformite/scan/adec-impl.md:230). */
+    {"cellCelpEnc", "libcelpenc.sprx (dev_flash/external) not decrypted; nothing to lift yet"},
+    /* cxml is a C++ interface under cellSysutil; no header exists in any of the
+     * 28 refs, so names, sizes and error codes cannot be cited
+     * (docs/conformite/scan/cxml-sources.md:19-27). */
+    {"cxml", "cxml is C++ in cellSysutil; no header in refs, names and sizes unverifiable"},
+};
+
+constexpr size_t kAbsentModuleCount = sizeof(kAbsentModules) / sizeof(kAbsentModules[0]);
+
+const char* reason_for(const char* module) {
+    if (!module) return nullptr;
+    for (const AbsentModule& entry : kAbsentModules) {
+        if (std::strcmp(entry.module, module) == 0) return entry.why;
+    }
+    return nullptr;
+}
+
 /* Distinct import slots sent to CELL_ENOSYS. Relaxed: it is a counter, not a
  * synchronisation point, and the log line ordering is the log's business. */
 std::atomic<uint32_t> g_unresolved{0};
 
+/* Per-module tally for the exit summary: which modules make up the count, so
+ * the census names the work instead of only sizing it. The module pointer is
+ * the dispatcher's own import-table string (ppu_runtime.cpp), which lives as
+ * long as the process, so storing the pointer is safe; the comparison is by
+ * content because two tables may spell the same module twice. */
+struct ModuleTally {
+    const char* module;
+    uint32_t count;
+};
+
+constexpr size_t kMaxTally = 32;
+ModuleTally g_tally[kMaxTally]{};
+size_t g_tally_used = 0;
+uint32_t g_tally_lost = 0;
+std::mutex g_tally_lock;
+
+void tally_module(const char* module) {
+    std::lock_guard<std::mutex> lk(g_tally_lock);
+    for (size_t i = 0; i < g_tally_used; ++i) {
+        if (std::strcmp(g_tally[i].module, module) == 0) {
+            ++g_tally[i].count;
+            return;
+        }
+    }
+    if (g_tally_used < kMaxTally) {
+        g_tally[g_tally_used].module = module;
+        g_tally[g_tally_used].count = 1;
+        ++g_tally_used;
+        return;
+    }
+    /* The table is a diagnostic bound, not a data structure: dropping the group
+     * is acceptable, dropping it silently is not, so the summary says so. */
+    ++g_tally_lost;
 }
+
+}  // namespace
+
+const char* unresolved_reason(const char* module) { return reason_for(module); }
 
 int32_t unresolved_import(std::atomic<bool>& warned, const char* module, const char* name,
                           uint32_t nid, uint32_t lr, uint64_t arg3, uint64_t arg4) {
     const int32_t code = static_cast<int32_t>(lv2::CELL_ENOSYS);
     if (!warned.exchange(true, std::memory_order_relaxed)) {
         const uint32_t n = g_unresolved.fetch_add(1, std::memory_order_relaxed) + 1;
+        const char* mod = module ? module : "?";
+        const char* why = reason_for(mod);
+        tally_module(mod);
+        /* One format string for both cases: a known module appends its reason,
+         * an unknown one ends at the ordinal and claims nothing. */
         LOG_WARN("import",
-                 "unimplemented %s::%s (0x%08x) -> CELL_ENOSYS 0x%08x, lr=0x%08x, r3_in=0x%llx r4_in=0x%llx, unresolved #%u",
-                 module, name && *name ? name : "?", nid,
+                 "unimplemented %s::%s (0x%08x) -> CELL_ENOSYS 0x%08x, lr=0x%08x, r3_in=0x%llx r4_in=0x%llx, unresolved #%u%s%s",
+                 mod, name && *name ? name : "?", nid,
                  static_cast<uint32_t>(code), lr,
                  static_cast<unsigned long long>(arg3),
-                 static_cast<unsigned long long>(arg4), n);
+                 static_cast<unsigned long long>(arg4), n,
+                 why ? ", reason: " : "", why ? why : "");
     }
     return code;
 }
@@ -105,6 +217,24 @@ void unresolved_import_report(const char* where) {
      * falls back runs on. */
     LOG_WARN("import", "at %s: %u import(s) answered CELL_ENOSYS -- no lifted export and no handler",
              where, n);
+
+    /* The count by module, with the reason from the table: this is the line the
+     * next session reads to know what to lift, rather than grepping the whole
+     * log for each import. */
+    std::lock_guard<std::mutex> lk(g_tally_lock);
+    for (size_t i = 0; i < g_tally_used; ++i) {
+        const char* why = reason_for(g_tally[i].module);
+        if (why) {
+            LOG_WARN("import", "  %s: %u import(s) -- %s", g_tally[i].module, g_tally[i].count, why);
+        } else {
+            LOG_WARN("import", "  %s: %u import(s) -- no reason recorded (not a module in the reasons table)",
+                     g_tally[i].module, g_tally[i].count);
+        }
+    }
+    if (g_tally_lost) {
+        LOG_WARN("import", "  plus %u import(s) in modules beyond the %u-module tally",
+                 g_tally_lost, static_cast<unsigned>(kMaxTally));
+    }
 }
 
 }  // namespace hle
