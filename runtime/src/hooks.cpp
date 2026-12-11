@@ -1268,7 +1268,7 @@ static bool mainloop_probe(ppu::Context& ctx) {
     auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t field = (rd32(arg + 40) >> 28) & 0xfu;
-    struct MKey { int sec; uint32_t field; bool operator<(MKey const& o) const { return std::tie(sec,field) < std::tie(o.sec,o.field); } };
+    struct MKey { int sec; uint32_t arg; uint32_t lr; bool operator<(MKey const& o) const { return std::tie(sec,arg,lr) < std::tie(o.sec,o.arg,o.lr); } };
     static std::map<MKey,unsigned long long> agg;
     static std::mutex agg_m;
     static int last_sec = -1;
@@ -1278,14 +1278,14 @@ static bool mainloop_probe(ppu::Context& ctx) {
     while (last_sec < sec) {
         for (auto& [kk,vv] : agg) {
             if (kk.sec == last_sec)
-                LOG_INFO("mainloop", "sec=%d field=%u n=%llu arg=0x%08x", kk.sec, kk.field, vv, arg);
+                LOG_INFO("mainloop", "sec=%d arg=0x%08x lr=0x%08x n=%llu", kk.sec, kk.arg, kk.lr, vv);
         }
         for (auto it = agg.begin(); it != agg.end(); ) {
             if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
         }
         ++last_sec;
     }
-    agg[{sec,field}]++;
+    (void)field; agg[{sec,arg,static_cast<uint32_t>(ctx.lr)}]++;
     return false;
 }
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
