@@ -106,8 +106,14 @@ public:
         while (p < l_.length) {
             for (size_t c = closers.size(); c-- > 0;) {
                 if (closers[c].first == p) {
-                    if (closers[c].second == "}") ind.resize(ind.size() - 4);
-                    else ind.resize(ind.size() - 4);
+                    /* A malformed or unexpected shader can close a block that
+                     * was never opened (or two closers at the same slot). The
+                     * old `ind.resize(ind.size() - 4)` underflowed to a huge
+                     * size_t and crashed the host (SIGSEGV in libstdc++ while
+                     * streaming the indent, measured on the SSX menu shader).
+                     * Never go below the base indent. */
+                    if (ind.size() >= 8) ind.resize(ind.size() - 4);
+                    else ind = "    ";
                     body << ind << closers[c].second << "\n";
                     if (closers[c].second != "}") ind += "    ";
                     closers.erase(closers.begin() + c);
@@ -116,7 +122,12 @@ public:
             Slot sl = read_slot(read_, l_.start + p);
             uint32_t op = sl.opcode();
             bool lit = sl.uses_literal() && (!is_flow(op) || op == 0);
-            current_literal_ = lit ? literal_index[p + 1] : 0;
+            if (lit) {
+                auto it = literal_index.find(p + 1);
+                current_literal_ = it != literal_index.end() ? it->second : 0;
+            } else {
+                current_literal_ = 0;
+            }
             if (is_flow(op)) {
                 emit_flow(body, sl, op, p, ind, closers);
             } else if (op != 0) {
