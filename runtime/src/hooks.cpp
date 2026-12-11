@@ -1261,6 +1261,37 @@ static bool unpackins_probe(ppu::Context& ctx) {
  * (0x1000000) seul, fenetre 0-45 s, agregees par (seconde, field) : arg
  * en r3 a l entree (manche 261), field = ([arg+40]>>28)&0xf lu a l entree.
  * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+/* SSX manche 284: poses d etat de tache EA via f_00a6be54 (r4=valeur
+ * d etat, quartet haut de [r3+40]) comptees par (seconde, thread,
+ * valeur) pour Load/Translate/Unpack/main, fenetre 0-45 s, agregees :
+ * debit de production 1->2->4 (manche 283 : meme sequence des deux
+ * cotes, reste le debit global). Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool setstate_probe(ppu::Context& ctx) {
+    const uint32_t th = ctx.thread_id;
+    if (th != 0x100000cu && th != 0x100000du && th != 0x100000eu && th != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t val = static_cast<uint32_t>(ctx.gpr[4]) & 0xfu;
+    struct PKey { int sec; uint32_t th; uint32_t val; bool operator<(PKey const& o) const { return std::tie(sec,th,val) < std::tie(o.sec,o.th,o.val); } };
+    static std::map<PKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("setstate", "sec=%d th=0x%x val=%u n=%llu", kk.sec, kk.th, kk.val, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,th,val}]++;
+    return false;
+}
 static bool mainloop_probe(ppu::Context& ctx) {
     if (ctx.thread_id != 0x1000000u) return false;
     const double up = logging::uptime();
@@ -2198,6 +2229,7 @@ void init() {
         add_guard(0x300043c4, tls_entry_probe);
         add_guard(0x30004278, tls_pool_entry_probe);
         add_guard(0x00a6b7e0, arg40_probe);
+        add_guard(0x00a6be54, setstate_probe);
         add_guard(0x00a6be54, taskobj_probe);
         add_guard(0x00a6b96c, taskobj_probe);
         add_guard(0x012eaad8, transwait_probe);
