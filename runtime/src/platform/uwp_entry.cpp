@@ -374,9 +374,28 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
-    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
-    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
-    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
+    /* FPS overlay: OFF by default, exactly as in 0.8.282, which set this
+     * variable only inside ps3base_uwp_gpu_preinit -- a function the shell never
+     * calls (`if (false && preinit)` in our_app.cpp). Setting it here turned the
+     * counter back on, which is what Maxime saw return.
+     *
+     * Three ways to change it, none of them a rebuild:
+     *   - drop a file named `fps_overlay` in LocalState (checked just below);
+     *   - set PS3BASE_FPS_OVERLAY in a host environment;
+     *   - the gamepad combo, which calls gpu::overlay::fps_toggle() live.
+     * See docs/xbox for the operator procedure. */
+    if (writable_dir) {
+        wchar_t ov[1024];
+        swprintf(ov, 1024, L"%ls\\fps_overlay", writable_dir);
+        void* h = CreateFileW(ov, 0x80000000 /* GENERIC_READ */, 3 /* share read|write */, nullptr,
+                              3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
+            _putenv_s("PS3BASE_FPS_OVERLAY", "1");
+            say("runtime: LocalState\\fps_overlay found, FPS counter ON");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
