@@ -561,6 +561,34 @@ int main() {
         CHECK(reloaded.grade(3) == GRADE_GOLD, "trophy 3 is gold");
         CHECK(reloaded.grade(4) == GRADE_PLATINUM, "trophy 4 is platinum");
 
+        /* --- 9b. GetTrophyUnlockState and GetGameProgress read TROPUSR ----
+         * Fiche docs/conformite/scan/trophy-state.md. The stubs they replace
+         * answered zero to both, which is exactly what hides the distinction:
+         * `count` is the TOTAL, and the unlocked ones are the BITS. The context
+         * and handle are still registered here -- that is why this case lives
+         * inside case 9 and not after it. */
+        {
+            const uint32_t flags = alloc_area(0x40);
+            const uint32_t count = alloc_area(0x10);
+            const uint32_t pct = alloc_area(0x10);
+            CHECK(flags && count && pct, "guest memory for the trophy outputs");
+
+            /* Nothing is unlocked yet, and that is the point: `count` reports
+             * FIVE while every flag bit is clear. The stubs wrote zero to both,
+             * which is indistinguishable from "no trophies at all". */
+            pgw::fill(flags, 0, 16);
+            CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyGetTrophyUnlockState, context, handle, flags,
+                       count) == 0,
+                  "GetTrophyUnlockState -> CELL_OK");
+            CHECK(vm::read32(count) == 5, "count is the TOTAL (5) even with nothing unlocked");
+            uint32_t bits = 0;
+            for (int w = 0; w < 4; w++) bits += __builtin_popcount(vm::read32(flags + w * 4));
+            CHECK(bits == 0, "no flag bit is set yet");
+            CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyGetGameProgress, context, handle, pct) == 0,
+                  "GetGameProgress -> CELL_OK");
+            CHECK(vm::read32(pct) == 0, "0 of 5 unlocked is 0 %");
+        }
+
         /* An aborted handle refuses registration with ERR_ABORT (:159-163),
          * which is the check get_context_ex performs. */
         CHECK(call(hle::hle_sceNpTrophy_sceNpTrophyAbortHandle, handle) == 0, "AbortHandle succeeds");
