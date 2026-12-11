@@ -161,6 +161,33 @@ int main() {
               "ReaderInitialize with VERIFY_ON -> INVALID_PAMF (validator absent)");
     }
 
+    {
+        /* case 6's last check runs ReaderInitialize with VERIFY_ON, which zeroes
+         * the reader before refusing -- so restore the state first. */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderInitialize, self, hdr, 5 * 0x800, 0)) == 0,
+              "ReaderInitialize again -> CELL_OK");
+        const uint32_t info = vm::alloc(vm::Region::Stack, 0x40, 0x10);
+        std::memset(vm::ptr(info), 0xEE, 0x40);
+        vm::ptr(stream)[0x10 + 2] = 0xC5;
+        vm::ptr(stream)[0x10 + 3] = 0x01;
+        vm::ptr(stream)[0x10 + 8] = 80;
+        vm::ptr(stream)[0x10 + 9] = 45;
+        const uint32_t rc = static_cast<uint32_t>(
+            call(ctx, hle::hle_cellPamf_cellPamfReaderGetStreamInfo, self, info, 0x20));
+        CHECK(rc == 0, "GetStreamInfo(AVC, size 0x20) -> CELL_OK");
+        CHECK(vm::ptr(info)[0x02] == 1, "frameMbsOnlyFlag is x2 >> 7");
+        CHECK(vm::ptr(info)[0x04] == 4, "AVC frameRateInfo is (x2 & 0xf) - 1, so 4");
+        CHECK(vm::read16(info + 0x0A) == 1280 && vm::read16(info + 0x0C) == 720,
+              "sizes are the octets times 16");
+        CHECK(vm::read16(info + 0x06) == 0, "sarWidth is 0 unless aspectRatioIdc is 0xff");
+        /* 0x05 IS written: it is aspectRatioIdc, copied from d[3] (fiche 4.6).
+         * The untouched bytes are the padding ones, not this field. */
+        CHECK(vm::ptr(info)[0x05] == 0x01, "aspectRatioIdc at 0x05 is copied from d[3]");
+        CHECK(static_cast<uint32_t>(call(ctx, hle::hle_cellPamf_cellPamfReaderGetStreamInfo, self,
+                                         info, 0x10)) == 0x80610503u,
+              "size below the structure -> INVALID_ARG");
+    }
+
     std::printf("pamf_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
