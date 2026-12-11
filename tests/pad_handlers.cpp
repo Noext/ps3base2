@@ -139,6 +139,43 @@ int main() {
         CHECK(vm::read32(pi + 179 - 3) == 0, "the tail of the 180 bytes is zeroed");
     }
 
+    /* ---- 2d. PeriphGetData: 140 bytes, pclass zero, port rule 7 ---------- */
+    {
+        const uint32_t pd = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        std::memset(vm::ptr(pd), 0xEE, 0x100);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadPeriphGetData, 0, pd)) == 0,
+              "PeriphGetData(0) -> CELL_OK");
+        CHECK(vm::read32(pd + 0) == 0 && vm::read32(pd + 4) == 0,
+              "pclass_type and pclass_profile are zero for a standard pad");
+        CHECK(vm::read32(pd + 8) == 8, "the embedded CellPadData carries len 8 (no press mode)");
+        /* the stricter port rule of this function: 7 is INVALID_PARAMETER, not
+         * NO_DEVICE, because the reference tests against 7 here and 127 in
+         * GetData */
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadPeriphGetData, 7, pd)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_INVALID_PARAMETER),
+              "PeriphGetData(7) is INVALID_PARAMETER (the port rule is 7, not 127)");
+    }
+
+    /* ---- 2e. RawData validates and writes nothing; the IIR filter clamps -- */
+    {
+        const uint32_t raw = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        std::memset(vm::ptr(raw), 0xEE, 0x100);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetRawData, 0, raw)) == 0,
+              "GetRawData(port 0) -> CELL_OK");
+        CHECK(vm::read32(raw) == 0xEEEEEEEEu,
+              "GetRawData writes NOTHING -- the reference's memcpy is commented out");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetRawData, 0, 0)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_INVALID_PARAMETER),
+              "GetRawData with a null buffer is INVALID_PARAMETER");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadFilterIIRInit, 0, 0)) ==
+                  static_cast<uint32_t>(hle::sysio::PADFILTER_ERROR_INVALID_PARAMETER),
+              "FilterIIRInit(NULL) is PADFILTER INVALID_PARAMETER (0x80121401)");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadFilterIIRFilter, 0, 5000)) == 1023,
+              "FilterIIRFilter clamps 5000 to 1023");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadFilterIIRFilter, 0, 300)) == 300,
+              "and passes 300 through");
+    }
+
     /* ---- 3. InfoPressMode / InfoSensorMode answer 1 for a standard pad -- */
     CHECK(low32(call(ctx, hle::hle_sys_io_cellPadInfoPressMode, 0)) == 1,
           "InfoPressMode(port 0) -> 1");

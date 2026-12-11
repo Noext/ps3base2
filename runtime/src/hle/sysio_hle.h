@@ -269,6 +269,8 @@ constexpr int32_t PAD_ERROR_UNINITIALIZED = static_cast<int32_t>(0x80121104);
 constexpr int32_t PAD_ERROR_RESOURCE_ALLOCATION_FAILED = static_cast<int32_t>(0x80121105);
 constexpr int32_t PAD_ERROR_DATA_READ_FAILED = static_cast<int32_t>(0x80121106);
 constexpr int32_t PAD_ERROR_NO_DEVICE = static_cast<int32_t>(0x80121107);
+/* cellPad.h:23, the filter's own error space. */
+constexpr int32_t PADFILTER_ERROR_INVALID_PARAMETER = static_cast<int32_t>(0x80121401);
 constexpr int32_t PAD_ERROR_UNSUPPORTED_GAMEPAD = static_cast<int32_t>(0x80121108);
 constexpr int32_t PAD_ERROR_TOO_MANY_DEVICES = static_cast<int32_t>(0x80121109);
 constexpr int32_t PAD_ERROR_EBUSY = static_cast<int32_t>(0x8012110a);

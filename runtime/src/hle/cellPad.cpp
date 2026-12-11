@@ -470,6 +470,73 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
     ret(ctx, 0);
 }
 
+static void hle_sys_io_cellPadGetData(ppu::Context&, uint8_t*);
+
+/* cellPadPeriphGetData( u32 port_no, CellPadPeriphData* data ),
+ * refs/.../cellPad.cpp:780-810.
+ *
+ * CellPadPeriphData is pclass_type, pclass_profile, then the ordinary
+ * CellPadData: 4 + 4 + 132 = 140 bytes. Note the port rule here is stricter
+ * than GetData's: the reference tests port_no against 7 (CELL_PAD_MAX_PORT_NUM),
+ * not 127, so port 7 is INVALID_PARAMETER here where GetData would answer
+ * NO_DEVICE. The pad block is the ordinary read; pclass fields are zero for a
+ * standard pad. */
+HLE_FUNC(sys_io, cellPadPeriphGetData) {
+    const uint32_t port = a32(ctx, 0), data = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PORT_NUM || !data || !vm::range_mapped(data, sysio::PAD_PERIPH_DATA_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+
+    const uint64_t saved3 = ctx.gpr[3], saved4 = ctx.gpr[4];
+    ctx.gpr[3] = port;
+    ctx.gpr[4] = data + 8;   /* the embedded CellPadData */
+    hle_sys_io_cellPadGetData(ctx, nullptr);
+    const int32_t rc = static_cast<int32_t>(ctx.gpr[3]);
+    ctx.gpr[3] = saved3;
+    ctx.gpr[4] = saved4;
+    if (rc != 0) return ret(ctx, rc);
+    vm::write32(data + 0, 0);   /* pclass_type: a standard pad has none */
+    vm::write32(data + 4, 0);   /* pclass_profile */
+    ret(ctx, 0);
+}
+
+/* cellPadGetRawData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:813-840.
+ *
+ * The reference validates, answers NO_DEVICE for a port without a pad, and then
+ * returns CELL_OK WITHOUT writing the structure -- the memcpy is commented out
+ * there (:837-838). The faithful answer is therefore to validate and write
+ * nothing; inventing raw bytes would be worse than the stub. */
+HLE_FUNC(sys_io, cellPadGetRawData) {
+    const uint32_t port = a32(ctx, 0), data = a32(ctx, 1);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS || !data) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    LOG_INFO("pad", "cellPadGetRawData(port %u): validated, no raw bytes written (reference writes none)",
+             port);
+    ret(ctx, 0);
+}
+
+/* cellPadFilterIIRInit( CellPadFilterIIRSos* sos, s32 cutoff ),
+ * refs/.../cellPad.cpp:1291-1301: a null pointer is PADFILTER INVALID_PARAMETER,
+ * anything else is CELL_OK and nothing is written. */
+HLE_FUNC(sys_io, cellPadFilterIIRInit) {
+    const uint32_t sos = a32(ctx, 0);
+    if (!sos) return ret(ctx, sysio::PADFILTER_ERROR_INVALID_PARAMETER);
+    ret(ctx, 0);
+}
+
+/* cellPadFilterIIRFilter( sos, u32 in ) -> u32, refs/.../cellPad.cpp:1303-1310:
+ * the filter is not applied, the answer is the input clamped to [0, 1023]. It
+ * returns a VALUE, not a code, so clamping is the whole contract. */
+HLE_FUNC(sys_io, cellPadFilterIIRFilter) {
+    const uint32_t in = a32(ctx, 1);
+    const uint32_t out = in > 1023u ? 1023u : in;
+    ret(ctx, out);
+}
+
 /* cellPadPeriphGetInfo( CellPadPeriphInfo* info ), refs/.../cellPad.cpp:729.
  *
  * Same header as GetInfo (raw max_connect, system_info) plus six per-port arrays
