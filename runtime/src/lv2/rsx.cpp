@@ -193,20 +193,6 @@ void flip_done(uint32_t buffer) {
     send_event(1u << 4);
 }
 
-/* 0.8.173.0 SONDE CHEMIN CRITIQUE (mesure seule): par flip, duree pose
- * pending_flip -> liberation vblank, vblanks traversees pendant
- * draw+present (depuis le flip precedent), et attente FIFO totale.
- * Ne change ni la cadence 59,94 Hz ni l attente du flip. */
-namespace {
-std::atomic<uint64_t> cp_vb_count{0};
-std::chrono::steady_clock::time_point cp_last_flip{};
-std::chrono::steady_clock::time_point cp_pose{};
-uint64_t cp_last_vb_at_pose = 0;
-uint64_t cp_n = 0, cp_wait_ms_sum = 0, cp_wait_n = 0;
-double cp_wait_max = 0.0, cp_draw_moy = 0.0;
-uint64_t cp_vb_sum = 0;
-}
-
 int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
     switch (package) {
     case 0x001:
@@ -268,30 +254,8 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             flip_done(buffer);
             return CELL_OK;
         }
-        {
-            const auto _pose = std::chrono::steady_clock::now();
-            const uint64_t _vb0 = cp_vb_count.load(std::memory_order_relaxed);
-            if (cp_n) {
-                const double _draw_ms = std::chrono::duration<double, std::milli>(_pose - cp_last_flip).count();
-                cp_draw_moy += _draw_ms;
-                cp_vb_sum += (_vb0 >= cp_last_vb_at_pose ? _vb0 - cp_last_vb_at_pose : 0);
-            }
-            g_rsx.pending_flip = buffer;
-            cp_pose = _pose;
-            /* attente FIFO (comportement PS3 conserve): duree mesuree */
-            while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
-            const auto _lib = std::chrono::steady_clock::now();
-            const double _wait_ms = std::chrono::duration<double, std::milli>(_lib - _pose).count();
-            cp_n++; cp_wait_n++; cp_wait_ms_sum += uint64_t(_wait_ms * 1000.0); cp_wait_max = std::max(cp_wait_max, _wait_ms);
-            cp_last_flip = _lib; cp_last_vb_at_pose = cp_vb_count.load(std::memory_order_relaxed);
-            if ((cp_n % 60) == 0 && cp_wait_n) {
-                LOG_INFO("rsx", "chemin critique 60 flips: attente pose->liberation moy %.2f ms max %.2f | draw+present depuis flip prec moy %.2f ms vblanks traversees/flip %.2f",
-                         double(cp_wait_ms_sum) / double(cp_wait_n) / 1000.0, cp_wait_max,
-                         cp_n > 1 ? cp_draw_moy / double(cp_n - 1) : 0.0,
-                         cp_vb_sum && cp_n > 1 ? double(cp_vb_sum) / double(cp_n - 1) : 0.0);
-                cp_wait_ms_sum = 0; cp_wait_n = 0; cp_wait_max = 0.0; cp_draw_moy = 0.0; cp_vb_sum = 0;
-            }
-        }
+        g_rsx.pending_flip = buffer;
+        while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
         return CELL_OK;
     }
     case 0x103: {
@@ -916,7 +880,6 @@ void vblank_thread() {
         uint64_t tb = ppu::timebase();
         vm::write32(h + 0x1C, static_cast<uint32_t>(tb));
         vm::write32(h + 0x3C, static_cast<uint32_t>(tb >> 32));
-        cp_vb_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.173.0 */
         int64_t pf = g_rsx.pending_flip.exchange(-1);
         if (pf >= 0) flip_done(static_cast<uint32_t>(pf));
         /* One field has elapsed: the title's vblank handler is what its frame pacing
