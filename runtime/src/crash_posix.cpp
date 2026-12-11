@@ -372,6 +372,13 @@ void fault_handler(int sig, siginfo_t* si, void* ctx) {
     guest::Thread* t = guest::current();
     uintptr_t rip = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
     uint64_t base = reinterpret_cast<uint64_t>(vm::g_base);
+    LOG_ERROR("crash", "  host rip=0x%llx rsp=0x%llx rdi=0x%llx rsi=0x%llx rax=0x%llx r12=0x%llx",
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RIP]),
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RSP]),
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RDI]),
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RSI]),
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RAX]),
+              static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_R12]));
     LOG_ERROR("crash", "signal %d at %p (%s) fault %p (guest 0x%llx)%s thread %s 0x%x", sig, reinterpret_cast<void*>(rip), symbol_of(rip).c_str(), si->si_addr,
               static_cast<unsigned long long>(reinterpret_cast<uint64_t>(si->si_addr) - base), is_write ? " write" : "", t ? t->name.c_str() : host::thread_name().c_str(), t ? t->id : 0);
     void* pcs[24];
