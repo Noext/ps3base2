@@ -77,3 +77,15 @@ __pycache__/
 /vfs/dev_hdd1/
 /out
 third_party/wgpu-native/*
+
+# Licence material, taken from discovery-split-interior 89879f3b: a .rap is
+# 16 bytes of key, a .rif is its console-bound envelope. Neither is ever
+# tracked, same rule as the firmware above. The rest of that branch (its
+# AGENTS.md rewrite) is not merged: it is a generic assistant instruction file
+# with nothing from this project in it.
+*.rap
+*.RAP
+*.rif
+*.RIF
+*.act
+*.idps
