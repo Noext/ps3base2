@@ -730,6 +730,14 @@ target_include_directories(cellstorage PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(cellstorage PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(cellstorage PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME cellstorage COMMAND cellstorage)
+# listsave2: cellSaveDataListSave2 through the handler -- funcList, the default
+# pick (most recent usable save), then run_op's funcStat/file/done sequence. The
+# VFS root is a temporary directory; guest descriptors come from vm::alloc.
+add_executable(listsave2 tests/listsave2.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(listsave2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(listsave2 PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(listsave2 PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME listsave2 COMMAND listsave2)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
