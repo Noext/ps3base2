@@ -3870,6 +3870,16 @@ tools/xbox/package.sh --verify --package-full <PackageFullName> \
 Le binaire 0.8.206 reste la reference saine ; il ne lit pas les sticks du fichier vpad
 (ajoutes en 0.8.228), donc le mouvement scripte exige un runtime reconstruit sain.
 
+### 5.115 Cache de bind groups borne (0.8.249)
+
+Mesure : 4 728 groupes vivants et 0 detruit en 235 s ; le cache ne perdait jamais une
+entree et chaque eviction de texture vidait tout le cache. 0.8.249 borne le cache
+(`PS3BASE_WGPU_BG_CACHE_MAX`, 2048 par defaut) avec une eviction LRU a la frontiere de
+trame ; les groupes evinces rejoignent la file de generations (liberation differee) et le
+tampon ring fait partie de la cle (un groupe cree avec un ring A ne sert plus avec un B).
+Compteurs justes : `n_obj_buffer` ne compte plus une reprise de pool comme une creation.
+Paquet 0.8.249, DLL 186cb6e8 : image propre validee a la TV par Maxime.
+
 ### 5.114 Magenta d entree en jeu : le releve texture_offset/main deplace (0.8.207), corrige
 
 Mesure du 11/12 sur la console, une variable a la fois :
