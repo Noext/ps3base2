@@ -91,7 +91,7 @@ struct DrawInputs {
         const uint8_t* pixels = nullptr;
         uint32_t width = 0;
         uint32_t height = 0;
-        uint32_t mip_levels = 1;
+        /* 0.8.211.0: ancien mip_levels retire (jamais lu; le nombre de niveaux reel est mip_count + mips[]). */
         /* The DECODED format, as the VkFormat the Vulkan path created its image
          * with, and the bytes the decoder really writes per texel (1, 2, 4, 8 or
          * 16). Assuming four made the backend read past the end of host_pixels
@@ -116,7 +116,7 @@ struct DrawInputs {
         uint64_t content_hash = 0;
         /* True when the Vulkan image is an sRGB format: WebGPU linearises on
          * sample only for an *Srgb texture format, so this cannot be ignored. */
-        bool srgb = false;
+        /* 0.8.211.0: ancien srgb retire (jamais lu; voir PS3BASE_WGPU_TEX_SRGB backend). */
         /* The component remap the Vulkan path applies in its IMAGE VIEW
          * (VkComponentMapping, r/g/b/a, each a VkComponentSwizzle). wgpu-native
          * v29 has no texture-component-swizzle feature (no such symbol in the
@@ -159,7 +159,7 @@ struct DrawInputs {
         MipRegion mips[16] = {};
         uint32_t mip_count = 0;
         /* Per-row padding the decoder writes, if any; 0 = tightly packed. */
-        uint32_t mip_pitch = 0;
+        /* 0.8.211.0: ancien mip_pitch retire (jamais lu ni rempli). */
 
         struct RsxSampler {
             uint32_t address = 0;
