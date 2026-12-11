@@ -682,7 +682,8 @@ HLE_FUNC(cellSysutil, cellSaveDataAutoSave2) { ret(ctx, auto_op(ctx, true)); }
  *   CellSaveDataSetList { u32 sortType; u32 sortOrder; ptr dirNamePrefix; ptr reserved; }
  */
 int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
-                          uint32_t set_buf, uint32_t func_fixed, uint32_t stack_userdata) {
+                          uint32_t set_buf, uint32_t func_fixed, uint32_t func_stat,
+                          uint32_t func_file, uint32_t stack_userdata) {
     const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
     const uint32_t buf_size = vm::read32(set_buf + 0x20);
     const uint32_t buf = vm::read32(set_buf + 0x24);
@@ -755,12 +756,40 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     /* funcFixed returning OK_NEXT plus a chosen dirName means "the user picked
      * one"; with no saves there is nothing to pick and the firmware reports
      * NODATA. */
+    std::string chosen_name;
     if (fixed_result == CB_OK_NEXT) {
         const uint32_t chosen = vm::read32(fixed_set + 0x0);
-        const std::string chosen_name = chosen ? gstr(chosen, 32) : std::string();
-        LOG_INFO("savedata", "ListAutoLoad: funcFixed chose '%s'", chosen_name.c_str());
-        if (!chosen_name.empty()) return ERR_NODATA;   /* the listing call does not load */
+        chosen_name = chosen ? gstr(chosen, 32) : std::string();
     }
+    LOG_INFO("savedata", "ListAutoLoad: funcFixed returned %d with %zu savedata, chose '%s'",
+             fixed_result, names.size(), chosen_name.c_str());
+
+    /* The stat callback belongs to this operation exactly as it does to the
+     * single-save load (refs/.../cellSaveData.cpp:1694): with no save on disk the
+     * firmware still hands the title a statGet marked isNew, and a title that
+     * answers OK_LAST means "nothing to load, done" -- the call then returns
+     * CELL_OK, not NODATA. Fiche scan/savedata-variants-impl.md.
+     *
+     * Measured on LEGO Marvel's Avengers (lego-rt, commit 22e4f768): skipping
+     * this callback sent the title down the NODATA path and, one frame later, it
+     * used a transition registry its own UI init had never created -- SIGSEGV at
+     * guest 0x8. The behaviour is the console's, not that title's. */
+    const uint32_t sg = g_scratch + STAT_GET;
+    const uint32_t ss = g_scratch + STAT_SET;
+    Op stat_op{ctx, chosen_name.empty() ? prefix : chosen_name, std::string(), set_buf, func_stat,
+               func_file, stack_userdata, false, 0};
+    stat_op.dir = root + "/" + stat_op.dir_name;
+    const bool exists = !stat_op.dir_name.empty() && fsys::exists(stat_op.dir + "/PARAM.SFO", ec);
+    fill_stat(stat_op, sg, exists);
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, stack_userdata);
+    pgw::fill(ss, 0, 0x10);
+    call_guest(ctx, func_stat, cb, sg, ss);
+    const int32_t stat_result = static_cast<int32_t>(vm::read32(cb));
+    LOG_INFO("savedata", "ListAutoLoad: funcStat returned %d", stat_result);
+    if (stat_result == CB_OK_LAST) return 0;
+    if (stat_result < 0) return ERR_CBRESULT;
+    if (!chosen_name.empty()) return ERR_NODATA;   /* the listing call does not load */
     if (names.empty()) return ERR_NODATA;
     return 0;
 }
@@ -800,7 +829,8 @@ HLE_FUNC(cellSysutil, cellSaveDataListAutoLoad) {
              "funcFixed 0x%08x funcStat 0x%08x funcFile 0x%08x userdata 0x%x",
              version, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file, stack_userdata);
     if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
-    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, stack_userdata));
+    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file,
+                               stack_userdata));
 }
 HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
     const uint32_t version = a32(ctx, 0);
@@ -832,7 +862,8 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
              version, user, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file,
              stack_userdata);
     if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
-    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, stack_userdata));
+    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file,
+                               stack_userdata));
 }
 
 /* cellSaveDataUserAutoSave(version, userId, dirName, errDialog, setBuf,

@@ -36,6 +36,7 @@ std::vector<std::function<void(ppu::Context&)>> g_queue;
 int g_stat_calls = 0, g_file_calls = 0, g_list_calls = 0, g_done_calls = 0;
 uint32_t g_list_userdata = 0, g_stat_userdata = 0;
 uint32_t g_opd_fixed_save = 0, g_fixed_name = 0;
+bool g_stat_ok_last = false;
 int g_fixed_calls = 0;
 uint32_t g_fixed_userdata = 0;
 uint32_t g_list_dir_num = 0;
@@ -71,7 +72,7 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
         g_stat_userdata = vm::read32(static_cast<uint32_t>(a0) + 0x10);
         /* statSet->setParam is a POINTER to the system-file param block */
         vm::write32(static_cast<uint32_t>(a2) + 0x0, g_param);
-        vm::write32(static_cast<uint32_t>(a0), 0);
+        vm::write32(static_cast<uint32_t>(a0), g_stat_ok_last ? savedata::CBRESULT_OK_LAST : 0);
         return;
     }
     if (opd == g_opd_file) {          /* funcFile(cb, fileGet, fileSet) */
@@ -265,6 +266,25 @@ int main() {
               "funcFixed receives the stacked userdata (low half), not 0 nor the high half");
         CHECK(g_stat_calls == 1, "funcStat ran for the named entry");
         CHECK(g_file_calls >= 1, "funcFile ran for the named entry");
+    }
+
+    /* ---- 3d. ListAutoLoad hands the title its funcStat -------------------
+     * Fiche scan/savedata-variants-impl.md, and lego-rt measured the failure:
+     * with no save on disk the firmware still calls funcStat, and a title that
+     * answers OK_LAST gets CELL_OK -- not NODATA. The old code returned NODATA
+     * without calling the callback at all. */
+    {
+        const std::string root3 = vfs::host_path("/dev_hdd0/home/00000003/savedata");
+        CHECK(!std::filesystem::exists(root3 + "/TEST00003-SAVE1"), "account 3 has no save");
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        g_picked.clear();
+        g_stat_ok_last = true;
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListAutoLoad, 0, 0, set_list,
+                               g_set_buf, g_opd_list, g_opd_stat, g_opd_file, 0);
+        g_stat_ok_last = false;
+        CHECK(low32(r) == 0, "ListAutoLoad with no save and stat OK_LAST -> CELL_OK, not NODATA");
+        CHECK(g_stat_calls == 1, "funcStat was delivered even with nothing on disk");
+        CHECK(g_file_calls == 0, "no file callback ran");
     }
 
     /* ---- 4. the USER variants: nine arguments, userdata on the stack ----- */
