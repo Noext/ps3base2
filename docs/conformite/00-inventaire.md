@@ -13,7 +13,7 @@ Chiffres du relevé :
 | fonctions enregistrees (REG_FUNC/REG_FNID) | 3823 |
 | dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2046 |
 | fonctions cachees (REG_HIDDEN_FUNC, sans NID) | 69 |
-| handlers HLE dans notre runtime | 361 |
+| handlers HLE dans notre runtime | 392 |
 | syscalls lv2 implementes chez nous | 191/451 |
 
 Les etats `chez nous` comptent les fonctions que les jeux importent
@@ -27,7 +27,7 @@ n'appelle n'est pas un risque de boot.
 
 | module | RPCS3 | fns | stubs | vars | chez nous | jeux | risque |
 |---|---|---|---|---|---|---|---|
-| `cellSysutil` | stub | 220 | 48 | 1 | 39/48 | 4 | douteux |
+| `cellSysutil` | stub | 220 | 48 | 1 | 44/48 | 4 | douteux |
 | `cellGcmSys` | partial | 100 | 37 | 0 | 40/40 | 4 | cosmétique |
 | `sysPrxForUser` | implemented | 129 | 9 | 9 | 40/40 | 4 | cosmétique |
 | `sys_fs` | partial | 82 | 50 | 0 | 25/25 | 4 | cosmétique |
@@ -49,12 +49,12 @@ n'appelle n'est pas un risque de boot.
 | `cellSail` | stub | 124 | 82 | 0 | 0/37 | 1 | bloquant probable |
 | `cellVoice` | partial | 35 | 14 | 0 | 13/17 | 1 | cosmétique |
 | `cellSync2` | stub | 32 | 28 | 6 | 13/13 | 1 | cosmétique |
-| `cellUsbd` | stub | 29 | 29 | 0 | 0/11 | 1 | bloquant probable |
+| `cellUsbd` | stub | 29 | 29 | 0 | 2/11 | 1 | cosmétique |
 | `cellSearchUtility` | partial | 21 | 0 | 0 | 0/10 | 1 | bloquant probable |
 | `cellMic` | implemented | 42 | 22 | 0 | 0/9 | 1 | bloquant probable |
 | `cellAdec` | implemented | 10 | 0 | 1 | 0/8 | 1 | bloquant probable |
 | `cellCelpEnc` | stub | 10 | 10 | 0 | 0/8 | 1 | bloquant probable |
-| `cellPamf` | implemented | 25 | 0 | 0 | 0/8 | 1 | bloquant probable |
+| `cellPamf` | implemented | 25 | 0 | 0 | 8/8 | 1 | cosmétique |
 | `cellMusicDecodeUtility` | partial | 20 | 0 | 0 | 0/7 | 1 | bloquant probable |
 | `sceNpTus` | implemented | 62 | 0 | 0 | 0/3 | 1 | bloquant probable |
 | `sceNpClans` | implemented | 39 | 0 | 0 | 0/2 | 1 | bloquant probable |
@@ -80,7 +80,7 @@ n'appelle n'est pas un risque de boot.
 | `cellDaisy` | stub | 52 | 0 | 0 | - | 0 | cosmétique |
 | `cellDmux` | implemented | 21 | 0 | 0 | - | 0 | cosmétique |
 | `cellDtcpIpUtility` | stub | 13 | 13 | 0 | - | 0 | cosmétique |
-| `cellFiber` | stub | 47 | 43 | 0 | - | 0 | cosmétique |
+| `cellFiber` | partial | 47 | 43 | 0 | - | 0 | cosmétique |
 | `cellFont` | implemented | 85 | 69 | 0 | - | 0 | cosmétique |
 | `cellFontFT` | partial | 43 | 39 | 0 | - | 0 | cosmétique |
 | `cellGameExec` | partial | 10 | 8 | 0 | - | 0 | cosmétique |
@@ -203,16 +203,16 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellSaveDataDelete2` | lego,ssx | implemented | implemented |
 | `cellSaveDataEnableOverlay` | ssx | implemented | implemented |
 | `cellSaveDataFixedDelete` | ssx | implemented | implemented |
-| `cellSaveDataFixedSave2` | ssx | implemented | absent |
+| `cellSaveDataFixedSave2` | ssx | implemented | implemented |
 | `cellSaveDataListAutoLoad` | lego,rc2,ssx | implemented | implemented |
-| `cellSaveDataListAutoSave` | ssx | implemented | absent |
+| `cellSaveDataListAutoSave` | ssx | implemented | implemented |
 | `cellSaveDataListLoad2` | gta,lego,ssx | stub | implemented |
-| `cellSaveDataListSave2` | gta,lego,ssx | implemented | absent |
+| `cellSaveDataListSave2` | gta,lego,ssx | implemented | implemented |
 | `cellSaveDataUserAutoLoad` | rc2 | implemented | implemented |
 | `cellSaveDataUserAutoSave` | rc2 | implemented | implemented |
 | `cellSaveDataUserListAutoLoad` | rc2 | implemented | implemented |
-| `cellSaveDataUserListLoad` | rc2 | implemented | absent |
-| `cellSaveDataUserListSave` | rc2 | implemented | absent |
+| `cellSaveDataUserListLoad` | rc2 | implemented | implemented |
+| `cellSaveDataUserListSave` | rc2 | implemented | implemented |
 | `cellSysCacheClear` | gta,ssx | implemented | implemented |
 | `cellSysCacheMount` | gta,lego,ssx | implemented | implemented |
 | `cellSysutilCheckCallback` | gta,lego,rc2,ssx | implemented | implemented |
@@ -784,8 +784,8 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 |---|---|---|---|
 | `cellUsbdClosePipe` | lego | stub | absent |
 | `cellUsbdControlTransfer` | lego | stub | absent |
-| `cellUsbdEnd` | lego | stub | absent |
-| `cellUsbdInit` | lego | stub | absent |
+| `cellUsbdEnd` | lego | stub | implemented |
+| `cellUsbdInit` | lego | stub | implemented |
 | `cellUsbdInterruptTransfer` | lego | stub | absent |
 | `cellUsbdOpenPipe` | lego | stub | absent |
 | `cellUsbdRegisterExtraLdd` | lego | stub | absent |
@@ -853,14 +853,14 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellPamfGetHeaderSize` | lego | implemented | absent |
-| `cellPamfReaderGetNumberOfStreams` | lego | implemented | absent |
-| `cellPamfReaderGetPresentationEndTime` | lego | implemented | absent |
-| `cellPamfReaderGetStreamInfo` | lego | implemented | absent |
-| `cellPamfReaderGetStreamTypeAndChannel` | lego | implemented | absent |
-| `cellPamfReaderInitialize` | lego | implemented | absent |
-| `cellPamfReaderSetStreamWithIndex` | lego | implemented | absent |
-| `cellPamfStreamTypeToEsFilterId` | lego | implemented | absent |
+| `cellPamfGetHeaderSize` | lego | implemented | implemented |
+| `cellPamfReaderGetNumberOfStreams` | lego | implemented | implemented |
+| `cellPamfReaderGetPresentationEndTime` | lego | implemented | implemented |
+| `cellPamfReaderGetStreamInfo` | lego | implemented | implemented |
+| `cellPamfReaderGetStreamTypeAndChannel` | lego | implemented | implemented |
+| `cellPamfReaderInitialize` | lego | implemented | implemented |
+| `cellPamfReaderSetStreamWithIndex` | lego | implemented | implemented |
+| `cellPamfStreamTypeToEsFilterId` | lego | implemented | implemented |
 
 ### `cellMusicDecodeUtility` -- 1 jeu(x) : ssx
 
@@ -1016,7 +1016,7 @@ ou rien.
 | `cellSysutil` | `cellSaveDataAutoLoad2` | 3 | implemented | implemented |
 | `cellSysutil` | `cellSaveDataListAutoLoad` | 3 | implemented | implemented |
 | `cellSysutil` | `cellSaveDataListLoad2` | 3 | stub | implemented |
-| `cellSysutil` | `cellSaveDataListSave2` | 3 | implemented | absent |
+| `cellSysutil` | `cellSaveDataListSave2` | 3 | implemented | implemented |
 | `cellSysutil` | `cellSysCacheMount` | 3 | implemented | implemented |
 | `cellSysutil` | `cellVideoOutGetDeviceInfo` | 3 | partial | implemented |
 | `cellSysutil` | `cellVideoOutGetResolutionAvailability` | 3 | implemented | implemented |
@@ -1305,18 +1305,16 @@ qu'un prochain portage ne decouvre pas le manque en pleine session.
 | 1 | `cellHttp` | 3 | 20 | lego, rc2, ssx |
 | 2 | `cellSsl` | 3 | 3 | lego, rc2, ssx |
 | 3 | `cellSail` | 1 | 37 | lego |
-| 4 | `cellUsbd` | 1 | 11 | lego |
-| 5 | `cellSearchUtility` | 1 | 10 | ssx |
-| 6 | `cellMic` | 1 | 9 | ssx |
-| 7 | `cellAdec` | 1 | 8 | ssx |
-| 8 | `cellCelpEnc` | 1 | 8 | ssx |
-| 9 | `cellPamf` | 1 | 8 | lego |
-| 10 | `cellMusicDecodeUtility` | 1 | 7 | ssx |
-| 11 | `sceNpTus` | 1 | 3 | rc2 |
-| 12 | `sceNpClans` | 1 | 2 | rc2 |
-| 13 | `cellBGDLUtility` | 1 | 1 | ssx |
-| 14 | `cellHttpUtil` | 1 | 1 | lego |
-| 15 | `cellL10n` | 1 | 1 | rc2 |
+| 4 | `cellSearchUtility` | 1 | 10 | ssx |
+| 5 | `cellMic` | 1 | 9 | ssx |
+| 6 | `cellAdec` | 1 | 8 | ssx |
+| 7 | `cellCelpEnc` | 1 | 8 | ssx |
+| 8 | `cellMusicDecodeUtility` | 1 | 7 | ssx |
+| 9 | `sceNpTus` | 1 | 3 | rc2 |
+| 10 | `sceNpClans` | 1 | 2 | rc2 |
+| 11 | `cellBGDLUtility` | 1 | 1 | ssx |
+| 12 | `cellHttpUtil` | 1 | 1 | lego |
+| 13 | `cellL10n` | 1 | 1 | rc2 |
 
 ### 7.2 Estimation : ce qu'un titre PS3 typique appelle
 
@@ -1327,11 +1325,11 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | rang | module | fns RPCS3 | stubs RPCS3 | nous | jeux | pourquoi |
 |---|---|---|---|---|---|---|
 | 1 | `sys_fs` | 82 | 50 | 0 | 4 | toute lecture de fichier passe par lui ; nos jeux l'importent deja |
-| 2 | `cellSysutil` | 220 | 48 | 54 | 4 | file de callbacks, cxml (31 symboles), resolution video |
+| 2 | `cellSysutil` | 220 | 48 | 59 | 4 | file de callbacks, cxml (31 symboles), resolution video |
 | 3 | `cellGcmSys` | 100 | 37 | 8 | 4 | initialisation graphique ; deja importe par les quatre |
 | 4 | `cellSaveData` | 12 | 8 | 2 | 3 | sauvegarde : premier ecran de presque tout titre |
 | 5 | `cellGame` | 15 | 2 | 10 | 4 | PARAM.SFO, game data, disque |
-| 6 | `sys_io` | 52 | 0 | 16 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
+| 6 | `sys_io` | 52 | 0 | 32 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
 | 8 | `cellSpurs` | 141 | 44 | 15 | 3 | job system ; deja importe par trois ports |
 | 9 | `cellFont` | 85 | 69 | 0 | 0 | texte a l'ecran hors GCM |
 | 10 | `cellSearchUtility` | 21 | 0 | 0 | 1 | cellSearch : recherche de contenu / scenes |
@@ -1340,13 +1338,13 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | 13 | `cellHttp` | 123 | 120 | 0 | 3 | multijoueur, DLC, telemetrie |
 | 14 | `cellSsl` | 99 | 96 | 0 | 3 | TLS au-dessus de cellHttp |
 | 15 | `libvdec` | 20 | 5 | 11 | 0 | cellVdec : videos d'intro |
-| 16 | `cellPamf` | 25 | 0 | 0 | 1 | demux des videos |
+| 16 | `cellPamf` | 25 | 0 | 8 | 1 | demux des videos |
 | 17 | `cellAdec` | 10 | 0 | 0 | 1 | audio des videos |
 | 18 | `cellMic` | 42 | 22 | 0 | 1 | micro ; jeux de chant |
 | 19 | `cellCamera` | 43 | 18 | 0 | 0 | camera ; jeux de danse |
 | 20 | `libgem` | 38 | 0 | 0 | 0 | cellGem : PS Move |
 | 21 | `cellL10n` | 165 | 122 | 4 | 1 | conversion de codepages japonais/chinois |
-| 22 | `cellUsbd` | 29 | 29 | 0 | 1 | peripheriques USB |
+| 22 | `cellUsbd` | 29 | 29 | 2 | 1 | peripheriques USB |
 | 23 | `cellDaisy` | 52 | 0 | 0 | 0 | cellFs asynchrone |
 | 24 | `cellFiber` | 47 | 43 | 28 | 0 | fibres ; utilise par cellSpurs et les jeux Naughty Dog |
 | 25 | `cellSync2` | 32 | 28 | 14 | 1 | synchronisation SPU/PPU de seconde generation |

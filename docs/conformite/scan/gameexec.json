@@ -1,0 +1,109 @@
+{
+  "family": "boot",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellGameExec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGame.h",
+    "rpcs3/Emu/Cell/Modules/cellGame.cpp",
+    "rpcs3/Emu/System.cpp",
+    "rpcs3/Emu/System.h"
+  ],
+  "modules": {
+    "cellGameExec": {
+      "state": "partial",
+      "notes": "10 exports, 10 enregistres (cellGameExec.cpp:139-151). Deux seulement ont un corps reel: cellGameSetExitParam (ecrit un etat global) et cellGameGetBootGameInfo (ecrit type/execdata/dirName). Cinq retournent CELL_OK sans ecrire une seule octet de leurs sorties (GetHomePath, ExecGame, DeleteGame, GetExitGameInfo, GetList). Trois retournent CELL_GAME_ERROR_NOAPP apres validation du pointeur (les trois variantes Home). Aucune structure CellGameExecInfo n'existe: toutes les sorties sont des pointeurs separes."
+    }
+  },
+  "stubs": [
+    {"module": "cellGameExec", "name": "cellGameGetHomePath", "why": "todo + CELL_OK; homePath n'est jamais ecrit"},
+    {"module": "cellGameExec", "name": "cellGameExecGame", "why": "todo + CELL_OK immediat; aucun changement d'application"},
+    {"module": "cellGameExec", "name": "cellGameDeleteGame", "why": "todo + CELL_OK; aucune suppression"},
+    {"module": "cellGameExec", "name": "cellGameGetExitGameInfo", "why": "todo + CELL_OK; les cinq sorties restent non ecrites"},
+    {"module": "cellGameExec", "name": "cellGameGetList", "why": "todo + CELL_OK; listNum et getListNum restent non ecrits"}
+  ],
+  "absent": [],
+  "extra": {
+    "functions": [
+      {
+        "name": "cellGameSetExitParam",
+        "args": ["execdata: u32"],
+        "ref_state": "real",
+        "out_fields": "aucune sortie. Ecrit l'etat global game_exec_data.execdata (defaut 0), relu par cellGameGetBootGameInfo du meme processus. cellGameExec.cpp:12-24.",
+        "our_answer": "La console repond CELL_OK: stocker execdata dans l'etat du processus et retourner CELL_OK. Aucune validation possible, tout u32 est accepte.",
+        "why": "Le corps reel ne fait que stocker un scalaire: pas de pointeur, pas de structure, donc aucun cas PARAM a imiter. La valeur ne sera consommee que par notre propre GetBootGameInfo, puisqu'on ne relance pas d'application; c'est honnete tant que le log dit que la valeur n'a pas ete transmise a un successeur. Le log de la reference reste en todo."
+      },
+      {
+        "name": "cellGameGetHomeDataExportPath",
+        "args": ["exportPath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"],
+        "ref_state": "noapp",
+        "out_fields": "aucun octet ecrit dans exportPath, dans aucune branche. cellGameExec.cpp:26-38.",
+        "our_answer": "Deja implemente dans runtime/src/hle/cellGameExec.cpp: NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08) et log. Ne pas changer.",
+        "why": "La reference valide le pointeur puis refuse: Home est defunt, il n'existe aucun chemin a rendre. Un CELL_OK ici serait le faux succes qui a deja ete corrige dans cet arbre."
+      },
+      {
+        "name": "cellGameGetHomePath",
+        "args": ["homePath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"],
+        "ref_state": "stub_ok",
+        "out_fields": "aucun octet ecrit dans homePath. cellGameExec.cpp:40-52.",
+        "our_answer": "Nous refusons explicitement: NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08) avec log du nom. Jamais CELL_OK.",
+        "why": "La reference retourne CELL_OK sans rien ecrire: le seul cas de la module ou le succes est le plus trompeur, car l'appelant recoit une chaine non initialisee et l'utilise comme chemin. Sur console Home n'existe plus, donc NOAPP est la reponse vraie; c'est aussi la meme famille que les deux autres variantes Home de la reference."
+      },
+      {
+        "name": "cellGameGetHomeDataImportPath",
+        "args": ["importPath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"],
+        "ref_state": "noapp",
+        "out_fields": "aucun octet ecrit dans importPath. cellGameExec.cpp:54-66.",
+        "our_answer": "NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08), sans ecrire.",
+        "why": "Meme forme que la reference, et c'est ce que la console repond aujourd'hui: Home est defunt, il n'y a pas de chemin d'import."
+      },
+      {
+        "name": "cellGameGetHomeLaunchOptionPath",
+        "args": ["commonPath: char* (sortant)", "personalPath: char* (sortant)"],
+        "ref_state": "noapp",
+        "out_fields": "aucun octet ecrit dans commonPath ni personalPath. Les deux pointeurs sont obligatoires (l'un NULL suffit a PARAM). cellGameExec.cpp:68-79.",
+        "our_answer": "L'un des deux NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08), sans ecrire.",
+        "why": "La reference refuse apres avoir exige les deux buffers: deux sorties a ne pas laisser remplies de pile. Meme reponse que les autres fonctions Home."
+      },
+      {
+        "name": "cellGameExecGame",
+        "args": ["type: u32 (CELL_GAME_GAMETYPE_*)", "dirName: char* (nom de dossier, CELL_GAME_DIRNAME_SIZE=32)", "options: u32", "memContainer: u32", "execData: u32", "userData: u32"],
+        "ref_state": "stub_ok",
+        "out_fields": "aucune. cellGameExec.cpp:81-85.",
+        "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21), log de type et dirName. Ne jamais retourner CELL_OK.",
+        "why": "Sur console l'appel quitte le titre courant et lance une autre application: le retour n'arrive pas, il n'y a pas de 'succes' a rendre. Nous n'avons pas d'exitspawn, donc CELL_OK (ce que fait la reference) dit au titre qu'un mode a ete lance alors que rien n'a bouge, et l'echec apparaît plus loin. NOTSUPPORTED nomme la fonctionnalite absente au bon endroit."
+      },
+      {
+        "name": "cellGameDeleteGame",
+        "args": ["dirName: char* (nom du dossier de jeu sous /dev_hdd0/game)", "memContainer: u32"],
+        "ref_state": "stub_ok",
+        "out_fields": "aucune. cellGameExec.cpp:87-91.",
+        "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21) et log du dirName. Si implemente plus tard: valider le nom (32 octets, sans NUL interne) et refuser de supprimer le dossier de boot.",
+        "why": "CELL_OK sans suppression est un mensonge a effet irreversible: le titre croit l'emplacement libre et peut recreer un jeu par-dessus. Une suppression ne se simule pas; elle se fait ou elle se refuse."
+      },
+      {
+        "name": "cellGameGetBootGameInfo",
+        "args": ["type: u32*", "dirName: char* (buffer 32 = CELL_GAME_DIRNAME_SIZE, obligatoire meme hors HDD)", "execdata: u32* (optionnel)"],
+        "ref_state": "real",
+        "out_fields": "*type toujours ecrit apres validation; *execdata si non NULL (etat global, defaut 0); dirName seulement si *type == CELL_GAME_GAMETYPE_HDD (2) -> nom du dossier + NUL, max 31 octets + NUL; jamais ecrit pour DISC/SYS/GAMEDATA/HOME. Nom >= 32 -> CELL_HDDGAME_ERROR_INTERNAL (0x8002ba03) apres avoir deja ecrit type et execdata. Validation: type ou dirName NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); execdata NULL est legal. cellGameExec.cpp:93-125.",
+        "our_answer": "Implementer, c'est ce que la console repond: type/dirName NULL -> PARAM (0x8002cb07); sinon *type = medium de boot (CELL_GAME_GAMETYPE_DISC=1 si on a monte une image disque, CELL_GAME_GAMETYPE_HDD=2 si le titre vient de /dev_hdd0/game/<TITLEID>), *execdata = valeur de cellGameSetExitParam (0 si aucune), dirName = nom du dossier de jeu uniquement pour HDD, tronque a 31 octets + NUL (>= 32 -> CELL_HDDGAME_ERROR_INTERNAL 0x8002ba03). Ne jamais repondre CELL_OK sans avoir ecrit *type.",
+        "why": "C'est la seule fonction du module dont une sortie conditionne la suite du boot: le titre branche sur *type, puis construit ses chemins depuis dirName quand le type est HDD. Un CELL_OK sans ecriture (le cas des 9 autres) ferait lire un mot de pile: le titre prendrait une branche aleatoire et l'erreur surgirait sur un chemin de sauvegarde, loin de l'appel. Deux ecarts a la reference, assumes: (1) elle prend Emu.GetBootSourceType(), qui vaut CELL_GAME_GAMETYPE_SYS (0) pour un lancement direct (System.cpp:1240-1262, System.h:223-228), donc elle repond 0 alors que son propre cellGameBootCheck repond DISC/HDD depuis CATEGORY (cellGame.cpp:763-840); sur console le type decrit le medium, pas le mecanisme de lancement. (2) son *execdata vient d'un slot du meme processus, alors que sur console c'est la valeur passee par le titre qui nous a lance; sans exitspawn les deux valent 0, donc l'ecart est sans effet aujourd'hui et le restera tant qu'on ne relance pas."
+      },
+      {
+        "name": "cellGameGetExitGameInfo",
+        "args": ["status: u32*", "type: u32*", "dirName: char* (32)", "execData: u32*", "userData: u32*"],
+        "ref_state": "stub_ok",
+        "out_fields": "aucun des cinq pointeurs n'est ecrit, pas meme valide. cellGameExec.cpp:127-131.",
+        "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21) et log des cinq adresses. Jamais CELL_OK.",
+        "why": "Cette fonction decrit la sortie de l'application precedente (statut, type, dossier, execData/userData du lancement): cet etat nait d'un exitspawn que nous n'avons pas. Cinq sorties non ecrites et un CELL_OK, c'est cinq mots de pile lus par le titre pour decider de sa suite; c'est le pire rapport sorties/octets ecrits du module."
+      },
+      {
+        "name": "cellGameGetList",
+        "args": ["listBufNum: u32", "unk: u32", "listNum: u32*", "getListNum: u32*", "memContainer: u32"],
+        "ref_state": "stub_ok",
+        "out_fields": "aucun: ni listNum ni getListNum ne sont ecrits. cellGameExec.cpp:133-137.",
+        "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21), log des deux pointeurs de sortie.",
+        "why": "La fonction enumere les jeux installes sur le HDD; nous ne tenons pas cet inventaire. CELL_OK avec un compteur non ecrit fait croire a un nombre de jeux produit, et l'appelant lit une pile non initialisee comme taille de liste."
+      }
+    ],
+    "notes": "Aucune structure CellGameExecInfo n'existe dans la reference, et aucune CellGameBootCheckInfo non plus: chaque sortie est un pointeur separe (u32*, char*). Le seul agregat du voisinage est CellGameContentSize (cellGame.c/cellGame.h:160-165), utilise par cellGameBootCheck et non par cellGameExec. Toute fiche qui parle d'une 'CellGameExecInfo remplie champ par champ' decrit un objet qui n'existe pas. Les codes sont ceux de cellGame.h:15-31 et 273-282: PARAM 0x8002cb07, NOAPP 0x8002cb08, NOTSUPPORTED 0x8002cb21, CELL_HDDGAME_ERROR_INTERNAL 0x8002ba03. Contrat de dirName: pointeur obligatoire meme pour un boot non HDD (donc l'appelant passe un buffer de 32 octets sur sa pile), mais rien n'y est ecrit hors HDD; la reference ne le zero pas non plus. Ce n'est pas un oubli: le type dit a l'appelant d'ignorer le buffer, et ecrire 0 serait une information inventee. Ordre au boot: la reference n'appelle GetBootGameInfo nulle part en interne, c'est une pure requete exportee; rien dans le demarrage de l'emulateur n'en depend. Un titre qui l'appelle le fait tot, branche sur *type, puis lit dirName: c'est le seul point du module ou une sortie non ecrite change le cours du programme au lieu de produire une erreur lisible. Preuve locale de l'usage reel: le titre de cet arbre importe une seule fonction de cellGameExec (cellGameGetHomeDataExportPath, RESULTS.md:292 et :367), les dix noms sont la liste d'exports du module, pas la liste d'imports d'un appelant; implementer les neuf autres sert un autre titre, pas celui-ci. Le log de la reference est en todo et precede la validation, donc un pointeur NULL est journalise avant de retourner PARAM; chez nous le log doit porter le nom, pas le contenu du buffer."
+  }
+}

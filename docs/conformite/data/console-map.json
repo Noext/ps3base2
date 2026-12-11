@@ -4,7 +4,7 @@
  "rpcs3_functions": 3823,
  "rpcs3_stubs": 2046,
  "rpcs3_hidden": 69,
- "ours_hle": 361,
+ "ours_hle": 392,
  "ours_syscalls": 191,
  "ours_syscalls_total": 451,
  "modules": {
@@ -1158,8 +1158,8 @@
    "fns": 220,
    "stubs": 48,
    "vars": 1,
-   "ours": 39,
-   "ours_absent": 9,
+   "ours": 44,
+   "ours_absent": 4,
    "games": [
     "gta",
     "lego",
@@ -4871,7 +4871,7 @@
      "file": "cellFiber.cpp"
     }
    ],
-   "fiche": "stub"
+   "fiche": "partial"
   },
   "cellFont": {
    "fns": 85,
@@ -12925,8 +12925,8 @@
    "fns": 25,
    "stubs": 0,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 8,
+   "ours": 8,
+   "ours_absent": 0,
    "games": [
     "lego"
    ],
@@ -21104,8 +21104,8 @@
    "fns": 29,
    "stubs": 29,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 11,
+   "ours": 2,
+   "ours_absent": 9,
    "games": [
     "lego"
    ],
@@ -35614,8 +35614,8 @@
      "module": "cellSysutil",
      "name": "cellSaveDataUserListSave",
      "nid": "0F03CFB0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataUserListSave"
     },
     {
      "module": "cellSysutil",
@@ -35649,8 +35649,8 @@
      "module": "cellSysutil",
      "name": "cellSaveDataUserListLoad",
      "nid": "39DD8425",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataUserListLoad"
     },
     {
      "module": "cellSysutil",
@@ -37355,15 +37355,15 @@
      "module": "cellSysutil",
      "name": "cellSaveDataFixedSave2",
      "nid": "2AAE9EF5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataFixedSave2"
     },
     {
      "module": "cellSysutil",
      "name": "cellSaveDataListSave2",
      "nid": "2DE0D663",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataListSave2"
     },
     {
      "module": "cellSysutil",
@@ -37376,8 +37376,8 @@
      "module": "cellSysutil",
      "name": "cellSaveDataListAutoSave",
      "nid": "4DD03A4E",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataListAutoSave"
     },
     {
      "module": "cellSysutil",
@@ -39285,8 +39285,8 @@
      "module": "cellUsbd",
      "name": "cellUsbdEnd",
      "nid": "35F22AC3",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdEnd"
     },
     {
      "module": "cellUsbd",
@@ -39334,8 +39334,8 @@
      "module": "cellUsbd",
      "name": "cellUsbdInit",
      "nid": "D0E766FE",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdInit"
     },
     {
      "module": "sys_fs",
@@ -39544,8 +39544,8 @@
      "module": "cellSysutil",
      "name": "cellSaveDataListSave2",
      "nid": "2DE0D663",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataListSave2"
     },
     {
      "module": "cellSysutil",
@@ -40104,57 +40104,57 @@
      "module": "cellPamf",
      "name": "cellPamfStreamTypeToEsFilterId",
      "nid": "01067E22",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfStreamTypeToEsFilterId"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetNumberOfStreams",
      "nid": "37F723F7",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderGetNumberOfStreams"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderSetStreamWithIndex",
      "nid": "461534B4",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderSetStreamWithIndex"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetStreamInfo",
      "nid": "67FD273B",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderGetStreamInfo"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetStreamTypeAndChannel",
      "nid": "9AB20793",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderGetStreamTypeAndChannel"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderInitialize",
      "nid": "B8436EE5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderInitialize"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfGetHeaderSize",
      "nid": "CA8181C1",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfGetHeaderSize"
     },
     {
      "module": "cellPamf",
      "name": "cellPamfReaderGetPresentationEndTime",
      "nid": "F61609D6",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellPamf::cellPamfReaderGetPresentationEndTime"
     },
     {
      "module": "cellSail",
@@ -41208,8 +41208,8 @@
      "module": "cellSysutil",
      "name": "cellSaveDataListSave2",
      "nid": "2DE0D663",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellSaveDataListSave2"
     },
     {
      "module": "cellSysutil",
@@ -44670,6 +44670,631 @@
     ]
    }
   },
+  "fiber-exports.json": {
+   "family": "spurs",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellFiber.cpp",
+    "rpcs3/Emu/Cell/Modules/cellFiber.h"
+   ],
+   "module": "cellFiber",
+   "rev": "10a48c62",
+   "source": "runtime/src/hle/cellFiber.cpp",
+   "counts": {
+    "exports_nid_db": 47,
+    "exports_console_map": 47,
+    "registered_hle_func": 28,
+    "registered_matching_export": 27,
+    "registered_not_an_export": 1,
+    "missing": 20,
+    "refusals_proposed": 19,
+    "refusal_already_in_place": 13
+   },
+   "modules": {
+    "cellFiber": {
+     "state": "partial",
+     "notes": "Vraies fibres hote (creation, commutation, yield, join, exit) pour 27 des 47 exports ; 13 handlers sont des refus nommes en INVAL, 20 exports n'ont aucun handler et tombent sur r3=0 (E28). Non LLE par construction : libfiber.sprx est neutralise par override, ON par defaut."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextReturnToThread",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextRunScheduler",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextEnterScheduler",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextSelf",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuWaitSignal",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextInitialize",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuSendSignal",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextRun",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextFinalize",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextCheckStackLimit",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuContextSwitch",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuCheckStackLimit",
+     "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuDeleteFiber",
+     "why": "nom absent des 47 exports"
+    }
+   ],
+   "absent": [
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlRunFibers",
+     "why": "spurs.json:195 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlInitialize",
+     "why": "spurs.json:196 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuSchedulerTraceFinalize",
+     "why": "spurs.json:192 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlSetPollingMode",
+     "why": "spurs.json:197 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlJoinFiber",
+     "why": "spurs.json:198 : validation seule, *exitCode non ecrit"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlDisconnectEventQueue",
+     "why": "spurs.json:199 : todo + CELL_OK, aucun detachement"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlSendSignal",
+     "why": "spurs.json:200 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlConnectEventQueueToSpurs",
+     "why": "spurs.json:201 : todo + CELL_OK, aucune connexion de port"
+    },
+    {
+     "module": "cellFiber",
+     "name": "_cellFiberPpuUtilWorkerControlAttributeInitialize",
+     "why": "spurs.json:310-311 : une des quatre seules fonctions qui ecrivent \u2014 memset de la taille exacte puis autoCheckFlags=false, autoCheckFlagsIntervalUsec=0, debuggerSupport=false, onExitCallback=null"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlFinalize",
+     "why": "spurs.json:202 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuSchedulerTraceStart",
+     "why": "spurs.json:193 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlWakeup",
+     "why": "spurs.json:203 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuSchedulerTraceInitialize",
+     "why": "spurs.json:191 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlCreateFiber",
+     "why": "spurs.json:204 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlShutdown",
+     "why": "spurs.json:205 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuHasRunnableFiber",
+     "why": "spurs.json:170 : validation seule, *flag non ecrit"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuSchedulerTraceStop",
+     "why": "spurs.json:194 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlCheckFlags",
+     "why": "spurs.json:206 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuUtilWorkerControlInitializeWithAttribute",
+     "why": "spurs.json:207 : validation seule"
+    },
+    {
+     "module": "cellFiber",
+     "name": "cellFiberPpuCheckFlags",
+     "why": "spurs.json:169 : validation seule"
+    }
+   ],
+   "extra": {
+    "exports": [
+     {
+      "name": "cellFiberPpuUtilWorkerControlRunFibers",
+      "nid": "0x1E7A247A",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:195 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlInitialize",
+      "nid": "0x3204B146",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:196 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuSchedulerTraceFinalize",
+      "nid": "0x3860A12A",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:192 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlSetPollingMode",
+      "nid": "0x392C5AA5",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:197 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlJoinFiber",
+      "nid": "0x3B417F82",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:198 : validation seule, *exitCode non ecrit",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlDisconnectEventQueue",
+      "nid": "0x4FC86B2C",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:199 : todo + CELL_OK, aucun detachement",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller ; RPCS3 lui-meme n'a rien (todo), donc CELL_OK serait un mensonge double"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlSendSignal",
+      "nid": "0x5D3992DD",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:200 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlConnectEventQueueToSpurs",
+      "nid": "0x62A20F0D",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:201 : todo + CELL_OK, aucune connexion de port",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller ; RPCS3 lui-meme n'a rien (todo), donc CELL_OK serait un mensonge double"
+     },
+     {
+      "name": "_cellFiberPpuUtilWorkerControlAttributeInitialize",
+      "nid": "0x68BA4568",
+      "registered": false,
+      "fiche_rpcs3_state": "implemented",
+      "fiche": "spurs.json:310-311 : une des quatre seules fonctions qui ecrivent \u2014 memset de la taille exacte puis autoCheckFlags=false, autoCheckFlagsIntervalUsec=0, debuggerSupport=false, onExitCallback=null",
+      "refusal": null,
+      "refusal_value": null,
+      "note": "a implementer, pas a refuser : nos trois initialiseurs voisins font deja exactement cela, et spurs.json:308 donne des attributs de 256/128/384 o dont les 384 ne sont pris par aucun des trois \u2014 c'est la taille de celui-ci"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlFinalize",
+      "nid": "0xA27C95CA",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:202 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuSchedulerTraceStart",
+      "nid": "0xADEDBEBF",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:193 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlWakeup",
+      "nid": "0xBABF714B",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:203 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuSchedulerTraceInitialize",
+      "nid": "0xBF9CD933",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:191 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlCreateFiber",
+      "nid": "0xBFCA88D3",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:204 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller ; notre machinerie CreateFiber existe, mais l'objet CellFiberPpuUtilWorkerControl n'existe pas chez nous"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlShutdown",
+      "nid": "0xC04E2438",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:205 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuHasRunnableFiber",
+      "nid": "0xE492A675",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:170 : validation seule, *flag non ecrit",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller ; implementable en dix lignes sur notre table (State::Ready/Suspended => *flag=1), a preferer au refus"
+     },
+     {
+      "name": "cellFiberPpuSchedulerTraceStop",
+      "nid": "0xE665F9A9",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:194 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlCheckFlags",
+      "nid": "0xEA6DC1AD",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:206 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuUtilWorkerControlInitializeWithAttribute",
+      "nid": "0xF2CCAD4F",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:207 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller"
+     },
+     {
+      "name": "cellFiberPpuCheckFlags",
+      "nid": "0xF6C6900C",
+      "registered": false,
+      "fiche_rpcs3_state": "stub",
+      "fiche": "spurs.json:169 : validation seule",
+      "refusal": "CELL_ENOSYS",
+      "refusal_value": "0x80010003",
+      "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK \u2014 ENOSYS nomme le manque au lieu de le maquiller ; implementable une fois autoCheckFlags modelise"
+     },
+     {
+      "name": "cellFiberPpuContextReturnToThread",
+      "nid": "0x01036193",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextRunScheduler",
+      "nid": "0x081C98BE",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextEnterScheduler",
+      "nid": "0x0A25B6C8",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuYield",
+      "nid": "0x0C44F441",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "suspend/reprend reellement ; NOSYSINIT si pas d'initialisation, PERM hors fibre",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuRunFibers",
+      "nid": "0x12B1ACF0",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "round-robin reel sur les fibres Ready/Suspended ; pose initialized sans passer par _cellFiberPpuInitialize (E34)",
+      "refusal": null
+     },
+     {
+      "name": "_cellFiberPpuContextAttributeInitialize",
+      "nid": "0x31252EC3",
+      "registered": true,
+      "fiche_rpcs3_state": "implemented",
+      "current": "ecrit les 128 o de l'attribut, CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextSelf",
+      "nid": "0x34A81091",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "_cellFiberPpuInitialize",
+      "nid": "0x55870804",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "ecrit st->initialized et st->live_ctx, rend CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuSelf",
+      "nid": "0x5D9A7034",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "rend 0 toujours (E30 ; conforme a RPCS3, pas a la console dans une fibre)",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuWaitSignal",
+      "nid": "0x6C164B3B",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextInitialize",
+      "nid": "0x72086315",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuCreateFiber",
+      "nid": "0x7C2F4034",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "cree une fibre hote reelle, ecrit le handle dans l'objet guest, CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuSendSignal",
+      "nid": "0x8AFB8356",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuFinalizeScheduler",
+      "nid": "0x8B6BAA01",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "valide null/align puis CELL_OK : ne detruit pas ThreadState (E32)",
+      "refusal": null
+     },
+     {
+      "name": "_cellFiberPpuSchedulerAttributeInitialize",
+      "nid": "0x9E25C72D",
+      "registered": true,
+      "fiche_rpcs3_state": "implemented",
+      "current": "met les 256 o de l'attribut a zero (flags=false, interval=0), CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuWaitFlag",
+      "nid": "0xA4599CF3",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "valide le flag (NULL_POINTER) puis refus nomme, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuJoinFiber",
+      "nid": "0xA6004249",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "attend en executant les autres fibres ; CELL_OK + *status=0 si la cible n'a jamais tourne (E29)",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextRun",
+      "nid": "0xABA1C563",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuGetScheduler",
+      "nid": "0xB0594B2D",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "ecrit st->scheduler_ea sans valider le handle de fibre (E36)",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextFinalize",
+      "nid": "0xB3A48079",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextCheckStackLimit",
+      "nid": "0xB90C871B",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "_cellFiberPpuAttributeInitialize",
+      "nid": "0xC11F8056",
+      "registered": true,
+      "fiche_rpcs3_state": "implemented",
+      "current": "ecrit les 256 o de l'attribut, CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuContextSwitch",
+      "nid": "0xD0066B17",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuInitializeScheduler",
+      "nid": "0xEE3B604D",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "valide null/align/mapped, stocke st->scheduler_ea, CELL_OK",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuCheckStackLimit",
+      "nid": "0xF3E81219",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL (0x80760002)",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuExit",
+      "nid": "0xFA8D5F95",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "termine la fibre, rend sa pile, _longjmp vers le scheduler",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuSetPriority",
+      "nid": "0xFBF5FE40",
+      "registered": true,
+      "fiche_rpcs3_state": "stub",
+      "current": "refuse priority>3, sinon CELL_OK sans rien ecrire (E31)",
+      "refusal": null
+     },
+     {
+      "name": "cellFiberPpuDeleteFiber",
+      "nid": null,
+      "registered": true,
+      "fiche_rpcs3_state": null,
+      "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL ; nom absent des 47 exports",
+      "refusal": null,
+      "note": "enregistre mais absent des 47 exports de ref/nid_db.json, de console-map.json modules.cellFiber et de refs/ : aucun import ne peut l'atteindre, le handler est mort"
+     }
+    ],
+    "notes": "REGISTRATION. Les 28 handlers sont des HLE_FUNC (cellFiber.cpp:320-754). Aucun hle::Reg manuel : la macro (runtime/include/runtime/hle.h:33-36) definit elle-meme un static hle::Reg, cle \"cellFiber::<nom>\" (runtime/src/ppu_runtime.cpp:84-86). Le NID n'apparait nulle part dans notre code : la resolution se fait par (module, nom) depuis la table d'imports de l'image levee (ppu_runtime.cpp:188-197), le NID ne servant qu'a l'etape export-first. Enregistrer le nom suffit donc ; un nom mal orthographie n'est jamais atteint et rien ne le signale. COMPTAGE. 47 exports dans ref/nid_db.json['cellFiber'] et 47 lignes identiques dans console-map.json modules.cellFiber. 27 des 28 handlers portent un de ces noms ; cellFiberPpuDeleteFiber n'en est pas (absent de nid_db, de console-map et de refs/) : c'est du code mort, et c'est ce qui reconcilie \"28 handlers\" avec \"20 absents\" (47-27=20), pas 47-28=19. CE QUE CA CHANGE. libfiber.sprx est neutralise par ModuleOverride g_fiber_override(\"libfiber.sprx\", hle_enabled) (cellFiber.cpp:759-761), ON par defaut : les 20 exports n'ont aucune reponse LLE de secours. Ils tombent sur ppu_runtime.cpp:941-945, qui journalise une fois par import puis pose r3=0 : un CELL_OK silencieux pour la vie du processus. CODE DE REFUS. CELL_ENOSYS = 0x80010003 (runtime/include/runtime/kernel.h:14) pour les 19 refus proposes. Raison : l'espace cellFiber est ferme (0x80760001..0x80760020, cellFiber.cpp:62-73) et inventer un membre supplementaire est exactement la faute relevee en E4 pour cellSpurs, ou six codes hors table rendent les refus meconnaissables. CELL_FIBER_ERROR_INVAL affirmerait que l'argument est mauvais alors qu'il est valide (critique E33) ; NOSYSINIT affirmerait qu'il n'y a pas de scheduler alors que st->scheduler_ea existe. ENOSYS est hors de 0x807600xx : un titre qui branche sur CELL_FIBER_ERROR_* tombe dans sa branche par defaut, ce qui est le but \u2014 un refus qui ne peut pas etre confondu avec un etat fiber defini. CONTRE-ARGUMENT, enregistre pour ne pas le redecouvrir : la fiche (spurs.json:165-207) dit que RPCS3 valide puis rend CELL_OK sur ces 20, et AGENTS.md fait de RPCS3 la specification. Le choix de ENOSYS est donc une divergence deliberee de RPCS3 au nom de \"never a fake success\", valable parce que ces fonctions n'ont aucun corps chez nous. Le jour ou un titre est observe branchant sur ces retours, c'est cette ligne qu'il faut rouvrir. DEUX EXCEPTIONS UTILES. (1) _cellFiberPpuUtilWorkerControlAttributeInitialize ne doit pas etre un refus : la fiche (spurs.json:310-311) la classe parmi les quatre seules fonctions qui ecrivent des defauts, et spurs.json:308 donne des attributs de 256/128/384 o dont les 384 ne sont pris par aucun de nos trois initialiseurs \u2014 c'est la taille de celui-ci. (2) cellFiberPpuHasRunnableFiber est calculable sur notre table (State::Ready/Suspended) ; un refus y serait un mensonge la ou dix lignes donnent la reponse de la console. Les 13 refus deja en place (CheckStackLimit, SendSignal, WaitSignal, WaitFlag, 9 Context*) rendent INVAL : E33 demande de les passer a ENOSYS, et tests/cellfiber_contract.cpp:163,170,174 ne verifient que \"!= 0\", donc le changement de code ne casse pas le test (seule la branche Yield verifie NOSYSINIT/PERM, :155-157). cellFiberPpuDeleteFiber en est un quatorzieme (INVAL lui aussi), mais son nom n'est pas un export. DONNEE DE SCAN FAUSSE. console-map.json modules.cellFiber porte ours:0 et imported:0 alors que 28 handlers existent et que les 47 lignes de ce module nomment toutes cellFiber.cpp : le compteur \"ours\" de ce module est perime, a ne pas citer comme preuve. imported:0 ne vaut que pour les quatre ports inventories ; RDR importe cellFiber et appelle Yield 426 077 fois par run (findings/f-rdr-fiber-crash.md:107)."
+   }
+  },
   "fs.json": {
    "family": "fs",
    "rpcs3_files": [
@@ -45677,6 +46302,172 @@
      }
     ],
     "sfo_rules": "PARAM.SFO est lu a l'entree de cellHddGameCheck et de cellGameDataCheckCreate2 depuis /dev_hdd0/game/<dirName>/PARAM.SFO, et son absence (erreur de flux, et elle seule) est ce qui definit isNewData/new_data=YES ; un fichier present mais non-PSF ou corrompu n'est pas \"nouveau\" : il donne un registre vide et CATEGORY=\"\" donc CELL_GAMEDATA_ERROR_BROKEN. Quand les donnees existent, la CATEGORY est verifiee avant tout callback : HDD exige une categorie HDD (2 caracteres, second != 'D', ni \"DG\" ni \"MS\", donc \"GD\" est accepte), GD exige exactement \"GD\" ou \"DG\" ; CATEGORY incoherente -> BROKEN immediat, sans callback. RPCS3 n'ecrit le SFO que dans cellGameDataCheckCreate2 et seulement sur CBRESULT_OK avec setParam non NULL : CATEGORY=\"GD\" uniquement en creation, puis TITLE_ID (16 octets, troncature autorisee), TITLE, VERSION=dataVersion, PARENTAL_LEVEL et TITLE_00..19 non vides, reecriture par fichier temporaire + commit ; si check_registry refuse le registre produit, l'ecriture est abandonnee, CELL_OK est retourne et le prochain chargement verra un SFO inutilisable donc BROKEN. cellHddGameCheck n'ecrit jamais le SFO (code commente) et ne cree pas USRDIR tout en retournant CELL_OK."
+   }
+  },
+  "gameexec.json": {
+   "family": "boot",
+   "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellGameExec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGame.h",
+    "rpcs3/Emu/Cell/Modules/cellGame.cpp",
+    "rpcs3/Emu/System.cpp",
+    "rpcs3/Emu/System.h"
+   ],
+   "modules": {
+    "cellGameExec": {
+     "state": "partial",
+     "notes": "10 exports, 10 enregistres (cellGameExec.cpp:139-151). Deux seulement ont un corps reel: cellGameSetExitParam (ecrit un etat global) et cellGameGetBootGameInfo (ecrit type/execdata/dirName). Cinq retournent CELL_OK sans ecrire une seule octet de leurs sorties (GetHomePath, ExecGame, DeleteGame, GetExitGameInfo, GetList). Trois retournent CELL_GAME_ERROR_NOAPP apres validation du pointeur (les trois variantes Home). Aucune structure CellGameExecInfo n'existe: toutes les sorties sont des pointeurs separes."
+    }
+   },
+   "stubs": [
+    {
+     "module": "cellGameExec",
+     "name": "cellGameGetHomePath",
+     "why": "todo + CELL_OK; homePath n'est jamais ecrit"
+    },
+    {
+     "module": "cellGameExec",
+     "name": "cellGameExecGame",
+     "why": "todo + CELL_OK immediat; aucun changement d'application"
+    },
+    {
+     "module": "cellGameExec",
+     "name": "cellGameDeleteGame",
+     "why": "todo + CELL_OK; aucune suppression"
+    },
+    {
+     "module": "cellGameExec",
+     "name": "cellGameGetExitGameInfo",
+     "why": "todo + CELL_OK; les cinq sorties restent non ecrites"
+    },
+    {
+     "module": "cellGameExec",
+     "name": "cellGameGetList",
+     "why": "todo + CELL_OK; listNum et getListNum restent non ecrits"
+    }
+   ],
+   "absent": [],
+   "extra": {
+    "functions": [
+     {
+      "name": "cellGameSetExitParam",
+      "args": [
+       "execdata: u32"
+      ],
+      "ref_state": "real",
+      "out_fields": "aucune sortie. Ecrit l'etat global game_exec_data.execdata (defaut 0), relu par cellGameGetBootGameInfo du meme processus. cellGameExec.cpp:12-24.",
+      "our_answer": "La console repond CELL_OK: stocker execdata dans l'etat du processus et retourner CELL_OK. Aucune validation possible, tout u32 est accepte.",
+      "why": "Le corps reel ne fait que stocker un scalaire: pas de pointeur, pas de structure, donc aucun cas PARAM a imiter. La valeur ne sera consommee que par notre propre GetBootGameInfo, puisqu'on ne relance pas d'application; c'est honnete tant que le log dit que la valeur n'a pas ete transmise a un successeur. Le log de la reference reste en todo."
+     },
+     {
+      "name": "cellGameGetHomeDataExportPath",
+      "args": [
+       "exportPath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"
+      ],
+      "ref_state": "noapp",
+      "out_fields": "aucun octet ecrit dans exportPath, dans aucune branche. cellGameExec.cpp:26-38.",
+      "our_answer": "Deja implemente dans runtime/src/hle/cellGameExec.cpp: NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08) et log. Ne pas changer.",
+      "why": "La reference valide le pointeur puis refuse: Home est defunt, il n'existe aucun chemin a rendre. Un CELL_OK ici serait le faux succes qui a deja ete corrige dans cet arbre."
+     },
+     {
+      "name": "cellGameGetHomePath",
+      "args": [
+       "homePath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"
+      ],
+      "ref_state": "stub_ok",
+      "out_fields": "aucun octet ecrit dans homePath. cellGameExec.cpp:40-52.",
+      "our_answer": "Nous refusons explicitement: NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08) avec log du nom. Jamais CELL_OK.",
+      "why": "La reference retourne CELL_OK sans rien ecrire: le seul cas de la module ou le succes est le plus trompeur, car l'appelant recoit une chaine non initialisee et l'utilise comme chemin. Sur console Home n'existe plus, donc NOAPP est la reponse vraie; c'est aussi la meme famille que les deux autres variantes Home de la reference."
+     },
+     {
+      "name": "cellGameGetHomeDataImportPath",
+      "args": [
+       "importPath: char* (buffer CELL_GAME_PATH_MAX=128 attendu)"
+      ],
+      "ref_state": "noapp",
+      "out_fields": "aucun octet ecrit dans importPath. cellGameExec.cpp:54-66.",
+      "our_answer": "NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08), sans ecrire.",
+      "why": "Meme forme que la reference, et c'est ce que la console repond aujourd'hui: Home est defunt, il n'y a pas de chemin d'import."
+     },
+     {
+      "name": "cellGameGetHomeLaunchOptionPath",
+      "args": [
+       "commonPath: char* (sortant)",
+       "personalPath: char* (sortant)"
+      ],
+      "ref_state": "noapp",
+      "out_fields": "aucun octet ecrit dans commonPath ni personalPath. Les deux pointeurs sont obligatoires (l'un NULL suffit a PARAM). cellGameExec.cpp:68-79.",
+      "our_answer": "L'un des deux NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); sinon CELL_GAME_ERROR_NOAPP (0x8002cb08), sans ecrire.",
+      "why": "La reference refuse apres avoir exige les deux buffers: deux sorties a ne pas laisser remplies de pile. Meme reponse que les autres fonctions Home."
+     },
+     {
+      "name": "cellGameExecGame",
+      "args": [
+       "type: u32 (CELL_GAME_GAMETYPE_*)",
+       "dirName: char* (nom de dossier, CELL_GAME_DIRNAME_SIZE=32)",
+       "options: u32",
+       "memContainer: u32",
+       "execData: u32",
+       "userData: u32"
+      ],
+      "ref_state": "stub_ok",
+      "out_fields": "aucune. cellGameExec.cpp:81-85.",
+      "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21), log de type et dirName. Ne jamais retourner CELL_OK.",
+      "why": "Sur console l'appel quitte le titre courant et lance une autre application: le retour n'arrive pas, il n'y a pas de 'succes' a rendre. Nous n'avons pas d'exitspawn, donc CELL_OK (ce que fait la reference) dit au titre qu'un mode a ete lance alors que rien n'a bouge, et l'echec appara\u00eet plus loin. NOTSUPPORTED nomme la fonctionnalite absente au bon endroit."
+     },
+     {
+      "name": "cellGameDeleteGame",
+      "args": [
+       "dirName: char* (nom du dossier de jeu sous /dev_hdd0/game)",
+       "memContainer: u32"
+      ],
+      "ref_state": "stub_ok",
+      "out_fields": "aucune. cellGameExec.cpp:87-91.",
+      "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21) et log du dirName. Si implemente plus tard: valider le nom (32 octets, sans NUL interne) et refuser de supprimer le dossier de boot.",
+      "why": "CELL_OK sans suppression est un mensonge a effet irreversible: le titre croit l'emplacement libre et peut recreer un jeu par-dessus. Une suppression ne se simule pas; elle se fait ou elle se refuse."
+     },
+     {
+      "name": "cellGameGetBootGameInfo",
+      "args": [
+       "type: u32*",
+       "dirName: char* (buffer 32 = CELL_GAME_DIRNAME_SIZE, obligatoire meme hors HDD)",
+       "execdata: u32* (optionnel)"
+      ],
+      "ref_state": "real",
+      "out_fields": "*type toujours ecrit apres validation; *execdata si non NULL (etat global, defaut 0); dirName seulement si *type == CELL_GAME_GAMETYPE_HDD (2) -> nom du dossier + NUL, max 31 octets + NUL; jamais ecrit pour DISC/SYS/GAMEDATA/HOME. Nom >= 32 -> CELL_HDDGAME_ERROR_INTERNAL (0x8002ba03) apres avoir deja ecrit type et execdata. Validation: type ou dirName NULL -> CELL_GAME_ERROR_PARAM (0x8002cb07); execdata NULL est legal. cellGameExec.cpp:93-125.",
+      "our_answer": "Implementer, c'est ce que la console repond: type/dirName NULL -> PARAM (0x8002cb07); sinon *type = medium de boot (CELL_GAME_GAMETYPE_DISC=1 si on a monte une image disque, CELL_GAME_GAMETYPE_HDD=2 si le titre vient de /dev_hdd0/game/<TITLEID>), *execdata = valeur de cellGameSetExitParam (0 si aucune), dirName = nom du dossier de jeu uniquement pour HDD, tronque a 31 octets + NUL (>= 32 -> CELL_HDDGAME_ERROR_INTERNAL 0x8002ba03). Ne jamais repondre CELL_OK sans avoir ecrit *type.",
+      "why": "C'est la seule fonction du module dont une sortie conditionne la suite du boot: le titre branche sur *type, puis construit ses chemins depuis dirName quand le type est HDD. Un CELL_OK sans ecriture (le cas des 9 autres) ferait lire un mot de pile: le titre prendrait une branche aleatoire et l'erreur surgirait sur un chemin de sauvegarde, loin de l'appel. Deux ecarts a la reference, assumes: (1) elle prend Emu.GetBootSourceType(), qui vaut CELL_GAME_GAMETYPE_SYS (0) pour un lancement direct (System.cpp:1240-1262, System.h:223-228), donc elle repond 0 alors que son propre cellGameBootCheck repond DISC/HDD depuis CATEGORY (cellGame.cpp:763-840); sur console le type decrit le medium, pas le mecanisme de lancement. (2) son *execdata vient d'un slot du meme processus, alors que sur console c'est la valeur passee par le titre qui nous a lance; sans exitspawn les deux valent 0, donc l'ecart est sans effet aujourd'hui et le restera tant qu'on ne relance pas."
+     },
+     {
+      "name": "cellGameGetExitGameInfo",
+      "args": [
+       "status: u32*",
+       "type: u32*",
+       "dirName: char* (32)",
+       "execData: u32*",
+       "userData: u32*"
+      ],
+      "ref_state": "stub_ok",
+      "out_fields": "aucun des cinq pointeurs n'est ecrit, pas meme valide. cellGameExec.cpp:127-131.",
+      "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21) et log des cinq adresses. Jamais CELL_OK.",
+      "why": "Cette fonction decrit la sortie de l'application precedente (statut, type, dossier, execData/userData du lancement): cet etat nait d'un exitspawn que nous n'avons pas. Cinq sorties non ecrites et un CELL_OK, c'est cinq mots de pile lus par le titre pour decider de sa suite; c'est le pire rapport sorties/octets ecrits du module."
+     },
+     {
+      "name": "cellGameGetList",
+      "args": [
+       "listBufNum: u32",
+       "unk: u32",
+       "listNum: u32*",
+       "getListNum: u32*",
+       "memContainer: u32"
+      ],
+      "ref_state": "stub_ok",
+      "out_fields": "aucun: ni listNum ni getListNum ne sont ecrits. cellGameExec.cpp:133-137.",
+      "our_answer": "Nous refusons explicitement: CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21), log des deux pointeurs de sortie.",
+      "why": "La fonction enumere les jeux installes sur le HDD; nous ne tenons pas cet inventaire. CELL_OK avec un compteur non ecrit fait croire a un nombre de jeux produit, et l'appelant lit une pile non initialisee comme taille de liste."
+     }
+    ],
+    "notes": "Aucune structure CellGameExecInfo n'existe dans la reference, et aucune CellGameBootCheckInfo non plus: chaque sortie est un pointeur separe (u32*, char*). Le seul agregat du voisinage est CellGameContentSize (cellGame.c/cellGame.h:160-165), utilise par cellGameBootCheck et non par cellGameExec. Toute fiche qui parle d'une 'CellGameExecInfo remplie champ par champ' decrit un objet qui n'existe pas. Les codes sont ceux de cellGame.h:15-31 et 273-282: PARAM 0x8002cb07, NOAPP 0x8002cb08, NOTSUPPORTED 0x8002cb21, CELL_HDDGAME_ERROR_INTERNAL 0x8002ba03. Contrat de dirName: pointeur obligatoire meme pour un boot non HDD (donc l'appelant passe un buffer de 32 octets sur sa pile), mais rien n'y est ecrit hors HDD; la reference ne le zero pas non plus. Ce n'est pas un oubli: le type dit a l'appelant d'ignorer le buffer, et ecrire 0 serait une information inventee. Ordre au boot: la reference n'appelle GetBootGameInfo nulle part en interne, c'est une pure requete exportee; rien dans le demarrage de l'emulateur n'en depend. Un titre qui l'appelle le fait tot, branche sur *type, puis lit dirName: c'est le seul point du module ou une sortie non ecrite change le cours du programme au lieu de produire une erreur lisible. Preuve locale de l'usage reel: le titre de cet arbre importe une seule fonction de cellGameExec (cellGameGetHomeDataExportPath, RESULTS.md:292 et :367), les dix noms sont la liste d'exports du module, pas la liste d'imports d'un appelant; implementer les neuf autres sert un autre titre, pas celui-ci. Le log de la reference est en todo et precede la validation, donc un pointeur NULL est journalise avant de retourner PARAM; chez nous le log doit porter le nom, pas le contenu du buffer."
    }
   },
   "gcm.json": {
@@ -71575,16 +72366,18 @@
   "cellGcmSys": 8,
   "cellPngDec": 7,
   "cellJpgDec": 6,
-  "sys_io": 16,
+  "sys_io": 32,
   "cellL10n": 4,
   "cellNetCtl": 10,
-  "cellSysutil": 54,
+  "cellSysutil": 59,
   "cellOskExtUtility": 3,
+  "cellPamf": 8,
   "cellRtc": 5,
   "cellSaveData": 2,
   "cellSpurs": 15,
   "cellSync2": 14,
   "cellSysutilAvconfExt": 2,
+  "cellUsbd": 2,
   "cellUserInfo": 3,
   "libvdec": 11,
   "cellVoice": 21,
@@ -71592,8 +72385,8 @@
   "sys_net": 6,
   "sceNp2": 18,
   "sceNp": 47,
-  "sceNpTrophy": 14,
   "sceNpCommerce2": 26,
+  "sceNpTrophy": 14,
   "sysPrxForUser": 5
  },
  "alias": {
