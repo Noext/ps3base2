@@ -276,8 +276,14 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * ligne et l'etat des threads. A retirer une fois la cause nommee. */
         set_env(L"PS3BASE_CODEWATCH", L"", L"1");
         set_env_crt("PS3BASE_CODEWATCH", L"", L"1");
-        set_env(L"PS3BASE_CODEWATCH_NOTE", L"", L"2235998");
-        set_env_crt("PS3BASE_CODEWATCH_NOTE", L"", L"2235998");
+        set_env(L"PS3BASE_BLOCKWATCH", L"", L"2235700-2235c00");
+        set_env_crt("PS3BASE_BLOCKWATCH", L"", L"2235700-2235c00");
+        set_env(L"PS3BASE_CENSUS", L"", L"1");
+        set_env_crt("PS3BASE_CENSUS", L"", L"1");
+        set_env(L"PS3BASE_CENSUS_AT", L"", L"2");
+        set_env_crt("PS3BASE_CENSUS_AT", L"", L"2");
+        set_env(L"PS3BASE_CENSUS_CALLS", L"", L"1");
+        set_env_crt("PS3BASE_CENSUS_CALLS", L"", L"1");
         set_env(L"PS3BASE_CODEWATCH_MAX", L"", L"20");
         set_env_crt("PS3BASE_CODEWATCH_MAX", L"", L"20");
         set_env(L"GOWA_STATUS", L"", L"1");
