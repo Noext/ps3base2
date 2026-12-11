@@ -1132,6 +1132,39 @@ static bool arg40_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX manche 208: entrees des fonctions qui posent l etat de la tache
+ * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
+ * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 20-45 s, agregees par
+ * (seconde, thread, fonction, argvaleur r4/r5) -- aucun log par appel.
+ * A l entree : be54 r3=objet dest, r4=valeur d etat ; b96c r3=objet,
+ * r5=valeur comparee a 5. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool taskobj_probe(ppu::Context& ctx) {
+    const double up = logging::uptime();
+    if (up < 20.0 || up >= 45.0) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    if (obj != 0x13aa3f18u) return false;
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    const uint32_t val = (pc == 0x00a6be54u) ? static_cast<uint32_t>(ctx.gpr[4]) : static_cast<uint32_t>(ctx.gpr[5]);
+    struct TKey { int sec; uint32_t th; uint32_t fn; uint32_t val; bool operator<(TKey const& o) const { return std::tie(sec,th,fn,val) < std::tie(o.sec,o.th,o.fn,o.val); } };
+    static std::map<TKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("taskobj", "sec=%d th=0x%x fn=0x%08x val=0x%08x n=%llu", kk.sec, kk.th, kk.fn, kk.val, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,ctx.thread_id,pc,val}]++;
+    return false;
+}
 /* SSX round 120: entry of f_005a2a14, the caller whose indirect call
  * (lr 0x5a2ad4) guards the sceNpLookupInit+sceNpManagerGetStatus site that
  * our FGGameSim executes and RPCS3 never does (round 119 diff). At entry
@@ -1884,6 +1917,8 @@ void init() {
         add_guard(0x300043c4, tls_entry_probe);
         add_guard(0x30004278, tls_pool_entry_probe);
         add_guard(0x00a6b7e0, arg40_probe);
+        add_guard(0x00a6be54, taskobj_probe);
+        add_guard(0x00a6b96c, taskobj_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
