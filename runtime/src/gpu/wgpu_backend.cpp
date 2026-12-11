@@ -3687,7 +3687,7 @@ void draw(const DrawInputs& in) {
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
      * Appele seulement quand aucun ring n est alloue (premier tirage). */
     if (!g.ring) ring_poll_done_once();
-    const auto lg_entry = std::chrono::steady_clock::now();   /* closed ledger, see lg_* */
+    const auto lg_entry = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.217.0 borne gatee */
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = std::chrono::steady_clock::now();
     if (!g.ready || !g.color_view) return;
@@ -4181,7 +4181,7 @@ void draw(const DrawInputs& in) {
         const auto lg_exit = std::chrono::steady_clock::now();
         if (ledger_probe_on) lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
         static std::atomic<uint64_t> nwin{0};
-        const uint64_t n = lg_n.fetch_add(1, std::memory_order_relaxed) + 1;
+        const uint64_t n = ledger_probe_on ? (lg_n.fetch_add(1, std::memory_order_relaxed) + 1) : 0;  /* 0.8.217.0 */
         if (n % 1000 == 0) {
             static auto win_start = lg_entry;
             const double wall_ms = std::chrono::duration<double, std::milli>(lg_exit - win_start).count();
@@ -4202,7 +4202,7 @@ void draw(const DrawInputs& in) {
             nwin.store(n);
         }
     }
-    const auto lg_chunk_begin = std::chrono::steady_clock::now();  /* 0.8.168.0 sonde post-ledger */
+    const auto lg_chunk_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.217.0 sonde post-ledger gatee */
     /* CHUNKED SUBMIT. Measured 0.8.20.0: with no intermediate submit the whole
      * frame becomes ONE command list, and recording a draw inside it costs 20x
      * more (tail 437 ms -> 9 859 ms per 1 000 draws), while the fence probe shows
