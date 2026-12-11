@@ -39,29 +39,39 @@ namespace {
 constexpr int kRecW = 640, kRecH = 360;
 constexpr size_t kRecFrames = 300;  /* 0.8.227.0 anneau ~276 Mio (300 x 640x360x4) */
 constexpr size_t kRecBytes = size_t(kRecW) * kRecH * 4;
+constexpr int kRecEveryMs = 250;    /* 0.8.267.0: capture longue 4 i/s (~2,1 Gio/10 min) */
 unsigned char* g_rec_ring = nullptr;
 size_t g_rec_head = 0;
 HANDLE g_rec_file = nullptr;
 unsigned long long g_rec_seq = 0;
 unsigned long long g_rec_written = 0;
 unsigned char* g_prev_small = nullptr;
+bool g_rec_used[kRecFrames] = {};   /* 0.8.267.0: slot ecrit (le test du coin noir ratait des trames) */
+unsigned long long g_rec_last_ms = 0;  /* 0.8.267.0: decimation de la capture longue */
 void rec_flush() {
     if (!g_rec_file || !g_rec_ring) return;
     DWORD wr = 0;
     for (size_t i = 0; i < kRecFrames; ++i) {
         const unsigned char* fr = g_rec_ring + i * kRecBytes;
-        if (!fr[0] && !fr[1] && !fr[2] && !fr[3]) continue;
+        if (!g_rec_used[i]) continue;
         WriteFile(g_rec_file, fr, DWORD(kRecBytes), &wr, nullptr);
         ++g_rec_written;
     }
     CloseHandle(g_rec_file); g_rec_file = nullptr;
     ZeroMemory(g_rec_ring, kRecFrames * kRecBytes);
+    for (size_t i = 0; i < kRecFrames; ++i) g_rec_used[i] = false;
 }
 void rec_push(const unsigned char* buf, int w, int h) {
     if (!g_rec_ring || w <= 0 || h <= 0) return;
+    /* 0.8.267.0 CAPTURE LONGUE: une trame toutes les 250 ms dans UN fichier
+     * en ajout (rec_long.bin). L ancien cycle 60 s / anneau de 300 trames ne
+     * gardait que ~11 s par minute et ne pouvait pas prouver 10 minutes. */
+    const unsigned long long now_ms = GetTickCount64();
+    if (g_rec_last_ms && now_ms - g_rec_last_ms < (unsigned long long)kRecEveryMs) return;
+    g_rec_last_ms = now_ms;
     if (!g_rec_file) {
         char fn[64];
-        _snprintf_s(fn, sizeof fn, _TRUNCATE, "rec_%03llu.bin", g_rec_seq++);
+        _snprintf_s(fn, sizeof fn, _TRUNCATE, "rec_long.bin"); g_rec_seq++;
         wchar_t dir[MAX_PATH]{};
         grove_writable_dir(dir, MAX_PATH);
         wchar_t wfn[MAX_PATH * 2]{};
@@ -70,17 +80,22 @@ void rec_push(const unsigned char* buf, int w, int h) {
         wfn[p++] = L'\\';
         for (int i = 0; fn[i] && p < MAX_PATH * 2 - 1; ++i) wfn[p++] = wchar_t((unsigned char)fn[i]);
         wfn[p] = 0;
-        g_rec_file = CreateFileW(wfn, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        g_rec_file = CreateFileW(wfn, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_rec_file == INVALID_HANDLE_VALUE) g_rec_file = nullptr;
         else {
-            /* en-tete 32 o: magie + larges (640x360) -- l assemblage hors console lit ca */
-            unsigned char hdr[32]{};
-            const char* mg = "GROVEREC1";
-            for (int i = 0; mg[i]; ++i) hdr[i] = (unsigned char)mg[i];
-            const unsigned int wh[2] = { (unsigned int)kRecW, (unsigned int)kRecH };
-            memcpy(hdr + 16, wh, sizeof wh);
-            DWORD hw = 0; WriteFile(g_rec_file, hdr, sizeof hdr, &hw, nullptr);
+            /* en-tete 32 o: magie + larges (640x360), ecrit une seule fois
+             * (fichier vide). L assemblage hors console saute ces 32 octets. */
+            LARGE_INTEGER fsz{};
+            const bool empty = !GetFileSizeEx(g_rec_file, &fsz) || fsz.QuadPart == 0;
+            if (empty) {
+                unsigned char hdr[32]{};
+                const char* mg = "GROVEREC1";
+                for (int i = 0; mg[i]; ++i) hdr[i] = (unsigned char)mg[i];
+                const unsigned int wh[2] = { (unsigned int)kRecW, (unsigned int)kRecH };
+                memcpy(hdr + 16, wh, sizeof wh);
+                DWORD hw = 0; WriteFile(g_rec_file, hdr, sizeof hdr, &hw, nullptr);
+            }
         }
     }
     unsigned char* dst = g_rec_ring + g_rec_head * kRecBytes;
@@ -93,6 +108,7 @@ void rec_push(const unsigned char* buf, int w, int h) {
             drow[x * 4 + 2] = sp[2]; drow[x * 4 + 3] = sp[3];
         }
     }
+    g_rec_used[g_rec_head] = true;
     g_rec_head = (g_rec_head + 1) % kRecFrames;
 }
 }  // namespace
