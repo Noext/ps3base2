@@ -31,3 +31,28 @@ calls in 85 s), so the frame rate is the same by construction.
 
 The unit of 149's return value is marked **ASSUMPTION** (microseconds, per the start-gate note's
 attribution to refs/rpcs3 timers.hpp:11). No reference in this checkout settles it directly.
+
+## 2026-12-11 -- the table went stale behind two implemented handlers
+
+`sys_fs_fget_block_size` (821) and `sys_fs_get_block_size` (822) are registered in
+`runtime/src/lv2/fs.cpp:708-735`, but the checked-in table still said
+`implemented = 0` for both, so the figure `tests/lv2_enosys.cpp` prints was two short:
+193 of 454 instead of 195.
+
+The generator is not at fault. `implemented()` matches
+`(?:LV2_|MMAPPER_)SYSCALL\(\s*<num>\s*,` against every `.c`/`.cpp` in
+`runtime/src/lv2`, and `fs.cpp` has exactly that registration; re-deriving the flags
+from this tree turns both into `1`. What is missing is any check that the checked-in
+artifact still agrees with the tree, so a handler added after the last generation
+leaves its row stale.
+
+Regenerating whole is **not** a fix here. The three rows added by hand in `7dea6374`
+(`149`, `462`, `988`) are not in the spec this checkout can reach, so a run of
+`tools/lv2/gen_syscall_table.py` deletes them: it parses 451 rows and would emit 451.
+The `refs` symlink points at `/root/Dev/ps3base/refs`, which does not exist; the copy
+used for that measurement was `/root/Dev/ps3/refs/rpcs3/rpcs3/Emu/Cell/lv2/lv2.cpp`.
+
+So the two rows were flipped by hand, and the table remains an artifact that is
+patched in place wherever it and the tree disagree, until a check derives
+`implemented` from the tree and fails on a mismatch (it needs no spec: the numbers
+are already in the file).
