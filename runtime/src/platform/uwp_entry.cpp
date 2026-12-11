@@ -225,13 +225,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * <LocalState>\dumps pour analyser l'echantillonnage des ombres.
          * Journal seul, aucun effet de rendu. */
         {
-            wchar_t dumps[MAX_PATH]{};
+            wchar_t dumps[260]{};
             int p2 = 0;
-            for (; writable_dir[p2] && p2 < MAX_PATH - 8; ++p2) dumps[p2] = writable_dir[p2];
+            for (; writable_dir[p2] && p2 < 260 - 8; ++p2) dumps[p2] = writable_dir[p2];
             const wchar_t* sfx = L"\\dumps";
-            for (int i = 0; sfx[i] && p2 < MAX_PATH - 1; ++i) dumps[p2++] = sfx[i];
+            for (int i = 0; sfx[i] && p2 < 260 - 1; ++i) dumps[p2++] = sfx[i];
             dumps[p2] = 0;
-            CreateDirectoryW(dumps, nullptr);
+            _wmkdir(dumps);
             SetEnvironmentVariableW(L"PS3BASE_SHADER_DUMP", dumps);
             char nd[260]; snprintf(nd, sizeof nd, "%ls", dumps);
             _putenv_s("PS3BASE_SHADER_DUMP", nd);
