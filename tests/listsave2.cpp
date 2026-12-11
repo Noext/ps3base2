@@ -247,6 +247,26 @@ int main() {
         CHECK(g_file_calls >= 1, "funcFile ran for the named entry");
     }
 
+    /* ---- 3c. ListAutoSave: NINE arguments, userdata from the stack --------
+     * Fiche savedata-fixed-impl.md: version, errDialog, setList, setBuf,
+     * funcFixed, funcStat, funcFile, container in the registers, userdata as
+     * the low half of the big-endian doubleword at sp+0x70 (sp+0x74 here). */
+    {
+        vm::write32(sp + 0x70, 0xBBBBBBBBu);
+        vm::write32(sp + 0x74, 0xAAAAAAAAu);
+        g_fixed_calls = g_stat_calls = g_file_calls = 0;
+        g_fixed_userdata = 0;
+        g_picked.clear();
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListAutoSave, 0, 0, set_list,
+                               g_set_buf, g_opd_fixed_save, g_opd_stat, g_opd_file, 0);
+        CHECK(low32(r) == 0, "ListAutoSave -> CELL_OK for a valid dirName");
+        CHECK(g_fixed_calls == 1, "ListAutoSave calls funcFixed once");
+        CHECK(g_fixed_userdata == 0xAAAAAAAAu,
+              "funcFixed receives the stacked userdata (low half), not 0 nor the high half");
+        CHECK(g_stat_calls == 1, "funcStat ran for the named entry");
+        CHECK(g_file_calls >= 1, "funcFile ran for the named entry");
+    }
+
     /* ---- 4. the USER variants: nine arguments, userdata on the stack ----- */
     {
         const uint32_t user = 2;
