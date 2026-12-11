@@ -91,6 +91,19 @@ Layout layout(const FpWordReader& read) {
     return l;
 }
 
+/* SSX menu shader (measured 110.3 s): streaming into a std::ostringstream
+ * faulted in libstdc++'s sentry, with the stream's vptr already zero at the
+ * second insertion of a chain. The ostream machinery is not needed here: the
+ * decompiler appends strings and small integers only. A plain std::string
+ * accumulator has no vptr/streambuf to corrupt and produces the same text. */
+struct GlslBuf {
+    std::string s;
+    GlslBuf& operator<<(const std::string& v) { s += v; return *this; }
+    GlslBuf& operator<<(const char* v) { if (v) s += v; return *this; }
+    GlslBuf& operator<<(uint32_t v) { s += std::to_string(v); return *this; }
+    GlslBuf& operator<<(int32_t v) { s += std::to_string(v); return *this; }
+};
+
 class Decompiler {
 public:
     Decompiler(const FpWordReader& read, const FragmentProgramKey& key, const Layout& l) : read_(read), key_(key), l_(l) {}
@@ -99,7 +112,7 @@ public:
         scan_registers();
         std::map<uint32_t, uint32_t> literal_index;
         for (uint32_t i = 0; i < l_.literal_slots.size(); i++) literal_index[l_.literal_slots[i]] = i;
-        std::ostringstream body;
+        GlslBuf body;
         std::vector<std::pair<uint32_t, std::string>> closers;
         uint32_t p = 0;
         std::string ind = "    ";
@@ -141,7 +154,7 @@ public:
             body << ind << "}\n";
             closers.pop_back();
         }
-        return assemble(body.str());
+        return assemble(body.s);
     }
 
     uint32_t texture_mask() const { return used_tex_; }
@@ -348,7 +361,7 @@ private:
         return "cctest(CC[" + std::to_string(sel) + "]" + sw + ", " + std::to_string(bits) + ")";
     }
 
-    void emit_op(std::ostream& o, const Slot& sl, uint32_t op, const std::string& ind) {
+    void emit_op(GlslBuf& o, const Slot& sl, uint32_t op, const std::string& ind) {
         uint32_t bits = (sl.w[1] >> 18) & 7;
         if (bits == 0) return;
         bool cond = bits != 7;
@@ -397,7 +410,7 @@ private:
         o << ind << "}\n";
     }
 
-    void emit_flow(std::ostream& o, const Slot& sl, uint32_t op, uint32_t p, std::string& ind, std::vector<std::pair<uint32_t, std::string>>& closers) {
+    void emit_flow(GlslBuf& o, const Slot& sl, uint32_t op, uint32_t p, std::string& ind, std::vector<std::pair<uint32_t, std::string>>& closers) {
         uint32_t bits = (sl.w[1] >> 18) & 7;
         std::string test = bits == 7 ? "true" : bits == 0 ? "false" : "any(" + cc_test(sl) + ")";
         switch (op) {
@@ -430,7 +443,7 @@ private:
     }
 
     std::string assemble(const std::string& body) {
-        std::ostringstream s;
+        GlslBuf s;
         s << "#version 450\n";
         s << "layout(location = 1) in vec4 in_col0;\nlayout(location = 2) in vec4 in_col1;\nlayout(location = 3) in vec4 in_fog;\n";
         for (uint32_t i = 0; i < 8; i++) s << "layout(location = " << (4 + i) << ") in vec4 in_tex" << i << ";\n";
@@ -530,7 +543,7 @@ private:
         }
         if (key_.control & 0xE) s << "    gl_FragDepth = r1.z;\n";
         s << "}\n";
-        return s.str();
+        return s.s;
     }
 };
 
