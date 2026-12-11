@@ -45,7 +45,7 @@ set(PS3BASE_ARCH_FLAGS ${PS3BASE_CLANG}-march=x86-64-v3 ${PS3BASE_CLANG}-ffp-con
 # codewatch's report() names the guest address through symbols::of(), so every
 # test that links codewatch.cpp needs the definition too. It was only in
 # ps3base_platform before, which is the platform-only build.
-add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
+add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
 target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
@@ -589,7 +589,7 @@ add_test(NAME celluserinfo_bounds COMMAND celluserinfo_bounds)
 add_executable(cellfiber_contract tests/cellfiber_contract.cpp
                runtime/src/hle/cellFiber.cpp runtime/src/log.cpp runtime/src/host.cpp
                runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-               runtime/src/reservation.cpp runtime/src/codewatch.cpp
+               runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp
                runtime/src/backtrace_port.cpp)
 target_include_directories(cellfiber_contract PRIVATE runtime/include runtime/src)
 target_compile_options(cellfiber_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -856,7 +856,7 @@ add_test(NAME export_coverage
 add_test(NAME export_coverage_gate
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/export_coverage.py")
 
-add_executable(memory_map tests/memory_map.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(memory_map tests/memory_map.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(memory_map PRIVATE runtime/include)
 target_compile_options(memory_map PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(memory_map PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -920,7 +920,7 @@ add_test(NAME wgpu_map COMMAND wgpu_map)
 
 # How much guest address space a real session needs: the number that decides
 # whether wasm32 can hold the map or wasm64 is required.
-add_executable(memspace tests/memspace.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/cycles.cpp)
+add_executable(memspace tests/memspace.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/cycles.cpp)
 target_include_directories(memspace PRIVATE runtime/include)
 target_compile_options(memspace PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(memspace PRIVATE pthread)
@@ -930,7 +930,7 @@ add_test(NAME memspace COMMAND memspace)
 # so the field offsets are asserted rather than assumed.
 add_executable(spurs tests/spurs.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp runtime/src/cycles.cpp)
 target_include_directories(spurs PRIVATE runtime/include runtime/src runtime/src/hle runtime/src/lv2 out/ppu)
 target_compile_options(spurs PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -943,7 +943,7 @@ add_test(NAME spurs COMMAND spurs)
 # -- an area handed out over a guest image -- lives in their interaction.
 add_executable(mmapper_conformance tests/mmapper_conformance.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp runtime/src/lv2/object.cpp
     # lv2/memory.cpp defines lv2::container_exists, which lv2/mmapper.cpp calls;
     # object.h declares it. Without this the test fails to LINK rather than to
@@ -977,7 +977,7 @@ if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
 endif()
 # Cross-processor reservation invalidation: an SPU write must invalidate an
 # active PPU reservation on the same line, or stcx. commits unseen data.
-add_executable(reservation_xproc tests/reservation_xproc.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(reservation_xproc tests/reservation_xproc.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(reservation_xproc PRIVATE runtime/include)
 target_compile_options(reservation_xproc PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_xproc PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -987,7 +987,7 @@ add_test(NAME reservation_xproc COMMAND reservation_xproc)
 # one line armed, one store through each of the seven paths, then the log is
 # read back and each path's label must be present. A path that stops calling
 # cw::block_store fails here instead of silently widening a watch.
-add_executable(write_paths tests/write_paths.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(write_paths tests/write_paths.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(write_paths PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(write_paths PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(write_paths PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -997,7 +997,7 @@ set_tests_properties(write_paths PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_B
 
 # Two guest threads, one shared counter, one million increments each. A lost
 # update proves the reservation fast path is broken.
-add_executable(lock_counter tests/lock_counter.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(lock_counter tests/lock_counter.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lock_counter PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(lock_counter PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(lock_counter PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1006,13 +1006,13 @@ add_test(NAME lock_counter COMMAND lock_counter)
 # The title's OWN spinlock (lwarx/stwcx in lifted code), through the same
 # ppu::lwarx / ppu::stwcx entry points the guest calls. A lost update here is
 # two threads inside one critical section -- the shape of the 0x64c044 crash.
-add_executable(guest_spinlock tests/guest_spinlock.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(guest_spinlock tests/guest_spinlock.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(guest_spinlock PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(guest_spinlock PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(guest_spinlock PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME guest_spinlock COMMAND guest_spinlock)
 
-add_executable(reservation_increment tests/reservation_increment.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(reservation_increment tests/reservation_increment.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(reservation_increment PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(reservation_increment PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_increment PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1022,19 +1022,19 @@ add_test(NAME reservation_increment COMMAND reservation_increment)
 # another agent to any word of the line cancels it, and stwcx. may target any
 # word of the line. The write in the failing case is a plain memcpy into
 # vm::ptr, the shape of the 81 write sites that never reach rsv::.
-add_executable(reservation_line tests/reservation_line.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(reservation_line tests/reservation_line.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(reservation_line PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(reservation_line PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_line PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME reservation_line COMMAND reservation_line)
 
-add_executable(lwmutex_contention tests/lwmutex_contention.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(lwmutex_contention tests/lwmutex_contention.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lwmutex_contention PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(lwmutex_contention PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(lwmutex_contention PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME lwmutex_contention COMMAND lwmutex_contention)
 
-add_executable(lwmutex_create tests/lwmutex_create.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(lwmutex_create tests/lwmutex_create.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lwmutex_create PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(lwmutex_create PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(lwmutex_create PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1051,7 +1051,7 @@ target_compile_options(start_gate PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(start_gate PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME start_gate COMMAND start_gate)
 
-add_executable(lwmutex_hle tests/lwmutex_hle.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(lwmutex_hle tests/lwmutex_hle.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lwmutex_hle PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(lwmutex_hle PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(lwmutex_hle PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1061,13 +1061,13 @@ add_test(NAME lwmutex_hle COMMAND lwmutex_hle)
 # line version never moved, so a PPU thread holding lwarx on that line committed a
 # value it never observed. This test measures both spellings -- the raw memcpy and
 # the pgw funnel -- and the diagnostic page guard's read watch.
-add_executable(host_write_invalidation tests/host_write_invalidation.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(host_write_invalidation tests/host_write_invalidation.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(host_write_invalidation PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(host_write_invalidation PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(host_write_invalidation PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME host_write_invalidation COMMAND host_write_invalidation)
 
-add_executable(list_walk_guard tests/list_walk_guard.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(list_walk_guard tests/list_walk_guard.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(list_walk_guard PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(list_walk_guard PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(list_walk_guard PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1091,7 +1091,7 @@ add_test(NAME cellgame COMMAND cellgame)
 # leave the caller's buffer alone. Includes the module and calls the handler.
 add_executable(cellgameexec tests/cellgameexec.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(cellgameexec PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(cellgameexec PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -1159,7 +1159,7 @@ add_test(NAME commerce2 COMMAND commerce2)
 add_executable(commerce2_hle tests/commerce2_hle.cpp
     runtime/src/hle/sceNpCommerce2.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(commerce2_hle PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(commerce2_hle PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -1174,7 +1174,7 @@ add_test(NAME commerce2_hle COMMAND commerce2_hle)
 # map and nothing else, so it runs with no game, no GPU and no network.
 add_executable(netctl tests/cellNetCtl.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(netctl PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(netctl PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -1202,7 +1202,7 @@ add_test(NAME np COMMAND np)
 # and no network.
 add_executable(nptrophy tests/nptrophy.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
 target_include_directories(nptrophy PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(nptrophy PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -1222,7 +1222,7 @@ add_test(NAME avconf COMMAND avconf)
 # imports use (runtime/src/hle/sysutil_hle.h) is compiled into the test and its
 # return codes and structure offsets are read back out of guest memory. Runs on
 # a machine with no game, no GPU and no network.
-add_executable(sysutil tests/sysutil.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(sysutil tests/sysutil.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 # "runtime/include" is relative to the build directory, which works for targets
 # built in-tree but not for one configured out of tree: sysutil failed with
 # "runtime/regions.h file not found". Use the absolute path, as every other
@@ -1237,7 +1237,7 @@ add_test(NAME sysutil COMMAND sysutil)
 # value that lands in r3 are checked -- not only the rules in the header. The
 # services it calls (msgdialog, osk, vfs, cbwatch) are stubbed, so this runs with
 # no game, no GPU and no threads.
-add_executable(sysutil_handlers tests/sysutil_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(sysutil_handlers tests/sysutil_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(sysutil_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(sysutil_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1252,7 +1252,7 @@ add_test(NAME sysutil_handlers COMMAND sysutil_handlers)
 # scheduler. No game, no GPU, no network.
 add_executable(voice tests/voice.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(voice PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(voice PRIVATE ${PS3BASE_ARCH_FLAGS})
@@ -1266,7 +1266,7 @@ add_test(NAME voice COMMAND voice)
 # a game, a GPU or an audio device.
 add_executable(cellAudio tests/cellAudio.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
-    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
+    runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(cellAudio PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(cellAudio PRIVATE ${PS3BASE_ARCH_FLAGS})
