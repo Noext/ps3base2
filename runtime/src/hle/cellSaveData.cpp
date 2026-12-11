@@ -1161,6 +1161,107 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     return rc;
 }
 
+/* FIXED / AUTO save: the title's funcFixed names the entry itself, so there is
+ * no browser and no default pick -- the console writes it straight.
+ * Fiche docs/conformite/scan/savedata-fixed-impl.md:
+ *   funcFixed(cbResult, CellSaveDataListGet*, CellSaveDataFixedSet*)
+ *   FixedSet: dirName 0x00 (pointer, the TITLE writes it), newIcon 0x04,
+ *             option 0x08, size 0x0C.
+ * dirName NULL -> PARAM 26, empty -> 28, invalid characters or a leading '_' ->
+ * 27. A valid name that is not on disk is CREATED (isNewData comes from the SFO,
+ * not from the listing). */
+int32_t fixed_save_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
+                      uint32_t set_buf, uint32_t func_fixed, uint32_t func_stat,
+                      uint32_t func_file, uint32_t userdata) {
+    if (!set_list || !set_buf || !func_fixed || !func_stat || !func_file) return ERR_PARAM;
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
+        return ERR_PARAM;
+
+    std::unique_lock<std::mutex> lk(g_lock);
+    if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
+    if (!g_scratch) return ERR_ACCESS;
+
+    const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    const uint32_t sort_type = vm::read32(set_list + 0x0);
+    const uint32_t sort_order = vm::read32(set_list + 0x4);
+    const uint32_t prefix_ea = vm::read32(set_list + 0x8);
+    const std::string raw_prefix = prefix_ea ? gstr(prefix_ea, savedata::PREFIX_SIZE) : std::string();
+    const std::vector<std::string> prefixes =
+        savedata::effective_prefixes(raw_prefix, false, title_id);
+    std::vector<savedata::Entry> entries;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
+
+    const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
+    const uint32_t buf_size = vm::read32(set_buf + 0x20);
+    const uint32_t buf = vm::read32(set_buf + 0x24);
+    const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
+    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    for (uint32_t i = 0; i < listing.dir_list_num; i++) {
+        const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
+        if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
+        pgw::fill(at, 0, savedata::DIR_LIST_SIZE);
+        put_str(at + 0x00, entries[i].dir_name, savedata::DIRNAME_SIZE);
+    }
+
+    const uint32_t cb = g_scratch + CB_RESULT;
+    const uint32_t list_get = cb + 0x40;
+    const uint32_t fixed_set = list_get + 0x60;
+    pgw::fill(list_get, 0, 0x60);
+    pgw::fill(fixed_set, 0, 0x0C);
+    vm::write32(list_get + 0x0, listing.dir_num);
+    vm::write32(list_get + 0x4, listing.dir_list_num);
+    vm::write32(list_get + 0x8, buf);
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, userdata);
+    call_guest(ctx, func_fixed, cb, list_get, fixed_set);
+    const int32_t fixed_result = static_cast<int32_t>(vm::read32(cb));
+    if (fixed_result != savedata::CBRESULT_OK_NEXT) {
+        if (fixed_result == savedata::CBRESULT_OK_LAST ||
+            fixed_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
+            return 0;
+        return ERR_CBRESULT;
+    }
+
+    const uint32_t name_ea = vm::read32(fixed_set + 0x00);
+    if (!name_ea) {
+        LOG_WARN("savedata", "fixed: funcFixed wrote no dirName -> PARAM 26");
+        return ERR_PARAM;
+    }
+    const std::string name = gstr(name_ea, savedata::DIRNAME_SIZE);
+    if (name.empty()) {
+        LOG_WARN("savedata", "fixed: funcFixed wrote an empty dirName -> PARAM 28");
+        return ERR_PARAM;
+    }
+    if (!savedata::is_valid_dir_name(name)) {
+        LOG_WARN("savedata", "fixed: '%s' is not a valid dir name -> PARAM 27", name.c_str());
+        return ERR_PARAM;
+    }
+
+    Op op{ctx, name, root + "/" + name, set_buf, func_stat, func_file, userdata, true, 0};
+    lk.unlock();
+    const int32_t rc = run_op(op);
+    LOG_INFO("savedata", "fixed save '%s' -> 0x%08x", name.c_str(), static_cast<uint32_t>(rc));
+    return rc;
+}
+
+/* cellSaveDataFixedSave2: EIGHT arguments, userdata in r10. */
+HLE_FUNC(cellSysutil, cellSaveDataFixedSave2) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    ret(ctx, fixed_save_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
+                           a32(ctx, 5), a32(ctx, 7)));
+}
+
+/* cellSaveDataListAutoSave(version, errDialog, setList, setBuf, funcFixed,
+ *                          funcStat, funcFile, container, userdata): NINE
+ * arguments, userdata is the low half of the doubleword at sp+0x70. */
+HLE_FUNC(cellSysutil, cellSaveDataListAutoSave) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    ret(ctx, fixed_save_op(ctx, save_root(), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
+                           a32(ctx, 6), userdata));
+}
+
 /* cellSaveDataListSave2(version, setList, setBuf, funcList, funcStat, funcFile,
  *                       container, userdata): EIGHT arguments, userdata in r10. */
 HLE_FUNC(cellSysutil, cellSaveDataListSave2) {

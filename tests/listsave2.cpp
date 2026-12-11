@@ -35,6 +35,9 @@ std::map<std::string, hle::Fn>& test_registry() {
 std::vector<std::function<void(ppu::Context&)>> g_queue;
 int g_stat_calls = 0, g_file_calls = 0, g_list_calls = 0, g_done_calls = 0;
 uint32_t g_list_userdata = 0, g_stat_userdata = 0;
+uint32_t g_opd_fixed_save = 0, g_fixed_name = 0;
+int g_fixed_calls = 0;
+uint32_t g_fixed_userdata = 0;
 uint32_t g_list_dir_num = 0;
 std::string g_picked;
 uint32_t g_opd_list = 0, g_opd_stat = 0, g_opd_file = 0, g_opd_done = 0;
@@ -58,7 +61,7 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
             const uint32_t set = static_cast<uint32_t>(a2);
             vm::write32(set + 0x08, 1);
             vm::write32(set + 0x0C, g_set_buf);
-            put_str(g_set_buf, g_picked, savedata::DIRNAME_SIZE);
+            put_str(g_set_buf, g_picked, hle::savedata::DIRNAME_SIZE);
         }
         vm::write32(static_cast<uint32_t>(a0), 0);
         return;
@@ -77,6 +80,13 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
         return;
     }
     if (opd == g_opd_done) { g_done_calls++; return; }
+    if (opd == g_opd_fixed_save) {     /* funcFixed(cb, listGet, fixedSet) */
+        g_fixed_calls++;
+        g_fixed_userdata = vm::read32(static_cast<uint32_t>(a0) + 0x10);
+        vm::write32(static_cast<uint32_t>(a2) + 0x00, g_fixed_name);   /* dirName ptr */
+        vm::write32(static_cast<uint32_t>(a0), 0);
+        return;
+    }
 }
 }
 
@@ -219,6 +229,22 @@ int main() {
                                g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "an explicit selection saves without a dialogue");
         CHECK(g_stat_calls == 1 && g_file_calls >= 1, "the stat/file sequence ran for it");
+    }
+
+    /* ---- 3b. FixedSave2: the title names the entry, no browser ----------- */
+    {
+        g_opd_fixed_save = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        g_fixed_name = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        hle::put_str(g_fixed_name, "TEST00001-SAVE1", hle::savedata::DIRNAME_SIZE);
+        g_fixed_calls = g_stat_calls = g_file_calls = 0;
+        g_fixed_userdata = 0;
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataFixedSave2, 0, set_list, g_set_buf,
+                               g_opd_fixed_save, g_opd_stat, g_opd_file, 0);
+        CHECK(low32(r) == 0, "FixedSave2 -> CELL_OK for a valid dirName");
+        CHECK(g_fixed_calls == 1, "funcFixed ran once");
+        CHECK(g_fixed_userdata == 0, "funcFixed receives the userdata from r10 (0 here)");
+        CHECK(g_stat_calls == 1, "funcStat ran for the named entry");
+        CHECK(g_file_calls >= 1, "funcFile ran for the named entry");
     }
 
     /* ---- 4. the USER variants: nine arguments, userdata on the stack ----- */
