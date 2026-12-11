@@ -4519,3 +4519,40 @@ cite jamais comme resultat. Le gel de licence au premier lancement (Present1 blo
 guéri par terminate + relance) est un artefact connu, a traiter par une relance avant de
 conclure a une regression.
 
+### 5.110 Pile de micro-corrections a risque nul en attente de mesure (0.8.207 a 0.8.219, 2026-12-11)
+
+Contexte mesure : la console est laissee a Maxime en session 0.8.206 (PID actif, captures
+differentes en lecture seule sur plusieurs tours). Pendant ce temps, treize micro-corrections
+a risque nul ont ete commitees, construites et signees dans le bac Harbor, **sans aucune
+installation**. Ordre impose quand la console sera libre : installer et mesurer dans l ordre,
+une version a la fois, capture ouverte a chaque verdict ; ne jamais sauter plusieurs ecrans
+en une installation, et renumeroter seulement avec du code neuf.
+
+| version | correction (une par version) | paquet signe (bac) |
+|---|---|---|
+| 0.8.207 | `texture_regs()` releve une fois par unite et par draw (second releve supprime) | `34087e6d` |
+| 0.8.208 | Remplissage `DrawInputs.texture_scale` retire (champ sans consommateur) | `4b2fe54d` |
+| 0.8.209 | Declaration `texture_scale` retiree de l ABI `DrawInputs` | `6a4e0090` |
+| 0.8.210 | Champs stencil morts retires (`stencil_mask`, `stencil_test`) | `51a90519` |
+| 0.8.211 | Champs Texture morts retires (`mip_levels`, `srgb`, `mip_pitch`) | `76289bee` |
+| 0.8.212 | `make_buffer()` morte gatee `#if 0` (definie, jamais appelee) | `a78e105a` |
+| 0.8.213 | Compteurs d appels chauds gates (`PS3BASE_CALL_COUNTERS`) | `eb644996` |
+| 0.8.214 | Sondes ledger/chunk gatees (`PS3BASE_LEDGER_PROBE`) | `9d6e92f4` |
+| 0.8.215 | Horloges drawprof `t0..t3` + accumulateurs gates (meme drapeau) | `2f6ec67b` |
+| 0.8.216 | Horloges fin de draw + bloc sonde drawcall gates | `9f157936` |
+| 0.8.217 | Bornes de fenetre ledger gatees (`lg_entry`, `lg_n`, `lg_chunk_begin`) | `07497dbd` |
+| 0.8.218 | Borne de sortie ledger gatee (`lg_exit`) | `8b9815f1` |
+| 0.8.219 | `StageTimer` + `pre_t0` gates par le meme drapeau | `ae354be0` |
+
+Regle associee (generalisee par cette pile) : un instrument de mesure laisse dans le chemin
+chaud doit etre gate par une variable lue une fois (`static const bool`), jamais retire
+silencieusement -- la production ne le paie pas, le diagnostic reste disponible en le posant.
+Meme regle pour les compteurs atomiques par appel et les champs de structure sans
+consommateur : verifier par grep sur tout l arbre (backend + renderer + headers) avant de
+retirer, et garder la semantique GPU identique (memes appels, memes octets).
+
+Verification avant installation (chaque version, dans le bac) : `build_rc=0`,
+`strings ps3base_uwp.dll | grep -c PS3BASE_VPAD_FILE` >= 1, stage copie du stage sain
+precedent, entree `libstdc%2B%2B-6.dll` unique dans le paquet signe (voir 5.107), donnees du
+jeu verifiees par GET avant/apres (voir 5.105/5.108).
+
