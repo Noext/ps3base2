@@ -174,6 +174,7 @@ bool make_swapchain(void* panel_unknown) {
             ComPtr<ID3DBlob> vsb, psb, err;
             const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
+            { char mm[160]; snprintf(mm, sizeof mm, "dx: quad blobs vs 0x%08lx %llu o, ps 0x%08lx %llu o", (unsigned long)hvs, vsb? (unsigned long long)vsb->GetBufferSize():0ull, (unsigned long)hps, psb? (unsigned long long)psb->GetBufferSize():0ull); grove_log_appdata(mm); if (err) { const char* ep=(const char*)err->GetBufferPointer(); char em[512]; snprintf(em, sizeof em, "dx: quad compile err: %.500s", ep?ep:"?"); grove_log_appdata(em); } }  /* 0.8.223.0 */
             /* 0.8.123.0: VB explicite (3 sommets, positions NDC + uv) - le
              * triangle SV_VertexID 0.8.122 rendait du noir sur console. */
             /* 0.8.125.0: sommets en ordre ANTI-horaire vu ecran (Y vers le bas):
@@ -331,21 +332,33 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
-                /* 0.8.222.0 TEST ISOLE ROUGE (borne Maxime, avant le quad):
-                 * prouver la chaine RTV->Present en 1920x1080 sans aucun draw.
-                 * RTV cree a chaque trame depuis le back courant (FLIP_SEQUENTIAL:
-                 * jamais de RTV conserve entre deux presents), clear rouge uni,
-                 * detach, Present1. Le quad echantillonnant ne reviendra que si
-                 * le rouge couvre tout l ecran sur capture. */
+                /* 0.8.223.0 QUAD ECHANTILLONNANT (apres test rouge 0.8.222 prouve:
+                 * RTV->Present 1920x1080 rouge plein ecran sur capture). RTV cree
+                 * a chaque trame depuis le back courant (FLIP_SEQUENTIAL),
+                 * viewport 1920x1080, etat lie puis OMSetRenderTargets juste
+                 * avant Draw, detach apres. Fallback CopyResource si un maillon
+                 * manque (pipeline/SRV/RTV). */
                 {
                     ComPtr<ID3D11RenderTargetView> rtv;
                     const HRESULT hrtv = g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv);
                     static bool said = false;
-                    if (!said) { said = true; char mm[128]; snprintf(mm, sizeof mm, "dx: test rouge RTV 0x%08lx ok=%d back=%ux%u", (unsigned long)hrtv, rtv!=nullptr, g_w, g_h); grove_log_appdata(mm); }
-                    if (rtv) {
-                        const float RED[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+                    if (!said) { said = true; char mm[160]; snprintf(mm, sizeof mm, "dx: quad RTV 0x%08lx ok=%d fs=%d srv=%d back=%ux%u", (unsigned long)hrtv, rtv!=nullptr, g_fs_ready?1:0, g_src_srv!=nullptr, g_w, g_h); grove_log_appdata(mm); }
+                    if (rtv && g_fs_ready && g_src_srv && g_fs_layout && g_fs_vb && g_fs_vs && g_fs_ps && g_fs_samp) {
+                        D3D11_VIEWPORT vp{}; vp.Width = float(g_w); vp.Height = float(g_h); vp.MaxDepth = 1.0f;
+                        g_ctx->RSSetViewports(1, &vp);
+                        g_ctx->IASetInputLayout(g_fs_layout.Get());
+                        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        UINT stride = sizeof(float) * 5; UINT offset = 0;
+                        g_ctx->IASetVertexBuffers(0, 1, g_fs_vb.GetAddressOf(), &stride, &offset);
+                        g_ctx->VSSetShader(g_fs_vs.Get(), nullptr, 0);
+                        g_ctx->PSSetShader(g_fs_ps.Get(), nullptr, 0);
+                        g_ctx->PSSetShaderResources(0, 1, g_src_srv.GetAddressOf());
+                        g_ctx->PSSetSamplers(0, 1, g_fs_samp.GetAddressOf());
+                        if (g_fs_rs) g_ctx->RSSetState(g_fs_rs.Get());
+                        if (g_fs_blend) g_ctx->OMSetBlendState(g_fs_blend.Get(), nullptr, 0xFFFFFFFF);
                         g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-                        g_ctx->ClearRenderTargetView(rtv.Get(), RED);
+                        g_ctx->Draw(3, 0);
+                        g_ctx->PSSetShaderResources(0, 1, nullptr);
                         g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
                     } else g_ctx->CopyResource(back.Get(), g_src_tex.Get());
                 }
