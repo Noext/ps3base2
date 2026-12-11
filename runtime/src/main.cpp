@@ -336,6 +336,14 @@ int main(int argc, char** argv) {
     int game = want ? loader::find_image(want) : 0;
     int lv2 = loader::find_image("liblv2");
     if (game < 0 || lv2 < 0 || !loader::load_image(game) || !loader::load_image(lv2)) return 1;
+    /* libsysmodule is the module whose service loads every other PRX at run
+     * time (`cellSysmoduleLoadModule` -> sys_prx_load_module). Nothing used to
+     * load it before the guest asked, so the chain could never start: the
+     * guest's first LoadModule had no image to call into and waited for an
+     * async completion that no worker would ever signal. */
+    if (int sysmodule = loader::find_image("libsysmodule"); sysmodule >= 0) {
+        if (!loader::load_image(sysmodule)) LOG_WARN("main", "libsysmodule could not be loaded");
+    }
     bench_events::stage("images");
     const loader::ProcessInfo& pi = loader::g_process;
     LOG_INFO("main", "sdk 0x%x prio %d stack 0x%x malloc page 0x%x tls 0x%x/0x%x/0x%x", pi.sdk_version, pi.primary_prio, pi.primary_stacksize, pi.malloc_pagesize, pi.tls_vaddr, pi.tls_filesz, pi.tls_memsz);

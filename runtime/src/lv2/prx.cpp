@@ -44,6 +44,18 @@ int64_t load(const std::string& path) {
     p->path = path;
     p->name = path.substr(path.find_last_of('/') + 1);
     int idx = loader::find_image_by_path(path);
+    if (idx < 0) {
+        /* A prx path we cannot resolve is not a module we can start. The
+         * phantom id below told the guest "loaded", and starting it returned
+         * success, so a title could wait forever for callbacks nothing would
+         * ever raise (LEGO waits on cellSail's worker exactly this way).
+         * Explicit HLE overrides (libvdec, libfiber, ...) keep the phantom:
+         * those are services the runtime provides itself. */
+        if (!hle::module_overridden(p->name)) {
+            LOG_WARN("prx", "load '%s' -> 0x%08x (no image, no HLE override)", path.c_str(), static_cast<uint32_t>(CELL_PRX_ERROR_UNKNOWN_MODULE));
+            return CELL_PRX_ERROR_UNKNOWN_MODULE;
+        }
+    }
     if (idx >= 0 && image::images[idx].prx && !hle::module_overridden(p->name)) {
         if (!loader::load_image(idx)) return CELL_ENOEXEC;
         p->image = idx;
