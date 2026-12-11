@@ -1288,6 +1288,35 @@ static bool mainloop_probe(ppu::Context& ctx) {
     (void)field; agg[{sec,arg,static_cast<uint32_t>(ctx.lr)}]++;
     return false;
 }
+/* SSX manche 266: entrees de f_00a6c978 (thunk vers f_00a6d2e0) pour
+ * main_thread (0x1000000) seul, fenetre 0-45 s, agregees par (seconde,
+ * arg, lr) : nomme l appelant qui parcourt la liste des descripteurs.
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool thunkcall_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
+    struct TKey { int sec; uint32_t arg; uint32_t lr; bool operator<(TKey const& o) const { return std::tie(sec,arg,lr) < std::tie(o.sec,o.arg,o.lr); } };
+    static std::map<TKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("thunkcall", "sec=%d arg=0x%08x lr=0x%08x n=%llu", kk.sec, kk.arg, kk.lr, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,arg,static_cast<uint32_t>(ctx.lr)}]++;
+    return false;
+}
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
  * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
@@ -2079,6 +2108,7 @@ void init() {
         add_guard(0x00a6ed98, unpackgate_probe);
         add_guard(0x00a70e98, unpackins_probe);
         add_guard(0x00a6d2e0, mainloop_probe);
+        add_guard(0x00a6c978, thunkcall_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
