@@ -187,6 +187,13 @@ int main() {
 
     uint8_t want[vdec_codec::kAttrBytes];
     expected_attr(want);
+    /* Literals, not only the function under test: with expected_attr alone,
+     * changing kCmdDepth from 4 to 8 passed 79/79 (audit/mutations-tests.md). */
+    /* cmdDepth is a u8 at 4, the two version words are be32 at 8 and 12. */
+    check(want[4] == 4 && want[5] == 0 && want[6] == 0 && want[7] == 0,
+          "CellVdecAttr.cmdDepth is the u8 4 at offset 4, zero-padded");
+    check(be32(want + 0x08) == 0x04890000u, "CellVdecAttr.decoderVerUpper is 0x04890000");
+    check(be32(want + 0x0C) == 0x00020000u, "CellVdecAttr.decoderVerLower is 0x00020000");
 
     /* --- MPEG-2: the four levels the console accepts, the whole attribute written --- */
     for (uint32_t level = vdec_codec::MP_LL; level <= vdec_codec::MP_HL; level++) {

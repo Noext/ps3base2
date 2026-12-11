@@ -159,6 +159,10 @@ int main() {
         check(c.first[spu::CHANNEL_FAULT_WRCH_MSSYNC].value == 0x5,
               "the first operand does not move");
 
+        /* The budget is a PINNED number, not the constant compared to itself:
+         * BUDGET 8 -> 3 passed 70/70 before this line (audit/mutations-tests.md). */
+        check(spu::ChannelFaults::BUDGET == 8, "the per-reason log budget is 8, a literal");
+
         /* Budget: past it the log stops, the count does not. */
         while (c.count[spu::CHANNEL_FAULT_WRCH_MSSYNC] < spu::ChannelFaults::BUDGET) {
             check(c.record(later) == true, "inside the budget every refusal is logged");
