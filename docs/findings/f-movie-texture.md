@@ -340,6 +340,43 @@ verifies sur scene_f002100_t00140.4.png ouverte par Maxime :
 Priorite : (1) police — comparer texture, format et echantillonnage avec
 RPCS3 ; (2) decalage horizontal. Ne pas masquer ces defauts.
 
+## 23. Police : cause corrigee - ordre des demi-mots 2S_M (2026-12-11)
+
+Correction de l'hypothese BC3 ci-dessus, refutee par la mesure :
+l'atlas (fmt 0xc8 swizzled 512x256, soit DXT45/BC3 | UN) est sain a
+tous les stades en aval du guest. Le staging decode (copie lineaire
+des blocs, branche `linear || block==4` de decode_texture) dechiffre
+hors ligne en un atlas parfaitement lisible, et le snapshot de
+l'image Vulkan uploadee est bit-identique au staging (payload
+131072 o). Les permutations Morton testees degradent l'image :
+l'experience Morton etait donc fausse et a ete reverte, ne pas la
+reappliquer. Le remap CONTROL1 mesure au bind (0xaae4) donne
+l'identite Vulkan (r=3 g=4 b=5 a=6), conforme a RPCS3
+(decode_remap_encoding + get_component_mapping BC3 = {A,R,G,B}).
+Le VP de texte copie v1.xy vers out_tex0 et le FP divise deja les
+UV texel par textureSize/texscale : ni le VP ni le FP ne sont en cause.
+
+Vraie cause : les draws de texte sont immediats via 2S_M
+(registres 0x1900/0x1904, attributs 0/1, UV texel). RPCS3
+set_vertex_data_impl (type u16) fait `be_data = bswap(arg)` puis
+`arg = (be_data << 16) | (be_data >> 16)` — commentaire source :
+« After u32 swap, the components are in the wrong position ». Notre
+LineReader applique deja bswap32 au mot FIFO ; l'ancien depack
+lisait hi/lo, ce qui transposait U/V (glyphes tournes, texte vertical
+au menu comme a l'attract). Correctif generique permanent : lire
+lo d'abord, pour tout attribut, dans la branche 2S_M de
+immediate_method. Preuve : binaire sans aucun interrupteur
+d'environnement — attract « Press START » horizontal lisible, menu
+« New Game / Load / Options » correct, image du film sur la TV
+redressee. Non-regression film Bink (meme chemin 2S) verifiee par
+snapshots presents (image pleine, bande droite connue §22).
+
+Reste suspect mais non touche : le chemin SCALE 0x1980/0x0A80 lit
+encore hi/lo ; il n'apparait pas dans le trace texte RC2. A auditer
+separement avant tout changement. La bande noire droite (§22)
+reste ouverte.
+
+
 ## 21. Fps propre en mouvement (2026-12-11, correction de la mesure Section 19 note)
 
 La premiere fenetre "propre" (4,88-5,46 flips/s) est invalide comme mesure
