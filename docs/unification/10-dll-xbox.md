@@ -79,3 +79,48 @@ $ grep -c 'wgpu_backend.cpp' /workspace/win-build/build.ninja
 différence entre un exe qui rend et un exe qui ne rend pas. Le même contrôle
 doit être fait sur le build UWP — il imprime `WebGPU backend: wgpu-native at`
 dans le configure quand il est correct.
+
+## Le DLL est construit
+
+Sandbox `unif-uwp-xl` (xlarge, dédiée à ce build — deux builds sur une sandbox se
+ralentissent, mesuré à 56 compilateurs pour 16 cœurs) :
+
+```
+cmake -S /workspace/unifie -B /workspace/uwp-build -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DPS3BASE_BUILD_UWP_DLL=ON \
+  -DPS3BASE_UWP_PROFILE=gta -DPS3BASE_UWP_TITLE_ID=BLES02219 \
+  -DWGPU_DIR=/workspace/unifie/third_party/wgpu-native \
+  -DPS3BASE_GENERATED_DIR=/workspace/gta-src/out-gta/ppu \
+  -DGOWA_SPU_GENERATED_DIR=/workspace/gta-src/out-gta/spu \
+  -DPS3BASE_SPU_NATIVE_GEN_DIR=/workspace/gta-src/out-gta/gen/spu
+```
+
+Sortie :
+
+```
+-- WebGPU backend: wgpu-native at /workspace/unifie/third_party/wgpu-native
+BUILD_EXIT=0
+$ file ps3base_uwp.dll
+ps3base_uwp.dll: PE32+ executable for MS Windows 5.02 (DLL), x86-64, 19 sections
+$ x86_64-w64-mingw32-objdump -p ps3base_uwp.dll | grep -ci wgpu_native
+1
+$ x86_64-w64-mingw32-nm ps3base_uwp.dll | grep -c GtaProfile
+7
+596 045 317 o avec les symboles de débogage, 67 781 131 o après
+`--strip-debug`.
+```
+
+L'import de `wgpu_native.dll` et les sept symboles de `GtaProfile` prouvent les
+deux choses qui comptent : le backend WebGPU est le vrai (pas le stub), et le
+profil compilé est celui de GTA — pas de réglage LEGO ni commun.
+
+### Le défaut de portabilité trouvé par ce build
+
+`runtime/src/hle/cellRtc.cpp` appelait `timegm` et `gmtime_r`, qui sont POSIX :
+MinGW déclare `_mkgmtime` et `gmtime_s`, et le configure UWP s'est arrêté sur
+`cellRtc.cpp:142`, `:164`, `:168`. C'est la même classe que `__declspec` et
+`THREAD_PRIORITY_HIGHEST` : du code qui n'avait jamais été compilé ailleurs que
+sur Linux. Corrigé par trois lignes sous `#if defined(_WIN32)`, sémantique
+inchangée (UTC, sans fuseau hôte).
