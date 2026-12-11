@@ -1391,6 +1391,21 @@ static bool bd0caller_probe(ppu::Context& ctx) {
     LOG_INFO("bd0caller", "#%d lr=0x%08x obj=0x%08x arg=0x%08x f24=0x%08x opd8=0x%08x code=0x%08x toc=0x%08x", k, static_cast<uint32_t>(ctx.lr), obj, arg, f24, opd, codeaddr, tocaddr);
     return false;
 }
+/* SSX manche 188: entrees de la chaine stat gfx (f_003ae78c ->
+ * f_00456094 -> f_00f86b7c syscall 808), filtree FGGameSim.
+ * A l entree de 00456094/003ae78c : r3=objet dest, r4=source
+ * ([[r4+0]&~3]+8 = chemin pour 00456094). Cap 120 par site.
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool statchain_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 120) return false;
+    const uint32_t pc = static_cast<uint32_t>(ctx.cia);
+    const char* what = (pc == 0x003ae78cu) ? "ae78c" : (pc == 0x00456094u) ? "456094" : "f86b7c";
+    LOG_INFO("statchain", "%s #%d lr=0x%08x r3=0x%08x r4=0x%08x", what, k, static_cast<uint32_t>(ctx.lr), static_cast<uint32_t>(ctx.gpr[3]), static_cast<uint32_t>(ctx.gpr[4]));
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1868,6 +1883,9 @@ void init() {
         add_guard(0x003f2a40, emitgate_probe);
         add_guard(0x003f2bd0, emitgate_probe);
         add_guard(0x003b5ff0, bd0caller_probe);
+        add_guard(0x003ae78c, statchain_probe);
+        add_guard(0x00456094, statchain_probe);
+        add_guard(0x00f86b7c, statchain_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
