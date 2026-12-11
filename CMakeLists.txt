@@ -1176,8 +1176,12 @@ add_test(NAME commerce2 COMMAND commerce2)
 # assertion is that all 26 imported names are registered. Without it the registry
 # is empty and the two registration checks fail while everything else passes --
 # which reads like a module defect and is a missing translation unit.
+# sceNpCommerce2.cpp is NOT listed here: the test includes it whole so that
+# every HLE_FUNC in it registers through the test's own hle::Reg constructor,
+# which records the handler in a local map. Naming it a second time compiled a
+# second copy whose registrations went to the real table, so the test's lookups
+# missed and eighteen checks failed while the handlers themselves were correct.
 add_executable(commerce2_hle tests/commerce2_hle.cpp
-    runtime/src/hle/sceNpCommerce2.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
     runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp
     runtime/src/host.cpp runtime/src/log.cpp)
