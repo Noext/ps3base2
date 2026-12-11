@@ -1,0 +1,98 @@
+# Où le chantier s'arrête, et par quoi reprendre
+
+Arrêt demandé par Maxime le 2026-12-11. Rien n'est en cours d'exécution : les
+builds de `unif-xl` et `unif-gpu` sont arrêtés, les quatre forks de sandbox
+(`unif-rc2-fork`, `unif-lego-fork`, `unif-ssx-fork`, `unif-gta-fork`) sont
+supprimés, `unif-xl` et `unif-gpu` s'arrêteront d'elles-mêmes.
+
+Tête de `unifie` : `7ac8ad1b`. Dix fusions, build vert, `99 %` des tests
+(`reservation_race` instable, `start_gate` a flaqué une fois).
+
+## 1. GTA San Andreas PC — à faire en premier
+
+C'est la validation que Maxime assigne à ce chantier, et la plus stable.
+
+**État** : le disque est dans `unif-gpu` (`/workspace/games/gta/disc`, 2,49 Go,
+BLES02219), le lift dans `/workspace/gta-src/out-gta` (85 fichiers `ppu`,
+`table.cpp` qui nomme `bin/gta/EBOOT.elf` et `out-gta/gen/reloc/*.elf`), et le
+build `/workspace/gta-build` était à **64 objets sur 287** quand tout a été
+arrêté. `strip` n'a pas eu lieu, donc `/workspace/bin/ps3base-gta` n'existe pas.
+
+**Reprise** :
+1. `ninja -C /workspace/gta-build -j20 ps3base` dans `unif-gpu`, puis
+   `strip -o /workspace/bin/ps3base-gta /workspace/gta-build/ps3base`.
+2. Build de référence : `git archive gta-sa-runtime` est déjà dans
+   `unif-xl:/workspace/tars/gtasa-ref.tar.gz` (188 Mo). Le sortir, configurer
+   contre le même lift GTA et lancer `ps3base`, pour l'A/B.
+3. Run, 180 s, avec `GOWA_ROOT=/workspace/gta-src`,
+   `PS3BASE_DISC_DIR=/workspace/games/gta/disc`, `GOWA_SNAP_DIR` et
+   `GOWA_SNAP_EVERY=3`.
+4. Critère de référence : `docs/dev/vblank-hz-knob.md` — en jeu à
+   `t=131,45 s`, `rsx: flip 2821`, 24,90 img/s. « En jeu » = une capture qui
+   montre CJ et le HUD, pas seulement un flip qui monte.
+5. Décrire chaque capture avec
+   `/tmp/unif/analyses4/ppm-describe.py` (verdict FLAT / LOGO / CONTENT,
+   palette, non-black %) et le gabarit `DESCRIPTION-TEMPLATE.md`.
+
+## 2. La divergence de R&C 2 — la cause est trouvée, pas appliquée
+
+L'A/B entre les deux binaires, même lift, même donnée, même affinité :
+
+```
+spurs-rc2 : BootCheck (lr 0x010c35b8, r3=0) -> GetParamString x3 -> GetParamInt -> ContentPermit -> 1141 flips
+unifie    : BootCheck (même lr) -> sys_ppu_thread_get_id -> rien
+```
+
+Le code invité a été lu (`f_010c3568`, lift du port, `rc2_171.cpp`) : entre
+`BootCheck` et l'appel de `f_010c3430` (GetParamString), **le titre ne teste
+rien d'autre que `r3 == 0`**. Il ne regarde ni `type`, ni `attributes`, ni
+`CellGameContentSize`, ni `dirName`. Donc si `unifie` ne prend pas la branche,
+c'est que `r3` n'est pas 0 au retour.
+
+Or `cellGameBootCheck` contient ce chemin :
+
+```cpp
+if (!vm::range_mapped(type_ea, 4) || !vm::range_mapped(attr_ea, 4)) return;   // <-- pas ret()
+```
+
+un `return` nu, sans `ret(ctx, ...)` : `r3` garde alors l'argument 0 du handler
+(`sp+112`), c'est-à-dire une adresse, pas `CELL_OK`. Le census lit `ret 0` parce
+qu'il échantillonne `gpr[3]` à l'entrée de l'import suivant, après que d'autres
+instructions l'ont écrasé.
+
+**Le correctif est d'une ligne** — remplacer ce `return;` par
+`return ret(ctx, ERR_PARAM);`, ou mieux, écrire les quatre sorties comme le fait
+la console et ne garder que le test de pointeur nul. Il n'est **pas appliqué** :
+il n'a pas été compilé ni exécuté, et le commit `7ac8ad1b`, lui, est appliqué et
+non validé (il change `write_size` pour écrire comme la console, ce qui reste la
+bonne direction mais ne suffit probablement pas).
+
+Le premier geste de la reprise est donc : compiler ce `ret()` , rejouer R&C 2,
+et vérifier que `deliveries` puis `rsx: flip` bougent.
+
+## 3. Les forks de sandbox — la méthode n'a pas été exécutée
+
+La méthode demandée (fork de la sandbox où l'agent du port atteint le menu, y
+lancer le binaire de référence puis celui de `unifie`) a été lancée mais aucun
+fork n'a eu le temps d'exécuter quoi que ce soit : ils étaient encore en
+`creating` à l'arrêt. Les quatre ont été supprimés.
+
+Ce que les agents ont trouvé avant l'arrêt, et qui sert à la reprise :
+- `ps3-port-rc2-gpufilm` (GPU) est la sandbox du port R&C 2 ; `lego-gpu` celle
+  de LEGO. Les noms pour SSX et GTA PC restent à lire dans
+  `ports/ps3-port-ssx/docs/JOURNAL.md` et `ports/gta-sa-port/docs/`.
+- Le binôme « affinité CPU / placement » change le résultat : le même binaire
+  `spurs-rc2` fait **1141 flips** avec `taskset -c 8,9,10,14,16,18,22` et **0**
+  avec l'affinité par défaut de 40 cœurs. Toute mesure de boot doit être prise
+  avec l'affinité du port et la ligne `place: thread placement` citée.
+
+## 4. Ce qui est prouvé, et ce qui ne l'est pas
+
+Prouvé : les dix fusions, le build (`0 erreur`), `99 %` des tests, les sept
+documents, l'absence de modification d'une autre branche (`git for-each-ref` +
+reflogs), et les données des quatre jeux en place et vérifiées par empreinte
+(R&C 2 3,9 G, SSX 3,7 G/64 fichiers, LEGO 7,7 G/16 fichiers, GTA 2,49 G).
+
+Pas prouvé : **aucun jeu n'a atteint son menu avec `unifie`**, donc aucune image
+présentée n'existe. Les builds SSX, LEGO et GTA n'ont pas lié. R&C 2 s'arrête
+avant `ContentPermit` pour la raison ci-dessus.
