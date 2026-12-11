@@ -15,15 +15,14 @@
  * GetProductInfoCreateReq/Start/GetResult, InitGetProductInfoResult,
  * GetGameProductInfo, DestroyGetProductInfoResult,
  * GetGameSkuInfoFromGameProductInfo, ExecuteStoreBrowse, AbortReq, DestroyReq.
- * The rest -- the EmptyStoreCheck trio, the DoCheckout/DoProductBrowse/
- * DoDlList/DoProductCode/DoServiceList async families, GetPrice, the
- * GetProductInfoList family -- are registered as NAMED REFUSALS answering
- * CELL_ENOSYS and logging their own name. Three of them have a real,
- * store-independent contract and are implemented instead: Destroy-
- * GetProductInfoListResult (CELL_OK unconditionally), GetBGDLAvailability (one
- * byte, false) and SetBGDLAvailability (init check, CELL_OK). Left unregistered
- * they fell through to the unresolved branch, which answers r3 = 0 -- the fake
- * success AGENTS.md forbids.
+ * Since 0d4f3e5 the Do* and GetProductInfoList families have BODIES: their
+ * reference code only validates its arguments and answers CELL_OK (the Start
+ * half of an async pair arms nothing, the Finish half only checks the context),
+ * and that is a real contract, not a stub. What is still refused, by name and
+ * with CELL_ENOSYS, is the remainder no game of ours imports: the EmptyStoreCheck
+ * trio, DoServiceList*, GetPrice, the three ContentRating* and
+ * GetStoreBrowseUserdata. Left unregistered they fell through to the unresolved
+ * branch, which answers r3 = 0 -- the fake success AGENTS.md forbids.
  *
  * THE STORE IS UNAVAILABLE. That is not a stub, it is the console's answer
  * when no store is reachable, and it is RPCS3's:
@@ -402,16 +401,18 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyReq) {
 
 }  // namespace hle
 
-/* --- the fourteen imports this module still refuses ----------------------
- * audit/refus-chemin-reel.md: thirteen of these are imported by ssx or lego, so
- * they are on a real path. They are NOT bodiless in the reference -- the earlier
- * version of this comment claimed they were, which is false: the four *StartAsync
- * validate their arguments and answer CELL_OK without arming anything, and the
- * EmptyStoreCheck trio does the same. They stay refused because arming nothing
- * and answering CELL_OK would tell a title that a checkout is in flight.
- * CELL_ENOSYS names them, which is honest about what this runtime did. The rest
- * of the module keeps the console's own answers -- SERVER_MAINTENANCE for the
- * store calls that have one -- because those are the console's answers. */
+/* --- the ten imports nobody of ours reaches ------------------------------
+ * audit/refus-chemin-reel.md classed these as class 3: no EBOOT of our four games
+ * and no lifted PRX imports them. They are registered rather than left absent, so
+ * that a title which does reach one sees CELL_ENOSYS and its name instead of
+ * r3 = 0 and a single line that does not say which function ran.
+ *
+ * The async families and the product-list family used to be in this block and no
+ * longer are: they are imported by ssx and lego, their reference bodies have a
+ * real contract, and they now have bodies here. If a run ever shows one of them
+ * waiting for an event that never comes, the answer is to post
+ * EVENT_REQUEST_ERROR (0x0001) with SERVER_MAINTENANCE -- NOT to put the refusal
+ * back. */
 namespace {
 constexpr int32_t COM2_ENOSYS = static_cast<int32_t>(0x80010003);
 }
@@ -430,7 +431,7 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyGetProductInfoListResult) {
     hle::ret(ctx, 0);
 }
 
-/* sceNpCommerce2DoCheckoutFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+/* sceNpCommerce2DoCheckoutFinishAsync(ctx_id) -- sceNpCommerce2.cpp:797-811 and its
  * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
  * async pair has no store interaction left to do. */
 HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoCheckoutFinishAsync) {
@@ -466,7 +467,7 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoCheckoutStartAsync) {
     hle::ret(ctx, 0);
 }
 
-/* sceNpCommerce2DoDlListFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+/* sceNpCommerce2DoDlListFinishAsync(ctx_id) -- sceNpCommerce2.cpp:797-811 and its
  * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
  * async pair has no store interaction left to do. */
 HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoDlListFinishAsync) {
@@ -506,7 +507,7 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoDlListStartAsync) {
     hle::ret(ctx, 0);
 }
 
-/* sceNpCommerce2DoProductBrowseFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+/* sceNpCommerce2DoProductBrowseFinishAsync(ctx_id) -- sceNpCommerce2.cpp:797-811 and its
  * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
  * async pair has no store interaction left to do. */
 HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductBrowseFinishAsync) {
@@ -540,7 +541,7 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductBrowseStartAsync) {
     hle::ret(ctx, 0);
 }
 
-/* sceNpCommerce2DoProductCodeFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+/* sceNpCommerce2DoProductCodeFinishAsync(ctx_id) -- sceNpCommerce2.cpp:797-811 and its
  * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
  * async pair has no store interaction left to do. */
 HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeFinishAsync) {
@@ -562,7 +563,10 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeStartAsync) {
     const uint32_t param = hle::a32(ctx, 2);
     std::lock_guard lk(hle::g_lock);
     if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
-    if (!param || !vm::range_mapped(param, hle::com2::CODE_PARAM_SIZE))
+    /* The reference reads the SIZE field first (:924) and only then compares it,
+     * so four mapped bytes are enough to answer INVALID_SIZE. Demanding all 32 up
+     * front turned that into INVALID_ARGUMENT for a short but readable buffer. */
+    if (!param || !vm::range_mapped(param, 4))
         return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
     const int32_t pre = hle::g_module.param_size_precheck(true, vm::read32(param),
                                                          hle::com2::CODE_PARAM_SIZE);

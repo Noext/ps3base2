@@ -135,15 +135,19 @@ int main() {
         CHECK(vm::read32(size_ea) != 0xDEADBEEFu, "the caller's word was written, not left stale");
     }
 
-    /* cellGameGetDiscContentInfoUpdatePath: gta imports it. The reference
-     * answers CELL_OK without writing, so the caller reads its own stack; we
-     * write an empty path, which is the truthful "no update available". */
+    /* cellGameGetDiscContentInfoUpdatePath: gta imports it, and the two
+     * integrations disagreed on the answer. The branch that was kept says
+     * NOTSUPPORTED and writes nothing (cellGame's own "this console has no
+     * disc-content update" code, which a title branching on cellGame codes
+     * understands where an unhandled import's ENOSYS is not a member of that
+     * enum). The buffer stays the caller's. */
     {
         const uint32_t path = vm::alloc(vm::Region::Stack, 0x40, 0x10);
         std::memset(vm::ptr(path), 0x41, 0x40);
-        CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, path)) == 0,
-              "GetDiscContentInfoUpdatePath -> CELL_OK");
-        CHECK(vm::ptr(path)[0] == 0, "it writes an empty path, not the caller's stale bytes");
+        CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, path)) ==
+                  0x8002cb21u,
+              "GetDiscContentInfoUpdatePath -> CELL_GAME_ERROR_NOTSUPPORTED (0x8002cb21)");
+        CHECK(vm::ptr(path)[0] == 0x41, "it writes nothing, the caller's bytes are intact");
         CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, 0)) ==
                   0x8002cb07u,
               "a null pointer -> CELL_GAME_ERROR_PARAM (0x8002cb07), not a fake CELL_OK");
