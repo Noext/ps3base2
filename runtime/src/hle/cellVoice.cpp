@@ -59,6 +59,10 @@ bool queue_send(uint64_t key, uint64_t source, uint64_t d1, uint64_t d2, uint64_
     return lv2::send_event_by_key(key, source, d1, d2, d3);
 }
 
+bool queue_exists(uint64_t key) {
+    return lv2::queue_by_key(key) != nullptr;
+}
+
 }
 
 /* cellVoiceInit(vm::ptr<CellVoiceInitParam> pArg)
@@ -240,6 +244,38 @@ HLE_FUNC(cellVoice, cellVoiceResumePortAll) {
 HLE_FUNC(cellVoice, cellVoiceSetMuteFlagAll) {
     std::lock_guard lk(g_lock);
     ret_err(ctx, g_manager.is_init ? 0 : ERR_LIBVOICE_NOT_INIT);
+}
+
+/* cellVoiceGetMuteFlag(u32 portId, vm::ptr<u16> bMuted) -- :293-311. */
+HLE_FUNC(cellVoice, cellVoiceGetMuteFlag) {
+    const uint32_t id = a32(ctx, 0), out = a32(ctx, 1);
+    std::lock_guard lk(g_lock);
+    ret_err(ctx, get_mute_flag(g_manager, id, out));
+}
+
+/* cellVoiceSetMuteFlag(u32 portId, u16 bMuted) -- :582-600. */
+HLE_FUNC(cellVoice, cellVoiceSetMuteFlag) {
+    const uint32_t id = a32(ctx, 0);
+    const uint16_t muted = static_cast<uint16_t>(a32(ctx, 1));
+    std::lock_guard lk(g_lock);
+    ret_err(ctx, set_mute_flag(g_manager, id, muted));
+}
+
+/* cellVoiceResetPort(u32 portId) -- :493-510. */
+HLE_FUNC(cellVoice, cellVoiceResetPort) {
+    std::lock_guard lk(g_lock);
+    ret_err(ctx, reset_port(g_manager, a32(ctx, 0)));
+}
+
+/* cellVoiceSetNotifyEventQueue(u64 key, u64 source) -- :617-643. Note the
+ * argument SLOTS: key is a u64 in r3 and source a u64 in r4. */
+HLE_FUNC(cellVoice, cellVoiceSetNotifyEventQueue) {
+    const uint64_t key = a64(ctx, 0), source = a64(ctx, 1);
+    std::lock_guard lk(g_lock);
+    const int32_t rc = set_notify_event_queue(g_manager, key, source);
+    if (rc) LOG_WARN("cellVoice", "cellVoiceSetNotifyEventQueue(key=0x%llx) -> 0x%08x",
+                     static_cast<unsigned long long>(key), static_cast<uint32_t>(rc));
+    ret_err(ctx, rc);
 }
 
 /* cellVoiceDebugTopology -- refs/.../cellVoice.cpp:878-886. Not imported by this

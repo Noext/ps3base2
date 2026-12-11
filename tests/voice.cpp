@@ -66,6 +66,14 @@ bool send_event_by_key(uint64_t key, uint64_t source, uint64_t d1, uint64_t d2, 
     return true;
 }
 
+/* hle::voice::queue_exists asks this one: cellVoiceSetNotifyEventQueue refuses a
+ * key that is not a live lv2 queue. */
+std::shared_ptr<EventQueue> queue_by_key(uint64_t key) {
+    if (!g_queues.count(key)) return nullptr;
+    static std::shared_ptr<EventQueue> q = std::make_shared<EventQueue>();
+    return q;
+}
+
 }
 
 /* hle::Reg normally registers into the import table; this test looks the
@@ -132,6 +140,10 @@ using hle::hle_cellVoice_cellVoiceGetBitRate;
 using hle::hle_cellVoice_cellVoiceReadFromOPort;
 using hle::hle_cellVoice_cellVoiceWriteToIPort;
 using hle::hle_cellVoice_cellVoiceSetPortAttr;
+using hle::hle_cellVoice_cellVoiceGetMuteFlag;
+using hle::hle_cellVoice_cellVoiceSetMuteFlag;
+using hle::hle_cellVoice_cellVoiceResetPort;
+using hle::hle_cellVoice_cellVoiceSetNotifyEventQueue;
 
 namespace v = hle::voice;
 
@@ -449,6 +461,50 @@ int main() {
     CHECK(dbg == static_cast<int32_t>(0x80310809),
           "cellVoiceDebugTopology returns NOT_IMPLEMENTED (0x80310809), not CELL_OK");
 
+
+    /* --- the mute flag, ResetPort and the notify queue ------------------ */
+    {
+        /* End() cleared the port table earlier in this test, so make a fresh
+         * port and a fresh notify queue here rather than reuse `oport`. */
+        put_port_param(port_param, v::PORTTYPE_OUT_VOICE, 0, 0, 1.0f, v::BITRATE_7300);
+        CHECK(invoke(hle_cellVoice_cellVoiceCreatePort, port_id_out, port_param) == 0,
+              "a fresh OUT_VOICE port for the mute cases is CELL_OK");
+        const uint32_t fport = vm::read32(port_id_out);
+        CHECK(invoke(hle_cellVoice_cellVoiceCreateNotifyEventQueue, qid_out, key_out) == 0,
+              "a fresh notify queue for the SetNotifyEventQueue cases");
+        const uint32_t muted = alloc_area(0x10);
+        CHECK(invoke(hle_cellVoice_cellVoiceGetMuteFlag, fport, muted) == 0,
+              "GetMuteFlag on a live port is CELL_OK");
+        CHECK(vm::read16(muted) == 0, "the port was created with bMute 0");
+        CHECK(invoke(hle_cellVoice_cellVoiceSetMuteFlag, fport, 1) == 0,
+              "SetMuteFlag(1) is CELL_OK");
+        CHECK(invoke(hle_cellVoice_cellVoiceGetMuteFlag, fport, muted) == 0 &&
+                  vm::read16(muted) == 1,
+              "the flag round-trips: GetMuteFlag now reads 1");
+        CHECK(invoke(hle_cellVoice_cellVoiceSetMuteFlag, 0xFFFF, 1) == v::ERR_TOPOLOGY,
+              "SetMuteFlag on an unknown port is TOPOLOGY");
+        CHECK(invoke(hle_cellVoice_cellVoiceGetMuteFlag, 0xFFFF, muted) == v::ERR_TOPOLOGY,
+              "GetMuteFlag on an unknown port is TOPOLOGY");
+
+        CHECK(invoke(hle_cellVoice_cellVoiceResetPort, fport) == 0,
+              "ResetPort on a live port is CELL_OK");
+        CHECK(invoke(hle_cellVoice_cellVoiceResetPort, 0xFFFF) == v::ERR_TOPOLOGY,
+              "ResetPort on an unknown port is TOPOLOGY");
+        /* ResetPort does not change the mute flag: the reference body ends at
+         * the topology check. */
+        CHECK(invoke(hle_cellVoice_cellVoiceGetMuteFlag, fport, muted) == 0 &&
+                  vm::read16(muted) == 1,
+              "ResetPort leaves the mute flag alone");
+
+        /* SetNotifyEventQueue: the key must already exist as an lv2 queue. */
+        CHECK(invoke(hle_cellVoice_cellVoiceSetNotifyEventQueue, 0x1234, 0) == v::ERR_EVENT_QUEUE,
+              "an unknown queue key is EVENT_QUEUE (0x8031080f)");
+        const uint64_t qkey = vm::read64(key_out);
+        CHECK(invoke(hle_cellVoice_cellVoiceSetNotifyEventQueue, qkey, 0) == 0,
+              "a live notify queue key with a zero source is CELL_OK");
+        CHECK(invoke(hle_cellVoice_cellVoiceSetNotifyEventQueue, qkey, 0x1111222233334444ull) == 0,
+              "enqueueing the same key twice with an explicit source is legal");
+    }
 
     std::printf("voice: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
