@@ -110,6 +110,23 @@ if [ "$VERIFY" = "1" ]; then
         grep -q "shell build $want_shell" "$tmp/grove.log" || die "SHELL IDENTITY MISMATCH: expected $want_shell"
         echo "shell identity: ok"
     fi
+    # Game data check (added after the bin\gta incident of 2026-12-11): the
+    # runtime loader needs LocalState\bin\gta\EBOOT.elf, and its md5 must be the
+    # reference one from the manifest. A test with a missing/foreign EBOOT is
+    # invalid exactly like a wrong DLL identity.
+    want_eboot=$(sed -n 's/^eboot_md5=//p' "$MANIFEST")
+    got_eboot=$(curl -sS -k -m 120 "$base/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&filename=EBOOT.elf&path=%5CLocalState%5Cbin%5Cgta" | md5sum | cut -d' ' -f1)
+    if [ -z "$want_eboot" ] || [ "$got_eboot" != "$want_eboot" ]; then
+        die "EBOOT.elf missing or wrong in bin/gta (got $got_eboot, want $want_eboot): test INVALID"
+    fi
+    echo "bin/gta/EBOOT.elf: ok ($got_eboot)"
+    lstate=$(curl -sS -k -m 30 "$base/api/filesystem/apps/files?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&path=%5CLocalState" | \
+        python3 -c "import sys,json;d=json.load(sys.stdin);print('%d'%(sum(i.get('FileSize',0) for i in d.get('Items',[]))/1048576))" 2>/dev/null || echo "?")
+    echo "LocalState: $lstate MiB"
+    case "$lstate" in
+        ''|'?') echo "WARNING: LocalState size unreadable" ;;
+        *) [ "$lstate" -gt 3800 ] && echo "WARNING: LocalState > 3800 MiB, app quota risk" ;;
+    esac
     rm -rf "$tmp"
     echo "verify: ok ($PACKAGE_FULL)"
     exit 0
