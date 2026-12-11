@@ -1195,6 +1195,39 @@ static bool transwait_probe(ppu::Context& ctx) {
     agg[{sec,gap}]++;
     return false;
 }
+/* SSX manche 254: entree de f_00a6ed98 pour Unpack (th 0x100000d)
+ * seul, fenetre 0-45 s, agregee par (seconde, bit7) : bit7 = bit 7
+ * du mot lu via le pointeur global [0x1BE42AC]->[+0] (test interne
+ * de f_00a6ed98 avant insertion, manche 253). Une ligne par
+ * (seconde, bit7) videe ensuite. Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool unpackgate_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000du) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+    const uint32_t desc = rd32(0x1BE42ACu);
+    const uint32_t word = rd32(desc);
+    const int bit7 = static_cast<int>((word >> 7) & 1u);
+    struct GKey { int sec; int b7; bool operator<(GKey const& o) const { return std::tie(sec,b7) < std::tie(o.sec,o.b7); } };
+    static std::map<GKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("unpackgate", "sec=%d bit7=%d n=%llu desc=0x%08x word=0x%08x", kk.sec, kk.b7, vv, desc, word);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,bit7}]++;
+    return false;
+}
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
  * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
@@ -1983,6 +2016,7 @@ void init() {
         add_guard(0x00a6be54, taskobj_probe);
         add_guard(0x00a6b96c, taskobj_probe);
         add_guard(0x012eaad8, transwait_probe);
+        add_guard(0x00a6ed98, unpackgate_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
