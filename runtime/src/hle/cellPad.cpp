@@ -33,6 +33,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/loader.h"
 #include "runtime/msgdialog.h"
+#include "runtime/pad_commands.h"
 #include "sysio_hle.h"
 #include <cstdio>
 #include <deque>
@@ -51,6 +52,9 @@ void poll_pad(uint16_t* b);
 namespace hle {
 
 namespace {
+
+using ::pad_commands::axis_of;
+using ::pad_commands::button_of;
 
 struct Press {
     double at;
@@ -71,37 +75,6 @@ uint32_t sdk_ver() { return loader::g_process.sdk_version; }
 std::once_flag g_script_once;
 std::vector<Press> g_script;
 uint64_t g_start = 0;
-
-bool axis_of(const std::string& name, uint32_t& offset, uint16_t& value) {
-    if (name.size() != 3 || (name[2] != '+' && name[2] != '-')) return false;
-    std::string a = name.substr(0, 2);
-    if (a == "rx") offset = 4;
-    else if (a == "ry") offset = 5;
-    else if (a == "lx") offset = 6;
-    else if (a == "ly") offset = 7;
-    else return false;
-    value = name[2] == '+' ? 0xFF : 0x00;
-    return true;
-}
-
-bool button_of(const std::string& name, uint32_t& offset, uint16_t& mask, uint32_t& pressure) {
-    struct B { const char* n; uint32_t o; uint16_t m; uint32_t p; };
-    static const B table[] = {
-        {"select", 2, 0x01, 0}, {"l3", 2, 0x02, 0}, {"r3", 2, 0x04, 0}, {"start", 2, 0x08, 0},
-        {"up", 2, 0x10, 10}, {"right", 2, 0x20, 8}, {"down", 2, 0x40, 11}, {"left", 2, 0x80, 9},
-        {"l2", 3, 0x01, 18}, {"r2", 3, 0x02, 19}, {"l1", 3, 0x04, 16}, {"r1", 3, 0x08, 17},
-        {"triangle", 3, 0x10, 12}, {"circle", 3, 0x20, 13}, {"cross", 3, 0x40, 14}, {"square", 3, 0x80, 15},
-    };
-    for (const B& b : table) {
-        if (name == b.n) {
-            offset = b.o;
-            mask = b.m;
-            pressure = b.p;
-            return true;
-        }
-    }
-    return false;
-}
 
 void load_script() {
     const char* env = std::getenv("GOWA_AUTOPAD");
@@ -128,22 +101,42 @@ void load_script() {
     }
 }
 
-/* Read one pending command from the control file, if any. Format: a button
- * name, optionally followed by a repeat count or a hold in seconds. The file is
- * truncated on read so a command fires once. */
-struct Queued {
-    uint32_t offset = 0;
-    uint16_t mask = 0;
-    uint32_t pressure = 0;
-    uint32_t hold = 0, gap = 0;
-};
+/* The pad queue. One line of PS3BASE_INPUT_CMD is one press; tools/bench/
+ * scenario.py appends a line per trigger, so the file is only ever read, never
+ * rewritten. See runtime/pad_commands.h for the reader's guarantees. */
+using Queued = ::pad_commands::Command;
 std::deque<Queued>& cmd_queue() { static std::deque<Queued> q; return q; }
 uint32_t& cmd_cooldown() { static uint32_t c = 0; return c; }
-bool& cmd_loaded() { static bool l = false; return l; }
 
+#if defined(PS3BASE_INPUT_BUILTIN) && PS3BASE_INPUT_BUILTIN
+bool& cmd_loaded() { static bool l = false; return l; }
+#endif
+
+/* The file path is resolved once: a bench sets PS3BASE_INPUT_CMD before launch
+ * and never changes it. An unset path leaves the reader disabled. */
+::pad_commands::QueueReader& cmd_reader() {
+    static const char* path = std::getenv("PS3BASE_INPUT_CMD");
+    static ::pad_commands::QueueReader reader(path ? path : "");
+    return reader;
+}
+
+void poll_command_file() {
+    if (!cmd_reader().enabled()) return;
+    std::vector<Queued> commands;
+    std::size_t rejected = 0;
+    cmd_reader().poll(commands, &rejected);
+    if (rejected)
+        LOG_WARN("pad", "ignored %zu malformed input command line(s)",
+                 rejected);
+    for (const Queued& q : commands) cmd_queue().push_back(q);
+    if (!commands.empty())
+        LOG_INFO("pad", "queued %zu command(s) from %s", commands.size(),
+                 cmd_reader().path().c_str());
+}
+
+#if defined(PS3BASE_INPUT_BUILTIN) && PS3BASE_INPUT_BUILTIN
 void load_command_queue() {
     cmd_loaded() = true;
-#if defined(PS3BASE_INPUT_BUILTIN) && PS3BASE_INPUT_BUILTIN
     /* getenv is inert in the wasm build, so the native input script can never be
      * read there: the pad stays neutral and the guest never sees a press. The
      * native reference run that reaches the world was driven by PS3BASE_INPUT_CMD,
@@ -198,87 +191,21 @@ void load_command_queue() {
             if (parts.empty()) continue;
             Queued q;
             if (!button_of(parts[0], q.offset, q.mask, q.pressure)) continue;
-            q.hold = parts.size() > 1 ? static_cast<uint32_t>(std::atof(parts[1].c_str()) * 60 / 1000) : 4;
-            q.gap  = parts.size() > 2 ? static_cast<uint32_t>(std::atof(parts[2].c_str()) * 60 / 1000) : 60;
-            if (!q.hold) q.hold = 1;
+            q.hold = parts.size() > 1
+                         ? ::pad_commands::frames_for_ms(
+                               std::atof(parts[1].c_str()), true)
+                         : ::pad_commands::DEFAULT_HOLD_FRAMES;
+            q.gap = parts.size() > 2
+                        ? ::pad_commands::frames_for_ms(
+                              std::atof(parts[2].c_str()), false)
+                        : ::pad_commands::DEFAULT_GAP_FRAMES;
             cmd_queue().push_back(q);
         }
         LOG_INFO("pad", "queued %zu built-in command(s)", cmd_queue().size());
         return;
     }
+}
 #endif
-    static const char* path = std::getenv("PS3BASE_INPUT_CMD");
-    if (!path) return;
-    FILE* f = std::fopen(path, "r");
-    if (!f) return;
-    char buf[4096] = {};
-    const size_t got = std::fread(buf, 1, sizeof buf - 1, f);
-    std::fclose(f);
-    /* Consume the file so a later run of the same shell does not replay it. */
-    if (FILE* t = std::fopen(path, "w")) std::fclose(t);
-    std::string text(buf, got);
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        if (end == std::string::npos) end = text.size();
-        std::string line = text.substr(pos, end - pos);
-        pos = end + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.erase(line.begin());
-        if (line.empty() || line[0] == '#') continue;
-        /* "name [hold_ms] [gap_ms]" */
-        std::vector<std::string> parts;
-        size_t p = 0;
-        while (p < line.size()) {
-            size_t e = line.find(' ', p);
-            if (e == std::string::npos) e = line.size();
-            if (e > p) parts.push_back(line.substr(p, e - p));
-            p = e + 1;
-        }
-        if (parts.empty()) continue;
-        Queued q;
-        if (!button_of(parts[0], q.offset, q.mask, q.pressure)) continue;
-        q.hold = parts.size() > 1 ? static_cast<uint32_t>(std::atof(parts[1].c_str()) * 60 / 1000) : 4;
-        q.gap  = parts.size() > 2 ? static_cast<uint32_t>(std::atof(parts[2].c_str()) * 60 / 1000) : 60;
-        if (!q.hold) q.hold = 1;
-        cmd_queue().push_back(q);
-    }
-    LOG_INFO("pad", "queued %zu command(s)", cmd_queue().size());
-}
-
-bool take_command_file(Press& out, uint32_t& repeat) {
-    static const char* path = std::getenv("PS3BASE_INPUT_CMD");
-    if (!path) return false;
-    FILE* f = std::fopen(path, "r+");
-    if (!f) return false;
-    char line[128] = {};
-    const size_t got = std::fread(line, 1, sizeof line - 1, f);
-    std::fclose(f);
-    if (!got) return false;
-    /* Consume it. */
-    if (FILE* t = std::fopen(path, "w")) std::fclose(t);
-    std::string cmd(line, strnlen(line, sizeof line));
-    while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == '\r' || cmd.back() == ' ')) cmd.pop_back();
-    while (!cmd.empty() && cmd.front() == ' ') cmd.erase(cmd.begin());
-    if (cmd.empty()) return false;
-    std::string name = cmd;
-    repeat = 1;
-    const size_t sp = cmd.find(' ');
-    if (sp != std::string::npos) {
-        name = cmd.substr(0, sp);
-        const std::string rest = cmd.substr(sp + 1);
-        const size_t sp2 = rest.find(' ');
-        const std::string arg = sp2 == std::string::npos ? rest : rest.substr(0, sp2);
-        const double v = std::atof(arg.c_str());
-        if (v > 0) repeat = (v < 5.0) ? static_cast<uint32_t>(v * 60 + 0.5) : static_cast<uint32_t>(v);
-    }
-    Press p{};
-    if (!button_of(name, p.offset, p.mask, p.pressure)) return false;
-    p.hold = 0.06;   /* ~4 frames at 60 Hz */
-    out = p;
-    LOG_INFO("pad", "cmd '%s' -> %u frame(s)", name.c_str(), repeat);
-    return true;
-}
 
 void fill(uint32_t out) {
     std::call_once(g_script_once, load_script);
@@ -305,23 +232,17 @@ void fill(uint32_t out) {
     {
         if (cmd_queue().empty() && !cmd_cooldown()) {
             /* Re-read on demand: appending to the file queues more, so a
-             * sequence can be extended while the title is already running. */
+             * sequence can be extended while the title is already running.
+             * The reader never truncates the file and only consumes complete
+             * lines, so an append cannot be lost between the read and a
+             * rewrite (tools/bench/scenario.py appends one line per press). */
 #if defined(PS3BASE_INPUT_BUILTIN) && PS3BASE_INPUT_BUILTIN
             /* getenv is inert under wasm, so the env-gated initial load never
              * happens. Trigger the built-in script the first time the queue is
              * empty instead. */
             if (!cmd_loaded()) load_command_queue();
 #endif
-            static const char* reload_path = std::getenv("PS3BASE_INPUT_CMD");
-            if (reload_path) {
-                FILE* probe = std::fopen(reload_path, "r");
-                if (probe) {
-                    char first = 0;
-                    const size_t got = std::fread(&first, 1, 1, probe);
-                    std::fclose(probe);
-                    if (got) load_command_queue();
-                }
-            }
+            poll_command_file();
         }
         static uint32_t held_left = 0;
 #if defined(PS3BASE_PAD_AUTOSTART) && PS3BASE_PAD_AUTOSTART
@@ -340,8 +261,14 @@ void fill(uint32_t out) {
 #endif
         if (held_left) {
             const Queued& q = cmd_queue().front();
-            b[q.offset] |= q.mask;
-            if (q.pressure) b[q.pressure] = 0xFF;
+            if (!q.mask) {
+                /* An axis command: mask 0 marks it, so 0x00 is a real value
+                 * (full negative), not "no button". */
+                b[q.offset] = q.axis_value;
+            } else {
+                b[q.offset] |= q.mask;
+                if (q.pressure) b[q.pressure] = 0xFF;
+            }
             held_left--;
             if (!held_left) {
                 cmd_cooldown() = q.gap;

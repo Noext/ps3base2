@@ -485,6 +485,16 @@ target_include_directories(bench_events PRIVATE runtime/include)
 target_compile_options(bench_events PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME bench_events COMMAND bench_events)
 
+# pad_commands: the bench input queue is append-only, read with a persistent
+# offset, and only consumes complete lines. The old reader truncated the file
+# after reading and only took the first line, so a scenario that appends a press
+# per observed trigger could lose one to the read/truncate race. hold_ms/gap_ms
+# are milliseconds converted to 60 Hz pad polls; axes are kept, not dropped.
+add_executable(pad_commands tests/pad_commands.cpp runtime/src/pad_commands.cpp)
+target_include_directories(pad_commands PRIVATE runtime/include)
+target_compile_options(pad_commands PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pad_commands COMMAND pad_commands)
+
 # How much guest address space a real session needs: the number that decides
 # whether wasm32 can hold the map or wasm64 is required.
 add_executable(memspace tests/memspace.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/cycles.cpp)

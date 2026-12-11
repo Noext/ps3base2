@@ -181,7 +181,11 @@ PS3BASE_INPUT_CMD=/tmp/icmd                     # one command per file write
 ```
 
 `PS3BASE_INPUT_CMD` is the reliable one: the runtime reads the file at the next
-frame, truncates it, and holds the button for about four frames. Write a button
+frame, holds the button for about four frames by default, and never truncates
+the file. It consumes complete lines with a persistent offset, so a writer may
+append one line per trigger while the title is already running (this is what
+`tools/bench/scenario.py` does). A line without a trailing newline is left for
+the next read; a partial append therefore cannot become a press. Write a button
 name into the file and nothing else:
 
 ```bash
@@ -193,9 +197,23 @@ echo circle > /tmp/icmd    # Circle / "Back"
 echo start > /tmp/icmd
 ```
 
-Available names are the table in `runtime/src/hle/cellPad.cpp`: `select`,
-`start`, `up`, `down`, `left`, `right`, `triangle`, `circle`, `cross`,
-`square`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`.
+`>` and `>>` both work: a line appended to the queue is consumed once, in order.
+Optional numbers after the name are the hold and the gap in **milliseconds**
+(defaults 66 ms and 1000 ms, converted to 60 Hz pad polls):
+
+```bash
+echo 'cross 150 1200' >> /tmp/icmd   # hold 150 ms, then 1200 ms neutral
+echo 'rx+ 100 200' >> /tmp/icmd      # right stick X at full positive
+```
+
+The consumption offset lives in the runtime process, so start each run with a
+fresh file (as above, `rm -f` then `touch`); reusing one file replays the lines
+that are already in it when a new process starts.
+
+Available names are the table in `runtime/include/runtime/pad_commands.h`:
+`select`, `start`, `up`, `down`, `left`, `right`, `triangle`, `circle`,
+`cross`, `square`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, plus the axes `rx+`,
+`rx-`, `ry+`, `ry-`, `lx+`, `lx-`, `ly+`, `ly-`.
 
 ### Verified sequence to "Create New World"
 
