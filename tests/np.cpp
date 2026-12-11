@@ -402,6 +402,59 @@ int main() {
               "an ELF magic is not NPDRM");
     }
 
+    /* --- 7b. the five Basic list calls: offline answers ---------------- */
+    {
+        np::State down = fresh();
+        CHECK(np::get_friend_list_entry_count(down, true) == np::E_BASIC_NOT_INITIALIZED,
+              "FriendListEntryCount before Init -> NOT_INITIALIZED");
+        CHECK(np::get_friend_list_entry(down, true) == np::E_BASIC_NOT_INITIALIZED,
+              "FriendListEntry before Init -> NOT_INITIALIZED");
+        CHECK(np::get_block_list_entry_count(down, true) == np::E_BASIC_NOT_INITIALIZED,
+              "BlockListEntryCount before Init -> NOT_INITIALIZED");
+        CHECK(np::get_block_list_entry(down, true) == np::E_BASIC_NOT_INITIALIZED,
+              "BlockListEntry before Init -> NOT_INITIALIZED");
+        CHECK(np::add_block_list_entry(down, true, true) == np::E_BASIC_NOT_INITIALIZED,
+              "AddBlockListEntry before Init -> NOT_INITIALIZED");
+
+        np::State up = fresh();
+        up.np_init = true;
+        /* The pointer outranks the network state. */
+        CHECK(np::get_friend_list_entry_count(up, false) == np::E_BASIC_INVALID_ARGUMENT,
+              "a null count -> INVALID_ARGUMENT, before the offline answer");
+        CHECK(np::get_friend_list_entry(up, false) == np::E_BASIC_INVALID_ARGUMENT,
+              "a null npid -> INVALID_ARGUMENT");
+        CHECK(np::get_block_list_entry_count(up, false) == np::E_BASIC_INVALID_ARGUMENT,
+              "a null block count -> INVALID_ARGUMENT");
+
+        /* Offline: E_ID_NOT_FOUND (a sceNp code) for the two Count calls and for
+         * GetBlockListEntry, E_BASIC_BUSY for GetFriendListEntry. */
+        CHECK(np::get_friend_list_entry_count(up, true) == np::E_ID_NOT_FOUND,
+              "FriendListEntryCount offline -> ID_NOT_FOUND (0x8002aa06)");
+        CHECK(np::get_friend_list_entry_count(up, true) != np::E_BASIC_BUSY,
+              "and NOT BUSY: the two calls answer different codes");
+        CHECK(np::get_friend_list_entry(up, true) == np::E_BASIC_BUSY,
+              "FriendListEntry offline -> BASIC_BUSY (0x8002a66f)");
+        CHECK(np::get_block_list_entry_count(up, true) == np::E_ID_NOT_FOUND,
+              "BlockListEntryCount offline -> ID_NOT_FOUND");
+        CHECK(np::get_block_list_entry(up, true) == np::E_ID_NOT_FOUND,
+              "BlockListEntry offline -> ID_NOT_FOUND");
+
+        /* AddBlockListEntry: the handler registration is checked BEFORE the
+         * argument, and its offline answer is the POSITIVE NOT_CONNECTED. */
+        CHECK(np::add_block_list_entry(up, true, true) == np::E_BASIC_NOT_REGISTERED,
+              "AddBlockListEntry without a basic handler -> NOT_REGISTERED");
+        up.basic_handler_registered = true;
+        CHECK(np::add_block_list_entry(up, false, false) == np::E_BASIC_INVALID_ARGUMENT,
+              "a null npid -> INVALID_ARGUMENT");
+        const int32_t not_connected = np::add_block_list_entry(up, true, true);
+        CHECK(not_connected == np::E_BASIC_NOT_CONNECTED,
+              "offline -> NOT_CONNECTED (0x8002a678)");
+        /* not_an_error does NOT change the number: the caller sees 0x8002a678,
+         * the error BIT is set, and what differs is that the reference marked it
+         * as a value. A test that asserted a positive number here would be
+         * asserting a behaviour the console does not have. */
+    }
+
     /* --- 8. the same code is state-machine safe ------------------------ */
     {
         /* Two independent State objects must not interfere: the runtime passes
