@@ -82,3 +82,5 @@ __pycache__/
 
 # Generated at run time by the title, never a source file.
 /vfs/dev_hdd1/
+# Worktrees and reports managed by the agent harness
+.agents/
