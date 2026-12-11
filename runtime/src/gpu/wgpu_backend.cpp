@@ -1462,8 +1462,10 @@ static uint64_t g_uni_cache_frame = ~0ull;
 std::atomic<uint64_t> t_pre_t0_us{0}, t_resize_us{0}, n_resize{0};
 struct StageTimer {
     std::atomic<uint64_t>* acc; std::chrono::steady_clock::time_point t0;
-    explicit StageTimer(std::atomic<uint64_t>* a) : acc(a), t0(std::chrono::steady_clock::now()) {}
-    ~StageTimer() { acc->fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
+    /* 0.8.219.0: horloge gatee par ledger_probe_on (declare plus haut). Non
+     * pose: t0 epoch et destructeur sans effet -- aucun appel ny ajoute. */
+    explicit StageTimer(std::atomic<uint64_t>* a) : acc(a), t0(ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+    ~StageTimer() { if (ledger_probe_on) acc->fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
 };
 
 WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
@@ -3689,7 +3691,7 @@ void draw(const DrawInputs& in) {
     if (!g.ring) ring_poll_done_once();
     const auto lg_entry = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.217.0 borne gatee */
     auto lg_after_tail = lg_entry;
-    const auto pre_t0_begin = std::chrono::steady_clock::now();
+    const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
@@ -3822,7 +3824,7 @@ void draw(const DrawInputs& in) {
         auto us_between = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
             return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
         };
-        t_pre_t0_us.fetch_add(us_between(pre_t0_begin, pre_t0_end), std::memory_order_relaxed);
+        if (ledger_probe_on) t_pre_t0_us.fetch_add(us_between(pre_t0_begin, pre_t0_end), std::memory_order_relaxed);  /* 0.8.219.0 */
         if (resizing) {
             t_resize_us.fetch_add(us_between(resize_begin, pre_t0_end), std::memory_order_relaxed);
             n_resize.fetch_add(1, std::memory_order_relaxed);
