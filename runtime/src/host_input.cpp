@@ -86,6 +86,8 @@ ULONGLONG g_next_scan = 0;
 struct ScriptPress {
     int button = -1;
     double at = 0, hold = 0;
+    int axis_byte = -1;  /* 0.8.228.0 stick scripts: index into b[] (4=rx,5=ry,6=lx,7=ly) */
+    uint16_t axis_val = 128;  /* 0 = min, 255 = max (meme convention que le chemin SDL) */
 };
 std::vector<ScriptPress> g_script;
 bool g_script_loaded = false;
@@ -155,6 +157,16 @@ bool reload_script_file() {
         {"start", 4}, {"select", 5}, {"up", 6}, {"down", 7}, {"left", 8}, {"right", 9},
         {"l1", 10}, {"r1", 11}, {"l2", 12}, {"r2", 13}, {"l3", 14}, {"r3", 15},
     };
+    /* 0.8.228.0 sticks in file scripts (test infrastructure only):
+     * the Windows file parser knew buttons only, so a scripted run could
+     * not walk with the left stick or turn the camera with the right stick
+     * without D-pad presses acting in menus. Same names/bytes as the SDL
+     * vscript path (b[6]=LX, b[7]=LY, b[4]=RX, b[5]=RY; - = 0, + = 255). */
+    struct A { const char* n; int byte; uint16_t val; };
+    static const A axes[] = {
+        {"lx-", 6, 0}, {"lx+", 6, 255}, {"ly-", 7, 0}, {"ly+", 7, 255},
+        {"rx-", 4, 0}, {"rx+", 4, 255}, {"ry-", 5, 0}, {"ry+", 5, 255},
+    };
     while (pos < text.size()) {
         size_t end = text.find(',', pos);
         if (end == std::string::npos) end = text.size();
@@ -167,9 +179,12 @@ bool reload_script_file() {
         const size_t colon = when.find(':');
         int button = -1;
         for (const B& b : names) if (name == b.n) button = b.button;
-        if (button < 0) { LOG_WARN("input", "vpad file: unknown control '%s'", name.c_str()); continue; }
+        int axis_byte = -1; uint16_t axis_val = 128;
+        for (const A& a : axes) if (name == a.n) { axis_byte = a.byte; axis_val = a.val; }
+        if (button < 0 && axis_byte < 0) { LOG_WARN("input", "vpad file: unknown control '%s'", name.c_str()); continue; }
         ScriptPress sp;
         sp.button = button;
+        sp.axis_byte = axis_byte; sp.axis_val = axis_val;
         sp.at = std::atof(when.substr(0, colon).c_str());
         sp.hold = colon == std::string::npos ? 0.25 : std::atof(when.substr(colon + 1).c_str());
         g_script.push_back(sp);
@@ -248,7 +263,9 @@ void apply_script(uint16_t* b) {
         case 13: b[3] |= 0x02; b[19] = 255; break;  /* r2 */
         case 14: press(b, 2, 0x02, 0); break;   /* l3 */
         case 15: press(b, 2, 0x04, 0); break;   /* r3 */
-        default: break;
+        default:
+            if (p.axis_byte >= 0 && p.axis_byte < 20) b[p.axis_byte] = p.axis_val;  /* 0.8.228.0 sticks */
+            break;
         }
     }
 }
