@@ -176,6 +176,22 @@ int main() {
               "and passes 300 through");
     }
 
+    /* ---- 2f. the four LDD entries: no slot, no handle -------------------- */
+    {
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddRegisterController)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_TOO_MANY_DEVICES),
+              "LddRegisterController -> TOO_MANY_DEVICES (0x80121109), no free LDD slot");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddGetPortNo, 0)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
+              "LddGetPortNo(0) -> FATAL: handle 0 is not an LDD pad");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddDataInsert, 0, 0)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
+              "LddDataInsert(0) -> FATAL");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadLddUnregisterController, 0)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_FATAL),
+              "LddUnregisterController(0) -> FATAL");
+    }
+
     /* ---- 3. InfoPressMode / InfoSensorMode answer 1 for a standard pad -- */
     CHECK(low32(call(ctx, hle::hle_sys_io_cellPadInfoPressMode, 0)) == 1,
           "InfoPressMode(port 0) -> 1");

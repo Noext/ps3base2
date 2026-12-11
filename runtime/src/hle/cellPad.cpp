@@ -502,6 +502,37 @@ HLE_FUNC(sys_io, cellPadPeriphGetData) {
     ret(ctx, 0);
 }
 
+/* --- the four LDD entries (a pad driver registers itself) ----------------
+ * refs/.../cellPad.cpp:1191-1290. The console keeps a table of LDD ports and
+ * hands out handles 0..6; this runtime has no LDD pad behind the table, so the
+ * honest answer is the console's own "no free slot" code, TOO_MANY_DEVICES
+ * (0x80121109), for the registration and FATAL for an operation on a handle
+ * that cannot exist. Refusing is what makes a title fall back to the ordinary
+ * pad; answering CELL_OK would give it a handle it can never use. */
+HLE_FUNC(sys_io, cellPadLddRegisterController) {
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    LOG_WARN("pad", "cellPadLddRegisterController: no LDD slot in this runtime -> TOO_MANY_DEVICES");
+    ret(ctx, sysio::PAD_ERROR_TOO_MANY_DEVICES);
+}
+
+HLE_FUNC(sys_io, cellPadLddDataInsert) {
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    LOG_WARN("pad", "cellPadLddDataInsert(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
+    ret(ctx, sysio::PAD_ERROR_FATAL);
+}
+
+HLE_FUNC(sys_io, cellPadLddGetPortNo) {
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    LOG_WARN("pad", "cellPadLddGetPortNo(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
+    ret(ctx, sysio::PAD_ERROR_FATAL);
+}
+
+HLE_FUNC(sys_io, cellPadLddUnregisterController) {
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    LOG_WARN("pad", "cellPadLddUnregisterController(handle %d): no LDD pad -> FATAL", s32(ctx, 0));
+    ret(ctx, sysio::PAD_ERROR_FATAL);
+}
+
 /* cellPadGetRawData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:813-840.
  *
  * The reference validates, answers NO_DEVICE for a port without a pad, and then
