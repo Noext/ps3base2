@@ -78,6 +78,9 @@ std::atomic<bool> g_frame_want{false};
 /* How many pipelines are REALLY created, as opposed to looked up. Declared up here
  * because pipeline_for() is defined before the periodic counters block. */
 std::atomic<uint64_t> g_pipe_created{0};
+/* 0.8.258.0: 1 quand un draw d ombre a ete vu; clear() journalise alors les
+ * clears suivants pour prouver s ils s intercalent entre l occluder et l ombre. */
+std::atomic<uint32_t> g_shadow_live{0};
 /* Live wgpu object counts (created minus released, per-draw objects only). */
 std::atomic<uint64_t> n_obj_bindgroup{0}, n_obj_buffer{0}, n_obj_sampler{0}, n_obj_encoder{0};
 /* 0.8.151.0 COMPTEURS D APPELS par trame (hypothese SRA: chaque appel
@@ -3842,6 +3845,13 @@ void draw(const DrawInputs& in) {
     const auto resize_begin = std::chrono::steady_clock::now();
     const auto flush_begin = resize_begin;
     if (resizing && in.target_width && in.target_height) {
+        static std::atomic<uint32_t> sw_log{0};
+        if (sw_log.fetch_add(1, std::memory_order_relaxed) < 200) {
+            LOG_INFO("shadowprobe", "TARGET switch draw %llu off 0x%x main %u cf %u df %u %ux%u",
+                     (unsigned long long)s.draws, unsigned(in.target_offset), unsigned(in.target_main),
+                     unsigned(in.color_format), unsigned(in.depth_format),
+                     unsigned(in.target_width), unsigned(in.target_height));
+        }
         const auto make_begin = std::chrono::steady_clock::now();
         make_targets(in.target_width, in.target_height, want_key);
         const auto make_end = std::chrono::steady_clock::now();
@@ -4295,6 +4305,55 @@ void draw(const DrawInputs& in) {
      * vs ledger in-draw (~13,6 ms/1000 draws). */
     if (ledger_probe_on) lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);  /* 0.8.214.0 */
     s.draws++;
+    /* 0.8.258.0 SONDE OMBRE (diagnostic poteau): anneau des 64 derniers draws.
+     * Quand un des 5 programmes d ombre mesures en 0.8.257 est vu, on imprime
+     * sa cible/profondeur puis les draws precedents: on veut prouver si un
+     * opaque (depth write) couvrant la zone existe, s il est sur la MEME cible
+     * couleur/zeta, et si un clear ou un switch de cible s intercale. Aucun
+     * effet sur le rendu; 8 dumps par run. */
+    {
+        struct Ent {
+            uint64_t n, vp, fp;
+            uint32_t tgt, idx, cf, df;
+            uint8_t wr, cmp, bl, main;
+        };
+        static Ent ring[64];
+        static uint64_t head = 0;
+        static std::atomic<uint32_t> dumps{0};
+        const bool sh =
+            (in.vp_hash == 0x097b8c6b8be0dec3ull && in.fp_hash == 0x88f36af86d95d527ull) ||
+            (in.vp_hash == 0xcb94d92b5035401full && in.fp_hash == 0xbbd249481d735b21ull) ||
+            (in.vp_hash == 0x25c3203e54f90703ull && in.fp_hash == 0x5d631af8cd4cb5f2ull) ||
+            (in.vp_hash == 0x9e3625306bd4c35cull && in.fp_hash == 0xe1ac759ac890b422ull) ||
+            (in.vp_hash == 0x83b6f23c1e335a44ull && in.fp_hash == 0x88f36af86d95d527ull);
+        if (sh) g_shadow_live.store(1, std::memory_order_relaxed);
+        if (sh && dumps.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOG_INFO("shadowprobe", "OMB draw %llu vp %016llx fp %016llx idx %u wr %u cmp %u bl %u tgt 0x%x main %u cf %u df %u %ux%u",
+                     (unsigned long long)s.draws, (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                     unsigned(in.index_count), unsigned(in.depth_write), unsigned(in.depth_compare),
+                     unsigned(in.blend_enable), unsigned(in.target_offset), unsigned(in.target_main),
+                     unsigned(in.color_format), unsigned(in.depth_format),
+                     unsigned(in.target_width), unsigned(in.target_height));
+            int shown = 0;
+            for (uint64_t k = 1; k <= 64 && shown < 40; k++) {
+                const Ent& e = ring[(head - k) & 63];
+                if (!e.n) break;
+                const bool same = e.tgt == in.target_offset && e.main == (in.target_main ? 1u : 0u);
+                LOG_INFO("shadowprobe", " ring -%llu #%llu vp %016llx fp %016llx idx %u wr %u cmp %u bl %u tgt 0x%x%s df %u",
+                         (unsigned long long)k, (unsigned long long)e.n,
+                         (unsigned long long)e.vp, (unsigned long long)e.fp, unsigned(e.idx),
+                         unsigned(e.wr), unsigned(e.cmp), unsigned(e.bl), unsigned(e.tgt),
+                         same ? "" : " AUTRE", unsigned(e.df));
+                shown++;
+            }
+        }
+        Ent& e = ring[head & 63];
+        e = Ent{s.draws, in.vp_hash, in.fp_hash, in.target_offset, in.index_count,
+                in.color_format, in.depth_format, uint8_t(in.depth_write ? 1 : 0),
+                uint8_t(in.depth_compare), uint8_t(in.blend_enable ? 1 : 0),
+                uint8_t(in.target_main ? 1 : 0)};
+        head++;
+    }
     /* 0.8.250.0 SONDE ETAT PAR PROGRAMME (diagnostic personnages transparents /
      * sol invisible): une ligne par (vp,fp) distincte, avec depth test/func/
      * write, cull, front, blend, masque d ecriture. Comparer l etat RSX au
@@ -4359,7 +4418,9 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
     /* GAME CLEAR PROBE (log only, gowa.log). The stderr line above stops at 4
      * clears (boot), so a magenta game clear in play was never visible. Gate on
      * this function's own counter, past the boot clears, sampled. */
-    if (nclears >= 100 && (nclears % 100) == 0) {
+    static std::atomic<uint32_t> shadow_clears{0};
+    if (nclears >= 100 && ((nclears % 100) == 0 ||
+        (g_shadow_live.load(std::memory_order_relaxed) && shadow_clears.fetch_add(1) < 200))) {
         LOG_INFO("wgpu", "game clear #%llu mask 0x%x color %.4f %.4f %.4f %.4f depth %.4f (draws %llu)",
                  (unsigned long long)nclears, mask,
                  double(color[0]), double(color[1]), double(color[2]), double(color[3]),
