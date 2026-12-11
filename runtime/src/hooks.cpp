@@ -1100,12 +1100,12 @@ static bool arg40_probe(ppu::Context& ctx) {
      * lock traffic consumed 2000 hits before FGGameSim in round 116), and
      * emit one line only when (object, value) changes, so a single pass
      * shows FGGameSim's object and its field evolution. */
-    /* Manche 204: elargi a main_thread (0x1000000) + FG, fenetre 20-45 s
+    /* Manche 204: elargi a main_thread (0x1000000) + FG, fenetre 0-45 s
      * (uptime), agrege par (seconde, thread, arg, field) vide une ligne
      * par seconde -- meme patron que condagg, aucun log par evenement. */
     if (ctx.thread_id != 0x1000014u && ctx.thread_id != 0x1000000u) return false;
     const double up = logging::uptime();
-    if (up < 20.0 || up >= 45.0) return false;
+    if (up >= 45.0) return false;
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
     const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
@@ -1134,13 +1134,13 @@ static bool arg40_probe(ppu::Context& ctx) {
 
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
- * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 20-45 s, agregees par
+ * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
  * (seconde, thread, fonction, argvaleur r4/r5) -- aucun log par appel.
  * A l entree : be54 r3=objet dest, r4=valeur d etat ; b96c r3=objet,
  * r5=valeur comparee a 5. Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
 static bool taskobj_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
-    if (up < 20.0 || up >= 45.0) return false;
+    if (up >= 45.0) return false;
     const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
     if (obj != 0x13aa3f18u) return false;
     const uint32_t pc = static_cast<uint32_t>(ctx.cia);

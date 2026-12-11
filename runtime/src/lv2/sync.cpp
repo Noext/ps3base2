@@ -236,7 +236,7 @@ LV2_SYSCALL(106, sys_cond_destroy) {
 static bool asset_cond(uint32_t id) {
     return id == 0x86004600u || id == 0x86004900u || id == 0x86004b00u || id == 0x8601b100u;
 }
-/* Manche 202: agregation fenetree 20-45 s des traces filtrees
+/* Manche 202: agregation fenetree 0-45 s des traces filtrees
  * condanon+condasset. Compteurs par (seconde, cond, thread, type)
  * vides une ligne par seconde (~25 s x poche) au lieu d ecrire
  * chaque evenement (qui saturait avant la fenetre des trous). */
@@ -246,7 +246,7 @@ static std::mutex g_condagg_m;
 static int g_agg_last_sec = -1;
 static void condagg_add(uint32_t id, uint32_t th, int kind) {
     const double up = logging::uptime();
-    if (up < 20.0 || up >= 45.0) return;
+    if (up >= 45.0) return;
     const int sec = static_cast<int>(up);
     std::lock_guard lk(g_condagg_m);
     if (g_agg_last_sec < 0) g_agg_last_sec = sec;
