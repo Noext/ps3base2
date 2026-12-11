@@ -320,6 +320,26 @@ le premier panneau (New Game) — scenes f001740 t131,6 a f002100 t140,4
 l'attract (le Cross arrive apres la fin du film, ou selectionne un
 mode qui relance l'attract) : le journal montre a nouveau 69/73.
 Aucun diff avec RPCS3 constate sur cet ecran : meme fond, meme menu.
+CORRECTION (section 22) : texte illisible et bande noire droite 18,8 % —
+defauts ouverts, voir section 22.
+## 22. Defauts ouverts menu (2026-12-11, revu par Maxime)
+
+La section 20 affirmait « aucun diff avec RPCS3 » : faux sur deux points,
+verifies sur scene_f002100_t00140.4.png ouverte par Maxime :
+
+1. **Texte illisible** : les libelles New Game / Load / Options ne sont pas
+   reconnaissables (glyphes casses : formes rondes et barres). Defaut de
+   rendu police probable (format/swizzle/canal de la texture police, ou
+   coordonnees). L'objectif « menu affiche » exige un texte lisible :
+   NON atteint tant que ce defaut persiste, malgre panneaux et fond
+   corrects.
+2. **Bande noire droite** : mesuree 240 px sur 1280 (18,8 %, derniere
+   colonne non noire x=1039), comme sur le film. La composition finale ne
+   couvre pas toute la sortie.
+
+Priorite : (1) police — comparer texture, format et echantillonnage avec
+RPCS3 ; (2) decalage horizontal. Ne pas masquer ces defauts.
+
 ## 21. Fps propre en mouvement (2026-12-11, correction de la mesure Section 19 note)
 
 La premiere fenetre "propre" (4,88-5,46 flips/s) est invalide comme mesure
