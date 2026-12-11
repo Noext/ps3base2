@@ -4092,7 +4092,12 @@ bool draw() {
         win.uniform_size[2] = uint32_t(lits.size() * 4);
         win.uniform[3] = &fs;
         win.uniform_size[3] = sizeof fs;
-        for (uint32_t tu = 0; tu < 16; tu++) win.texture_scale[tu] = tex_scales[tu];
+        /* 0.8.208.0: remplissage texture_scale retire -- le champ
+         * DrawInputs n a aucun consommateur dans le backend wgpu
+         * (grep = 0 occurrence dans wgpu_backend.cpp); les echelles
+         * texture reelles voyagent dans fs.texscale du bloc
+         * FragmentState (binding 3). Copier 16 floats par draw vers
+         * un champ jamais lu etait du travail mort. */
         /* 0.8.207.0: releve des TextureRegs des unites touchees, reutilise
          * plus bas pour texture_offset/main (un texture_regs par unite). */
         uint32_t mir_tex_offset[16] = {};
