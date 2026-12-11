@@ -1734,6 +1734,15 @@ target_compile_options(guest_range PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(guest_range PRIVATE runtime/include)
 add_test(NAME guest_range COMMAND guest_range)
 
+# The overlay's level scale: seed table, cycle (including 3 -> 0) and the
+# pre-levels API. overlay.cpp is the only runtime TU it needs, and the four
+# counters draw_frame() references are stubbed in the test itself, so this stays
+# a device-free test.
+add_executable(overlay_levels tests/overlay_levels.cpp runtime/src/gpu/overlay.cpp)
+target_compile_options(overlay_levels PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(overlay_levels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+add_test(NAME overlay_levels COMMAND overlay_levels)
+
 # The SPU segment table: `base + i * 0x18` in uint32_t wrapped to low, mapped
 # guest memory. Latent for this title (it never calls the SPU), not for the other
 # title that shares this runtime.

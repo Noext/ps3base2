@@ -96,6 +96,7 @@ struct Delta {
 };
 
 uint64_t take(std::atomic<uint64_t>& c) { return c.exchange(0, std::memory_order_relaxed); }
+uint32_t take32(std::atomic<uint32_t>& c) { return c.exchange(0, std::memory_order_relaxed); }
 
 Delta take_delta() {
     Delta d;
@@ -109,7 +110,7 @@ Delta take_delta() {
     d.slowsc = take(c_slowsc);
     d.texn = take(c_texn);
     d.bufn = take(c_bufn);
-    d.slow_n = uint32_t(take(c_slow_n));
+    d.slow_n = take32(c_slow_n);
     d.slow_us = take(c_slow_us);
     return d;
 }
@@ -495,7 +496,7 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
                       (unsigned long long)d.slowsc, d.slow_n, (unsigned long long)d.slow_us);
         std::snprintf(lines[n++], sizeof lines[0], "SPUGRP %llu",
                       (unsigned long long)lv2::live_spu_groups());
-        const int fit = std::max(16, (int(w) - 2 * pad) / kAdvance);
+        const int fit = std::max(16, (int(w) - 16) / kAdvance);   /* 2*8 px padding */
         std::snprintf(lines[n++], sizeof lines[0], "%.*s",
                       std::min(120, fit),
                       g_spike.empty() ? "SPIKE: NONE YET" : g_spike.c_str());
