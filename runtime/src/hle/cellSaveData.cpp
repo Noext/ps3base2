@@ -1178,9 +1178,22 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
         }
     }
     if (dir_name.empty()) {
+        /* A LIST SAVE whose prefix is already a complete, pre-formatted name
+         * names the new save itself: the title builds "<base><slot>" before the
+         * call. That is how LEGO Marvel's Avengers asks for its first save --
+         * dirNamePrefix "BLUS31550000" -- and the console then creates exactly
+         * that directory. Measured: without this the call answered CELL_CANCEL
+         * and the title showed its own "The save process failed" dialog. */
+        if (save && !raw_prefix.empty() && savedata::is_valid_dir_name(raw_prefix)) {
+            dir_name = raw_prefix;
+            LOG_INFO("savedata", "cellSaveDataListSave2: new save named by the prefix '%s'",
+                     dir_name.c_str());
+        }
+    }
+    if (dir_name.empty()) {
         LOG_INFO("savedata",
-                 "cellSaveDataListSave2: no selection and no usable save; creating a new entry needs "
-                 "listSet->newData, which this runtime does not do yet -> CELL_CANCEL (1)");
+                 "cellSaveDataListSave2: no selection and no usable save, and no pre-formatted "
+                 "prefix to name a new one -> CELL_CANCEL (1)");
         return 1;
     }
 
