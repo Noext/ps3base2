@@ -4574,6 +4574,20 @@ jeu verifiees par GET avant/apres (voir 5.105/5.108).
   reference sans attente MAIS sans sticks (un parcours sticks y est ignore).
   La seule difference attendue entre 231 et sa suite 232 est l attente GPU bloquante.
 
+- **Reference 231 mesuree (11 decembre, bac 08:24:29 sticks pousses en jeu HUD verifie)** :
+  premier glitch jeu a `seq=4323` (`flat% moy 20.0 max 100.0 | diff moy 22.96 max 110.57`) ;
+  transition magenta totale a la ligne suivante `seq=4324 flat% moy 100.0` (image entierement
+  magenta, HUD seul visible sur capture Maxime 09:33 cote console). En parallele la chute de
+  presentation est brutale : `pres 10.3/s` puis `2.2/s (ms 445.6, pire 1016)`, ensuite
+  `0.3/s (ms ~3000, pire 32984)` et jusqu a `0.1/s (ms 19850)`. Compteurs au moment du jeu
+  sain juste avant : `live objects bindgroups ~4728 buffers ~7929 samplers 50 views_map 2037
+  texcache_bytes 237664964` ; `destroy counts ring pool 1 (crees 1 detruits 0 grandis 1)` ;
+  `counters pipelines 167 (created 167)` ; flips ~104-124/5 s. Video assemblee dans le bac :
+  `/workspace/out231/ref231_jeu.mp4` (56,2 s, 1,7 Mio, 1686 trames BGRA concatenees depuis
+  `rec_000.bin`..`rec_010.bin`, format relu `640x360`) ; fichiers bruts conserves dans le bac,
+  rien de gros copie sur noext. Le test 0.8.228/232 (attente GPU) n a PAS ete lance a la
+  demande de Maxime : il reste a faire avec le meme protocole HUD verifie.
+
 ### 5.111 Retour image TV (11 decembre 2026) : rouge prouve, quad en crash, canaux DXGI (0.8.221 a 0.8.225)
 
 Retour Maxime devant la TV sur la 0.8.206/0.8.224 : « le jeu tourne a 27 fps mais ABSOLUMENT
