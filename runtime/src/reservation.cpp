@@ -279,6 +279,35 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
     const uint32_t first = addr >> 7;
     const uint32_t n = ((addr + size - 1) >> 7) - first + 1;
+    /* The overwhelmingly common store is one line of 1/2/4/8 bytes. The generic
+     * path below keeps two 256-entry arrays on the stack, divides by PER_GROUP
+     * and calls memcmp/memcpy through libc for every store. This branch performs
+     * the same lock, mark, content comparison, copy and version store, without
+     * the arrays and without a library call; the same-value rule is preserved
+     * because `diff` alone decides the +128 version bump. */
+    if (n == 1 && size <= 8 && !g_logged) {
+        Entry& e = *Cursor(addr);
+        const uint64_t v = lock_line(e);
+        const uint8_t* p = vm::ptr(addr);
+        bool diff;
+        switch (size) {
+        case 1: diff = *p != *data; break;
+        case 2: { uint16_t a, b; __builtin_memcpy(&a, p, 2); __builtin_memcpy(&b, data, 2); diff = a != b; } break;
+        case 4: { uint32_t a, b; __builtin_memcpy(&a, p, 4); __builtin_memcpy(&b, data, 4); diff = a != b; } break;
+        case 8: { uint64_t a, b; __builtin_memcpy(&a, p, 8); __builtin_memcpy(&b, data, 8); diff = a != b; } break;
+        default: diff = std::memcmp(p, data, size) != 0; break;
+        }
+        switch (size) {
+        case 1: *const_cast<uint8_t*>(p) = *data; break;
+        case 2: __builtin_memcpy(const_cast<uint8_t*>(p), data, 2); break;
+        case 4: __builtin_memcpy(const_cast<uint8_t*>(p), data, 4); break;
+        case 8: __builtin_memcpy(const_cast<uint8_t*>(p), data, 8); break;
+        default: std::memcpy(const_cast<uint8_t*>(p), data, size); break;
+        }
+        unlock_line(e, v, diff);
+        if (sleepers()) e.ver.notify_all();
+        return;
+    }
     if (n > 256) {
         uint32_t done = 0;
         while (done < size) {
