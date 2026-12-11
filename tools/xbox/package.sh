@@ -222,6 +222,8 @@ eboot_md5=$EBOOT_MD5
 eboot_size=$EBOOT_SIZE
 EOF
 
+cp "$STAGE/MANIFEST.txt" "$OUT/MANIFEST.txt"
+
 MSIX="$OUT/grove-$VERSION-$DLL_COMMIT.msix"
 LD_LIBRARY_PATH="$MSIX_BIN" "$MSIX_BIN/makemsix" pack -d "$STAGE" -p "$MSIX" >/dev/null || die "makemsix failed"
 osslsigncode sign -certs "$CERT" -key "$KEY" -h sha256 -in "$MSIX" -out "$OUT/grove-$VERSION-signed.msix" >/dev/null 2>&1 || die "signing failed"
