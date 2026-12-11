@@ -1229,15 +1229,15 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     WGPUPrimitiveState ps = WGPU_PRIMITIVE_STATE_INIT;
     ps.topology = k.topology == 0 ? WGPUPrimitiveTopology_PointList : k.topology == 1 ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_TriangleList;
     ps.cullMode = WGPUCullMode(k.cull);
-    /* Front face is INVERTED vs the Vulkan value, because the mirror flips
-     * NDC Y for WebGPU (measured in 0.8.71.0: with the Vulkan value kept, the
-     * horizontal ground triangles are culled away in play and the sky clear
-     * shows through the lower half, while walls/trees with cull=None draw).
-     * The old note said inverting it was wrong on the title -- there cull was
-     * None everywhere, so frontFace decided nothing and the RMS change came
-     * from something else riding along. In play cull is active; the flip is
-     * the geometrically correct compensation for the Y flip. */
-    ps.frontFace = k.cw ? WGPUFrontFace_CCW : WGPUFrontFace_CW;
+    /* Front face is NOT inverted vs the Vulkan value. WebGPU decides facing
+     * from the signed area in FRAMEBUFFER coordinates (y down), and the
+     * mirror's -xy.y flip is applied in NDC before a positive-height viewport,
+     * so the framebuffer winding is preserved -- there is nothing to
+     * compensate. The 0.8.72.0 inversion compensated a winding nobody had
+     * broken: with cull active it discards exactly the front faces the guest
+     * wants (horizontal ground seen from above, front 0x901 CCW), while
+     * cull=None walls/trees are unaffected -- the observed signature. */
+    ps.frontFace = k.cw ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
 
     static const bool no_depth = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     WGPUDepthStencilState ds = WGPU_DEPTH_STENCIL_STATE_INIT;
