@@ -786,9 +786,14 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     const uint32_t index = a32(ctx, 1);
     const uint32_t out = a32(ctx, 2);
 
-    if (out == 0) return ret(ctx, static_cast<int32_t>(0x8002b222));  /* CELL_EINVAL */
-    if (video_out != 0) return ret(ctx, static_cast<int32_t>(0x8002b224));  /* CELL_VIDEO_OUT_ERROR_ILLEGAL_PARAMETER */
-    if (index != 0) return ret(ctx, static_cast<int32_t>(0x8002b225));  /* no such device */
+    if (out == 0) return ret(ctx, static_cast<int32_t>(0x8002b222));  /* ILLEGAL_PARAMETER */
+    /* The device count decides the index check, and both codes were wrong here:
+     * 0x8002b224 is DEVICE_NOT_FOUND (0x8002b224), 0x8002b225 is
+     * UNSUPPORTED_VIDEO_OUT, and ILLEGAL_PARAMETER is 0x8002b222
+     * (cellVideoOut.h:8-16). */
+    const int32_t device_count = video_out == 0 ? 1 : (video_out == 1 ? 0 : -1);
+    if (device_count < 0) return ret(ctx, static_cast<int32_t>(0x8002b225));
+    if (static_cast<int64_t>(index) >= device_count) return ret(ctx, static_cast<int32_t>(0x8002b224));
 
     /* Zero first: the caller may read fields this runtime has nothing to say
      * about, and a stale stack value would be read as a capability. */
@@ -797,7 +802,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     uint8_t* p = vm::ptr(out);
     p[0] = 1;    /* portType: HDMI */
     p[1] = 1;    /* colorSpace: RGB */
-    vm::write16(out + 2, 0);            /* latency */
+    vm::write16(out + 2, 100);          /* latency, as the reference reports it */
     p[4] = static_cast<uint8_t>(sizeof(kModes) / sizeof(kModes[0]));
     p[5] = 0;    /* state: 0 means "this device is available" */
     p[6] = 1;    /* rgbOutputRange: full */
@@ -824,6 +829,22 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
              "cellVideoOutGetDeviceInfo -> %u modes, first %ux%u",
              (unsigned)p[4], 1920u, 1080u);
     ret(ctx, 0);
+}
+
+/* cellVideoOutGetNumberOfDevice(videoOut) -> s32 -- cellVideoOut.cpp:425-438.
+ * A positive count in r3, not a code: the primary output has one device, the
+ * secondary none, and any other videoOut is UNSUPPORTED_VIDEO_OUT. gta calls it
+ * while enumerating displays, and the unresolved branch answered 0 both times,
+ * which reads as "this console has no display". */
+HLE_FUNC(cellSysutil, cellVideoOutGetNumberOfDevice) {
+    const uint32_t video_out = a32(ctx, 0);
+    switch (video_out) {
+    case 0: ret(ctx, 1); break;    /* CELL_VIDEO_OUT_PRIMARY */
+    case 1: ret(ctx, 0); break;    /* CELL_VIDEO_OUT_SECONDARY */
+    default: ret(ctx, static_cast<int32_t>(0x8002b225)); break;  /* UNSUPPORTED_VIDEO_OUT */
+    }
+    LOG_INFO("cellSysutil", "cellVideoOutGetNumberOfDevice(%u) -> %d", video_out,
+             static_cast<int32_t>(ctx.gpr[3]));
 }
 
 }  // namespace hle
