@@ -83,7 +83,7 @@ uint32_t low32(int64_t v) { return static_cast<uint32_t>(v); }
 
 constexpr uint32_t PARAM = 0x8002C102u;
 constexpr uint32_t GENERIC = 0x8002C1FFu;
-constexpr uint32_t NO_MATCH = 0x8002C105u;
+constexpr uint32_t NOT_FOUND = 0x8002C80Au;   /* cellSearch, see find_content_id */
 constexpr uint32_t NO_LPCM = 0x8002C10Bu;
 
 size_t deliveries() {
@@ -203,8 +203,8 @@ int main() {
                      0)) == PARAM,
           "GetContentsId2(NULL) -> PARAM");
     CHECK(low32(call(ctx, hle::hle_cellMusicDecodeUtility_cellMusicDecodeGetContentsId2,
-                     contents_id)) == NO_MATCH,
-          "GetContentsId2 with no resolved content -> NO_MATCH_FOUND");
+                     contents_id)) == NOT_FOUND,
+          "GetContentsId2 with no resolved content -> NOT_FOUND_FOUND");
     CHECK(vm::read32(contents_id) == 0x5A5A5A5Au,
           "the 16-byte id is left untouched: never CELL_OK with an unwritten buffer");
 
@@ -215,8 +215,8 @@ int main() {
     CHECK(last_delivery().event == 5, "the selection event is SET_SELECTION_CONTEXT_RESULT (5)");
     CHECK(last_delivery().param == 0, "a stored context reports CELL_OK");
     CHECK(low32(call(ctx, hle::hle_cellMusicDecodeUtility_cellMusicDecodeGetContentsId2,
-                     contents_id)) == NO_MATCH,
-          "a stored context with no resolved track is still NO_MATCH_FOUND");
+                     contents_id)) == NOT_FOUND,
+          "a stored context with no resolved track is still NOT_FOUND_FOUND");
 
     /* ---- Finalize2 ------------------------------------------------------- */
     const size_t before_finalize = deliveries();

@@ -24,7 +24,10 @@ constexpr int64_t kErrorParam = static_cast<int64_t>(0x8002C102u);
 constexpr uint32_t kMinBufferSize = 448u * 1024u;
 
 /* The remaining codes this module returns (cellMusicDecode.h:6-22). */
-constexpr int64_t kErrorNoMatchFound = static_cast<int64_t>(0x8002C105u);
+/* GetContentsId2 reports CELL_SEARCH_ERROR_CONTENT_NOT_FOUND (0x8002C80A),
+ * not the CELL_MUSIC_DECODE_ERROR_NO_MATCH_FOUND next to it: find_content_id
+ * ends on the cellSearch code (cellSearch.cpp:2296). */
+constexpr int64_t kErrorContentNotFound = static_cast<int64_t>(0x8002C80Au);
 constexpr int64_t kErrorNoMoreContent = static_cast<int64_t>(0x8002C108u);
 constexpr int64_t kErrorNoLpcmData = static_cast<int64_t>(0x8002C10Bu);
 constexpr int64_t kErrorGeneric = static_cast<int64_t>(0x8002C1FFu);
@@ -175,7 +178,11 @@ HLE_FUNC(cellMusicDecodeUtility, cellMusicDecodeRead2) {
  * -- :605-630. Null is PARAM, no callback is GENERIC. The 2048 bytes are
  * opaque to us (the reference hijacks them with its own "SUS" format, which is
  * an emulator detail, so we store them verbatim instead of inventing a layout),
- * and SET_SELECTION_CONTEXT_RESULT (=5) carries CELL_OK. */
+ * and SET_SELECTION_CONTEXT_RESULT (=5) carries CELL_OK. Deviation, stated: the
+ * reference validates its own blob and reports INVALID_CONTEXT for anything it
+ * did not produce, which would reject a genuine console context; we accept it
+ * rather than claim a failure the console would not. The stored bytes are never
+ * interpreted. */
 HLE_FUNC(cellMusicDecodeUtility, cellMusicDecodeSetSelectionContext2) {
     const uint32_t context = a32(ctx, 0);
     if (!context || !vm::range_mapped(context, kSelectionContextSize))
@@ -200,15 +207,16 @@ HLE_FUNC(cellMusicDecodeUtility, cellMusicDecodeSetSelectionContext2) {
 /* cellMusicDecodeGetContentsId2(CellSearchContentId* id) -- :632-641 over
  * music_selection_context::find_content_id (cellSearch.cpp:2120). Null is
  * PARAM. With no playlist resolved there is no content to name, so the answer
- * is NO_MATCH_FOUND and the caller's 16 bytes are left untouched -- never
+ * is CONTENT_NOT_FOUND (a cellSearch code: find_content_id ends there,
+ * cellSearch.cpp:2296) and the caller's 16 bytes are left untouched -- never
  * CELL_OK with a buffer that was not written. */
 HLE_FUNC(cellMusicDecodeUtility, cellMusicDecodeGetContentsId2) {
     const uint32_t contents_id = a32(ctx, 0);
     if (!contents_id || !vm::range_mapped(contents_id, 16)) return ret(ctx, kErrorParam);
     std::lock_guard lk(g_mdecode_lock);
-    LOG_INFO("cellMusicDecode", "GetContentsId2: %s -> NO_MATCH_FOUND",
+    LOG_INFO("cellMusicDecode", "GetContentsId2: %s -> CONTENT_NOT_FOUND",
              g_mdecode_context.empty() ? "no selection" : "context stored, no track resolved");
-    ret(ctx, kErrorNoMatchFound);
+    ret(ctx, kErrorContentNotFound);
 }
 
 }  // namespace hle
