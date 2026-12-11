@@ -332,9 +332,20 @@ int main() {
         CHECK(g_file_calls >= 0, "UserListLoad reached the file stage");
     }
 
-    /* ---- 4. registration name -------------------------------------------- */
+    /* ---- 4. registration names ------------------------------------------- */
     CHECK(test_registry().count("cellSysutil::cellSaveDataListSave2") == 1,
           "registered under cellSysutil, the module the imports name");
+    /* The three UserList exports are registered under the SAME module. An export
+     * registered under cellSaveData instead of cellSysutil is never reached: the
+     * dispatcher keys on module::name, and the R&C2 branch reported this one as
+     * missing while the handler existed -- a name mismatch looks exactly like a
+     * missing export in a run. */
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListSave") == 1,
+          "cellSaveDataUserListSave is registered under cellSysutil (NID 0F03CFB0, rc2)");
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListLoad") == 1,
+          "cellSaveDataUserListLoad too (NID 39DD8425)");
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListAutoLoad") == 1,
+          "and cellSaveDataUserListAutoLoad (NID 248BD1D8)");
 
     std::printf("listsave2: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

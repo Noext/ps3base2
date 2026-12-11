@@ -134,6 +134,15 @@ HLE_FUNC(cellSysutil, cellSysutilGetSystemParamInt) {
         return ret(ctx, rc);
     }
     vm::write32(out, static_cast<uint32_t>(value));
+    /* Every answer here is a CHOICE this runtime makes without a user: the
+     * language, the confirm button, the parental level. audit/ui-politique-audit.md
+     * found them chosen with no line in the log, so a run could not tell which
+     * answer a title was given. Logged at INFO, once per id per process. */
+    static std::atomic<uint32_t> logged{0};
+    const uint32_t bit = 1u << (id & 31u);
+    if (!(logged.fetch_or(bit) & bit))
+        LOG_INFO("sysutil", "GetSystemParamInt(0x%x) -> %d (chosen by default, no interface)",
+                 id, value);
     ret(ctx, 0);
 }
 
