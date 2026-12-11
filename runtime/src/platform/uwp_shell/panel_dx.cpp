@@ -301,7 +301,10 @@ bool make_swapchain(void* panel_unknown) {
             static const char* PS =
                 "Texture2D src : register(t0);"
                 "SamplerState smp : register(s0);"
-                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{return src.Sample(smp, uv);}";
+                "float4 main(float4 p:SV_POSITION, float2 uv:TEXCOORD0):SV_Target{"
+                "  float4 c = src.Sample(smp, uv);"
+                "  return float4(1.0, 0.0, 1.0, 1.0);"  /* 0.8.274.0 ISOLATION: draw-t-il ? */
+                "}";
             ComPtr<ID3DBlob> vsb, psb, err;
             const HRESULT hvs = D3DCompile(VS, strlen(VS), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsb, &err);
             const HRESULT hps = hvs == S_OK ? D3DCompile(PS, strlen(PS), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &psb, &err) : hvs;
