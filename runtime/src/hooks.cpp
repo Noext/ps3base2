@@ -1368,6 +1368,29 @@ static bool emitgate_probe(ppu::Context& ctx) {
     }
     return false;
 }
+/* SSX manche 184: entrees de f_003b5ff0 (appelant indirect de
+ * f_003f2bd0 via OPD lu dans [r3+24]), filtree FGGameSim.
+ * A l entree : obj=r3 d origine, arg=r4 d origine ; condition du
+ * lift = [obj+24] != 0, cible = [[[obj+24]+8]+0] (code),
+ * TOC = [[[obj+24]+8]+4]. Cap 500 (appels rares dans run182).
+ * Environment: PS3BASE_NPGATE_PROBE=1 */
+static bool bd0caller_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x1000014u) return false;
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 500) return false;
+    const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t arg = static_cast<uint32_t>(ctx.gpr[4]);
+    auto rd32 = [&](uint32_t ea) {
+        return (ea && vm::range_mapped(ea, 4)) ? vm::read32(ea) : 0xdeadbeefu;
+    };
+    const uint32_t f24 = rd32(obj + 24);
+    const uint32_t opd = f24 ? rd32(f24 + 8) : 0xdeadbeefu;
+    const uint32_t codeaddr = (opd && opd != 0xdeadbeefu) ? rd32(opd + 0) : 0xdeadbeefu;
+    const uint32_t tocaddr = (opd && opd != 0xdeadbeefu) ? rd32(opd + 4) : 0xdeadbeefu;
+    LOG_INFO("bd0caller", "#%d lr=0x%08x obj=0x%08x arg=0x%08x f24=0x%08x opd8=0x%08x code=0x%08x toc=0x%08x", k, static_cast<uint32_t>(ctx.lr), obj, arg, f24, opd, codeaddr, tocaddr);
+    return false;
+}
 static bool loop_flag_probe(ppu::Context& ctx) {
     static std::atomic<int> n{0};
     const int k = n.fetch_add(1, std::memory_order_relaxed);
@@ -1844,6 +1867,7 @@ void init() {
         add_guard(0x003acb10, ctrwrap_dec_probe);
         add_guard(0x003f2a40, emitgate_probe);
         add_guard(0x003f2bd0, emitgate_probe);
+        add_guard(0x003b5ff0, bd0caller_probe);
     }
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
         add_guard(0x533064, thread_entry_probe);
