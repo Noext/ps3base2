@@ -3042,12 +3042,10 @@ bool bind_for(const DrawInputs& in) {
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
                 }
             }
-            {
-                UniCache& uc = g_uni_cache[bi];
-                const uint8_t* srcp2 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                uc.bytes.assign(srcp2, srcp2 + size);
-                uc.buf = b; uc.off = boff; uc.valid = true;
-            }
+            /* 0.8.195.0: memorisation UniCache supprimee. La reutilisation
+             * est desactivee depuis 0.8.142 (if (false && ...) ci-dessus);
+             * assigner les octets a chaque draw (jusqu a 8160 o par bloc)
+             * ne servait a rien. Le tampon stage fait le travail. */
 
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
