@@ -722,6 +722,13 @@ const TargetKey* g_cur_target_key = nullptr;
  * MissingPipeline and wgpu-native panics inside QueueSubmit (measured in
  * stderr.log of 0.8.67.0: thread stops, panel frozen). */
 WGPURenderPipeline g_cur_pipeline = nullptr;
+/* 0.8.262.0: etat dynamique deja pose dans la passe courante. WebGPU repond
+ * a chaque SetPipeline/SetBlendConstant par une validation + un appel FFI;
+ * les draws consecutifs partagent tres souvent le meme programme et la meme
+ * constante de blend. On evite les appels redondants et on invalide a
+ * l'ouverture d'une passe (une nouvelle passe n'a ni pipeline ni constante). */
+bool g_cur_blend_valid = false;
+float g_cur_blend[4] = {0, 0, 0, 0};
 /* Scratch copies of the live target, kept until the frame is submitted. */
 std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
@@ -897,6 +904,8 @@ void begin_pass() {
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
     g.pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
+    g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
+    g_cur_blend_valid = false;
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
@@ -4030,8 +4039,10 @@ void draw(const DrawInputs& in) {
     const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     begin_pass();
     if (!g.pass) return;
-    wgpuRenderPassEncoderSetPipeline(g.pass, p);
-    g_cur_pipeline = p;
+    if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
+        wgpuRenderPassEncoderSetPipeline(g.pass, p);
+        g_cur_pipeline = p;
+    }
 
     /* EVERY slot the pipeline declares is bound, with a stand-in when the draw
      * carries no data for it.
@@ -4182,8 +4193,16 @@ void draw(const DrawInputs& in) {
          * mirror has no presenter. Reproducing the scale belongs in the mirror's
          * target management, not in a per-draw viewport, so the default stands
          * and the difference is recorded instead of being papered over. */
-        WGPUColor bc = {in.blend_constant[0], in.blend_constant[1], in.blend_constant[2], in.blend_constant[3]};
-        wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
+        const float b0 = in.blend_constant[0], b1 = in.blend_constant[1];
+        const float b2 = in.blend_constant[2], b3 = in.blend_constant[3];
+        if (!g_cur_blend_valid || g_cur_blend[0] != b0 || g_cur_blend[1] != b1 ||
+            g_cur_blend[2] != b2 || g_cur_blend[3] != b3) {
+            WGPUColor bc = {b0, b1, b2, b3};
+            wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
+            g_cur_blend[0] = b0; g_cur_blend[1] = b1;
+            g_cur_blend[2] = b2; g_cur_blend[3] = b3;
+            g_cur_blend_valid = true;
+        }
     }
 
     const auto t4 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
