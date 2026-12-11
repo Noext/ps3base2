@@ -249,7 +249,7 @@ bool fill_stat(const Op& op, uint32_t sg, bool exists) {
         /* buf is an address the CALLER put in CellSaveDataSetBuf, and it was only checked
          * non-zero. A non-zero but unmapped buf writes past the guest's memory here, one
          * 0x38-byte CellSaveDataFileStat at a time. Check the whole span once. */
-        if (buf && buf_size && !vm::range_mapped(buf, buf_size)) return ERR_ACCESS;
+        if (buf && buf_size && !vm::range_mapped(buf, buf_size)) return false;
         if (listed < list_max && buf && (listed + 1) * 0x38 <= buf_size) {
             pgw::fill(e, 0, 0x38);
             /* CellSaveDataFileStat.fileType: SECUREFILE is 0, NORMALFILE is 1

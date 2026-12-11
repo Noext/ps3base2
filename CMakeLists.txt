@@ -198,7 +198,7 @@ list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/ppu_ops.c
 # title's manifest and main returns 1 before loading liblv2. It is added back
 # explicitly, with PS3BASE_PROFILE_GTA, by the UWP target below.
 # profile_gowa.cpp keeps its own #ifdef because GoWA is the reference profile.
-list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_gta.cpp")
+list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_gta.cpp" "${CMAKE_SOURCE_DIR}/runtime/src/game/profile_lego.cpp")
 
 
 set(PS3BASE_SPU_NATIVE_GEN_DIR "${CMAKE_SOURCE_DIR}/out/gen/spu" CACHE PATH "Directory with generated native SPU sources (tools/setup.py)")
