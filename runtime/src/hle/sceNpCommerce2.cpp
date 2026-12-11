@@ -15,11 +15,15 @@
  * GetProductInfoCreateReq/Start/GetResult, InitGetProductInfoResult,
  * GetGameProductInfo, DestroyGetProductInfoResult,
  * GetGameSkuInfoFromGameProductInfo, ExecuteStoreBrowse, AbortReq, DestroyReq.
- * The rest -- the EmptyStoreCheck pair, the DoCheckout/DoProductBrowse/
+ * The rest -- the EmptyStoreCheck trio, the DoCheckout/DoProductBrowse/
  * DoDlList/DoProductCode/DoServiceList async families, GetPrice, the
- * GetProductInfoList family, GetBGDLAvailability -- stay UNREGISTERED on
- * purpose: they log as unimplemented imports with their name, which is what
- * AGENTS.md asks for, rather than answering a fabricated success.
+ * GetProductInfoList family -- are registered as NAMED REFUSALS answering
+ * CELL_ENOSYS and logging their own name. Three of them have a real,
+ * store-independent contract and are implemented instead: Destroy-
+ * GetProductInfoListResult (CELL_OK unconditionally), GetBGDLAvailability (one
+ * byte, false) and SetBGDLAvailability (init check, CELL_OK). Left unregistered
+ * they fell through to the unresolved branch, which answers r3 = 0 -- the fake
+ * success AGENTS.md forbids.
  *
  * THE STORE IS UNAVAILABLE. That is not a stub, it is the console's answer
  * when no store is reachable, and it is RPCS3's:
@@ -415,7 +419,14 @@ constexpr int32_t COM2_ENOSYS = static_cast<int32_t>(0x80010003);
         hle::ret(c, COM2_ENOSYS);                                                   \
     }                                                                          \
     static hle::Reg com2_reg_##export("sceNpCommerce2", #export, com2_refuse_##export)
-COM2_REFUSAL(sceNpCommerce2DestroyGetProductInfoListResult);
+/* sceNpCommerce2DestroyGetProductInfoListResult(result) -- :684-688. The one
+ * entry point of the family with no state and no validation: it returns CELL_OK
+ * and touches nothing, even though it is a "destroy". */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyGetProductInfoListResult) {
+    COM2_LOG("DestroyGetProductInfoListResult", "-> 0");
+    hle::ret(ctx, 0);
+}
+
 COM2_REFUSAL(sceNpCommerce2DoCheckoutFinishAsync);
 COM2_REFUSAL(sceNpCommerce2DoCheckoutStartAsync);
 COM2_REFUSAL(sceNpCommerce2DoDlListFinishAsync);
@@ -424,11 +435,45 @@ COM2_REFUSAL(sceNpCommerce2DoProductBrowseFinishAsync);
 COM2_REFUSAL(sceNpCommerce2DoProductBrowseStartAsync);
 COM2_REFUSAL(sceNpCommerce2DoProductCodeFinishAsync);
 COM2_REFUSAL(sceNpCommerce2DoProductCodeStartAsync);
-COM2_REFUSAL(sceNpCommerce2GetBGDLAvailability);
+/* sceNpCommerce2GetBGDLAvailability(b8* availability) -- :971-986. Init is
+ * checked FIRST, then the pointer, and the answer is one byte: false. A console
+ * with no background download availability reports false, which is an answer,
+ * not a refusal. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetBGDLAvailability) {
+    const uint32_t out = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!out || !vm::range_mapped(out, 1)) return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    vm::ptr(out)[0] = 0;
+    COM2_LOG("GetBGDLAvailability", "-> false");
+    hle::ret(ctx, 0);
+}
+
 COM2_REFUSAL(sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult);
 COM2_REFUSAL(sceNpCommerce2GetProductInfoListCreateReq);
 COM2_REFUSAL(sceNpCommerce2GetProductInfoListGetResult);
 COM2_REFUSAL(sceNpCommerce2GetProductInfoListStart);
 COM2_REFUSAL(sceNpCommerce2InitGetProductInfoListResult);
-COM2_REFUSAL(sceNpCommerce2SetBGDLAvailability);
+/* These ten were left out of the first refusal list: they fell through to the
+ * unresolved branch, which answers r3 = 0 and logs one line that does not name
+ * the function. Registered here for the same reason as the others. */
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckStart);
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckAbort);
+COM2_REFUSAL(sceNpCommerce2EmptyStoreCheckFinish);
+COM2_REFUSAL(sceNpCommerce2GetPrice);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingInfoFromGameProductInfo);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingInfoFromCategoryInfo);
+COM2_REFUSAL(sceNpCommerce2GetContentRatingDescriptor);
+COM2_REFUSAL(sceNpCommerce2DoServiceListStartAsync);
+COM2_REFUSAL(sceNpCommerce2DoServiceListFinishAsync);
+COM2_REFUSAL(sceNpCommerce2GetStoreBrowseUserdata);
+/* sceNpCommerce2SetBGDLAvailability(b8) -- :988-998. Only the init state is
+ * checked; the argument is not even read, and CELL_OK is the answer. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2SetBGDLAvailability) {
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    COM2_LOG("SetBGDLAvailability", "-> 0");
+    hle::ret(ctx, 0);
+}
+
 

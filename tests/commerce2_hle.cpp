@@ -194,10 +194,29 @@ int main() {
         "sceNpCommerce2SetBGDLAvailability", "sceNpCommerce2DoServiceListStartAsync",
         "sceNpCommerce2DoServiceListFinishAsync", "sceNpCommerce2GetStoreBrowseUserdata",
     };
-    int stray = 0;
-    for (const char* n : not_imported)
-        if (hle::test_registry().count(std::string("sceNpCommerce2::") + n)) stray++;
-    CHECK(stray == 0, "no unimported Commerce2 entry point is registered (they must log as unimplemented)");
+    /* This disc does not import them, but 0f120562 registered them anyway, as
+     * NAMED refusals: left unregistered they fall through to the unresolved
+     * branch, which answers r3 = 0 (CELL_OK) with one log line that does not
+     * say which function was reached. The assertion therefore flipped: every
+     * one of them must be present AND answer CELL_ENOSYS. */
+    int registered_unimported = 0, refused = 0;
+    for (const char* n : not_imported) {
+        auto it = hle::test_registry().find(std::string("sceNpCommerce2::") + n);
+        if (it == hle::test_registry().end()) continue;
+        registered_unimported++;
+        ctx.gpr[3] = 0;
+        ctx.gpr[4] = 0;
+        ctx.gpr[5] = 0;
+        it->second(ctx, nullptr);
+        if (low32(ctx.gpr[3]) == 0x80010003u) refused++;
+    }
+    CHECK(registered_unimported == 26,
+          "all 26 unimported entry points are registered: none falls through to r3 = 0");
+    /* Three of them have a real, store-independent contract and answer it:
+     * DestroyGetProductInfoListResult (CELL_OK unconditionally),
+     * GetBGDLAvailability (NOT_INITIALIZED out of an Init), SetBGDLAvailability
+     * (same). The other 23 are named refusals. */
+    CHECK(refused == 23, "23 are NAMED refusals answering CELL_ENOSYS, and 3 have a real body");
 
     /* --- 2. Init before the NP manager, then with it --------------------- */
     {
