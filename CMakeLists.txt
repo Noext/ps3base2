@@ -41,7 +41,11 @@ set(PS3BASE_ARCH_FLAGS ${PS3BASE_CLANG}-march=x86-64-v3 ${PS3BASE_CLANG}-ffp-con
 # codewatch.cpp is the write-side guard that rsv::store_range calls into. It has
 # to live in the same library: the small test binaries link reservation.cpp and
 # would otherwise see an undefined reference to the guard's entry point.
-add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
+# symbols.cpp is here for the same reason since the merge of gta-xbox-runtime:
+# codewatch's report() names the guest address through symbols::of(), so every
+# test that links codewatch.cpp needs the definition too. It was only in
+# ps3base_platform before, which is the platform-only build.
+add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
 target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
