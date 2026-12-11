@@ -96,13 +96,16 @@ static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nul
  * this D3D12 backend, so the port keeps one group per draw. The next measurement
  * targets that SetBindGroup cost in wgpu-hal dx12; this cache is where the reuse
  * would come back from once it is fixed. */
-std::map<std::string, WGPUBindGroup> g_bg_cache;
+struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
+std::map<std::string, BgCacheEntry> g_bg_cache;
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
+std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
+std::atomic<uint64_t> g_bg_tick{0};
 void clear_bind_cache(const char* why) {
     if (g_bg_cache.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
-    for (auto& kv : g_bg_cache) { wgpuBindGroupRelease(kv.second); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
+    for (auto& kv : g_bg_cache) { wgpuBindGroupRelease(kv.second.bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
     g_bg_cache.clear();
     static std::atomic<uint32_t> logged{0};
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bind group cache cleared (%zu groups) because %s", n, why);
@@ -521,12 +524,12 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0: reprise pool = meme buffer */
         if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
-        if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
+        n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         /* The previous ring is still referenced by commands already recorded in
          * this frame, so it is retired and released with the frame, not now. */
         /* 0.8.160.0: les groupes caches nomment le buffer ring. Si le ring
@@ -590,12 +593,12 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0 */
         if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
-        if (nb) n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
+        n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
@@ -606,6 +609,29 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
     offset = g.ring_used;
     g.ring_used += aligned;
     return true;
+}
+
+void bind_cache_evict() {
+    if (!bg_cache_enabled()) return;
+    static const size_t cap = [] {
+        const char* e = std::getenv("PS3BASE_WGPU_BG_CACHE_MAX");
+        long v = e ? std::atol(e) : 2048L;
+        if (v < 64) v = 64;
+        return size_t(v);
+    }();
+    if (g_bg_cache.size() <= cap) return;
+    std::vector<std::pair<uint64_t, std::map<std::string, BgCacheEntry>::iterator>> order;
+    order.reserve(g_bg_cache.size());
+    for (auto it = g_bg_cache.begin(); it != g_bg_cache.end(); ++it) order.emplace_back(it->second.last_tick, it);
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    size_t evicted = 0;
+    for (auto& o : order) {
+        if (g_bg_cache.size() <= cap) break;
+        if (o.second->second.bg) g.frame_bind_groups.push_back(o.second->second.bg);
+        g_bg_cache.erase(o.second);
+        evicted++;
+    }
+    if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
 }
 
 void release_frame_buffers() {
@@ -622,6 +648,7 @@ void release_frame_buffers() {
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
+    bind_cache_evict();
     /* 0.8.101.0: la generation courante rejoint la file; on detruit la plus
      * ancienne (gc = gen-2, anneau de 3). t_rb_bg mesure donc le cout reel
      * de la destruction differee (~1000/trame, mais hors chemin chaud). */
@@ -3366,15 +3393,18 @@ bool bind_for(const DrawInputs& in) {
              * passent au SetBindGroup du hit (dyn.data()). Le ring reste
              * invalide par clear_bind_cache a chaque remplacement. */
             (void)dyn;
+            { const uint64_t ringptr = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
+              bkey.append(reinterpret_cast<const char*>(&ringptr), sizeof ringptr); }
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             auto cit = g_bg_cache.find(bkey);
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
             n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
             n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
             if (cit != g_bg_cache.end()) {
+                cit->second.last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());  /* 0.8.220.0 */
+                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());  /* 0.8.220.0 */
                 return true;
             }
         }
@@ -3480,9 +3510,10 @@ bool bind_for(const DrawInputs& in) {
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
-            if (bgc) g_bg_cache.emplace(bkey, group);
+            if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
+            g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
         }
         /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
          * device to go idle, and doing that after EVERY bind group creation puts
@@ -4445,6 +4476,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
+    g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
         const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;
         if (g_frame_no.load(std::memory_order_relaxed) > 10 && (n % 10) == 0) {
