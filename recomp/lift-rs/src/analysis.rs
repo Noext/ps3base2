@@ -133,6 +133,17 @@ pub struct ImgExport {
     pub kind: u8,
 }
 
+/// A data import of this image: the list of guest words the loader must patch
+/// with the address of `module::vnid`. Kept apart from `imports` on purpose --
+/// `Image.stubs` maps a CODE address to an import index and is consulted on every
+/// `bl`; a variable's ref address is data and never a call target.
+pub struct ImgVarImport {
+    pub module: String,
+    pub nid: String,
+    pub name: Option<String>,
+    pub refs: Vec<crate::elf::ImportRef>,
+}
+
 #[derive(Clone)]
 pub struct Jt {
     pub base: u32,
@@ -147,6 +158,7 @@ pub struct Jt {
 pub struct Image {
     pub elf: Elf,
     pub imports: Vec<ImgImport>,
+    pub variable_imports: Vec<ImgVarImport>,
     pub stubs: HashMap<u32, usize>,
     pub profile: Profile,
     pub manual_tables: BTreeMap<u32, Jt>,
@@ -168,10 +180,19 @@ impl Image {
         let elf = Elf::open(path)?;
         let prx = elf::prx_param(&elf);
         let mut imports = Vec::new();
+        let mut variable_imports = Vec::new();
         if let Some(p) = &prx {
             for m in elf::imports(&elf, p, nids) {
                 for f in m.functions {
                     imports.push(ImgImport { module: m.module.clone(), nid: f.nid, name: f.name, stub: f.stub_target });
+                }
+                for v in m.variables {
+                    variable_imports.push(ImgVarImport {
+                        module: m.module.clone(),
+                        nid: v.nid,
+                        name: v.name,
+                        refs: v.refs,
+                    });
                 }
             }
         }
@@ -235,6 +256,7 @@ impl Image {
         Ok(Image {
             elf,
             imports,
+            variable_imports,
             stubs,
             profile,
             manual_tables: BTreeMap::new(),

@@ -280,6 +280,21 @@ struct ExpOut {
     kind: u8,
 }
 
+struct RefOut {
+    ty: u32,
+    addr: u32,
+    addend: u32,
+}
+
+struct VarOut {
+    module: String,
+    nid: String,
+    name: String,
+    image: usize,
+    ref_first: usize,
+    ref_count: usize,
+}
+
 struct LandmarkOut {
     image_name: String,
     label: String,
@@ -425,6 +440,8 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
     let mut images: Vec<ImgOut> = Vec::new();
     let mut imports: Vec<ImpOut> = Vec::new();
     let mut exports: Vec<ExpOut> = Vec::new();
+    let mut var_refs: Vec<RefOut> = Vec::new();
+    let mut var_imports: Vec<VarOut> = Vec::new();
     let mut unimpl: Vec<(String, usize)> = Vec::new();
     let mut resolved_landmarks: Vec<LandmarkOut> = Vec::new();
     // all_spans is keyed by function ENTRY and spans every image, so a later
@@ -665,6 +682,22 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
                 kind: exp.kind,
             });
         }
+        // Data imports go to their own tables, after exports[]: imports[] keeps
+        // its order, so import_base + idx in every emitted body keeps its value.
+        for v in &img.variable_imports {
+            let first = var_refs.len();
+            for r in &v.refs {
+                var_refs.push(RefOut { ty: r.ty, addr: r.addr, addend: r.addend });
+            }
+            var_imports.push(VarOut {
+                module: v.module.clone(),
+                nid: v.nid.clone(),
+                name: v.name.clone().unwrap_or_default(),
+                image: idx,
+                ref_first: first,
+                ref_count: v.refs.len(),
+            });
+        }
         let mut order: Vec<u32> = funcs.keys().copied().collect();
         order.sort_unstable();
         let t_emit = std::time::Instant::now();
@@ -869,6 +902,31 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
     t.push("};".to_string());
     t.push(format!("const uint32_t export_count = {};", exports.len()));
     t.push(String::new());
+    // Data imports, in their own tables. The runtime patches each ref at image
+    // load with the address the provider's export entry already carries; nothing
+    // here is ever passed to resolve() or call_import().
+    // Emitted only when an image actually imports a variable: a title with none
+    // then produces a byte-identical table.cpp, which is what keeps the Python
+    // parity check alive (check-parity.sh) and makes the non-regression a diff.
+    if !var_imports.is_empty() {
+        t.push("const ImportVarRef import_var_refs[] = {".to_string());
+        for r in &var_refs {
+            t.push(format!("    {{{}, 0x{:08x}, {}}},", r.ty, r.addr, r.addend));
+        }
+        t.push("};".to_string());
+        t.push(format!("const uint32_t import_var_ref_count = {};", var_refs.len()));
+        t.push(String::new());
+        t.push("const ImportVarEntry import_vars[] = {".to_string());
+        for v in &var_imports {
+            t.push(format!(
+                "    {{\"{}\", 0x{}u, \"{}\", {}, {}, {}}},",
+                v.module, v.nid, v.name, v.image, v.ref_first, v.ref_count
+            ));
+        }
+        t.push("};".to_string());
+        t.push(format!("const uint32_t import_var_count = {};", var_imports.len()));
+        t.push(String::new());
+    }
     t.push("}".to_string());
     let mut table_cpp = t.join(NL);
     table_cpp.push_str(NL);
@@ -891,6 +949,9 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
     );
     unimpl.sort_by(|a, b| b.1.cmp(&a.1));
     println!("unimplemented: {:?}", unimpl);
+    if !var_imports.is_empty() {
+        println!("variable imports {} refs {}", var_imports.len(), var_refs.len());
+    }
     Ok(())
 }
 

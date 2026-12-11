@@ -185,9 +185,29 @@ pub struct ImportFn {
     pub stub_target: u32,
 }
 
+/// One relocation of a variable import, `ppu_patch_refs` semantics
+/// (refs/rpcs3/Emu/Cell/PPUModule.cpp:607-664): at guest address `addr` the
+/// loader writes `&variable + addend`, as 32 bits (`ty == 1`) or as one 16-bit
+/// half (`ty == 4 | 6 | 57`).
+pub struct ImportRef {
+    pub ty: u32,
+    pub addr: u32,
+    pub addend: u32,
+}
+
+/// A data import: `vstubs[i]` is not an address, it is the head of a
+/// ref list terminated by `ty == 0`. The value is read by the guest as an
+/// ordinary global, so there is no stub to call and no lazy resolution.
+pub struct ImportVar {
+    pub nid: String,
+    pub name: Option<String>,
+    pub refs: Vec<ImportRef>,
+}
+
 pub struct ImportMod {
     pub module: String,
     pub functions: Vec<ImportFn>,
+    pub variables: Vec<ImportVar>,
 }
 
 /// inventory.imports.
@@ -201,12 +221,16 @@ pub fn imports(elf: &Elf, prx: &Prx, nids: &NidDb) -> Vec<ImportMod> {
         };
         let size = b[0] as u32;
         let num_func = be16(b, 6) as usize;
-        let num_var = be16(b, 8);
+        let num_var = be16(b, 8) as usize;
         let _num_tls = be16(b, 10);
         let name_p = be32(b, 0x10) as u64;
         let nid_p = be32(b, 0x14) as u64;
         let stub_p = be32(b, 0x18) as u64;
-        let _vnid_p = be32(b, 0x1c) as u64;
+        let vnid_p = be32(b, 0x1c) as u64;
+        // The field lift-rs used to leave unread: one pointer per variable, each
+        // to a ref list terminated by type == 0. A null table with num_var > 0 is
+        // named rather than silently dropped (a wrong import is worse than none).
+        let vstubs = be32(b, 0x20) as u64;
         let name = elf.cstr(name_p);
         let table = nids.get(&name);
         let mut funcs = Vec::with_capacity(num_func);
@@ -216,11 +240,49 @@ pub fn imports(elf: &Elf, prx: &Prx, nids: &NidDb) -> Vec<ImportMod> {
             let fname = table.and_then(|t| t.get(&key).cloned());
             funcs.push(ImportFn { nid: key, name: fname, stub_target: elf.u32(stub_p + (i as u64) * 4) });
         }
-        let _ = num_var;
+        let mut vars = Vec::new();
+        if num_var > 0 {
+            if vstubs == 0 || vnid_p == 0 {
+                eprintln!(
+                    "import {}: {} variable(s) declared but vstubs={:#x} vnids={:#x} -- not emitted",
+                    name, num_var, vstubs, vnid_p
+                );
+            } else {
+                for i in 0..num_var.min(64) {
+                    let n = elf.u32(vnid_p + (i as u64) * 4);
+                    let key = format!("{:08X}", n);
+                    let vname = table.and_then(|t| t.get(&key).cloned());
+                    let vref = elf.u32(vstubs + (i as u64) * 4) as u64;
+                    let mut refs = Vec::new();
+                    // Bounded at 64 entries and stopped by a short read: a
+                    // truncated list must not panic (elf.u32 does, past a segment).
+                    for k in 0..64u64 {
+                        match elf.read(vref + k * 12, 12) {
+                            Some(r) if r.len() >= 12 => {
+                                let ty = be32(r, 0);
+                                if ty == 0 {
+                                    break;
+                                }
+                                refs.push(ImportRef { ty, addr: be32(r, 4), addend: be32(r, 8) });
+                            }
+                            _ => {
+                                eprintln!("import {}: variable {} ref list at {:#x} truncated", name, key, vref);
+                                break;
+                            }
+                        }
+                    }
+                    if refs.is_empty() { eprintln!("import {}: variable {} has no ref", name, key); }
+                    vars.push(ImportVar { nid: key, name: vname, refs });
+                }
+                if num_var > 64 {
+                    eprintln!("import {}: {} variables, only the first 64 emitted", name, num_var);
+                }
+            }
+        }
         if size == 0 {
             break;
         }
-        out.push(ImportMod { module: name, functions: funcs });
+        out.push(ImportMod { module: name, functions: funcs, variables: vars });
         addr += size;
     }
     out
