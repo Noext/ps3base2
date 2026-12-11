@@ -241,7 +241,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, 
     memcpy(dst, px.data(), size_t(need));
     /* The counter goes into this buffer: the shell uploads it verbatim, so it is
      * the only surface a console actually shows. */
-    gpu::overlay::draw_frame(dst, w, h);
+    /* Level 1 is painted on the copy this entry returns; levels 2 and 3 are
+     * painted in wgpu::read_frame, before the frame is published, so the panel
+     * exists on every platform and each output carries exactly one overlay. */
+    if (gpu::overlay::level() == 1) gpu::overlay::draw_frame(dst, w, h);
     if (out_w) *out_w = int(w);
     if (out_h) *out_h = int(h);
     return 1;

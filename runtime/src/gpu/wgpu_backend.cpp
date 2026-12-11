@@ -4965,7 +4965,9 @@ void present_frame() {
     /* The switch, not the compiled-in value: seeded from the environment on the
      * first call, then owned by gpu::overlay::fps_toggle() so the counter can be
      * shown or hidden from a gamepad combo. Default OFF, as in 0.8.282. */
-    const bool fps_overlay = gpu::overlay::fps_enabled();
+    /* Exactly level 1: levels 2 and 3 are the panel painted in read_frame, and
+     * drawing this quad on top of it would superpose two counters. */
+    const bool fps_overlay = gpu::overlay::level() == 1;
     static uint64_t fps_presented = 0, fps_flips0 = 0, fps_getfail = 0;
     static auto fps_t0 = std::chrono::steady_clock::now();
     static auto fps_last = std::chrono::steady_clock::now();
@@ -5422,6 +5424,12 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     }
     wgpuBufferUnmap(buf);
     wgpuBufferRelease(buf);
+    /* Levels 2 and 3 are the diagnostic PANEL. It is painted here, in the
+     * copied frame, because this is the only readback every platform goes
+     * through: the console pulls the published buffer, the desktop hands the
+     * same buffer to its window. Level 1 stays where it was, so no frame ever
+     * carries two counters on top of each other. */
+    if (gpu::overlay::level() >= 2) gpu::overlay::draw_frame(rgba.data(), width, height);
     /* 0.8.103.0 MESURE images differentes: hash FNV-1a du contenu relu par
      * read_frame (tous chemins). Compte les lectures dont le hash differe
      * du precedent; publie toutes les 1000. Mesure pure, aucun rendu change. */
