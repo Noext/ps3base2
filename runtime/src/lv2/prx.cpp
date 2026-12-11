@@ -23,13 +23,13 @@ struct Prx : Object {
 };
 
 constexpr int64_t CELL_PRX_ERROR_ERROR = static_cast<int32_t>(0x80011001);
-constexpr int64_t CELL_PRX_ERROR_NOT_STARTED = static_cast<int32_t>(0x8001112E);
-/* The same SCE value this file already uses for NOT_STARTED. Kept as a separate
- * name because here it means "no module by that name". This checkout has no
- * reference that settles the true meaning, so the two names share a value
- * deliberately rather than guess one. */
-constexpr int64_t CELL_PRX_ERROR_NOT_FOUND = static_cast<int32_t>(0x8001112E);
-constexpr int64_t CELL_PRX_ERROR_ALREADY_STOPPED = static_cast<int32_t>(0x80011130);
+/* refs/rpcs3/rpcs3/Emu/Cell/lv2/sys_prx.h:16-17. Every value here was one or
+ * two slots off the table: NOT_STARTED had 0x8001112E (:10, UNKNOWN_MODULE)
+ * and ALREADY_STOPPED had 0x80011130, which is in no header at all. A title
+ * that started an already-started module was told its PRX could not be found. */
+constexpr int64_t CELL_PRX_ERROR_UNKNOWN_MODULE = static_cast<int32_t>(0x8001112E);
+constexpr int64_t CELL_PRX_ERROR_NOT_STARTED = static_cast<int32_t>(0x80011134);
+constexpr int64_t CELL_PRX_ERROR_ALREADY_STOPPED = static_cast<int32_t>(0x80011135);
 
 uint32_t find_special_export(int image_index, uint32_t nid) {
     for (uint32_t i = 0; i < image::export_count; i++) {
@@ -98,10 +98,12 @@ LV2_SYSCALL(496, _sys_prx_get_module_id_by_name) {
      * the registry it already maintains -- so a module that was loaded still
      * reported as missing. Now it searches. The name the guest passes is the
      * file name ('libsysutil.sprx'), which is exactly what load() stores in
-     * Prx::name, so the lookup is by that. The not-found code is kept as it was:
-     * this checkout has no reference that settles whether that SCE value means
-     * NOT_STARTED or NOT_FOUND, and the constant is used for both in this file
-     * already (an inconsistency worth naming, not worth guessing at).
+     * Prx::name, so the lookup is by that. The answer for a name that matches
+     * nothing is CELL_PRX_ERROR_UNKNOWN_MODULE (0x8001112E), which is what
+     * refs/rpcs3/rpcs3/Emu/Cell/lv2/sys_prx.cpp:1152-1155 returns from
+     * _sys_prx_get_module_id_by_name when its registry select finds no id.
+     * The value was already right; the name said NOT_FOUND, and the reference
+     * settles the meaning -- the old comment claimed none did.
      *
      * ASSUMPTION: the guest passes the bare file name, as load() stores it. */
     uint32_t id = 0;
@@ -109,7 +111,7 @@ LV2_SYSCALL(496, _sys_prx_get_module_id_by_name) {
     const std::string want(reinterpret_cast<const char*>(vm::ptr(name)));
     if (!get_object_by_name(want, id, obj) || !std::dynamic_pointer_cast<Prx>(obj)) {
         LOG_DEBUG("prx", "get_module_id_by_name('%s') -> not found", want.c_str());
-        return CELL_PRX_ERROR_NOT_FOUND;
+        return CELL_PRX_ERROR_UNKNOWN_MODULE;
     }
     if (out) vm::write32(out, id);
     LOG_DEBUG("prx", "get_module_id_by_name('%s') -> 0x%x", want.c_str(), id);

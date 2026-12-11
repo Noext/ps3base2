@@ -22,7 +22,9 @@ enum : int64_t {
     CELL_ETIMEDOUT = static_cast<int32_t>(0x8001000B),
     CELL_EABORT = static_cast<int32_t>(0x8001000C),
     CELL_EFAULT = static_cast<int32_t>(0x8001000D),
-    CELL_ECHILD = static_cast<int32_t>(0x8001000E),
+    /* CELL_ENOCHILD in refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:118 -- the console's
+     * name has the O. Value was already right. */
+    CELL_ENOCHILD = static_cast<int32_t>(0x8001000E),
     CELL_ESTAT = static_cast<int32_t>(0x8001000F),
     CELL_EALIGN = static_cast<int32_t>(0x80010010),
     CELL_EKRESOURCE = static_cast<int32_t>(0x80010011),
@@ -39,8 +41,14 @@ enum : int64_t {
      * CELL_OK (refs/.../lv2/sys_fs.cpp:3420-3478). */
     CELL_EACCES = static_cast<int32_t>(0x80010029),
     CELL_EMFILE = static_cast<int32_t>(0x8001002C),
-    CELL_ENOTDIR = static_cast<int32_t>(0x8001002F),
-    CELL_ENOTEMPTY = static_cast<int32_t>(0x8001003C),
+    /* refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:149. Was 0x8001002F, which is
+     * CELL_ENXIO (:150, "No such device or IO"): sys_fs_opendir answered a
+     * file-is-not-a-directory failure with an I/O-device error. */
+    CELL_ENOTDIR = static_cast<int32_t>(0x8001002E),
+    /* refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:157. Was 0x8001003C, which is
+     * CELL_ESDKVER (:163, "Incorrect version in sys_load_param"): sys_fs_rmdir
+     * on a populated directory answered a sys_load_param error. */
+    CELL_ENOTEMPTY = static_cast<int32_t>(0x80010036),
     /* refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:158. NOT 0x8001003D, which is
      * CELL_ENOLICDISC (:164) -- a different error entirely. The wrong value made
      * a "not supported" answer indistinguishable from a licence-disc problem, and

@@ -1211,9 +1211,23 @@ target_compile_options(fs_fcntl_e0000017 PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME fs_fcntl_e0000017 COMMAND fs_fcntl_e0000017)
 
 add_executable(error_codes tests/error_codes.cpp)
-target_include_directories(error_codes PRIVATE runtime/include)
+target_include_directories(error_codes PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(error_codes PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME error_codes COMMAND error_codes)
+
+# error_codes_ref: the same name-to-value comparison as the table above, run
+# against refs/rpcs3 instead of a frozen copy, and extended to the constants that
+# live in a .cpp anonymous namespace (runtime/src/lv2/fs.cpp, prx.cpp) which a
+# unit test cannot reach. It is the check that finds a code whose number EXISTS
+# in the reference but belongs to another name -- CELL_EROFS at 0x80010036
+# (CELL_ENOTEMPTY), CELL_PRX_ERROR_NOT_STARTED at 0x8001112E (UNKNOWN_MODULE).
+# Exit 77 when the reference tree is absent: a skip, not a green.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME error_codes_ref
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-error-codes.py)
+    set_tests_properties(error_codes_ref PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 add_executable(commerce2 tests/commerce2.cpp)
 target_include_directories(commerce2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")

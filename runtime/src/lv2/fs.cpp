@@ -63,9 +63,16 @@ std::mutex g_lock;
 std::map<uint32_t, std::shared_ptr<Fd>> g_fds;
 
 constexpr int32_t O_ACCMODE = 3, O_WRONLY = 1, O_RDWR = 2, O_CREAT = 0100, O_EXCL = 0200, O_TRUNC = 01000, O_APPEND = 02000;
-constexpr int64_t CELL_EROFS = static_cast<int32_t>(0x80010036);
+/* Read from refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h, not from memory. The first
+ * draft had 0x80010036 for CELL_EROFS (:141 says 0x80010026) and 0x80010032 for
+ * CELL_ENAMETOOLONG (:155 says 0x80010034). Both literals exist in the table and
+ * belong to another error: 0x80010036 is CELL_ENOTEMPTY (:157) and 0x80010032 is
+ * CELL_EINPROGRESS (:153). A write to /dev_bdvd therefore answered "not empty"
+ * and an over-long path answered "in progress", and neither was distinguishable
+ * from the real thing in the log. */
+constexpr int64_t CELL_EROFS = static_cast<int32_t>(0x80010026);
 constexpr int64_t CELL_ENOTMOUNTED = static_cast<int32_t>(0x8001003A);
-constexpr int64_t CELL_ENAMETOOLONG = static_cast<int32_t>(0x80010032);
+constexpr int64_t CELL_ENAMETOOLONG = static_cast<int32_t>(0x80010034);
 constexpr uint32_t CELL_ENOTSUP_CODE = 0x80010037;
 
 bool is_ro(const std::string& guest) {
