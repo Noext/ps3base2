@@ -54,3 +54,28 @@ avec les en-têtes de `gta-xbox-runtime/third_party/wgpu-native/include/`.
 `PS3BASE_UWP_PROFILE`/`PS3BASE_UWP_TITLE_ID` sont lus par
 `runtime/src/platform/uwp_entry.cpp`, qui s'en sert pour nommer l'image invitée
 et pour trouver `/dev_hdd0/game/<id>`.
+
+## Le piège `WGPU_DIR` (corrigé)
+
+Le premier configure Windows a été lancé sans `-DWGPU_DIR`, donc avec le défaut
+`third_party/wgpu-native`. Ce dossier n'existait pas dans l'arbre de build : le
+CMake prenait sa branche `else()`, compilait `wgpu_backend_stub.cpp` et
+annonçait `WebGPU backend disabled (stub)`. L'exe aurait démarré, chargé le
+disque, et n'aurait **rien rendu** — sans erreur, sans message.
+
+Deux corrections, mesurées :
+
+```
+$ cp -a /workspace/wgpu/{include,lib,libwgpu_native.dll.a,wgpu_native.dll} \
+        /workspace/unifie/third_party/wgpu-native/
+$ cmake ... -DWGPU_DIR=/workspace/unifie/third_party/wgpu-native
+$ grep -o 'PS3BASE_HAVE_WGPU' /workspace/win-build/build.ninja | head -1
+PS3BASE_HAVE_WGPU
+$ grep -c 'wgpu_backend.cpp' /workspace/win-build/build.ninja
+5
+```
+
+`PS3BASE_HAVE_WGPU` défini et le vrai backend dans la cible : c'est la
+différence entre un exe qui rend et un exe qui ne rend pas. Le même contrôle
+doit être fait sur le build UWP — il imprime `WebGPU backend: wgpu-native at`
+dans le configure quand il est correct.
