@@ -4209,11 +4209,15 @@ void draw(const DrawInputs& in) {
             static const uint64_t chunk_len = chunk;
             if (since == 0) chunk_begin = std::chrono::steady_clock::now();
             if (++since >= chunk) {
-                const auto chunk_end = std::chrono::steady_clock::now();
-                const double ms = std::chrono::duration<double, std::milli>(chunk_end - chunk_begin).count();
+                /* 0.8.204.0: le log de position coutait un steady_clock::now()
+                 * + une duration<double> a CHAQUE chunk; il ne sert qu au
+                 * diagnostic de position (jamais pose en prod). On ne paie
+                 * l horloge que sur les chunks effectivement logues. */
                 static std::atomic<uint64_t> nchunk{0};
                 const uint64_t k = nchunk.fetch_add(1, std::memory_order_relaxed);
                 if ((k % 4) == 0) {
+                    const auto chunk_end = std::chrono::steady_clock::now();
+                    const double ms = std::chrono::duration<double, std::milli>(chunk_end - chunk_begin).count();
                     LOG_INFO("wgpu", "chunk %llu: %llu draws in %.1f ms (%.3f ms/draw)",
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
