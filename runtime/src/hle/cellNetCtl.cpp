@@ -124,7 +124,7 @@ HLE_FUNC(cellNetCtl, cellNetCtlTerm) {
 HLE_FUNC(cellNetCtl, cellNetCtlGetState) {
     const uint32_t state = a32(ctx, 0);
     const int32_t rc = netctl::get_state(g_netctl.init, state == 0);
-    if (rc == 0) vm::write32(state, static_cast<uint32_t>(netctl::net_state(netctl_connected())));
+    if (rc == 0 && vm::range_mapped(state, 4)) vm::write32(state, static_cast<uint32_t>(netctl::net_state(netctl_connected())));
     /* A handful of calls is the whole story; 17k identical lines tell nothing. */
     static std::atomic<int> seen{0};
     const int n = seen.fetch_add(1);
@@ -149,6 +149,7 @@ HLE_FUNC(cellNetCtl, cellNetCtlAddHandler) {
     if (rc == 0) {
         g_netctl.handler = a32(ctx, 0);
         g_netctl.handler_arg = a32(ctx, 1);
+        if (!vm::range_mapped(hid, 4)) return ret(ctx, rc);
         vm::write32(hid, static_cast<uint32_t>(netctl::HANDLER_ID));
         /* A transition is delivered only when the interface actually has one to
          * report; a Disconnected interface never raises ESTABLISH. */
@@ -291,6 +292,7 @@ HLE_FUNC(cellNetCtl, cellNetCtlNetStartDialogUnloadAsync) {
     if (rc == 0) {
         /* CellNetCtlNetStartDialogResult: be_t<u32> size, be_t<s32> result
          * (cellNetCtl.h:276-280). */
+        if (!vm::range_mapped(result, 8)) return ret(ctx, rc);
         vm::write32(result + 4, static_cast<uint32_t>(out.result));
         netctl_send_sysutil(netctl::SYSUTIL_NET_CTL_NETSTART_UNLOADED);
     }

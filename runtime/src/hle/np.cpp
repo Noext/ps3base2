@@ -1,3 +1,5 @@
+#include "runtime/np_basic.h"
+#include "runtime/np_presence.h"
 #include "common.h"
 #include "runtime/pgwrite.h"
 #include "commerce2_hle.h"
@@ -191,7 +193,7 @@ np::State& np_state() {
  * the rule's code. One helper so no handler can forget the write or write at
  * the wrong argument index. */
 void np_ret(ppu::Context& ctx, const np::Result& r, uint32_t out_ea) {
-    if (r.has_value && out_ea) vm::write32(out_ea, static_cast<uint32_t>(r.value));
+    if (r.has_value && out_ea && vm::range_mapped(out_ea, 4)) vm::write32(out_ea, static_cast<uint32_t>(r.value));
     ret(ctx, r.code);
 }
 
@@ -294,7 +296,7 @@ HLE_FUNC(sceNp2, sceNpMatching2CreateContext) {
     if (np_psn_status() != SCE_NP_MANAGER_STATUS_ONLINE) return ret(ctx, kMatch2NotSignedIn);
     g_np.ctx_created = true;
     g_np.ctx_id = 1;
-    vm::write32(outid, 1);
+    if (vm::range_mapped(outid, 4)) vm::write32(outid, 1);
     LOG_INFO("sceNp", "Matching2CreateContext -> 0 (ctx id 1)");
     ret(ctx, 0);
 }
@@ -572,7 +574,7 @@ HLE_FUNC(sceNp, sceNpManagerGetStatus) {
     const uint32_t out = a32(ctx, 0);
     const np::Result r = np::manager_get_status(np_state(), out != 0, np_psn_status());
     LOG_INFO("sceNp", "ManagerGetStatus -> %d", np_psn_status());
-    if (r.has_value && out) vm::write32(out, static_cast<uint32_t>(r.value));
+    if (r.has_value && out && vm::range_mapped(out, 4)) vm::write32(out, static_cast<uint32_t>(r.value));
     ret(ctx, r.code);
 }
 /* sceNpManagerGetNpId(SceNpId* npId).
@@ -602,6 +604,7 @@ HLE_FUNC(sceNp, sceNpManagerGetOnlineId) {
     if (st != np::STATUS_LOGGING_IN && st != SCE_NP_MANAGER_STATUS_ONLINE)
         return ret(ctx, np::E_INVALID_STATE);
     /* SceNpOnlineId: char data[16+1]; char dummy[3] (sceNp.h:1266-1272). */
+    if (!vm::range_mapped(p, 20)) return ret(ctx, kInvalidArg);
     pgw::fill(p, 0, 20);
     pgw::write(p, "mcps3base", 9);
     ret(ctx, 0);
@@ -614,7 +617,7 @@ HLE_FUNC(sceNp, sceNpManagerGetAccountAge) {
     if (st == SCE_NP_MANAGER_STATUS_OFFLINE) return ret(ctx, np::E_OFFLINE);
     if (st != np::STATUS_LOGGING_IN && st != SCE_NP_MANAGER_STATUS_ONLINE)
         return ret(ctx, np::E_INVALID_STATE);
-    vm::write32(p, 18); /* sceNp.cpp:4211 */
+    if (vm::range_mapped(p, 4)) vm::write32(p, 18); /* sceNp.cpp:4211 */
     ret(ctx, 0);
 }
 /* sceNpManagerGetAccountRegion(countryCode, language): BOTH outputs, and a
@@ -631,15 +634,15 @@ HLE_FUNC(sceNp, sceNpManagerGetAccountRegion) {
         return ret(ctx, np::E_INVALID_STATE);
     /* SceNpCountryCode: char data[2]; char term; char padding[1]. */
     if (vm::range_mapped(cc, 4)) pgw::fill(cc, 0, 4);
-    vm::write32(lang, 0);
+    if (vm::range_mapped(lang, 4)) vm::write32(lang, 0);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNp, sceNpManagerGetContentRatingFlag) {
     const uint32_t restricted = a32(ctx, 0), age = a32(ctx, 1);
     const np::Result r = np::manager_get_content_rating(np_state(), restricted != 0, age != 0);
     if (r.has_value) {
-        if (restricted) vm::write32(restricted, 0);
-        if (age) vm::write32(age, 18); /* sceNp.cpp:4244 */
+        if (restricted && vm::range_mapped(restricted, 4)) vm::write32(restricted, 0);
+        if (age && vm::range_mapped(age, 4)) vm::write32(age, 18); /* sceNp.cpp:4244 */
     }
     LOG_INFO("sceNp", "ManagerGetContentRatingFlag -> 0x%08x (restricted 0, age 18)",
              static_cast<uint32_t>(r.code));
@@ -655,7 +658,7 @@ HLE_FUNC(sceNp, sceNpManagerGetChatRestrictionFlag) {
      * path out of it, so the load never begins. */
     const uint32_t out = a32(ctx, 0);
     const np::Result r = np::manager_get_chat_restriction(np_state(), out != 0);
-    if (r.has_value && out) vm::write32(out, 0);
+    if (r.has_value && out && vm::range_mapped(out, 4)) vm::write32(out, 0);
     LOG_INFO("sceNp", "ManagerGetChatRestrictionFlag -> 0x%08x (0 = unrestricted)",
              static_cast<uint32_t>(r.code));
     ret(ctx, r.code);
@@ -683,7 +686,7 @@ HLE_FUNC(sceNp, sceNpManagerRequestTicket) {
 HLE_FUNC(sceNp, sceNpManagerGetTicket) {
     const uint32_t buffer = a32(ctx, 0), size = a32(ctx, 1);
     const np::Result r = np::manager_get_ticket(np_state(), size != 0);
-    if (r.has_value && size) vm::write32(size, static_cast<uint32_t>(r.value));
+    if (r.has_value && size && vm::range_mapped(size, 4)) vm::write32(size, static_cast<uint32_t>(r.value));
     LOG_INFO("sceNp", "ManagerGetTicket buffer=0x%08x size=0x%08x -> 0x%08x (empty ticket)",
              buffer, size, static_cast<uint32_t>(r.code));
     ret(ctx, r.code);
@@ -776,12 +779,16 @@ HLE_FUNC(sceNp, sceNpBasicSetPresenceDetails2) {
     np::State& s = np_state();
     if (!g_np.init) return ret(ctx, np::E_BASIC_NOT_INITIALIZED);
     if (!s.basic_handler_registered) return ret(ctx, np::E_BASIC_NOT_REGISTERED);
-    if (!pres || options < 1 || options > 3) return ret(ctx, np::E_BASIC_INVALID_ARGUMENT);
-    const uint32_t struct_size = vm::read32(pres);
-    const uint32_t size = vm::read32(pres + 0x208);
+    /* The order of these checks is the fix, and it lives in runtime/np_basic.h with a test:
+     * pointer and options first, then the extent, then the payload size. Before it, the
+     * payload word at pres + 0x208 was read past a pointer checked only for null. */
+    if (!pres || options < 1 || options > 3) return ret(ctx, npbasic::kInvalidArgument);
+    if (!vm::range_mapped(pres, nppresence::kPresenceBytes)) return ret(ctx, npbasic::kInvalidArgument);
+    const uint32_t struct_size = vm::read32(pres + nppresence::kStructSizeOffset);
+    const uint32_t size = vm::read32(pres + nppresence::kPayloadSizeOffset);
     LOG_INFO("sceNp", "BasicSetPresenceDetails2 options=0x%x struct_size=0x%x size=%u",
              options, struct_size, size);
-    if (size > np::MAX_PRESENCE_SIZE) return ret(ctx, np::E_BASIC_EXCEEDS_MAX);
+    if (size > npbasic::kMaxPayload) return ret(ctx, npbasic::kExceedsMax);
     ret(ctx, 0);
 }
 /* _sceNpBasicSendMessage, sceNp.cpp:1150-1215: offline it is
@@ -827,7 +834,7 @@ HLE_FUNC(sceNp, sceNpBasicAddPlayersHistoryAsync) {
                            gstr(description, np::DESCRIPTION_CHAR_MAX + 2).size() >
                                np::DESCRIPTION_CHAR_MAX;
     np::Result r = np::basic_add_players_history(np_state(), count, have, empty_entry, long_desc);
-    if (r.has_value && req_id) vm::write32(req_id, static_cast<uint32_t>(r.value));
+    if (r.has_value && req_id && vm::range_mapped(req_id, 4)) vm::write32(req_id, static_cast<uint32_t>(r.value));
     LOG_INFO("sceNp", "BasicAddPlayersHistoryAsync count=%u desc=0x%08x reqId=0x%08x -> 0x%08x",
              count, description, req_id, static_cast<uint32_t>(r.code));
     ret(ctx, r.code);
@@ -857,7 +864,7 @@ HLE_FUNC(sceNp, sceNpSignalingCreateCtx) {
             c.handler = handler;
             c.arg = arg;
         }
-        if (out) vm::write32(out, static_cast<uint32_t>(r.value));
+        if (out && vm::range_mapped(out, 4)) vm::write32(out, static_cast<uint32_t>(r.value));
     }
     LOG_INFO("sceNp", "SignalingCreateCtx npid=0x%08x handler=0x%08x arg=0x%08x -> 0x%08x (ctx %d)",
              npid, handler, arg, static_cast<uint32_t>(r.code), r.value);
@@ -882,7 +889,7 @@ HLE_FUNC(sceNp, sceNpSignalingActivateConnection) {
     np_self_npid(self);
     const bool have = np_read_npid(npid, peer);
     const np::Result r = np::signaling_activate(np_state(), ctxid, peer, self, have, out != 0);
-    if (r.has_value && out) vm::write32(out, static_cast<uint32_t>(r.value));
+    if (r.has_value && out && vm::range_mapped(out, 4)) vm::write32(out, static_cast<uint32_t>(r.value));
     LOG_INFO("sceNp", "SignalingActivateConnection ctx=%u npid=0x%08x -> 0x%08x (conn %d)",
              ctxid, npid, static_cast<uint32_t>(r.code), r.value);
     ret(ctx, r.code);
@@ -901,10 +908,10 @@ HLE_FUNC(sceNp, sceNpSignalingGetConnectionStatus) {
     const uint32_t ctxid = a32(ctx, 0), conn = a32(ctx, 1), status = a32(ctx, 2);
     const uint32_t addr = a32(ctx, 3), port = a32(ctx, 4);
     const np::Result r = np::signaling_get_conn_status(np_state(), conn, status != 0);
-    if (r.has_value && status) vm::write32(status, static_cast<uint32_t>(r.value));
+    if (r.has_value && status && vm::range_mapped(status, 4)) vm::write32(status, static_cast<uint32_t>(r.value));
     if (r.code == 0) {
-        if (addr) vm::write32(addr, 0);
-        if (port) vm::write16(port, 0);
+        if (addr && vm::range_mapped(addr, 4)) vm::write32(addr, 0);
+        if (port && vm::range_mapped(port, 2)) vm::write16(port, 0);
     }
     LOG_INFO("sceNp", "SignalingGetConnectionStatus ctx=%u conn=%u -> 0x%08x (status %d)",
              ctxid, conn, static_cast<uint32_t>(r.code), r.value);
@@ -925,7 +932,7 @@ HLE_FUNC(sceNp, sceNpSignalingGetConnectionFromNpId) {
     np_self_npid(self);
     const bool have = np_read_npid(npid, peer);
     const np::Result r = np::signaling_conn_from_npid(np_state(), peer, self, have, out != 0);
-    if (r.has_value && out) vm::write32(out, static_cast<uint32_t>(r.value));
+    if (r.has_value && out && vm::range_mapped(out, 4)) vm::write32(out, static_cast<uint32_t>(r.value));
     LOG_INFO("sceNp", "SignalingGetConnectionFromNpId ctx=%u -> 0x%08x", ctxid,
              static_cast<uint32_t>(r.code));
     ret(ctx, r.code);
@@ -986,11 +993,11 @@ HLE_FUNC(sceNp, sceNpDrmIsAvailable) {
 HLE_FUNC(sceNpTrophy, sceNpTrophyInit) { ret(ctx, 0); }
 HLE_FUNC(sceNpTrophy, sceNpTrophyTerm) { ret(ctx, 0); }
 HLE_FUNC(sceNpTrophy, sceNpTrophyCreateContext) {
-    if (uint32_t p = a32(ctx, 0)) vm::write32(p, 1);
+    if (uint32_t p = a32(ctx, 0) && vm::range_mapped(p, 4)) vm::write32(p, 1);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyCreateHandle) {
-    if (uint32_t p = a32(ctx, 0)) vm::write32(p, 1);
+    if (uint32_t p = a32(ctx, 0) && vm::range_mapped(p, 4)) vm::write32(p, 1);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyRegisterContext) {
@@ -1027,28 +1034,32 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyRegisterContext) {
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
     const uint32_t details = a32(ctx, 2);
     const uint32_t data = a32(ctx, 3);
-    if (details) pgw::fill(details, 0, 1200);
+    /* GameDetails is 1176 bytes, GameData 20. Same range guards as the real
+     * implementation in sceNpTrophy.cpp. */
+    if (details && !vm::range_mapped(details, 1176)) return ret(ctx, -1);
+    if (data && !vm::range_mapped(data, 20)) return ret(ctx, -1);
+    if (details) pgw::fill(details, 0, 1176);
     if (data) pgw::fill(data, 0, 20);
     LOG_INFO("trophy", "GetGameInfo -> 0 trophies (no pack installed)");
     ret(ctx, 0);
 }
 
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetRequiredDiskSpace) {
-    if (uint32_t p = a32(ctx, 2)) vm::write64(p, 0);
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 8)) vm::write64(p, 0);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyUnlockTrophy) {
     LOG_INFO("trophy", "unlock trophy %d", s32(ctx, 2));
-    if (uint32_t p = a32(ctx, 3)) vm::write32(p, 0xFFFFFFFF);
+    if (uint32_t p = a32(ctx, 3) && vm::range_mapped(p, 4)) vm::write32(p, 0xFFFFFFFF);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
-    if (uint32_t p = a32(ctx, 2)) pgw::fill(p, 0, 16);
-    if (uint32_t p = a32(ctx, 3)) vm::write32(p, 0);
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 16)) pgw::fill(p, 0, 16);
+    if (uint32_t p = a32(ctx, 3) && vm::range_mapped(p, 4)) vm::write32(p, 0);
     ret(ctx, 0);
 }
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
-    if (uint32_t p = a32(ctx, 2)) vm::write32(p, 0);
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 4)) vm::write32(p, 0);
     ret(ctx, 0);
 }
 

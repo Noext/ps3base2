@@ -141,7 +141,21 @@ bool store_conditional(Context& ctx, uint8_t* base, uint32_t ea, const void* byt
     std::memcpy(data + off, bytes, size);
     /* expected is the full line as it was at lwarx; commit_if fails if anything
      * wrote any byte of it since, including a write that never touched rsv::. */
-    return rsv::commit_if(line, ctx.rtime, ctx.rdata, data, 0, 128, false, size == 8 ? "stdcx" : "stwcx", off, size);
+    const bool committed = rsv::commit_if(line, ctx.rtime, ctx.rdata, data, 0, 128, false,
+                                      size == 8 ? "stdcx" : "stwcx", off, size);
+    /* GOWA_STWCX_STATS=1: how often a conditional store loses its reservation. The main loop
+     * runs three lwarx/stwcx pairs back to back (docs/perf/0096); if they retry often the cost
+     * is contention rather than the fences, and that changes what to fix. Counts only. */
+    static const bool stwcx_stats = std::getenv("GOWA_STWCX_STATS") != nullptr;
+    if (stwcx_stats) {
+        static std::atomic<uint64_t> c_ok{0}, c_fail{0};
+        (committed ? c_ok : c_fail).fetch_add(1, std::memory_order_relaxed);
+        const uint64_t n = c_ok.load() + c_fail.load();
+        if ((n % 200000) == 0)
+            LOG_INFO("stwcx", "%llu ok, %llu retried",
+                     (unsigned long long)c_ok.load(), (unsigned long long)c_fail.load());
+    }
+    return committed;
 }
 
 }
@@ -197,10 +211,28 @@ uint8_t* hook_flag_for(uint32_t addr) {
     return nullptr;
 }
 void (*hook_impl)(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn) = nullptr;
+bool (*hook_inline_impl)(Context& ctx, uint8_t* base, uint32_t addr) = nullptr;
 
 void hook_call(Context& ctx, uint8_t* base, uint32_t addr, BodyFn fn) {
     if (hook_impl) hook_impl(ctx, base, addr, fn);
     else fn(ctx, base);
+}
+
+bool hook_inline(Context& ctx, uint8_t* base, uint32_t addr) {
+    if (!hook_inline_impl) {
+        /* The lifted code tests the flag first, so reaching this points at an armed
+         * site whose dispatch pointer was never installed. Returning false silently is
+         * what kept four game patches dead for whole rounds: the flag was set, the call
+         * was swallowed, and no log named it. Say it once, loudly. */
+        static int n = 0;
+        if (n++ < 3)
+            std::fprintf(stderr,
+                         "[hookinline] armed site 0x%08x called but hook_inline_impl is null "
+                         "-- call swallowed (dispatch pointer never installed)\n",
+                         addr);
+        return false;
+    }
+    return hook_inline_impl(ctx, base, addr);
 }
 
 double fres(double x) {

@@ -11,6 +11,7 @@
 #include "runtime/jobsys.h"
 #include "jobsys/jobs_graph.h"
 #include "runtime/image.h"
+#include "runtime/kernel.h"
 #include "runtime/reservation.h"
 #include "runtime/trace.h"
 #include "jobsys/edge_consumer.h"
@@ -58,6 +59,36 @@ static bool set_hook_flag(uint32_t addr) {
     uint8_t* f = ppu::hook_flag_for(addr);
     if (!f) {
         LOG_WARN("hook", "no image owns 0x%08x: hook flag NOT set (this is a lift/layout bug, not a game bug)", addr);
+        return false;
+    }
+    /* The flag alone is not enough. hook_flag_for() returns a valid byte for
+     * ANY address inside an image text segment, but the lifted code only ever
+     * TESTS the flag at a function entry -- one "if (hook_flags[i][addr >> 2])"
+     * per function, 20082 of them. A hook placed mid-function therefore sets a
+     * byte nobody reads and silently never fires.
+     *
+     * All four game patches were in exactly that state: 0x39ea58, 0x41c480,
+     * 0x2d0258 and 0x397540 are each inside a function (at +0x2c, +0x618,
+     * +0x70, +0x168), so none of them could ever run. Nothing warned, because
+     * the flag was set successfully. Refuse the address and say so instead. */
+    /* A site the lifter gave an inline hook is reachable even though it is not a
+     * function entry: the emitter placed a flag test before that instruction.
+     * Accept it. Without this the guard refuses the very sites the inline-hook
+     * feature exists to enable. */
+    bool inline_site = false;
+    if (&image::inline_hook_site_count) {
+        for (uint32_t i = 0; i < image::inline_hook_site_count; i++) {
+            if (image::inline_hook_sites[i] == addr) { inline_site = true; break; }
+        }
+    }
+    if (!inline_site && !lv2::has_code_at(addr)) {
+        /* The codegen emits its hook check once per function, at f.entry, and
+         * nowhere else (recomp/ppu/codegen.py). A caller that wants a
+         * mid-function hook therefore has no mechanism for it: the flag is set
+         * successfully, but no generated code ever tests that index. Say so,
+         * because the flag going in silently is what hid this for four patches
+         * and all 23 add_guard sites. */
+        LOG_WARN("hook", "0x%08x is not a function entry: hook flag NOT set, this hook could never fire", addr);
         return false;
     }
     *f = 1;
@@ -289,6 +320,20 @@ void impl(ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::BodyFn fn) {
     impl_body(h, ctx, base, addr, fn);
 }
 
+/* Inline hook: the generated code tests the flag before one instruction and calls
+ * here. There is no body function to run -- the instruction itself still runs
+ * afterwards -- so this only gives the guard a chance to observe or adjust the
+ * context. Returns true when a guard ran. */
+bool impl_inline(ppu::Context& ctx, uint8_t* base, uint32_t addr) {
+    auto found = g_hooks.find(addr);
+    if (found == g_hooks.end()) return false;
+    Hook* h = found->second;
+    if (!h) return false;
+    h->calls.fetch_add(1, std::memory_order_relaxed);
+    if (h->guard) h->guard(ctx);
+    return true;
+}
+
 void impl_body(Hook* h, ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::BodyFn fn) {
     h->calls.fetch_add(1, std::memory_order_relaxed);
     if (h->guard && h->guard(ctx)) return;
@@ -349,6 +394,13 @@ void impl_body(Hook* h, ppu::Context& ctx, uint8_t* base, uint32_t addr, ppu::Bo
 std::string batch_state(uint32_t obj) {
     std::string s;
     char b[160];
+    /* Six words are read from obj+0xcc to obj+0xdc before anything checks that obj
+     * is a guest address at all, and the spurs block below is read straight out of
+     * vm::g_base, which bypasses every accessor and every guard. A diagnostic that
+     * faults costs more than the sample is worth. */
+    if (!obj || !vm::range_mapped(obj, 0xe0)) {
+        return "batch_state: object not mapped";
+    }
     std::snprintf(b, sizeof b, "added %u done %u cur %u lists %u mode %u per %u", vm::read32(obj + 0xcc), vm::read32(obj + 0xd0), vm::read32(obj + 0xd4), vm::read32(obj + 0xd8), vm::read32(obj + 0xdc), vm::read32(obj + 0xc8));
     s += b;
     uint32_t hdr = vm::read32(obj);
@@ -366,9 +418,15 @@ std::string batch_state(uint32_t obj) {
         s += b;
     }
     const uint32_t spurs = 0x3001ad00;
+    /* The spurs block, read only if it exists. Kept as bytes rather than read32
+     * because the fields are one byte wide and the region is not documented here. */
+    const bool spurs_ok = vm::is_mapped(spurs) && vm::range_mapped(spurs, 0x80);
+    const auto sb = [spurs_ok](uint32_t off) -> unsigned {
+        return spurs_ok ? unsigned(vm::g_base[spurs + off]) : 0u;
+    };
     uint32_t wid = vm::read32(obj + 8) & 31;
-    std::snprintf(b, sizeof b, " | wid %u ready %u cont %02x pend %02x idling %02x ssm %02x sig %04x flagrecv %02x", wid, vm::g_base[spurs + (wid & 15) + (wid < 16 ? 0 : 0x10)], vm::g_base[spurs + 0x20 + (wid & 15)],
-                  vm::g_base[spurs + 0x30 + (wid & 15)], vm::g_base[spurs + 0x73], vm::g_base[spurs + 0x72], vm::read16(spurs + 0x70), vm::g_base[spurs + 0x77]);
+    std::snprintf(b, sizeof b, " | wid %u ready %u cont %02x pend %02x idling %02x ssm %02x sig %04x flagrecv %02x", wid, sb((wid & 15) + (wid < 16 ? 0 : 0x10)), sb(0x20 + (wid & 15)),
+                  sb(0x30 + (wid & 15)), sb(0x73), sb(0x72), spurs_ok ? vm::read16(spurs + 0x70) : 0u, sb(0x77));
     s += b;
     return s;
 }
@@ -563,7 +621,138 @@ bool restore_post_pass_keys(ppu::Context&) {
     return false;
 }
 
+/* --- Cadence 30 images/s : le mode NTSC pour lequel le titre est aussi concu --
+ *
+ * Ce titre se cadence lui-meme. Le cadencer f_00628348 choisit sa cible dans son
+ * cas 9 :
+ *     cible = 30;
+ *     if (ld8(0xA4E89B) != 0) cible = 25;    // drapeau PAL
+ *     st32(0xB89288, cible);
+ * et f_003e0798 met ce drapeau a 1 (st8(0xA50000 - 5989, 1)) dans le chemin du
+ * mode video : en jeu le titre bascule donc de lui-meme a 25 images/s.
+ *
+ * Ce correctif ne reecrit AUCUNE instruction du jeu. Il observe l'empreinte du
+ * code de cette version, puis tient la variable du titre a 0 pour que la cible
+ * reste 30. Mesure (docs/perf/0032-seance.md du port) : sur 157 compteurs de
+ * monde, 95,5 % avancent au meme rythme en temps reel a 30 qu'a 25 images/s, et
+ * les 3,8 % restants sont le compteur d'images lui-meme -- le jeu ne va donc pas
+ * plus vite.
+ *
+ * GOWA_PAL_30=1 active ; absent ou "0" = inactif, comportement inchange.
+ * Un fichier `cadence30.off` dans le repertoire courant rend la main au jeu
+ * sans redemarrer.
+ */
+namespace {
+constexpr uint32_t PAL30_WRITER = 0x3e0798;    // f_003e0798 : met le drapeau a 1
+constexpr uint32_t PAL30_CADENCER = 0x628348;  // f_00628348 : lit le drapeau
+constexpr uint32_t PAL30_FLAG = 0xa4e89b;
+constexpr uint64_t PAL30_WRITER_HASH = 0x7e84d740bf875bc6ull;
+constexpr uint64_t PAL30_CADENCER_HASH = 0x59986011905729edull;
+
+uint64_t pal30_hash(uint32_t ea, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t w = vm::read32(ea + static_cast<uint32_t>(i) * 4);
+        for (int k = 3; k >= 0; k--) h = (h ^ ((w >> (8 * k)) & 0xffu)) * 0x100000001b3ull;
+    }
+    return h;
+}
+}  // namespace
+
+void pal_cadence_30_tick() {
+    static const bool wanted = [] {
+        const char* e = std::getenv("GOWA_PAL_30");
+        return e && *e && std::string(e) != "0";
+    }();
+    if (!wanted) return;
+
+    static int state = 0;  // 0 = pas encore verifie, 1 = verifie, -1 = refuse
+    if (state == 0) {
+        const bool ok = vm::range_mapped(PAL30_WRITER, 32) && vm::range_mapped(PAL30_FLAG, 4) &&
+                        pal30_hash(PAL30_WRITER, 8) == PAL30_WRITER_HASH && pal30_hash(PAL30_CADENCER, 4) == PAL30_CADENCER_HASH;
+        state = ok ? 1 : -1;
+        if (!ok) LOG_WARN("cadence", "cadence 30 refusee : le code a 0x%08x n'est pas celui de cette version", PAL30_WRITER);
+        else LOG_INFO("cadence", "cadence 30 : 0x%08x tenu a 0, cible 30 images/s", PAL30_FLAG);
+    }
+    if (state < 0) return;
+
+    static const std::string off_marker = "cadence30.off";
+    std::error_code ec;
+    if (std::filesystem::exists(off_marker, ec) && !ec) return;
+
+    if (vm::ptr(PAL30_FLAG)[0] != 0) vm::write8(PAL30_FLAG, 0);
+}
+
+namespace {
+/* --- Cible d'images forcee, pour mesurer la marge du port ---------------- *
+ *
+ * Le cas 9 du cadencer choisit sa cible (30, ou 25 si le drapeau PAL est pose)
+ * puis calcule la periode DEPUIS SON REGISTRE : ecrire 0xB89288 ne change rien.
+ * Le seul point ou la valeur peut etre substituee est le st32 lui-meme, a
+ * 0x6287d8 (l'appel suivant est a 0x6287dc, une instruction PS3 fait 4 octets).
+ *
+ * Ce guard pose la cible voulue dans gpr[3] juste avant ce store : le jeu
+ * ecrit alors lui-meme la valeur, sans course avec un poke externe.
+ *
+ * Desactive par defaut. GOWA_PAL_60=<n> l'active avec la cible n (20..240) ;
+ * GOWA_PAL_60=1 vaut 60. Refuse si le code du cadencer n'est pas celui de cette
+ * version du disque -- meme empreinte que pal_cadence_30_tick.
+ */
+constexpr uint32_t PAL60_SITE = 0x6287d8;
+constexpr uint64_t PAL60_CADENCER_HASH = 0x59986011905729edull;
+
+unsigned int pal60_cible() {
+    static const unsigned int v = [] {
+        const char* e = std::getenv("GOWA_PAL_60");
+        if (!e || !*e || std::string(e) == "0") return 0u;
+        int n = std::atoi(e);
+        if (n <= 1) return 60u;
+        return (n >= 20 && n <= 240) ? static_cast<unsigned int>(n) : 0u;
+    }();
+    return v;
+}
+
+bool pal60_guard(ppu::Context& ctx) {
+    /* L'empreinte ne peut PAS etre verifiee a l'installation : install_patches() tourne
+     * a t=0.0125 s et les images ne se chargent qu'a t=0.0169 s, donc range_mapped
+     * repond non. La verification est faite ici, au premier appel, quand la memoire existe. */
+    static const bool ok = [] {
+        return vm::range_mapped(0x628348, 16) && pal30_hash(0x628348, 4) == PAL60_CADENCER_HASH;
+    }();
+    if (!ok) return false;
+    /* Bascule a chaud, comme le mode 30 : un fichier `cadence60.off` dans le repertoire
+     * courant rend la main au jeu SANS redemarrer. Le guard laisse alors gpr[3] tel que
+     * le jeu l a calcule, donc la cible redevient 30 (ou 25 avec le drapeau PAL).
+     *
+     * Le marqueur est lu a chaque appel : c est ce qui rend la bascule immédiate plutot
+     * que figee au demarrage. Le cout est un `exists()` par image, soit 60 par seconde,
+     * mesure comme negligeable devant le sleep du cadencier.
+     */
+    /* The marker is looked up in the working directory AND under GOWA_ROOT, because the
+     * game chdir()s while loading its data: a relative path alone was measured to miss a
+     * marker that provably existed. Both places are cheap to try and the second is where
+     * the port keeps its files. */
+    static const std::string off_rel = "cadence60.off";
+    static const std::string off_abs = [] {
+        const char* root = std::getenv("GOWA_ROOT");
+        return root ? std::string(root) + "/cadence60.off" : std::string();
+    }();
+    static bool off_seen = false;
+    std::error_code ec;
+    const bool is_off = (std::filesystem::exists(off_rel, ec) && !ec) ||
+                        (!off_abs.empty() && std::filesystem::exists(off_abs, ec) && !ec);
+    if (is_off != off_seen) {
+        off_seen = is_off;
+        LOG_INFO("cadence", "bascule a chaud : mode 60 %s", is_off ? "DESACTIVE (le jeu reprend sa cible)" : "actif");
+    }
+    if (is_off) return false;
+    ctx.gpr[3] = pal60_cible();
+    return false;
+}
+}  // namespace
+
 void tick_patches() {
+
     static const bool off = [] {
         const char* e = std::getenv("GOWA_GAME_PATCHES");
         return e && std::string(e) == "0";
@@ -598,9 +787,14 @@ void tick_patches() {
         }
         return v;
     }();
+    pal_cadence_30_tick();
     if (off) return;
     const uint32_t spurs = 0x3001ad00;
-    if (!vm::range_mapped(spurs, 0x1100)) return;
+    /* 0x1200, not 0x1100. The loop below reaches spurs + 0x1000 + 15*0x20 for a worker
+     * id of 31, which is 0x11E0, and reads a 64-bit word at info+0x18, ending at 0x1200.
+     * The old extent stopped at 0x1100 and left the last 0x100 bytes unchecked -- the
+     * exact tail the largest worker id touches. */
+    if (!vm::range_mapped(spurs, 0x1200)) return;
     bool changed = false;
     for (Boost& b : boosts) {
         if (b.done || b.wid >= 32) continue;
@@ -664,6 +858,35 @@ void install_patches() {
         h->guard = p.guard;
         set_hook_flag(p.addr);
     }
+    if (const unsigned int cible = pal60_cible()) {
+        {
+            Hook*& h = g_hooks[PAL60_SITE];
+            if (!h) { h = new Hook; h->addr = PAL60_SITE; h->ring = true; }
+            h->guard = pal60_guard;
+            set_hook_flag(PAL60_SITE);
+            {
+                /* The verrou: set_hook_flag writes through hook_flag_for(addr); the lifted
+                 * code reads hook_flags[image][index]. Print BOTH the byte that was set and
+                 * the index the emitter used, so a mismatch names itself. */
+                uint8_t* fb = ppu::hook_flag_for(PAL60_SITE);
+                LOG_INFO("cadence", "flag posé: octet=%u, index emitter attendu 0x186176",
+                         unsigned(fb ? *fb : 255));
+                if (fb) {
+                    const uint32_t idx = static_cast<uint32_t>(fb - ppu::hook_flags[0]);
+                    LOG_INFO("cadence", "index calcule par le runtime = 0x%x (attendu 0x%x)", idx, 0x186176u);
+                }
+            }
+            LOG_INFO("cadence", "cible d'images forcee a %u, guard sur 0x%08x", cible, PAL60_SITE);
+        }
+    }
+    /* hook_inline_impl must be non-null for ppu::hook_inline() to dispatch.
+     * A patch is armed by set_hook_flag(), and the generated code then tests
+     * the flag and calls hook_inline -- but if this pointer is null the call
+     * returns false and the guard never runs. Same shape as the trap add_guard()
+     * already guards against for hook_impl: registration succeeds, code never
+     * reached. All four patches were in that state after the inline-hook work
+     * made their flags reachable. */
+    if (!ppu::hook_inline_impl) ppu::hook_inline_impl = impl_inline;
 }
 
 void add_guard(uint32_t addr, bool (*guard)(ppu::Context&)) {
@@ -681,6 +904,7 @@ void add_guard(uint32_t addr, bool (*guard)(ppu::Context&)) {
      * hook_flags when hook_impl is set, so the guard was registered and never
      * called. Setting it here makes add_guard self-sufficient. */
     if (!ppu::hook_impl) ppu::hook_impl = impl;
+    if (!ppu::hook_inline_impl) ppu::hook_inline_impl = impl_inline;
 }
 
 void install_ppujobs() {
@@ -814,8 +1038,15 @@ static bool list_guard(ppu::Context& ctx) {
     if (!obj || !vm::range_mapped(obj, 56)) return false;
     const uint32_t count = vm::read32(obj + 36);
     const uint32_t table = vm::read32(obj + 52);
-    if (!table || !vm::range_mapped(table + count * 4, 4)) return false;
-    const uint32_t head = vm::read32(table + count * 4);
+    /* `table + count * 4` must be evaluated in 64 bits. In uint32_t, a guest
+     * count of 0x40000001 makes count * 4 == 4, so the sum lands back inside
+     * the mapped window, range_mapped() says yes, and read32() -- which does no
+     * bounds check of its own -- reads at an unrelated address. Reproduced:
+     * table 0xd0000000 with that count wraps to 0xd0000004 while the true
+     * address is 0x1d0000004, past the 4 GiB window. */
+    const uint64_t slot = uint64_t(table) + uint64_t(count) * 4u;
+    if (!table || slot > 0x100000000ull || !vm::range_mapped(static_cast<uint32_t>(slot), 4)) return false;
+    const uint32_t head = vm::read32(static_cast<uint32_t>(slot));
     const uint32_t node = head ? head - 32 : 0;
     cw::note_line(obj);
     cw::note_line(table);
@@ -1181,6 +1412,25 @@ static bool usleep_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* PS3BASE_USLEEP_SHORT: the OTHER half of the picture. The 24 ips come from ~2.6 million
+ * sleeps under 300 us in 377 s, not from a long cadencer sleep; usleep_probe above keeps
+ * only sleeps >= 500 ms, so it cannot see them. This names the caller of the short ones. */
+static bool usleep_short_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_USLEEP_SHORT") != nullptr;
+    if (!on) return false;
+    const uint32_t ms = static_cast<uint32_t>(ctx.gpr[3]);
+    if (ms > 1) return false;          /* only the short ones */
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k >= 60) return false;
+    const guest::Thread* t = guest::current();
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    LOG_INFO("usleepshort", "#%d t=%.3f th=0x%x '%s' ms=%u lr=0x%08x r3=0x%llx",
+             k, logging::uptime(), t ? t->id : 0u, t ? t->name.c_str() : "?",
+             ms, lr, (unsigned long long)ctx.gpr[3]);
+    return false;
+}
+
 /* PS3BASE_USLEEP_EA + this probe: the leaf of the 1 s idle loop.
  *
  * main_thread parks in f_00550b34 (rdr_053.cpp:24883), whose L_550c10 is an
@@ -1351,6 +1601,44 @@ void init() {
      * -- the guard was installed, logged "guard installed", and never called.
      * That is why earlier runs reported "0 false alarms": it was not watching.
      * Assign it again after the guard is registered. */
+    if (std::getenv("GOWA_CADENCE_PROBE")) {
+        /* Qui ecrit le drapeau PAL ? Trois sites le touchent dans le code lifté de
+         * cette version : 0x3e0798 le met a 1 (chemin du mode video), 0x3e2648
+         * l'ecrit avec r24, 0x2b6040 le remet a 0 avec tout un bloc de drapeaux
+         * d'affichage. Sans cette sonde, une bascule observee ne dit pas QUI l'a
+         * faite. */
+        add_guard(0x3e0798, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e0798 (pose le drapeau) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x3e2648, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e2648 (ecrit r24) th=0x%x lr=0x%08x r24=%llu flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), (unsigned long long)ctx.gpr[24], unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6040, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6040 (remet le bloc a 0) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6518, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6518 (efface via 0x3e2648) lr=0x%08x (site appelant) flag(avant)=%u",
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x2b6744, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x2b6744 (redispatch mode video) lr=0x%08x flag(avant)=%u",
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        add_guard(0x3e2d08, [](ppu::Context& ctx) -> bool {
+            LOG_INFO("cadwho", "0x3e2d08 (dispatch mode video) th=0x%x lr=0x%08x flag(avant)=%u", ctx.thread_id,
+                     static_cast<uint32_t>(ctx.lr), unsigned(vm::ptr(0xA4E89B)[0]));
+            return false;
+        });
+        LOG_INFO("cadwho", "writer probes armed");
+    }
     if (std::getenv("PS3BASE_CACHE_PROBE")) add_guard(0x5074a4, cache_build_probe);
     if (std::getenv("PS3BASE_LOOP_FLAG")) add_guard(0x550b34, loop_flag_probe);
     if (std::getenv("PS3BASE_THREAD_PROBE")) {
@@ -1378,12 +1666,129 @@ void init() {
         set_hook_flag(0x2ea564);
         LOG_INFO("loadprobe", "probes installed: f_002eee64 (arbiter), f_002e4120 (arm), f_002eeb78 (setter), f_002ea564 (state-5 writer)");
     }
+    if (std::getenv("PS3BASE_R29_PROBE")) {
+        /* f_00418d18 crashes at guest 0x4ae = 1192 + 6, i.e. ld32(base, r29 + 1192) with
+         * r29 = 6. Two hypotheses were reasoned about and one was refuted by measurement;
+         * this probe stops the guessing. It names r29, the argument registers and the
+         * caller at entry, so the source of the 6 is a value and not an idea. */
+        add_guard(0x418d18, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 10)
+                LOG_INFO("r29", "#%d f_00418d18 r29=0x%llx r3=0x%llx r31=0x%llx r1=0x%llx lr=0x%08x th=0x%x",
+                         k, (unsigned long long)ctx.gpr[29], (unsigned long long)ctx.gpr[3],
+                         (unsigned long long)ctx.gpr[31], (unsigned long long)ctx.gpr[1],
+                         static_cast<uint32_t>(ctx.lr), ctx.thread_id);
+            /* The fatal read is ld32(r31 + 16) then ld32(that + 1192). Read the source
+             * HERE, at entry, so the value is named before the function can change it. */
+            if (k < 3) {
+                const uint32_t g31 = static_cast<uint32_t>(ctx.gpr[31]);
+                if (g31 && vm::range_mapped(g31, 0x20)) {
+                    LOG_INFO("r29", "  [r31+0x10] = 0x%08x   autour:", vm::read32(g31 + 16));
+                    for (int i = 0; i < 8; i++)
+                        LOG_INFO("r29", "    [r31+%2d] = 0x%08x", i * 4, vm::read32(g31 + i * 4));
+                } else {
+                    LOG_WARN("r29", "  r31=0x%08x is not mapped, the object does not exist", g31);
+                }
+            }
+            return false;
+        });
+        set_hook_flag(0x418d18);
+        LOG_INFO("r29", "probe armed on f_00418d18 (entry), flag=%u",
+                 unsigned(ppu::hook_flag_for(0x418d18) ? *ppu::hook_flag_for(0x418d18) : 0));
+    }
+    if (std::getenv("GOWA_SPIN_ENTRY")) {
+        /* f_000570d4 is the RenderQueue spin. The earlier dump sat in the syscall helper, two
+         * calls deep, so r30/r31 there were not the ones the loop tests. This one is at the
+         * function the loop lives in. */
+        add_guard(0x570d4, [](ppu::Context& ctx) -> bool {
+            if (ctx.thread_id != 0x1000007u) return false;
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 12)
+                LOG_INFO("spinentry", "#%d r26=0x%llx r27=0x%llx r28=0x%llx r29=0x%llx r30=0x%llx r31=0x%llx r3=0x%llx lr=0x%08x",
+                         k, (unsigned long long)ctx.gpr[26], (unsigned long long)ctx.gpr[27],
+                         (unsigned long long)ctx.gpr[28], (unsigned long long)ctx.gpr[29],
+                         (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
+                         (unsigned long long)ctx.gpr[3], (unsigned)ctx.lr);
+            /* The loop reads these offsets on its object; print them all so a field that never
+             * changes can be named instead of guessed. */
+            const uint32_t obj = static_cast<uint32_t>(ctx.gpr[31]);
+            if (obj && vm::range_mapped(obj, 0x2C0)) {
+                LOG_INFO("spinentry", "  obj=0x%08x  +636=%u +637=%u +640=0x%08x +644=%u +652=0x%08x +656=%u +660=0x%08x +664=0x%08x",
+                         obj, unsigned(ppu::ld8(vm::g_base, obj + 636)), unsigned(ppu::ld8(vm::g_base, obj + 637)),
+                         vm::read32(obj + 640), vm::read32(obj + 644), vm::read32(obj + 652),
+                         unsigned(ppu::ld8(vm::g_base, obj + 656)), vm::read32(obj + 660), vm::read32(obj + 664));
+                /* Walk the call chain the caller used: obj+32 -> sub-object, +0 -> vtable,
+                 * +0 -> method. If it lands on 0x570d4 the dispatch is sound and only the
+                 * queue state is missing; if not, the vtable is wrong. */
+                const uint32_t sub = vm::read32(obj + 32);
+                const uint32_t vt = (sub && vm::range_mapped(sub, 8)) ? vm::read32(sub) : 0;
+                const uint32_t fn = (vt && vm::range_mapped(vt, 8)) ? vm::read32(vt) : 0;
+                LOG_INFO("spinentry", "  chain: obj+32=0x%08x vtbl=0x%08x method=0x%08x %s",
+                         sub, vt, fn, fn == 0x570d4u ? "-> f_000570d4 (sound)" : "-> NOT 0x570d4");
+            } else {
+                LOG_WARN("spinentry", "  obj=0x%08x not mapped", obj);
+            }
+            return false;
+        });
+        set_hook_flag(0x570d4);
+        LOG_INFO("spinentry", "armed on f_000570d4 entry, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x570d4) ? *ppu::hook_flag_for(0x570d4) : 0));
+    }
+    /* GOWA_HANDLERS_PROBE=1: does the title ever register its GCM handlers?
+     * f_00017d88 calls cellGcmSetVBlankHandler(0x750EE8) and cellGcmSetFlipHandler(0x750EF0).
+     * Neither import exists in this runtime, and no "unimplemented" line appears in any log,
+     * so either the function never runs or those imports are filtered. This answers which. */
+    if (std::getenv("GOWA_HANDLERS_PROBE")) {
+        add_guard(0x17d88, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 4) LOG_WARN("handl", "f_00017d88 entered (#%d)", k + 1);
+            return false;
+        });
+        set_hook_flag(0x17d88);
+        /* The two call_import calls inside f_00017d88 are not reached: the handlers never
+         * register. These mark how far down its body the run gets. 0x55a80 is the first call
+         * it makes, 0x63bc28 the last one before the imports. */
+        for (uint32_t addr : {0x55938u, 0x62ee88u, 0x6309b8u, 0x63bc28u}) {
+            add_guard(addr, [](ppu::Context& ctx) -> bool {
+                static std::atomic<int> n{0};
+                const int k = n.fetch_add(1, std::memory_order_relaxed);
+                if (k == 0) LOG_WARN("handl", "reached lr=0x%08x", static_cast<uint32_t>(ctx.lr));
+                return false;
+            });
+            set_hook_flag(addr);
+            const uint8_t* f = ppu::hook_flag_for(addr);
+            LOG_WARN("handl", "arm 0x%08x flag=%s", addr,
+                     f ? (f[0] ? "1" : "0") : "absent");
+        }
+        LOG_INFO("handl", "probe armed on 0x17d88, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x17d88) ? *ppu::hook_flag_for(0x17d88) : 0));
+    }
+    if (std::getenv("PS3BASE_FLAG_PROBE")) {
+        /* f_0001a734 (gta_000.cpp:14375) is the ONLY writer of 0x7CD558, the byte f_00056eec
+         * spins on. Measured: the byte is zero for 300 s while draw stays 0.2%, so the writer
+         * either never runs or its store is lost. This says which. */
+        add_guard(0x1a734, [](ppu::Context& ctx) -> bool {
+            static std::atomic<int> n{0};
+            const int k = n.fetch_add(1, std::memory_order_relaxed);
+            if (k < 5)
+                LOG_INFO("flagprobe", "#%d f_0001a734 ENTER th=0x%x lr=0x%08x",
+                         k, ctx.thread_id, static_cast<uint32_t>(ctx.lr));
+            return false;
+        });
+        set_hook_flag(0x1a734);
+        LOG_INFO("flagprobe", "probe armed on f_0001a734, flag=%u",
+                 unsigned(ppu::hook_flag_for(0x1a734) ? *ppu::hook_flag_for(0x1a734) : 0));
+    }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by
          * 1000 and issues syscall 141. Guarding the WRAPPER rather than the
          * syscall keeps this a lifted-code hook, so ctx.lr is the guest return
          * address of the site that asked for the sleep. */
         add_guard(0x2a9168, usleep_probe);
+        add_guard(0x2a9168, usleep_short_probe);
         if (!ppu::hook_impl) ppu::hook_impl = impl;
         set_hook_flag(0x2a9168);
         LOG_INFO("usleepprobe", "guard installed on f_002a9168 (usleep wrapper), hook_impl=%s flag=%u",

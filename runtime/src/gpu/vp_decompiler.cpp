@@ -45,6 +45,7 @@ const char* lane(uint32_t i) {
 
 class Decompiler {
 public:
+    void set_wgpu_target(bool on) { wgpu_target_ = on; }
     Decompiler(const uint32_t* ucode, uint32_t start) : code_(ucode), start_(start) {}
 
     VertexProgramInfo run() {
@@ -71,13 +72,28 @@ public:
         src << "layout(std140, set = 0, binding = 0) uniform VertexConstants { vec4 c[468]; };\n";
         src << "layout(std140, set = 0, binding = 1) uniform VertexState { vec4 vp_scale; vec4 vp_offset; vec4 surface; uvec4 flags; };\n";
         for (uint32_t t = 0; t < 4; t++) {
-            if (textures_ & (1u << t)) src << "layout(set = 0, binding = " << (16 + t) << ") uniform sampler2D vtex" << t << ";\n";
+            if (!(textures_ & (1u << t))) continue;
+            /* WebGPU takes texture and sampler as SEPARATE bindings: a combined
+             * sampler2D becomes one OpTypeSampledImage variable, and naga rejects
+             * it with "invalid id". The texture keeps binding 16+t; the sampler
+             * goes 64 above, which is the layout wgpu_backend.cpp builds. */
+            if (wgpu_target_) {
+                src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << ";\n";
+                src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp;\n";
+            } else {
+                src << "layout(set = 0, binding = " << (16 + t) << ") uniform sampler2D vtex" << t << ";\n";
+            }
         }
         src << "layout(location = 1) out vec4 out_col0;\nlayout(location = 2) out vec4 out_col1;\nlayout(location = 3) out vec4 out_fog;\n";
         for (uint32_t i = 0; i < 8; i++) src << "layout(location = " << (4 + i) << ") out vec4 out_tex" << i << ";\n";
         src << "layout(location = 12) out vec4 out_tex8;\nlayout(location = 13) out vec4 out_tex9;\nlayout(location = 14) out vec4 out_bfc0;\nlayout(location = 15) out vec4 out_bfc1;\n";
-        /* WGSL has no point_size builtin, so the block is omitted in that mode. */
-        if (wgsl_target()) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
+        /* WGSL has no point_size builtin, so the block is omitted in that mode.
+         * The wgpu/SPIR-V target omits it too, for a different reason that was
+         * measured: naga's HLSL writer (the D3D12 path) rejects the builtin with
+         * `HLSL: Custom("Unsupported builtin PointSize")` and the whole pipeline
+         * is refused. A point draw would then have an undefined size; no draw in
+         * this title asks for one, and the Vulkan path is untouched. */
+        if (wgsl_target() || wgpu_target_) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
         else src << "out gl_PerVertex { invariant vec4 gl_Position; float gl_PointSize; };\n";
         src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? c[i] : vec4(0.0); }\n";
         src << "bvec4 cctest(vec4 v, int cond) {\n"
@@ -94,6 +110,29 @@ public:
         src << body.str();
         src << "    uint omask = flags.x;\n";
         src << "    out_col0 = (omask & 1u) != 0u ? o[1] : vec4(0.0, 0.0, 0.0, 1.0);\n";
+        /* GOWA_VP_DEBUG=1: write a CONSTANT into the interpolators this shader
+         * exports. Paired with GOWA_FP_DEBUG=4 (the fragment shows its in_col0),
+         * it answers one question the measurements left open: does the fragment
+         * stage receive the vertex stage's outputs at all? If the constant never
+         * appears, the link between the stages is broken; if it appears, the
+         * outputs are wired and it is the RSX output registers (omask/o[]) that
+         * are zero. */
+        if (const char* vd = std::getenv("GOWA_VP_DEBUG")) {
+            const int mode = std::atoi(vd);
+            if (mode & 1) src << "    out_col0 = vec4(0.0, 1.0, 1.0, 1.0);\n    out_tex0 = vec4(0.5, 0.5, 0.0, 1.0);\n";
+            /* Place the quad from ONE attribute, so the picture says whether that
+             * attribute reached the vertex stage at all: real values cover the
+             * screen, a zero attribute collapses everything to a single point. */
+            /* Route one input through the COLOUR, which gl_Position never
+             * overwrites (an earlier version of this probe placed the override
+             * before gl_Position was assigned and measured nothing at all).
+             * Read it back with GOWA_FP_DEBUG=4: v0 is known to reach the shader
+             * because the geometry is placed by it, so v0 and v3 through the
+             * same path is a controlled comparison. */
+            if (mode & 2) src << "    out_col0 = vec4(fract(v0.xy), 0.0, 1.0);\n";
+            if (mode & 4) src << "    out_col0 = vec4(v3.rgb, 1.0);\n";
+            if (mode & 8) src << "    out_col0 = vec4(v8.xy, 0.0, 1.0);\n";
+        }
         src << "    out_col1 = (omask & 2u) != 0u ? o[2] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    bool two_side = (flags.y & 1u) != 0u;\n";
         src << "    out_bfc0 = two_side && (omask & 4u) != 0u ? o[3] : out_col0;\n";
@@ -104,11 +143,17 @@ public:
         }
         src << "    out_tex8 = (omask & 4096u) != 0u ? o[15] : vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    out_tex9 = (omask & 8192u) != 0u ? o[6] : vec4(0.0, 0.0, 0.0, 1.0);\n";
-        if (!wgsl_target())
+        if (!wgsl_target() && !wgpu_target_)
             src << "    gl_PointSize = (omask & 32u) != 0u ? o[6].x : uintBitsToFloat(flags.z);\n";
         src << "    vec4 p = o[0];\n";
         src << "    vec2 xy = (vp_scale.xy * p.xy + (vp_offset.xy - surface.xy * 0.5) * p.w) * surface.zw * 2.0;\n";
-        src << "    gl_Position = vec4(xy, vp_scale.z * p.z + vp_offset.z * p.w, p.w);\n";
+        /* The NDC Y axis points the other way in WebGPU. Vulkan's clip space has
+         * +Y DOWN the target, WebGPU's has +Y UP it, so the SAME xy puts the
+         * scene upside down on the second device. Measured: comparing the two
+         * images of one frame, flipping the mirror vertically took the RMS from
+         * 59.73 to 32.92. The Vulkan form keeps the axis it has always had. */
+        if (wgpu_target_) src << "    gl_Position = vec4(xy.x, -xy.y, vp_scale.z * p.z + vp_offset.z * p.w, p.w);\n";
+        else src << "    gl_Position = vec4(xy, vp_scale.z * p.z + vp_offset.z * p.w, p.w);\n";
         src << "}\n";
         info.glsl = src.str();
         info.input_mask = inputs_;
@@ -118,6 +163,9 @@ public:
     }
 
 private:
+    /* True when this GLSL is for the WebGPU backend: samplers become
+     * separate texture + sampler bindings, which is the form naga accepts. */
+    bool wgpu_target_ = false;
     const uint32_t* code_;
     uint32_t start_;
     std::set<uint32_t> slots_;
@@ -211,7 +259,9 @@ private:
         case 0x19: {
             uint32_t t = (i.d2 >> 8) & 3;
             textures_ |= 1u << t;
-            return "textureLod(vtex" + std::to_string(t) + ", " + src(i, 0) + ".xy, 0.0)";
+            const std::string s2 = wgpu_target_ ? ("sampler2D(vtex" + std::to_string(t) + ", vtex" + std::to_string(t) + "_samp)")
+                                                : ("vtex" + std::to_string(t));
+            return "textureLod(" + s2 + ", " + src(i, 0) + ".xy, 0.0)";
         }
         default: return "";
         }
@@ -367,4 +417,18 @@ VertexProgramInfo decompile_vertex_program(const uint32_t* ucode, uint32_t start
     }
 }
 
+/* The same program written for the WebGPU backend: samplers are separate
+ * texture + sampler bindings. The Vulkan entry point above is unchanged. */
+VertexProgramInfo decompile_vertex_program_wgpu(const uint32_t* ucode, uint32_t start_slot) {
+    VertexProgramInfo info = decompile_vertex_program(ucode, start_slot);
+    if (!info.valid) return info;
+    try {
+        Decompiler d(ucode, start_slot);
+        d.set_wgpu_target(true);
+        return d.run();
+    } catch (...) {
+        return info;
+    }
 }
+
+}  // namespace gpu

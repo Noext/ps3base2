@@ -11,6 +11,7 @@
  * A path that stops calling cw::block_store makes this fail at the path's
  * name, which is the only shape that can be trusted at a run.
  */
+#include "runtime/compat.h"   /* setenv on Windows */
 #include "runtime/codewatch.h"
 #include "runtime/memory.h"
 #include "runtime/reservation.h"

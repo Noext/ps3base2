@@ -127,6 +127,7 @@ static const syscall_info k_syscall_spec[] = {
     { 146, "sys_time_set_current_time", 1 },
     { 147, "sys_time_get_timebase_frequency", 1 },
     { 148, "_sys_rwlock_trywlock", 1 },
+    { 149, "sys_time_get_system_time", 1 },
     { 150, "sys_raw_spu_create_interrupt_tag", 0 },
     { 151, "sys_raw_spu_set_int_mask", 0 },
     { 152, "sys_raw_spu_get_int_mask", 0 },
@@ -253,6 +254,7 @@ static const syscall_info k_syscall_spec[] = {
     { 451, "sys_overlay_unload_module", 0 },
     { 454, "sys_overlay_load_module_by_fd", 0 },
     { 461, "_sys_prx_get_module_id_by_address", 0 },
+    { 462, "_sys_prx_unknown_462", 0 },
     { 463, "_sys_prx_load_module_by_fd", 0 },
     { 464, "_sys_prx_load_module_on_memcontainer_by_fd", 0 },
     { 465, "_sys_prx_load_module_list", 1 },
@@ -461,6 +463,7 @@ static const syscall_info k_syscall_spec[] = {
     { 976, "sys_crypto_engine_create", 0 },
     { 977, "sys_crypto_engine_destroy", 0 },
     { 984, "sys_crypto_engine_random_generate", 0 },
+    { 988, "sys_dbg_register_ppu_exception_handler", 1 },
 };
 
 static const unsigned k_syscall_spec_count = (unsigned)(sizeof k_syscall_spec / sizeof k_syscall_spec[0]);

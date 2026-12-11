@@ -1,3 +1,5 @@
+#include "runtime/guest_argv.h"
+#include "runtime/stack_budget.h"
 #include "runtime/placement.h"
 #include "runtime/pgwrite.h"
 #include "runtime/cbwatch.h"
@@ -16,6 +18,9 @@
 #include "runtime/hooks.h"
 #include "runtime/memory.h"
 #include "gpu/presenter.h"
+#if defined(PS3BASE_HAVE_WGPU)
+#include "gpu/wgpu_backend.h"
+#endif
 #include "runtime/thread.h"
 #include "runtime/game_profile.h"
 
@@ -61,19 +66,7 @@ uint64_t rsx_flip_count();
 namespace {
 
 uint32_t push_strings(uint32_t& sp, const char* const* list, int count) {
-    uint32_t ptrs = 0;
-    std::vector<uint32_t> addrs;
-    for (int i = 0; i < count; i++) {
-        uint32_t len = static_cast<uint32_t>(std::strlen(list[i])) + 1;
-        sp -= (len + 15) & ~15u;
-        pgw::write(sp, list[i], len);
-        addrs.push_back(sp);
-    }
-    sp -= static_cast<uint32_t>((addrs.size() + 1) * 8 + 15) & ~15u;
-    ptrs = sp;
-    for (size_t i = 0; i < addrs.size(); i++) vm::write64(ptrs + static_cast<uint32_t>(i) * 8, addrs[i]);
-    vm::write64(ptrs + static_cast<uint32_t>(addrs.size()) * 8, 0);
-    return ptrs;
+    return guestargv::push_strings(sp, list, count);
 }
 
 }
@@ -270,6 +263,19 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(lvl, "debug")) logging::set_level(logging::Level::Debug);
     }
     LOG_INFO("main", "GOWA-pc: %u images, %u functions, %u imports, %u exports, root %s", image::image_count, image::function_count, image::import_count, image::export_count, loader::g_root.c_str());
+#if defined(PS3BASE_HAVE_WGPU)
+    /* PS3BASE_WGPU=1: bring the WebGPU device up beside Vulkan, before any
+     * guest code runs. Provenance: the backend comes from explore/rR2 of this
+     * repository, where it was measured on the web build; this call is what
+     * turns it from a translation unit into something the Windows binary
+     * actually exercises, on the D3D12 path the console requires. Inert, and
+     * silent, unless the variable is set. */
+    if (gpu::wgpu::enabled()) {
+        const bool ok = gpu::wgpu::init(1280, 720);
+        if (ok) LOG_INFO("wgpu", "device ready beside the Vulkan renderer");
+        else LOG_WARN("wgpu", "device init failed; Vulkan-only run");
+    }
+#endif
     /* Print the landmarks at boot, once, with their resolved addresses. A
      * landmark exists to make a later report readable, and a mapping that is
      * only visible when something goes wrong cannot be checked before it does.
@@ -504,7 +510,10 @@ int main(int argc, char** argv) {
             std::string line;
             for (uint32_t addr : peeks) {
                 char buf[32];
-                std::snprintf(buf, sizeof buf, " %x=%08x", addr, vm::read32(addr));
+                /* addr comes from GOWA_PEEK, which is typed by hand. An unmapped one would
+                 * fault inside the diagnostic that was supposed to report it. */
+                const uint32_t v = vm::range_mapped(addr, 4) ? vm::read32(addr) : 0u;
+                std::snprintf(buf, sizeof buf, " %x=%08x", addr, v);
                 line += buf;
             }
             LOG_INFO("peek", "%s", line.c_str());

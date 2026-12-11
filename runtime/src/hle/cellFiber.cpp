@@ -36,6 +36,7 @@
  * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellFiber.{h,cpp} and
  * refs/jdc-ps3recomp/libs/spurs/cellFiber.{h,c} -- not from memory.
  */
+#include "runtime/fiber_stack.h"
 #include "common.h"
 #include "runtime/host.h"
 #include "runtime/log.h"
@@ -43,7 +44,12 @@
 #include "runtime/thread.h"
 
 #include <setjmp.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <ucontext.h>
+#endif
 
 #include <atomic>
 #include <cstdlib>
@@ -118,8 +124,20 @@ struct Fiber {
      * the stack pointer of a suspended fibre); the STACK is borrowed from the
      * thread's reserve for the fibre's lifetime and given back when it
      * terminates. */
+#ifdef _WIN32
+    /* A Win32 fibre: its own stack and its own saved registers, switched with
+     * SwitchToFiber. MEASURED NEED: the POSIX path starts a fibre with
+     * makecontext, which does not exist here; doing it by hand -- setjmp onto a
+     * malloc'd stack -- would leave the TEB's stack bounds and the exception
+     * chain describing the old stack, and Windows assumes both.
+     * FIBER_FLAG_FLOAT_SWITCH is passed at creation so MXCSR and the x87 control
+     * word travel with the fibre: the guest sets rounding modes. */
+    void* win_fiber = nullptr;
+    void* host_stack = nullptr;   /* unused on Windows: the fibre owns its stack */
+#else
     ucontext_t host_ctx{};        /* used ONCE, to enter the fibre on its stack */
     void* host_stack = nullptr;   /* borrowed from ThreadState::stack_pool */
+#endif
     ppu::Context guest_ctx{};     /* the guest registers while this fibre is not running */
 
     /* Every switch AFTER the first goes through this, not through swapcontext.
@@ -134,8 +152,10 @@ struct Fiber {
      * makecontext is still used to ENTER a fibre the first time, because that is
      * what puts the stack pointer on the new stack; it costs once per fibre, not
      * once per switch. */
+#ifndef _WIN32
     jmp_buf host_jmp{};
     bool started = false;         /* has the trampoline saved host_jmp yet? */
+#endif
 };
 
 /* A thread's fibre state.
@@ -151,8 +171,14 @@ struct ThreadState {
     bool in_fiber = false;
     int current = -1;
     std::vector<Fiber> fibers;   /* index == guest CellFiberPpu handle, stable */
+#ifdef _WIN32
+    /* The thread's own fibre, created by ConvertThreadToFiberEx on the first
+     * switch: SwitchToFiber needs a fibre to come back to. */
+    void* win_scheduler = nullptr;
+#else
     ucontext_t scheduler_ctx{};
     jmp_buf scheduler_jmp{};      /* where a yielding fibre returns to */
+#endif
     ppu::Context* live_ctx = nullptr;  /* the thread's ctx, so we can save and restore */
     uint32_t scheduler_ea = 0;
     /* Host stacks handed back by terminated fibres, reused by the next
@@ -195,8 +221,14 @@ void fiber_to_trampoline() { fiber_trampoline(); }
  * frame's back-chain word, and a zero there is the fault at guest 0x10. A fibre
  * has no caller, so the chain points at itself and the read stays in its stack. */
 void prepare_guest_stack(Fiber& f, ppu::Context& c) {
-    const uint32_t top = (f.stack_lo + f.stack_size) & ~0xFull;
-    const uint32_t sp = top - 0x100;
+    /* The arithmetic lives in runtime/fiber_stack.h with a test: the reserved area must
+     * lie inside the title's buffer. The handler already refuses anything under 0x1000,
+     * but that check and this arithmetic were in different places with nothing tying them. */
+    const uint32_t sp = fiberstack::sp_of(f.stack_lo, f.stack_size);
+    if (!fiberstack::sp_fits(f.stack_lo, f.stack_size)) {
+        LOG_WARN("cellFiber", "fibre stack 0x%08x+0x%x cannot hold the reserved area", f.stack_lo, f.stack_size);
+        return;
+    }
     c.gpr[1] = sp;
     vm::write64(sp, sp);   /* back chain: a valid pointer, not 0 */
     c.lr = 0;
@@ -226,6 +258,22 @@ void suspend_guest(Fiber& f) {
  * The contract: switch_to_fiber returns when the fibre yields or terminates,
  * with the scheduler's registers restored. */
 void switch_to_fiber(ThreadState* st, Fiber& f) {
+#ifdef _WIN32
+    /* FIBER_FLAG_FLOAT_SWITCH on both sides: the scheduler's own fibre is made
+     * here, on first use, with the same flag, so a rounding mode the guest set
+     * before the switch is still there after it.
+     *
+     * A terminated fibre is deleted HERE and not in the trampoline: a fibre
+     * cannot delete itself, and the switch back is exactly the point where it is
+     * no longer running. Deleting it returns its 256 KB instead of keeping it
+     * alive for the life of the process. */
+    if (!st->win_scheduler) st->win_scheduler = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+    SwitchToFiber(f.win_fiber);
+    if (f.state == State::Terminated && f.win_fiber) {
+        DeleteFiber(f.win_fiber);
+        f.win_fiber = nullptr;
+    }
+#else
     /* st->scheduler_jmp must be valid BEFORE the fibre can yield, on the first
      * entry as well as later ones. MEASURED: the first version only set it on the
      * non-first path, so the very first Yield did _longjmp into an uninitialised
@@ -242,6 +290,7 @@ void switch_to_fiber(ThreadState* st, Fiber& f) {
             _longjmp(f.host_jmp, 1);
         }
     }
+#endif
     /* Reached when a fibre yielded or terminated and resumed us. */
 }
 
@@ -252,10 +301,16 @@ void switch_to_fiber(ThreadState* st, Fiber& f) {
  * optimise away the code after the call -- the yield would have looked like the
  * end of the fibre. */
 void yield_to_scheduler(ThreadState* st, Fiber& f) {
+#ifdef _WIN32
+    (void)f;
+    SwitchToFiber(st->win_scheduler);
+    /* SwitchToFiber came back here: the scheduler resumed this fibre. */
+#else
     if (_setjmp(f.host_jmp) == 0) {
         _longjmp(st->scheduler_jmp, 1);
     }
     /* _longjmp came back here: the scheduler resumed this fibre. */
+#endif
 }
 
 void fiber_trampoline() {
@@ -263,13 +318,17 @@ void fiber_trampoline() {
     if (!st || st->current < 0) return;
     Fiber& f = st->fibers[static_cast<size_t>(st->current)];
     f.state = State::Running;
+#ifndef _WIN32
     /* From here on this fibre can be suspended and resumed: the save point is
      * taken before the guest entry runs, so a yield resumes INSIDE the guest
-     * call chain with the C++ frames on this stack intact. */
+     * call chain with the C++ frames on this stack intact. On Windows the save
+     * point IS the fibre: SwitchToFiber restores this stack, so no setjmp is
+     * needed and there is no "first entry" case to tell apart. */
     if (_setjmp(f.host_jmp) != 0) {
         /* resumed after a yield: fall through into the guest code below */
     }
     f.started = true;
+#endif
     if (st->live_ctx) {
         prepare_guest_stack(f, *st->live_ctx);
         st->live_ctx->gpr[3] = f.arg;
@@ -284,6 +343,7 @@ void fiber_trampoline() {
     f.state = State::Terminated;
     st->in_fiber = false;
     st->current = -1;
+#ifndef _WIN32
     /* The fibre is done with its host stack. Give it back to the thread's
      * reserve so the next CreateFiber reuses it instead of allocating 256 KB.
      * This is the fix for the leak: the old code never freed it at all. */
@@ -294,6 +354,11 @@ void fiber_trampoline() {
     /* Return to the scheduler with the syscall-free switch. The fibre is
      * Terminated, so nothing will resume this host_jmp again. */
     _longjmp(st->scheduler_jmp, 1);
+#else
+    /* The fibre owns its stack, and a fibre cannot delete itself: the scheduler
+     * deletes it on the way back (see switch_to_fiber). */
+    SwitchToFiber(st->win_scheduler);
+#endif
     std::abort();   /* not reached */
 }
 
@@ -420,6 +485,19 @@ HLE_FUNC(cellFiber, cellFiberPpuCreateFiber) {
     f.guest_fiber = fiber_ea;
     f.priority = priority;
 
+#ifdef _WIN32
+    /* CreateFiberEx allocates and commits the stack itself, so the thread's pool
+     * of host stacks is not used on Windows: a terminated fibre is deleted by
+     * the scheduler, outside the fibre, which returns the same memory to the
+     * heap.
+     *
+     * The trampoline takes no arguments: it reads st->current, which RunFibers
+     * sets immediately before switching. Passing the index would need it split
+     * into an integer-sized pointer and is one more place to get wrong. */
+    f.win_fiber = CreateFiberEx(0, FIBER_HOST_STACK, FIBER_FLAG_FLOAT_SWITCH,
+                                reinterpret_cast<LPFIBER_START_ROUTINE>(&fiber_trampoline), nullptr);
+    if (!f.win_fiber) return ret(ctx, CELL_FIBER_ERROR_NOMEM);
+#else
     /* Take a stack from the thread's reserve, or allocate one on first use. The
      * pool is what makes this reuse rather than leak: a terminated fibre gives
      * its stack back (release_fiber_stack), and the next CreateFiber takes it. */
@@ -442,7 +520,9 @@ HLE_FUNC(cellFiber, cellFiberPpuCreateFiber) {
      * sets immediately before switching. Passing the index through makecontext
      * would need it split into ints and is one more place to get wrong. */
     makecontext(&f.host_ctx, fiber_to_trampoline, 0);
+#endif
 
+    if (!vm::range_mapped(fiber_ea, 4)) return ret(ctx, -1);
     vm::write32(fiber_ea, handle);
     LOG_INFO("cellFiber", "HLE CreateFiber #%u entry=0x%08x arg=0x%llx stack=0x%08x+0x%x prio=%u -> CELL_OK",
              handle, entry, static_cast<unsigned long long>(arg), ea_stack, size_stack, priority);
@@ -662,12 +742,19 @@ HLE_FUNC(cellFiber, cellFiberPpuExit) {
     f.state = State::Terminated;
     st->current = -1;
     st->in_fiber = false;
+#ifdef _WIN32
+    /* The scheduler deletes the fibre on the way back (switch_to_fiber); its
+     * stack is the fibre's own, so there is nothing to pool here. */
+    (void)f;
+    SwitchToFiber(st->win_scheduler);
+#else
     /* Exit is the last thing this fibre does; give its stack back first. */
     if (f.host_stack) {
         st->stack_pool.push_back(f.host_stack);
         f.host_stack = nullptr;
     }
     _longjmp(st->scheduler_jmp, 1);
+#endif
     ret(ctx, 0);
 }
 

@@ -1,3 +1,4 @@
+#include "runtime/rtc_datetime.h"
 #include "common.h"
 
 /* cellRtc: real-time clock. The title calls these while setting up a world and
@@ -18,17 +19,41 @@ namespace {
 
 constexpr uint64_t RTC_MAGIC_OFFSET = 62135596800000000ull;  /* 1970-01-01 in ticks */
 
-void fill_now(uint32_t p) {
+/* The guard lives in the function that writes, both here and in fill_now: a composed
+ * writer is still a writer, and the detector cannot see a guard one call frame up. */
+bool write_date(uint32_t p, const std::tm& tm, uint32_t usec) {
+    if (!vm::range_mapped(p, rtcdt::kDateTimeBytes)) return false;
+    vm::write16(p + rtcdt::kYearOffset, static_cast<uint16_t>(tm.tm_year + 1900));
+    vm::write16(p + rtcdt::kYearOffset + 2, static_cast<uint16_t>(tm.tm_mon + 1));
+    vm::write16(p + rtcdt::kYearOffset + 4, static_cast<uint16_t>(tm.tm_mday));
+    vm::write16(p + rtcdt::kYearOffset + 6, static_cast<uint16_t>(tm.tm_hour));
+    vm::write16(p + rtcdt::kYearOffset + 8, static_cast<uint16_t>(tm.tm_min));
+    vm::write16(p + rtcdt::kYearOffset + 10, static_cast<uint16_t>(tm.tm_sec));
+    vm::write32(p + rtcdt::kMicrosecondOffset, usec);
+    return true;
+}
+
+/* localtime, portably. The UCRT spells it localtime_s with the arguments
+ * swapped and has no localtime_r; POSIX has the opposite. Both call sites in
+ * this file go through here so the pair cannot drift. */
+bool local_time(std::time_t t, std::tm& out) {
+#ifdef _WIN32
+    return localtime_s(&out, &t) == 0;
+#else
+    return localtime_r(&t, &out) != nullptr;
+#endif
+}
+
+bool fill_now(uint32_t p) {
+    /* The guard belongs HERE, not at the two call sites: a guard at every caller is a
+     * convention the next caller breaks. Returns false when the caller structure does
+     * not span what we write. */
+    if (!vm::range_mapped(p, rtcdt::kDateTimeBytes)) return false;
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
-    localtime_r(&t, &tm);
-    vm::write16(p + 0, static_cast<uint16_t>(tm.tm_year + 1900));
-    vm::write16(p + 2, static_cast<uint16_t>(tm.tm_mon + 1));
-    vm::write16(p + 4, static_cast<uint16_t>(tm.tm_mday));
-    vm::write16(p + 6, static_cast<uint16_t>(tm.tm_hour));
-    vm::write16(p + 8, static_cast<uint16_t>(tm.tm_min));
-    vm::write16(p + 10, static_cast<uint16_t>(tm.tm_sec));
-    vm::write32(p + 12, 0);
+    local_time(t, tm);
+    return write_date(p, tm, 0);
+    return true;
 }
 
 uint64_t now_ticks() {
@@ -39,21 +64,21 @@ uint64_t now_ticks() {
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClockLocalTime) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
-    fill_now(p);
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010602));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClock) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
-    fill_now(p);
+    if (!p) return ret(ctx, static_cast<int32_t>(0x80010602));
+    if (!fill_now(p)) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentTick) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 8)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p || !vm::range_mapped(p, 8)) return ret(ctx, static_cast<int32_t>(0x80010602));
     vm::write64(p, now_ticks());
     ret(ctx, 0);
 }
@@ -61,19 +86,13 @@ HLE_FUNC(cellRtc, cellRtcGetCurrentTick) {
 HLE_FUNC(cellRtc, cellRtcSetTick) {
     const uint32_t p = a32(ctx, 0);
     const uint32_t src = a32(ctx, 1);
-    if (!p || !src || !vm::range_mapped(p, 18) || !vm::range_mapped(src, 8))
-        return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p || !src || !vm::range_mapped(p, rtcdt::kDateTimeBytes) || !vm::range_mapped(src, 8))
+        return ret(ctx, static_cast<int32_t>(0x80010602));
     const uint64_t ticks = vm::read64(src);
     const std::time_t secs = static_cast<std::time_t>((ticks - RTC_MAGIC_OFFSET) / 1000000ull);
     std::tm tm{};
-    localtime_r(&secs, &tm);
-    vm::write16(p + 0, static_cast<uint16_t>(tm.tm_year + 1900));
-    vm::write16(p + 2, static_cast<uint16_t>(tm.tm_mon + 1));
-    vm::write16(p + 4, static_cast<uint16_t>(tm.tm_mday));
-    vm::write16(p + 6, static_cast<uint16_t>(tm.tm_hour));
-    vm::write16(p + 8, static_cast<uint16_t>(tm.tm_min));
-    vm::write16(p + 10, static_cast<uint16_t>(tm.tm_sec));
-    vm::write32(p + 12, static_cast<uint32_t>(ticks % 1000000ull));
+    local_time(secs, tm);
+    if (!write_date(p, tm, static_cast<uint32_t>(ticks % 1000000ull))) return ret(ctx, static_cast<int32_t>(0x80010602));
     ret(ctx, 0);
 }
 
@@ -83,7 +102,7 @@ HLE_FUNC(cellRtc, cellRtcGetDayOfWeek) {
     const int month = static_cast<int32_t>(a32(ctx, 1));
     const int day = static_cast<int32_t>(a32(ctx, 2));
     if (month < 1 || month > 12 || day < 1 || day > 31)
-        return ret(ctx, static_cast<int32_t>(0x80010502));
+        return ret(ctx, static_cast<int32_t>(0x80010602));
     std::tm tm{};
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;

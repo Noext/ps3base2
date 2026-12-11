@@ -133,11 +133,19 @@ public:
         return assemble(body.str());
     }
 
+    /* Turn on the separate texture + sampler emission. Called once, before
+     * run(), by the WebGPU entry point. */
+    void set_wgpu_target(bool on) { wgpu_target_ = on; }
+
     uint32_t texture_mask() const { return used_tex_; }
 
 private:
     const FpWordReader& read_;
     FragmentProgramKey key_;
+    /* True when the GLSL is destined for the WebGPU backend: samplers are
+     * then emitted as separate texture + sampler bindings. Off for Vulkan,
+     * which keeps the combined form it has always used. */
+    bool wgpu_target_ = false;
     const Layout& l_;
     uint32_t current_literal_ = 0;
     uint32_t used_tex_ = 0;
@@ -188,6 +196,16 @@ private:
     }
 
     uint32_t dim(uint32_t unit) const { return (key_.texture_dims >> (unit * 2)) & 3; }
+
+    /* The value passed to texture()/textureLod()/textureGrad(). On the Vulkan
+     * target it is the combined sampler; on the WebGPU target it is the
+     * texture/sampler pair combined at the call, which is what keeps the
+     * resulting SPIR-V free of OpTypeSampledImage variables. */
+    std::string sampler(uint32_t unit) const {
+        if (!wgpu_target_) return "tex" + std::to_string(unit);
+        static const char* fns[4] = {"sampler1D", "sampler2D", "samplerCube", "sampler3D"};
+        return std::string(fns[dim(unit)]) + "(tex" + std::to_string(unit) + ", tex" + std::to_string(unit) + "_samp)";
+    }
 
     std::string input(uint32_t attr) {
         switch (attr) {
@@ -241,7 +259,7 @@ private:
     std::string tex(const Slot& sl, uint32_t op) {
         uint32_t unit = (sl.w[0] >> 17) & 0xF;
         used_tex_ |= 1u << unit;
-        std::string s = "tex" + std::to_string(unit);
+        std::string s = sampler(unit);
         std::string a = src(sl, 0);
         std::string r;
         if (((key_.shadow >> unit) & 1) && dim(unit) == 1) {
@@ -337,6 +355,13 @@ private:
         return "cctest(CC[" + std::to_string(sel) + "]" + sw + ", " + std::to_string(bits) + ")";
     }
 
+    /* 0.8.279.0: le mode "depth replace" (FP_CONTROL bits 0xE) n'ecrit
+     * gl_FragDepth que si le programme ecrit reellement r1 ; sinon le
+     * materiel RSX garde la profondeur interpolee. Ecrire r1.z=0 (registre
+     * declare a zero) posait une profondeur 0 : les ombres passaient devant
+     * toute la scene (LessEqual vrai partout). */
+    bool writes_r1_ = false;
+
     void emit_op(std::ostream& o, const Slot& sl, uint32_t op, const std::string& ind) {
         uint32_t bits = (sl.w[1] >> 18) & 7;
         if (bits == 0) return;
@@ -368,6 +393,7 @@ private:
         uint32_t mask = (d >> 9) & 0xF;
         bool no_dest = (d >> 30) & 1;
         uint32_t dst_idx = (d >> 1) & 0x3F;
+        if (!no_dest && (dst_idx >> 1) == 1) writes_r1_ = true;
         bool alias_dst = !no_dest && aliased(fp16, dst_idx);
         std::string dst = alias_dst ? "hv" : reg_name(fp16, dst_idx);
         if (alias_dst) o << in << "vec4 hv = " << reg_name(true, dst_idx) << ";\n";
@@ -430,6 +456,12 @@ private:
         for (uint32_t u = 0; u < 16; u++) {
             if (!(used_tex_ & (1u << u))) continue;
             static const char* types[4] = {"sampler1D", "sampler2D", "samplerCube", "sampler3D"};
+            /* The WebGPU target takes texture and sampler as SEPARATE bindings:
+             * a combined sampler becomes one OpTypeSampledImage variable, and
+             * naga rejects that ("invalid id"). The texture keeps the binding the
+             * Vulkan path uses, and the sampler goes 64 above it, which is the
+             * layout wgpu_backend.cpp creates. The Vulkan target is untouched. */
+            static const char* tex_types[4] = {"texture1D", "texture2D", "textureCube", "texture3D"};
             bool shadow = ((key_.shadow >> u) & 1) && dim(u) == 1;
             if (wgsl_target()) {
                 /* WGSL has no combined sampler: two bindings, combined at the
@@ -438,6 +470,14 @@ private:
                  * already builds (B_FP_TEX 48, B_FP_SMP 64). */
                 s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (shadow ? "texture2DShadow" : "texture2D") << " tex" << u << ";\n";
                 s << "layout(set = 0, binding = " << (96 + u) << ") uniform " << (shadow ? "samplerShadow" : "sampler") << " smp" << u << ";\n";
+            } else if (wgpu_target_) {
+                /* The wgpu/SPIR-V target takes the same split bindings as the
+                 * WGSL one, but keeps the GLSL type of each texture so a 1D or
+                 * cube fetch still compiles. Kept as a separate target from the
+                 * WGSL one on purpose: WGSL is text, this is GLSL handed to
+                 * glslang for SPIR-V 1.5, which naga accepts. */
+                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << tex_types[dim(u)] << " tex" << u << ";\n";
+                s << "layout(set = 0, binding = " << (32 + u + 64) << ") uniform sampler tex" << u << "_samp;\n";
             } else {
                 s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (shadow ? "sampler2DShadow" : types[dim(u)]) << " tex" << u << ";\n";
             }
@@ -497,6 +537,15 @@ private:
         }
         s << "    if ((fflags.w & 1u) != 0u) out_color0 = vec4(1.0, 0.0, 1.0, 1.0);\n";
         s << "    if ((fflags.w & 2u) != 0u) out_color0 = vec4(c0.rgb, 1.0);\n";
+        /* GOWA_FP_DEBUG=4/8/16: show ONE input of the program instead of its
+         * result. Measured context: with the mirror, the geometry covers 52% of
+         * the target (magenta forced at the output) while the computed colour is
+         * black (c0.rgb forced at the output), so exactly one of the program's
+         * inputs is arriving as zero. These three tell which, by looking at the
+         * picture instead of reading registers. */
+        s << "    if ((fflags.w & 4u) != 0u) out_color0 = vec4(in_col0.rgb, 1.0);\n";
+        s << "    if ((fflags.w & 8u) != 0u) out_color0 = vec4(in_tex0.xy, 0.0, 1.0);\n";
+        s << "    if ((fflags.w & 16u) != 0u) out_color0 = vec4(fc[0].rgb, 1.0);\n";
         /* PS3BASE_FS_DEBUG: replace the final colour with one chosen input, to
          * tell a correct input apart from a wrong one by looking at the screen.
          * Read once; the caller filters by shader hash. */
@@ -517,7 +566,7 @@ private:
             else if (std::strcmp(dbg, "color") == 0)
                 s << "    out_color0 = texture(tex7, in_tex0.zwzz.x);\n";
         }
-        if (key_.control & 0xE) s << "    gl_FragDepth = r1.z;\n";
+        if ((key_.control & 0xE) && writes_r1_) s << "    gl_FragDepth = r1.z;\n";
         s << "}\n";
         return s.str();
     }
@@ -537,11 +586,12 @@ FragmentProgramInfo analyse_fragment_program(const FpWordReader& read) {
     return info;
 }
 
-FragmentProgramInfo decompile_fragment_program(const FpWordReader& read, const FragmentProgramKey& key) {
+static FragmentProgramInfo decompile_impl(const FpWordReader& read, const FragmentProgramKey& key, bool wgpu_target) {
     Layout l = layout(read);
     FragmentProgramInfo info;
     if (!l.valid) return info;
     Decompiler d(read, key, l);
+    d.set_wgpu_target(wgpu_target);
     info.glsl = d.run();
     info.literal_slots = l.literal_slots;
     info.texture_mask = d.texture_mask();
@@ -552,4 +602,12 @@ FragmentProgramInfo decompile_fragment_program(const FpWordReader& read, const F
     return info;
 }
 
+FragmentProgramInfo decompile_fragment_program(const FpWordReader& read, const FragmentProgramKey& key) {
+    return decompile_impl(read, key, false);
 }
+
+FragmentProgramInfo decompile_fragment_program_wgpu(const FpWordReader& read, const FragmentProgramKey& key) {
+    return decompile_impl(read, key, true);
+}
+
+}  // namespace gpu

@@ -628,10 +628,10 @@ public:
             t.write_channel(ch, value);
         } else if (ch == 26) {
             uint32_t tag = value & 31;
-            auto st = t.stalled[tag];
-            if (st.active) walk_list(st.lsa, st.list, st.remaining, [&](uint32_t ea, uint32_t l, uint32_t n) { if (((st.cmd & 0xF0) == 0x40)) seed(ea, l, n); });
+            auto& st = t.lists.slot[tag];   /* was t.stalled[tag]: the stall state moved into ListStallTable */
+            if (st.active) walk_list(st.cursor.lsa, st.cursor.list, st.cursor.remaining, [&](uint32_t ea, uint32_t l, uint32_t n) { if (((st.cmd & 0xF0) == 0x40)) seed(ea, l, n); });
             t.write_channel(ch, value);
-            if (st.active) walk_list(st.lsa, st.list, st.remaining, [&](uint32_t ea, uint32_t l, uint32_t n) { if (((st.cmd & 0xF0) == 0x40) && ea < 0xF0000000u) check(l, n); });
+            if (st.active) walk_list(st.cursor.lsa, st.cursor.list, st.cursor.remaining, [&](uint32_t ea, uint32_t l, uint32_t n) { if (((st.cmd & 0xF0) == 0x40) && ea < 0xF0000000u) check(l, n); });
         } else if (ch == 21) {
             uint32_t cmd = value & 0xFF, lsa = mfc[0] & 0x3FFFF, ea = mfc[2], size = mfc[3];
             bool list = (cmd & 0x04) && cmd < 0x50;
@@ -666,7 +666,7 @@ public:
         Replay::write_channel(ch, value);
     }
     bool live_count(uint32_t ch) const {
-        return ch == 24 ? t.tag_stat_count : ch == 25 ? t.stall_stat_count : t.atomic_stat_count;
+        return ch == 24 ? t.tag.stat_count : ch == 25 ? t.stall_stat_count : t.atomic_stat_count;   /* tag_stat_count moved into TagState */
     }
     uint32_t read_channel(uint32_t ch) override {
         if ((ch == 24 || ch == 25 || ch == 27) && pos < cap.events.size()) {

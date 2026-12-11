@@ -42,6 +42,13 @@ void profile_thread(void* native, const char* name);
 
 namespace rdcapture { void maybe_capture(uint64_t flips); }
 
+namespace hle {
+void gcm_call_flip_handler(ppu::Context& ctx, uint8_t* base);
+/* Queue the handlers the title registered, for delivery on a guest thread. */
+void gcm_post_flip();
+void gcm_post_vblank();
+}  // namespace hle
+
 namespace lv2 {
 
 struct RsxState {
@@ -208,7 +215,32 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
         uint32_t v = static_cast<uint32_t>(a4);
         uint32_t buffer = (v & 0x80000000u) ? (v & 0xF) : 0;
         if ((v & 0x80000000u) && buffer > 7) buffer = vm::read32(head_addr(head) + 0x14);
-        if (!gpu::rsx::present(buffer)) gpu::flip(buffer);
+        /* PS3BASE_FLIP_COUNT: how many 0x102 packets present, and how many fall
+         * back to gpu::flip() (which does NOT present). The guest issues flips at
+         * ~60/s by its own timestamps while the window shows 24.9, so the question
+         * is whether the difference is lost here or further down. */
+        static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
+        const bool presented = gpu::rsx::present(buffer);
+        /* A console calls the title's flip handler once per presented frame. The address is
+         * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
+         * the callback was stored and never invoked, so a signal the world waits for was
+         * never raised. See docs/perf/0081 and 0082. */
+        /* The title registered a flip handler and a real console calls it once per
+         * presented frame. Delivered on a guest thread (stack + TOC + TLS), because a
+         * fresh Context on this thread has r1 = 0 and killed the title after one frame.
+         * Measured before: both handlers registered at t=0.06 and never called, the
+         * world never advanced (~0.15 draw per frame, black panel, Wine and console). */
+        hle::gcm_post_flip();
+        if (!presented) gpu::flip(buffer);
+        if (flip_count) {
+            static std::atomic<uint64_t> ok{0}, no{0};
+            (presented ? ok : no).fetch_add(1, std::memory_order_relaxed);
+            const uint64_t n = ok.load() + no.load();
+            if ((n % 300) == 0)
+                LOG_INFO("flipcount", "packets %llu  presented %llu  fallback %llu",
+                         (unsigned long long)n, (unsigned long long)ok.load(),
+                         (unsigned long long)no.load());
+        }
         if (hooks::fps_unlock_active()) {
             static int64_t next_flip = 0;
             double target = hooks::fps_unlock_target();
@@ -293,10 +325,17 @@ std::atomic<uint64_t> g_method_counts[0x4000];
 uint64_t g_sema_ticks = 0, g_sema_waits = 0;
 
 void execute(uint32_t reg, uint32_t arg) {
-    std::atomic<uint64_t>& mc = g_method_counts[(reg >> 2) & 0x3FFF];
-    mc.store(mc.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-    g_rsx.last_method.store(reg, std::memory_order_relaxed);
-    g_rsx.last_arg.store(arg, std::memory_order_relaxed);
+    /* 0.8.205.0: compteurs de diagnostic (histogramme par registre +
+     * dernier registre/arg) derriere un drapeau lu une fois. En production
+     * UWP ils ne sont jamais poses: execute() ne paie plus 3 atomiques
+     * par methode. Pose, comportement identique a avant. */
+    static const bool method_stats = std::getenv("PS3BASE_RSX_METHOD_STATS") != nullptr;
+    if (method_stats) {
+        std::atomic<uint64_t>& mc = g_method_counts[(reg >> 2) & 0x3FFF];
+        mc.store(mc.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        g_rsx.last_method.store(reg, std::memory_order_relaxed);
+        g_rsx.last_arg.store(arg, std::memory_order_relaxed);
+    }
     if (reg >= 0xE000) LOG_DEBUG("rsx", "driver method 0x%04x arg 0x%08x", reg, arg);
     static const double trace_at = std::getenv("GOWA_RSX_TRACE") ? std::atof(std::getenv("GOWA_RSX_TRACE")) : -1.0;
     static const double trace_end = std::getenv("GOWA_RSX_TRACE_END") ? std::atof(std::getenv("GOWA_RSX_TRACE_END")) : 1e9;
@@ -447,6 +486,13 @@ struct LineReader {
 void fifo_thread() {
     host::set_thread_name("RSX FIFO");
     placement::apply("fifo");
+    /* 0.8.145.0 ENV CONSOLE: placement epingle etait coupe (GOWA_PLACE=off)
+     * par crainte d epingler hors du conteneur -- ce qui laisse le thread
+     * FIFO a priorite normale, en concurrence avec tout le reste sur les
+     * coeurs limites. Priorite haute posee directement (mesure avant/apres
+     * ledger/drawprof en jeu). Sans affinite: le masque du conteneur reste
+     * libre de placer. */
+    host::set_priority(THREAD_PRIORITY_HIGHEST);
     g_fifo_handle = host::current_native();
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
     LOG_INFO("rsx", "null RSX FIFO thread started");
@@ -455,7 +501,12 @@ void fifo_thread() {
     static const uint64_t idle_us = std::getenv("GOWA_FIFO_IDLE_US") ? std::strtoull(std::getenv("GOWA_FIFO_IDLE_US"), nullptr, 0) : 1000;
     uint64_t idle_since = 0, idle_ticks = 0, sleeps = 0, window_start = host::qpc();
     uint64_t window_tsc = __rdtsc(), exec_tsc = 0, methods = 0;
+    uint64_t store_last = 0;
     uint64_t kind_tsc[5] = {}, kind_n[5] = {};
+    /* 0.8.163.0 SONDE RESIDU (3): temps FIFO hors execution de paquets
+     * (boucle, lectures, classement) et boucles sans paquet. Permet de
+     * nommer le residu slowframe ~=36 ms/trame hors draw/fence/present. */
+    uint64_t loop_tsc = 0, loop_n = 0, empty_n = 0;
     auto idle_wait = [&](uint32_t spins) {
         if (!idle_since) idle_since = host::qpc();
         if (++idle < spins) {
@@ -492,6 +543,18 @@ void fifo_thread() {
                 kind_tsc[k] = kind_n[k] = 0;
             }
             LOG_INFO("rsx", "fifo 5s packets:%s", split.c_str());
+            /* 0.8.163.0 SONDE RESIDU: part hors paquets = 100 - methods - idle - sema. */
+            {
+                const double dtsc = double(tsc - window_tsc);
+                LOG_INFO("rsx", "fifo residu 5s: horspaquets %.1f%% boucles %.0fk/s vides %.0fk/s", 100.0 - 100.0 * double(exec_tsc) / dtsc - 100.0 * idle_ticks / span - 100.0 * g_sema_ticks / span, loop_n * double(host::qpf()) / span / 1000.0, empty_n * double(host::qpf()) / span / 1000.0);
+                loop_tsc = loop_n = empty_n = 0;
+            }
+            if (const char* sp = std::getenv("GOWA_STORE_PROBE"); sp && *sp && std::string(sp) != "0") {
+                const uint64_t calls = rsv::store_calls();
+                LOG_INFO("rsx", "store 5s: %llu calls total, %.0fk/s in this window",
+                         static_cast<unsigned long long>(calls), double(calls - store_last) * double(host::qpf()) / span / 1000.0);
+                store_last = calls;
+            }
             window_start = now;
             window_tsc = tsc;
             idle_ticks = sleeps = g_sema_ticks = g_sema_waits = exec_tsc = methods = 0;
@@ -503,7 +566,8 @@ void fifo_thread() {
      * spins on idle_wait), a FIFO whose contents are not methods, or a get
      * pointing somewhere io_to_ea cannot translate. Printing the two counters
      * and the first words at get tells them apart in one line. */
-    if (std::getenv("PS3BASE_FIFO_DUMP")) {
+    static const bool fifo_dump = std::getenv("PS3BASE_FIFO_DUMP") != nullptr;  /* hoiste: lu une fois, pas par iteration */
+    if (fifo_dump) {
         static std::atomic<int> dn{0};
         const int k = dn.fetch_add(1, std::memory_order_relaxed);
         if (k < 6) {
@@ -519,6 +583,7 @@ void fifo_thread() {
     uint32_t put = vm::read32(ctrl + 0x40);
         uint32_t get = vm::read32(ctrl + 0x44);
         if (get == put) {
+            empty_n++;  /* 0.8.163.0 */
             idle_wait(256);
             continue;
         }
@@ -527,6 +592,7 @@ void fifo_thread() {
             idle_since = 0;
         }
         idle = 0;
+        const uint64_t seg_t0 = __rdtsc();  /* 0.8.163.0: borne segment hors exec */
         static uint32_t hist_get[64], hist_cmd[64], hist_put[64];
         static uint32_t hist_n = 0;
         uint32_t ea = io_to_ea(get);
@@ -664,6 +730,8 @@ void fifo_thread() {
             }
         }
         uint64_t dx = __rdtsc() - x0;
+        loop_tsc += (__rdtsc() - seg_t0) - dx;  /* 0.8.163.0: temps hors execution de cette iteration */
+        loop_n++;
         exec_tsc += dx;
         methods += count;
         uint32_t end = noninc ? method + 4 : method + count * 4;
@@ -683,9 +751,30 @@ void fifo_thread() {
                 auto unit_enabled = [&](uint32_t u) { return (reg(0x1A0C + u * 0x20) >> 31) & 1u; };
                 uint32_t te = 0;
                 for (uint32_t u = 0; u < 4; u++) if (unit_enabled(u)) te |= 1u << u;
-                LOG_INFO("draw", "prim 0x%x idx 0x%x/%u vtx 0x%x target 0x%x %ux%u tex %s",
+                /* The surface registers, at the offsets the method table gives
+                 * them (refs/rpcs3/rpcs3/Emu/RSX/gcm_enums.h:560-570):
+                 *   0x0200 SURFACE_CLIP_HORIZONTAL  origin_x | width<<16
+                 *   0x0204 SURFACE_CLIP_VERTICAL    origin_y | height<<16
+                 *   0x0208 SURFACE_FORMAT           colour/depth format, NOT a size
+                 *   0x020C SURFACE_PITCH_A          pitch, NOT a height
+                 *   0x0220 SURFACE_COLOR_TARGET     0 = surface A
+                 *   0x0210 SURFACE_COLOR_AOFFSET    where the colour surface is
+                 * The previous line read 0x0200 as an address, 0x0208 as a width
+                 * and 0x020C as a height, so it printed "0x0 151650632x5120" --
+                 * a format and a pitch dressed as a target. That is what sent
+                 * the diagnosis after a corrupt surface that was never corrupt:
+                 * an instrument that misnames its own registers is worse than
+                 * none, because its numbers look like evidence. */
+                const uint32_t clip_h = reg(0x0200);
+                const uint32_t clip_v = reg(0x0204);
+                const uint32_t surf_fmt = reg(0x0208);
+                const uint32_t surf_pitch = reg(0x020C);
+                const uint32_t surf_target = reg(0x0220);
+                const uint32_t surf_off = reg(0x0210);
+                LOG_INFO("draw", "prim 0x%x idx 0x%x/%u vtx 0x%x target %u off 0x%x %ux%u pitch %u fmt 0x%x tex %s",
                          reg(0x1808), reg(0x1674), reg(0x1678) & 0xFFFF, reg(0x1680),
-                         reg(0x0200), reg(0x0208), reg(0x020C), te ? "on" : "off");
+                         surf_target, surf_off,
+                         clip_h >> 16, clip_v >> 16, surf_pitch, surf_fmt, te ? "on" : "off");
                 /* Which texture is actually bound, per unit. The text runs use a
                  * specific atlas; if the bound address or format is not that
                  * atlas, the striping comes from a wrong binding, not from the
@@ -719,10 +808,81 @@ void fifo_thread() {
 void vblank_thread() {
     host::set_thread_name("RSX VBlank");
     placement::apply("vblank");
+    /* 59.94 Hz is the console's NTSC field rate, and it is what
+     * cellVideoOutGetState reports (flag 0x0001). GOWA_VBLANK_HZ exists to
+     * TEST the other case: this title is the European build, and several
+     * unverified reports say San Andreas runs at 25 fps in PAL 50 Hz. The
+     * measurement it enables is whether the game's own pacing follows the
+     * field rate. It is a measurement knob, not a behaviour change: unset,
+     * the period is the console's 16683333 ns exactly as before. */
+    static const uint64_t period_ns = [] {
+        const char* e = std::getenv("GOWA_VBLANK_HZ");
+        const double hz = e ? std::atof(e) : 0.0;
+        if (hz >= 20.0 && hz <= 240.0) return static_cast<uint64_t>(1e9 / hz);
+        return static_cast<uint64_t>(16683333);
+    }();
+    /* --- Sonde de cadence (GOWA_CADENCE_PROBE=1) -------------------------
+     * Mesure demandee : la cible de cadence du titre est un global (0xB89288),
+     * le drapeau PAL un octet (0xA4E89B) et le mode video un int (0xC24CC8).
+     * On les relit une fois par seconde, avec l'horloge du run et le nombre de
+     * flips, pour savoir si et quand le titre bascule de 30 a 25 images/s.
+     * Desactivee par defaut : sans la variable, rien ne change. */
+    const bool cadence_probe = [] {
+        const char* e = std::getenv("GOWA_CADENCE_PROBE");
+        return e && *e && std::string(e) != "0";
+    }();
+    const auto probe_t0 = std::chrono::steady_clock::now();
+    auto probe_next = probe_t0;
+    uint64_t probe_last_flips = 0;
+    /* 0.8.172.0 SONDE VBLANK (mesure seule): intervalles reels entre
+     * emissions vblank (min/moy/max) + retard au reveil, fenetre 5 s.
+     * Ne change ni la cadence (59,94 Hz) ni l attente du flip. */
+    auto vb_t0 = std::chrono::steady_clock::now();
+    uint64_t vb_n = 0, vb_flips0 = 0;
+    double vb_min = 1e9, vb_max = 0.0, vb_sum = 0.0;
+    uint64_t vb_late_n = 0; double vb_late_max = 0.0;
+    auto vb_win = std::chrono::steady_clock::now();
+    uint64_t vb_win_n = 0, vb_win_flips = 0;
     auto next = std::chrono::steady_clock::now();
     while (g_rsx.running) {
-        next += std::chrono::nanoseconds(static_cast<int64_t>(16683333 / ppu::time_scale()));
+        next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        {  /* 0.8.172.0 sonde intervalles vblank */
+            const auto _now = std::chrono::steady_clock::now();
+            const double _dt = std::chrono::duration<double, std::milli>(_now - vb_t0).count();
+            if (vb_n) { vb_min = std::min(vb_min, _dt); vb_max = std::max(vb_max, _dt); vb_sum += _dt; }
+            vb_t0 = _now; vb_n++;
+            const double _late = std::chrono::duration<double, std::milli>(_now - next).count();
+            if (_late > 0.1) { vb_late_n++; vb_late_max = std::max(vb_late_max, _late); }
+            vb_win_n++;
+            if (_now - vb_win >= std::chrono::seconds(5)) {
+                const uint64_t _fl = std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed);
+                const uint64_t _dfl = _fl >= vb_win_flips ? _fl - vb_win_flips : 0;
+                if (vb_n > 2) {
+                    LOG_INFO("rsx", "vblank sonde 5s: n=%llu flips=%llu vblanks/flip=%.2f intervalle ms min %.2f moy %.2f max %.2f | reveils en retard %llu max %.2f ms",
+                             (unsigned long long)vb_win_n, (unsigned long long)_dfl,
+                             _dfl ? double(vb_win_n) / double(_dfl) : 0.0,
+                             vb_min, vb_sum / double(vb_n - 1), vb_max,
+                             (unsigned long long)vb_late_n, vb_late_max);
+                }
+                vb_win_flips = _fl; vb_win = _now; vb_win_n = 0;
+                vb_min = 1e9; vb_max = 0.0; vb_sum = 0.0; vb_n = 0; vb_late_n = 0; vb_late_max = 0.0; vb_t0 = _now;
+            }
+        }
+        if (cadence_probe) {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= probe_next) {
+                probe_next += std::chrono::seconds(1);
+                const uint64_t flips = std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed);
+                const double t = std::chrono::duration<double>(now - probe_t0).count();
+                const unsigned flag = vm::range_mapped(0xA4E89B, 4) ? vm::ptr(0xA4E89B)[0] : 0xFFFFFFFFu;
+                const unsigned target = vm::range_mapped(0xB89288, 4) ? vm::read32(0xB89288) : 0xFFFFFFFFu;
+                const unsigned mode = vm::range_mapped(0xC24CC8, 4) ? vm::read32(0xC24CC8) : 0xFFFFFFFFu;
+                LOG_INFO("cadprobe", "t=%.2f target=%u (raw 0x%08x) pal=%u mode=%u flips=%llu dflips=%llu", t, target, target, flag,
+                         mode, static_cast<unsigned long long>(flips), static_cast<unsigned long long>(flips - probe_last_flips));
+                probe_last_flips = flips;
+            }
+        }
         uint32_t h = head_addr(1);
         vm::write64(h + 0x30, vm::read64(h + 0x30) + 1);
         uint64_t tb = ppu::timebase();
@@ -730,6 +890,9 @@ void vblank_thread() {
         vm::write32(h + 0x3C, static_cast<uint32_t>(tb >> 32));
         int64_t pf = g_rsx.pending_flip.exchange(-1);
         if (pf >= 0) flip_done(static_cast<uint32_t>(pf));
+        /* One field has elapsed: the title's vblank handler is what its frame pacing
+         * is built on, and nothing called it before. */
+        hle::gcm_post_vblank();
         send_event(1u << 1);
     }
 }
@@ -910,9 +1073,14 @@ LV2_SYSCALL(673, sys_rsx_context_iounmap) {
 }
 
 LV2_SYSCALL(674, sys_rsx_context_attribute) {
+    /* Tried: call the title's flip handler here when pkg == 0x102. Measured: it never fires,
+     * because the guest publishes flips through the FIFO ring buffer, not through this syscall
+     * (5101 frames in 199 s with no handler call, docs/perf/0085). Removed rather than left as
+     * code that looks like it does something. */
     if (u32arg(ctx, 0) != CONTEXT_ID || !g_rsx.driver_info) return CELL_EINVAL;
     return context_attribute(u32arg(ctx, 1), u64arg(ctx, 2), u64arg(ctx, 3), u64arg(ctx, 4), u64arg(ctx, 5));
 }
+
 
 LV2_SYSCALL(677, sys_rsx_attribute) { return CELL_OK; }
 

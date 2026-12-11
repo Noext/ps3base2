@@ -2,12 +2,24 @@
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
 #include "runtime/session.h"
+#if defined(__wasm__)
+/* wasm32 has no x86 intrinsics and none are needed: the four uses in this file
+ * are a TSC read (for the perf probe only), a spin pause, and two unaligned
+ * vector loads. <emmintrin.h> provides the __m128i loads through SIMD128 (the
+ * build already passes -msimd128); the other two get small portable shims. */
+#include <emmintrin.h>
+#include <tmmintrin.h>   /* _mm_shuffle_epi8 (SSSE3, -mssse3) */
+#include <smmintrin.h>   /* _mm_cvtepi16_epi32 and the SSE4.1 lane ops */
+#define __rdtsc() 0ull
+#define _mm_pause() ((void)0)
+#else
 #include <immintrin.h>
 #ifdef _WIN32
 #include <intrin.h>
 #else
 #include <x86intrin.h>
 #endif
+#endif  /* __wasm__ */
 #include "gpu/presenter.h"
 #include "motion_vectors.h"
 #include "dlssg.h"
@@ -24,6 +36,7 @@
 #include "shader_compiler.h"
 #include "texture_decode.h"
 #include "vk_context.h"
+#include "gpu/wgpu_backend.h"
 #include "vp_decompiler.h"
 
 #include <algorithm>
@@ -171,6 +184,10 @@ inline bool atlas_trace()
 
 struct Surface {
     uint32_t offset = 0;
+    /* Host pointer to this surface's pixels inside guest video memory. Present
+     * with or without Vulkan, and the only thing a backend with no VkImage can
+     * read: the RSX writes here, the wgpu path samples from here. */
+    uint8_t* mem = nullptr;
     uint32_t width = 0;
     uint32_t height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -219,7 +236,29 @@ struct Texture {
      * upload time applies whichever remap happened to be in force then. */
     std::map<uint64_t, VkImageView> remap_views;
     std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t> pool_key;
+    /* The decoded pixels, kept on the host ONLY for the WebGPU mirror, which
+     * has to upload them itself. The Vulkan path copies them out of a staging
+     * ring that is recycled every frame, so the ring cannot be referenced at
+     * draw time; this copy can. Empty when the mirror is off. */
+    std::vector<uint8_t> host_pixels;
+    uint32_t host_width = 0;
+    uint32_t host_height = 0;
+    /* What the mirror needs to read those bytes correctly, all of it copied from
+     * the layout the decoder actually used: the byte width, the format and the
+     * component mapping of the view THIS draw binds (the remap lives in CONTROL1
+     * of the draw, so it is not a property of the texture). */
+    uint32_t host_bytes_per_texel = 4;
+    int host_vk_format = 0;
 };
+
+/* The Texture bind_texture resolved last, so the WebGPU mirror reuses the same
+ * decoded pixels instead of resolving the unit a second time. */
+Texture* g_last_bound_texture = nullptr;
+
+/* The VkComponentMapping the last bind_texture applied to its VIEW. The remap is
+ * draw state (CONTROL1) and not a property of the texture, so the mirror cannot
+ * recover it from the Texture object; it has to be carried beside it. */
+VkComponentMapping g_last_bound_mapping{};
 
 struct PooledImage {
     VkImage image = VK_NULL_HANDLE;
@@ -235,6 +274,17 @@ struct VpEntry {
     uint64_t hash = 0;
     VkShaderModule module = VK_NULL_HANDLE;
     uint32_t inputs = 0;
+    /* The words this module was built from. Kept because the WebGPU mirror
+     * replays the SAME SPIR-V: if it recompiled the GLSL itself the two
+     * backends would differ by more than the API, and the image difference
+     * would stop meaning anything. */
+    std::vector<uint32_t> spirv;
+    /* The same shader compiled for wgpu-native: SPIR-V 1.5 instead of 1.6.
+     * Empty when the backend is off or the compile failed. */
+    std::vector<uint32_t> spirv_wgpu;
+    /* The same program written for WebGPU (split samplers). Empty when the
+     * backend is off. */
+    std::string wgpu_glsl;
 };
 
 struct FpEntry {
@@ -242,6 +292,11 @@ struct FpEntry {
     bool ok = false;
     uint64_t hash = 0;
     VkShaderModule module = VK_NULL_HANDLE;
+    std::vector<uint32_t> spirv;
+    std::vector<uint32_t> spirv_wgpu;
+    /* The same program written for WebGPU: split samplers. Empty when the
+     * backend is off, or when the two decompiles disagreed. */
+    std::string wgpu_glsl;
     std::vector<uint32_t> literal_slots;
     uint32_t start_slot = 0;
     uint32_t textures = 0;
@@ -507,6 +562,35 @@ uint64_t fnv(const void* data, size_t size, uint64_t h = 1469598103934665603ull)
     return h;
 }
 
+#if defined(__wasm__)
+/* wasm32 has no AVX2. This is a content hash used to detect change; it only has to
+ * be deterministic, not to match the AVX2 lane values, so the portable version
+ * below is a correct substitute. Same mixing constants, same tail. */
+uint64_t fast_hash(const uint8_t* p, size_t size) {
+    uint64_t a = 0x9E3779B97F4A7C15ull ^ size;
+    uint64_t b = 0xC2B2AE3D27D4EB4Full;
+    size_t i = 0;
+    for (; i + 64 <= size; i += 64) {
+        uint64_t wa[4], wb[4];
+        std::memcpy(wa, p + i, 32);
+        std::memcpy(wb, p + i + 32, 32);
+        for (int l = 0; l < 4; l++) {
+            a ^= wa[l];
+            b ^= wb[l];
+            a = (a * 0x9E3779B1ull) + (a >> 29);
+            b = (b * 0x9E3779B1ull) + (b >> 29);
+        }
+    }
+    uint64_t h = 0x9E3779B97F4A7C15ull;
+    for (int l = 0; l < 4; l++) {
+        h = (h ^ (a >> (l * 8))) * 0xFF51AFD7ED558CCDull;
+        h = (h ^ (b >> (l * 8))) * 0xFF51AFD7ED558CCDull;
+        h ^= h >> 29;
+    }
+    for (; i < size; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+    return h;
+}
+#else
 uint64_t fast_hash(const uint8_t* p, size_t size) {
     const __m256i k = _mm256_set1_epi64x(0x9E3779B1ll);
     __m256i a = _mm256_set1_epi64x(static_cast<long long>(0x9E3779B97F4A7C15ull ^ size));
@@ -530,10 +614,38 @@ uint64_t fast_hash(const uint8_t* p, size_t size) {
     for (; i < size; i++) h = (h ^ p[i]) * 0x100000001B3ull;
     return h;
 }
+#endif  /* __wasm__ */
 
 bool readable(uint32_t ea, uint64_t size) { return vm::range_mapped(ea, size); }
 
-float half_to_float(uint16_t h) { return _cvtsh_ss(h); }
+float half_to_float(uint16_t h) {
+#if defined(__wasm__)
+    /* No _cvtsh_ss in wasm32: expand the half by hand (exact for all halves). */
+    const uint32_t sign = uint32_t(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t bits;
+    if (exp == 0) {
+        if (mant == 0) {
+            bits = sign;
+        } else {
+            exp = 127 - 15 + 1;
+            while (!(mant & 0x400u)) { mant <<= 1; exp--; }
+            mant &= 0x3FFu;
+            bits = sign | (exp << 23) | (mant << 13);
+        }
+    } else if (exp == 31) {
+        bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+        bits = sign | ((exp + 112) << 23) | (mant << 13);
+    }
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+#else
+    return _cvtsh_ss(h);
+#endif
+}
 
 VkShaderModule make_module(const std::vector<uint32_t>& spirv) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -614,23 +726,78 @@ bool async_compile() {
     return on;
 }
 
+/* Build the WebGPU form of a program that already has its Vulkan module.
+ * Called from BOTH the cache-hit path and finish_*, because a warm
+ * shader_cache/ otherwise produced no wgpu module at all and the mirror
+ * skipped every draw that used it.
+ */
+/* PS3BASE_SHADER_DUMP=<dir>: write the two GLSL variants of the same program side by
+ * side (Vulkan target and wgpu target). Why: the Linux+Vulkan build renders the
+ * scene and the wgpu mirror of the SAME draws paints nothing, with identical draw
+ * inputs, correct viewport, no validation error and no depth/cull/texture cause --
+ * so the remaining difference is the shader source itself, and it has to be read,
+ * not guessed. */
+void dump_shader_source(const char* dir, ShaderStage stage, uint64_t hash, const char* tag, const std::string& src) {
+    char path[512];
+    std::snprintf(path, sizeof path, "%s/%s_%016llx_%s.glsl", dir, stage == ShaderStage::Vertex ? "vp" : "fp",
+                  static_cast<unsigned long long>(hash), tag);
+    if (FILE* f = std::fopen(path, "w")) {
+        std::fwrite(src.data(), 1, src.size(), f);
+        std::fclose(f);
+    }
+}
+
+template <typename Entry>
+void wgpu_variant(ShaderStage stage, const std::string& glsl, Entry& e) {
+    if (!wgpu::enabled() || !e.ok) return;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);
+    }
+    std::vector<uint32_t> w;
+    std::string wlog;
+    if (compile_glsl_wgpu(stage, glsl, w, wlog)) {
+        e.spirv_wgpu = w;
+    } else if (g_vp_failures++ < 20) {
+        dump_failure("wgpu_fail", e.hash, glsl, wlog);
+    }
+}
+
 void finish_vp(VpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
     std::string log;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
+    }
     e.ok = compile_glsl(ShaderStage::Vertex, glsl, spirv, log);
-    if (e.ok) e.module = make_module(spirv);
+    if (e.ok) {
+        e.module = make_module(spirv);
+        e.spirv = spirv;
+        wgpu_variant(ShaderStage::Vertex, e.wgpu_glsl.empty() ? glsl : e.wgpu_glsl, e);
+    }
     else if (g_vp_failures++ < 20) dump_failure("vp_fail", e.hash, glsl, log);
     e.ready.store(true, std::memory_order_release);
 }
 
 void finish_fp(FpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
+    if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
+    }
     std::string log;
     e.ok = compile_glsl(ShaderStage::Fragment, glsl, spirv, log);
-    if (e.ok) e.module = make_module(spirv);
+    if (e.ok) {
+        e.module = make_module(spirv);
+        e.spirv = spirv;
+        wgpu_variant(ShaderStage::Fragment, e.wgpu_glsl.empty() ? glsl : e.wgpu_glsl, e);
+    }
     else if (g_fp_failures++ < 20) dump_failure("fp_fail", e.hash, glsl, log);
     e.ready.store(true, std::memory_order_release);
 }
+
+
 
 template <typename Entry>
 void compile_entry(Entry& e, ShaderStage stage, std::string glsl, void (*finish)(Entry&, const std::string&)) {
@@ -644,6 +811,12 @@ void compile_entry(Entry& e, ShaderStage stage, std::string glsl, void (*finish)
         if (load_cached_glsl(stage, glsl, spirv)) {
             e.ok = true;
             e.module = make_module(spirv);
+            e.spirv = spirv;
+            /* A shader_cache/ hit still needs the WebGPU form: the cached file
+             * is the Vulkan module, and the wgpu one is keyed separately. Without
+             * this a warm cache produced no wgpu module and the mirror skipped
+             * every draw -- measured as 'no wgpu module for vp ... fp ...'. */
+            wgpu_variant(stage, e.wgpu_glsl.empty() ? glsl : e.wgpu_glsl, e);
             e.ready.store(true, std::memory_order_release);
             return;
         }
@@ -654,6 +827,11 @@ void compile_entry(Entry& e, ShaderStage stage, std::string glsl, void (*finish)
 }
 
 uint64_t g_vp_ucode_serial = 0;
+
+/* The WebGPU form of the vertex program currently being built. Filled just
+ * after the Vulkan decompile and read by vertex_program() when it fills the
+ * entry, so the two forms always come from the same words. */
+std::string g_vp_wgpu_glsl;
 
 uint32_t g_vp_canon[544 * 4];
 uint32_t g_vp_canon_start = 0;
@@ -724,6 +902,13 @@ VpEntry* vertex_program() {
         std::vector<uint32_t> canon(g_vp_canon, g_vp_canon + 544 * 4);
         g_compile_pool.submit([&e, canon = std::move(canon), st = g_vp_canon_start] {
             VertexProgramInfo vp = decompile_vertex_program(canon.data(), st);
+            /* 0.8.106.0 FLIP Y PERDU (voie async): le GLSL wgpu (avec -xy.y) etait
+             * ecrit dans la globale partagee g_vp_wgpu_glsl mais jamais recopie
+             * dans e.wgpu_glsl, donc finish_vp retombait sur le GLSL Vulkan sans
+             * flip -> monde retourne quand un programme VP monde est compile en
+             * arriere-plan (budget sync depasse), CJ/HUD droits car passes sync
+             * ou 2D. Copie directe dans l'entree, comme la voie fragment. */
+            if (wgpu::enabled() && vp.valid) e.wgpu_glsl = decompile_vertex_program_wgpu(canon.data(), st).glsl;
             e.inputs = vp.input_mask | 1u;
             if (vp.valid) finish_vp(e, vp.glsl);
             else e.ready.store(true, std::memory_order_release);
@@ -734,8 +919,14 @@ VpEntry* vertex_program() {
     {
         SyncTimer st;
         vp = decompile_vertex_program(g_vp_canon, g_vp_canon_start);
+        if (wgpu::enabled() && vp.valid) g_vp_wgpu_glsl = decompile_vertex_program_wgpu(g_vp_canon, g_vp_canon_start).glsl;
     }
     e.inputs = vp.input_mask | 1u;
+    /* The wgpu form of this program, decompiled in the same call above from the
+     * same words. Carried on the entry so the compile worker reaches it without
+     * decompiling a second time. */
+    e.wgpu_glsl = g_vp_wgpu_glsl;
+    g_vp_wgpu_glsl.clear();
     if (vp.valid) {
         compile_entry(e, ShaderStage::Vertex, vp.glsl, finish_vp);
     } else {
@@ -894,6 +1085,10 @@ FpEntry* fragment_program(uint32_t ea) {
         g_compile_pool.submit([&e, code = std::move(code), key] {
             FpWordReader r = [&code](uint32_t i) { return i < code.size() ? code[i] : 0u; };
             FragmentProgramInfo fp = decompile_fragment_program(r, key);
+            if (wgpu::enabled() && fp.valid) {
+                FragmentProgramInfo w = decompile_fragment_program_wgpu(r, key);
+                if (w.valid && w.texture_mask == fp.texture_mask && w.literal_slots.size() == fp.literal_slots.size()) e.wgpu_glsl = w.glsl;
+            }
             e.literal_slots = fp.literal_slots;
             e.start_slot = fp.start_slot;
             e.textures = fp.texture_mask;
@@ -907,6 +1102,23 @@ FpEntry* fragment_program(uint32_t ea) {
         SyncTimer st;
         key.hash = h;
         fp = decompile_fragment_program(read, key);
+        /* The WebGPU form of the same program: split samplers, so the SPIR-V has
+         * no OpTypeSampledImage for naga to reject. Compiled from the same words
+         * and key, so the only difference is the binding form. */
+        FragmentProgramInfo fp_wgpu;
+        if (wgpu::enabled()) {
+            fp_wgpu = decompile_fragment_program_wgpu(read, key);
+            /* Compare like with like: the two decompiles must agree on
+             * everything except the sampler spelling. A different texture mask
+             * or literal list would mean the two programs diverge, and then a
+             * pixel difference would no longer be attributable to the API. */
+            if (fp_wgpu.valid && (fp_wgpu.texture_mask != fp.texture_mask || fp_wgpu.literal_slots.size() != fp.literal_slots.size())) {
+                LOG_WARN("wgpu", "program %016llx: wgpu variant disagrees with vulkan variant (tex 0x%x/0x%x lits %zu/%zu)",
+                         (unsigned long long)fp_wgpu.hash, fp_wgpu.texture_mask, fp.texture_mask, fp_wgpu.literal_slots.size(), fp.literal_slots.size());
+                fp_wgpu.valid = false;
+            }
+        }
+        if (fp_wgpu.valid) e.wgpu_glsl = fp_wgpu.glsl;
     }
     e.literal_slots = fp.literal_slots;
     e.start_slot = fp.start_slot;
@@ -916,7 +1128,11 @@ FpEntry* fragment_program(uint32_t ea) {
     /* PS3BASE_FP_DUMP=<hex>: always write the GLSL of this fragment program, so a
      * shader already in the cache still lands on disk. */
     if (const char* want = std::getenv("PS3BASE_FP_DUMP")) {
-        if (std::strtoull(want, nullptr, 16) == h) dump_failure("fpwanted", h, fp.glsl, "");
+        if (std::strtoull(want, nullptr, 16) == h) {
+            dump_failure("fpwanted", h, fp.glsl, "");
+            /* The WebGPU variant, so the split-sampler form is inspectable. */
+            if (!e.wgpu_glsl.empty()) dump_failure("fpgpu", h, e.wgpu_glsl, "");
+        }
     }
     if (fp.valid) {
         compile_entry(e, ShaderStage::Fragment, fp.glsl, finish_fp);
@@ -1095,11 +1311,21 @@ Surface* surface(uint32_t offset, VkFormat format, uint32_t w, uint32_t h, bool 
     ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     if (!depth && srgb_variant(format) != format) ii.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-    if (!allocate_image(ii, s->image, s->memory)) return nullptr;
-    s->view = make_view(s->image, format, VK_IMAGE_VIEW_TYPE_2D, s->aspect, {}, 1, 1);
+    /* A target is a place in guest video memory first and a Vulkan image second.
+     * Without a Vulkan device the image cannot exist -- and that used to mean no
+     * target at all, so every draw was skipped (measured on a Series X: 1777 of
+     * them, 'no target', with perfectly good registers). The memory view is what
+     * the decoder and the wgpu backend actually use. */
+    const bool vk_ok = gpu::enabled();
+    if (vk_ok) {
+        if (!allocate_image(ii, s->image, s->memory)) return nullptr;
+        s->view = make_view(s->image, format, VK_IMAGE_VIEW_TYPE_2D, s->aspect, {}, 1, 1);
+    } else {
+        s->mem = vm::ptr(vm::region_bases().video + offset);
+    }
     LOG_INFO("rsx", "new %s surface at %s 0x%x %ux%u format %d pitch 0x%x%s", depth ? "depth" : "color", main ? "main" : "local", offset, nw, nh, int(format), pitch, old ? " (grown)" : "");
     Surface* raw = s.get();
-    if (old) {
+    if (old && vk_ok) {
         end_pass();
         transition(old, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         transition(raw, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1202,6 +1428,10 @@ void collect_garbage() {
     }
 }
 
+/* The viewport scale/offset registers are IEEE floats stored in a 32-bit
+ * register, not fixed point: shifting them gives nonsense (measured 0.000 for a
+ * real scale). */
+float as_float(uint32_t bits) { float f; std::memcpy(&f, &bits, sizeof f); return f; }
 uint32_t clip_w() { return R(SURFACE_CLIP_HORIZONTAL) >> 16; }
 uint32_t clip_h() { return R(SURFACE_CLIP_VERTICAL) >> 16; }
 
@@ -1327,7 +1557,24 @@ void clear(uint32_t mask) {
         }
     }
     if (atts.empty()) return;
+    if (wgpu::enabled()) {
+        const uint32_t v = R(COLOR_CLEAR_VALUE);
+        const float cc[4] = {((v >> 16) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f, (v & 0xFF) / 255.0f, ((v >> 24) & 0xFF) / 255.0f};
+        const uint32_t z = R(ZSTENCIL_CLEAR_VALUE);
+        const float dz = (depth && depth->format == VK_FORMAT_D16_UNORM) ? (z & 0xFFFF) / 65535.0f : (z >> 8) / 16777215.0f;
+        if (!colors.empty()) {
+            Surface* c0 = colors[0];
+            wgpu::clear(mask, cc, dz, z & 0xFF, c0->offset, c0->main,
+                        up(w, c0->scale), up(h, c0->scale),
+                        uint32_t(wgpu::format_for(int(c0->format))),
+                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0);
+        } else {
+            wgpu::clear(mask, cc, dz, z & 0xFF);
+        }
+    }
     begin_pass(colors, depth, w, h);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase A-after-begin-pass"); }
     VkClearRect rect{};
     float ps = colors.empty() ? depth->scale : colors[0]->scale;
     uint32_t sx0 = x0 ? up(x0, ps) : 0, sy0 = y0 ? up(y0, ps) : 0;
@@ -1412,6 +1659,10 @@ bool init_objects() {
         a[3] = 1.0f;
     }
     g_ready = true;
+    /* Bring the WebGPU mirror up now, beside the Vulkan device. A failure is
+     * logged and does NOT fail the init: the Vulkan path is the reference and
+     * has to keep running when the second device cannot be created. */
+    if (wgpu::enabled() && !wgpu::init(1280, 720)) LOG_WARN("wgpu", "backend init failed; Vulkan-only run");
     return true;
 }
 
@@ -1500,6 +1751,19 @@ VkSampler sampler_slow(const TextureRegs& t, uint32_t levels, bool shadow) {
         g_samplers[key] = oit->second;
         return oit->second;
     }
+    {
+        /* Ground truth for the WebGPU mirror: the Vulkan sampler fields this
+         * exact register set produces. The mirror derives its own from the same
+         * registers; printing both lets the two be compared field by field
+         * instead of inferred from the picture. */
+        static uint64_t logged = 0;
+        if (logged++ < 32) {
+            LOG_INFO("vksampler",
+                     "addr 0x%x c0 0x%x filt 0x%x levels %u shadow %d -> mag %d min %d mip %d wrap %d/%d/%d lod %.3f..%.3f bias %.3f aniso %u",
+                     t.address, t.control0, t.filter, levels, int(shadow), int(si.magFilter), int(si.minFilter), int(si.mipmapMode), int(si.addressModeU), int(si.addressModeV),
+                     int(si.addressModeW), double(si.minLod), double(si.maxLod), double(si.mipLodBias), unsigned(si.maxAnisotropy));
+        }
+    }
     VkSampler s = VK_NULL_HANDLE;
     if (vkCreateSampler(vk().device, &si, nullptr, &s) != VK_SUCCESS || !s) {
         static bool warned = false;
@@ -1561,6 +1825,13 @@ public:
         cv_.notify_one();
     }
     void sync() {
+        /* 0.8.206.0: sortie rapide si aucun travail en attente. sync() est
+         * appele depuis execute() sur les registres de release, les copies
+         * et la presentation; sans cette garde, chaque appel payait une
+         * charge atomique acquire. En regime stable (plus aucun decode en
+         * vol), c est un test sur un compteur deja a zero. Meme semantique:
+         * on ne sort que si pending_ est nul, donc aucun job n est saute. */
+        if (!pending_.load(std::memory_order_relaxed)) return;
         while (pending_.load(std::memory_order_acquire)) {
             std::function<void()> job;
             {
@@ -1618,6 +1889,15 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         n->pool_key = std::make_tuple(uint32_t(ii.imageType), uint32_t(ii.flags), uint32_t(ii.format), ii.extent.width, ii.extent.height, ii.extent.depth, ii.mipLevels, ii.arrayLayers);
+        /* NO VULKAN DEVICE = THE CONSOLE. gta-sa has no Vulkan there, only
+         * D3D12 through wgpu, and the wgpu mirror needs the DECODED pixels.
+         * Allocating a VkImage on a device-less runtime made memory_texture
+         * return null, so the mirror had no texture at all and painted
+         * black. Keep the object, drop the image. */
+        if (!vk().device) {
+            tex = n.get();
+            g_textures[key] = std::move(n);
+        } else {
         auto pit = g_image_pool.find(n->pool_key);
         if (pit != g_image_pool.end() && !pit->second.empty()) {
             n->image = pit->second.back().image;
@@ -1632,6 +1912,7 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
         n->view = make_view(n->image, l.format, l.view_type, VK_IMAGE_ASPECT_COLOR_BIT, l.mapping, l.levels, l.layers);
         tex = n.get();
         g_textures[key] = std::move(n);
+        }
     }
     uint64_t serial = frame_serial();
     tex->last_used = serial;
@@ -1719,6 +2000,19 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
         texture_pool().sync();
     } else {
         decode_texture(src, t, tex->layout, staging.ptr);
+    }
+    if (wgpu::enabled()) {
+        /* A copy for the mirror, taken from the same staging data the Vulkan
+         * path uploads. Sharing one decode is what keeps a texture difference
+         * out of the image comparison. */
+        tex->host_pixels.assign(staging.ptr, staging.ptr + tex->layout.decoded_size);
+        tex->host_width = tex->layout.width;
+        tex->host_height = tex->layout.height;
+        /* The decoder writes the format's REAL width per texel (1 for R8, 8/16
+         * for the block ones). The mirror assumed four and read past the end of
+         * this vector -- a SIGSEGV, not a colour error. */
+        tex->host_bytes_per_texel = tex->layout.out_bytes;
+        tex->host_vk_format = int(tex->layout.format);
     }
     end_pass();
     VkCommandBuffer cmd = frame_cmd();
@@ -2054,6 +2348,18 @@ void dump_texture(const TextureRegs& t, uint32_t ea) {
 Binding bind_texture(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth) {
     g_bind_kind = "dummy";
     Binding b = bind_texture_impl(unit, dim, colors, depth);
+    /* NDC PATH PROBE (log only, AFTER the bind). Which branch served this
+     * draw's unit 0: surface-feedback, color-surface, or memory? */
+    if (unit == 0) {
+        TextureRegs tt = texture_regs(0);
+        if (tt.offset == 0xdc8000) {
+            static std::atomic<uint64_t> npath{0};
+            const uint64_t occ5 = npath.fetch_add(1, std::memory_order_relaxed);
+            if (occ5 >= 5 && occ5 < 10) LOG_INFO("rsx", "ndc path occ %llu dim %u ctrl31 %u kind %s bound %s view %p",
+                                             (unsigned long long)occ5, dim, (tt.control0 >> 31) & 1, g_bind_kind,
+                                             g_last_bound_texture ? "texture" : "null", (void*)b.view);
+        }
+    }
     if (!b.sampler) b.sampler = sampler(texture_regs(unit), 1, false);
     {
         static const char* kinds[] = {"dummy", "memory", "depth redirect", "feedback copy", "surface region", "depth surface", "color surface"};
@@ -2091,6 +2397,11 @@ Binding bind_texture(uint32_t unit, uint32_t dim, const std::vector<Surface*>& c
 
 Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth) {
     Binding b{g_dummy[dim].view, VK_NULL_HANDLE};
+    /* Always describe the mapping of THIS bind: identity (all IDENTITY) means
+     * "the view applies no swizzle", which is what a dummy or a binding that
+     * bails out early really has. Without this reset a unit inherited the remap
+     * of whatever was bound before it. */
+    g_last_bound_mapping = VkComponentMapping{};
     TextureRegs t = texture_regs(unit);
     if (!(t.control0 >> 31)) return b;
     uint32_t loc = (t.format & 3) - 1;
@@ -2140,6 +2451,7 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
             bool depth_copy = src != redirect && src->depth();
             if (depth_copy) m = VkComponentMapping{};
             b.view = temp_view(tmp, m, !depth_copy && src != redirect && texture_srgb(t));
+            g_last_bound_mapping = m;
             b.scale = tmp->scale;
             uint32_t tzf = (t.address >> 28) & 7;
             b.sampler = sampler(t, 1, depth_copy && tzf != 0 && tzf != 7);
@@ -2171,6 +2483,7 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
     if (!ea) return b;
     uint64_t tt = ticks();
     Texture* tex = memory_texture(t, ea);
+    g_last_bound_texture = tex;
     g_stats.tex_ticks += ticks() - tt;
     if (!tex) return b;
     VkImageViewType want = dim == 0 ? VK_IMAGE_VIEW_TYPE_1D : dim == 2 ? VK_IMAGE_VIEW_TYPE_CUBE : dim == 3 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
@@ -2181,13 +2494,15 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
     const VkComponentMapping want_map = texture_mapping(((t.format >> 8) & 0xFF) & ~0x60u, t.control1);
     {
         static std::atomic<uint32_t> vn{0};
-        if (std::getenv("PS3BASE_TEXDBG") && vn.fetch_add(1) < 30) {
+        static const bool texdbg = std::getenv("PS3BASE_TEXDBG") != nullptr;  /* 0.8.200.0: hoiste */
+        if (texdbg && vn.fetch_add(1) < 30) {
             LOG_INFO("vmap", "off 0x%x fmt 0x%02x c1 0x%08x -> r=%d g=%d b=%d a=%d (tex->layout.format %d)",
                      t.offset, (t.format >> 8) & 0xFF, t.control1,
                      int(want_map.r), int(want_map.g), int(want_map.b), int(want_map.a),
                      int(tex->layout.format));
         }
     }
+    g_last_bound_mapping = want_map;
     uint64_t mk = fnv(&want_map, sizeof want_map);
     auto vit = tex->remap_views.find(mk);
     if (vit != tex->remap_views.end()) {
@@ -2311,7 +2626,20 @@ template <uint32_t Size>
 SPU_VDEC_INLINE __m128 keep_lanes(__m128 v) {
     const __m128 def = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);
     if constexpr (Size >= 4) return v;
+#if defined(__wasm__)
+    else {
+        /* _mm_blend_ps(def, v, mask) takes lane i from v when bit i is set. */
+        alignas(16) float d[4], s2[4], r[4];
+        std::memcpy(d, &def, 16);
+        std::memcpy(s2, &v, 16);
+        for (uint32_t i = 0; i < 4; i++) r[i] = ((1u << Size) - 1u) & (1u << i) ? s2[i] : d[i];
+        __m128 out;
+        std::memcpy(&out, r, 16);
+        return out;
+    }
+#else
     else return _mm_blend_ps(def, v, (1 << Size) - 1);
+#endif
 }
 
 template <uint32_t Type, uint32_t Size>
@@ -2327,7 +2655,19 @@ void decode_run(const uint8_t* p, uint32_t stride, uint32_t count, float* out) {
             __m128i x = _mm_cvtepi16_epi32(_mm_shuffle_epi8(load_attr<Size * 2>(p), swap16));
             f = _mm_div_ps(_mm_add_ps(_mm_cvtepi32_ps(x), _mm_set1_ps(0.5f)), _mm_set1_ps(32767.5f));
         } else if constexpr (Type == 3) {
+#if defined(__wasm__)
+            {
+                /* no F16C in wasm32: widen the four halves with half_to_float */
+                __m128i x = _mm_shuffle_epi8(load_attr<Size * 2>(p), swap16);
+                alignas(16) uint16_t hs[8];
+                std::memcpy(hs, &x, 16);
+                float q[4] = {half_to_float(hs[0]), half_to_float(hs[1]),
+                              half_to_float(hs[2]), half_to_float(hs[3])};
+                std::memcpy(&f, q, 16);
+            }
+#else
             f = _mm_cvtph_ps(_mm_shuffle_epi8(load_attr<Size * 2>(p), swap16));
+#endif
         } else {
             __m128i x = _mm_cvtepu8_epi32(load_attr<Size>(p));
             f = _mm_div_ps(_mm_cvtepi32_ps(x), _mm_set1_ps(255.0f));
@@ -2666,6 +3006,24 @@ bool fast_indices(RingAlloc& ib, uint32_t& count, uint32_t& vmin, uint32_t& vmax
     if (!ring_alloc(uint64_t(n) * 4, 16, ib)) return false;
     const uint8_t* src = vm::ptr(ea + first * 2);
     uint32_t* dst = reinterpret_cast<uint32_t*>(ib.ptr);
+#if defined(__wasm__)
+    /* wasm32 has no AVX2. This is the indexed-draw pre-pass: read 16-bit big-endian
+     * indices, add the vertex base, mask to 20 bits, track the min/max vertex range,
+     * and reject a stripped draw that contains the restart index. The scalar form
+     * below is the same logic as the AVX2 lane version above, without the lanes. */
+    uint32_t i = 0;
+    uint32_t lo = ~0u, hi = 0;
+    for (; i < n; i++) {
+        uint16_t w;
+        std::memcpy(&w, src + i * 2, 2);
+        uint32_t v = __builtin_bswap16(w);
+        if (restart && v == restart_value) return false;
+        v = (v + base) & 0xFFFFF;
+        dst[i] = v;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+#else
     const __m256i swap = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
     const __m256i vbase = _mm256_set1_epi32(int32_t(base)), mask = _mm256_set1_epi32(0xFFFFF), rv = _mm256_set1_epi32(int32_t(restart_value));
     __m256i lo_min = _mm256_set1_epi32(-1), hi_max = _mm256_setzero_si256(), hit = _mm256_setzero_si256();
@@ -2691,6 +3049,7 @@ bool fast_indices(RingAlloc& ib, uint32_t& count, uint32_t& vmin, uint32_t& vmax
         lo = std::min(lo, mn[k]);
         hi = std::max(hi, mx[k]);
     }
+#endif
     for (; i < n; i++) {
         uint16_t w;
         std::memcpy(&w, src + i * 2, 2);
@@ -2865,7 +3224,8 @@ std::map<int, uint64_t> g_skip_lines;
 
 bool skip(int line) {
     g_skip_lines[line]++;
-    if (g_trace) LOG_INFO("rsx", "  draw skipped at line %d", line);
+    static const bool log_all = std::getenv("PS3BASE_SKIP_LOG") != nullptr;
+    if (g_trace || log_all) LOG_INFO("rsx", "  draw skipped at line %d", line);
     return false;
 }
 
@@ -2873,7 +3233,25 @@ bool g_mv_done = false;
 std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
 
+/* Where do the seconds go? slowframe counts ~7.9 ms per draw and the mirror's own
+ * marks explain at most 2 ms, so time the RENDERER side of a draw and the mirror call
+ * separately: "before" is everything this function does up to the call, "mirror" is
+ * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
+static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
+
 bool draw() {
+    const auto _rd_t0 = std::chrono::steady_clock::now();
+    /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
+     * where the decode gives up, but a run where nothing is logged needs the
+     * other question answered first. */
+    {
+        static const bool log_in = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+        static std::atomic<uint32_t> seen{0};
+        if (log_in) {
+            const uint32_t n = seen.fetch_add(1, std::memory_order_relaxed);
+            if ((n % 200) == 0) LOG_INFO("rsx", "draw entered #%u", n);
+        }
+    }
     {
         static std::atomic<uint32_t> dn{0};
         static const bool on = std::getenv("PS3BASE_VTX_LOG") != nullptr;
@@ -2884,8 +3262,12 @@ bool draw() {
             if ((n2 % 400) == 0) log_attributes("draw", g_regs);
         }
     }
-    VkCommandBuffer cmd = frame_cmd();
-    if (!init_objects()) return skip(__LINE__);
+    /* Without Vulkan there is no command buffer and no objects to create, but
+     * the decode below still has to run: it is what feeds the wgpu backend,
+     * which is the only renderer an app container has. */
+    const bool vk_ok = gpu::enabled();
+    VkCommandBuffer cmd = vk_ok ? frame_cmd() : VK_NULL_HANDLE;
+    if (vk_ok && !init_objects()) return skip(__LINE__);
     uint64_t ph = ticks();
     VpEntry* vp = vertex_program();
     if (!vp || !vp->ready.load(std::memory_order_acquire) || !vp->ok) return skip(__LINE__);
@@ -2941,11 +3323,20 @@ bool draw() {
     VkDescriptorImageInfo images[20]{};
     uint32_t nw = 0, ni = 0;
     float tex_scales[16];
+    Texture* texture_units[16] = {};
+    /* Per-unit component mappings. A single global held whichever unit was
+     * bound last, so every unit of a multi-texture draw got the LAST unit's
+     * remap -- the logo's white background was sampled through the glyph
+     * atlas's mapping. */
+    VkComponentMapping texture_mappings[16]{};
     for (float& v : tex_scales) v = 1.0f;
     uint64_t bind_start = ticks();
     for (uint32_t u = 0; u < 16; u++) {
         if (!(fp->textures & (1u << u))) continue;
+        g_last_bound_texture = nullptr;
         Binding b = bind_texture(u, (fp->dims >> (u * 2)) & 3, colors, depth);
+        texture_units[u] = g_last_bound_texture;
+        texture_mappings[u] = g_last_bound_mapping;
         tex_scales[u] = b.scale;
         images[ni] = {b.sampler, b.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         writes[nw] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 32 + u, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[ni], nullptr, nullptr};
@@ -2953,6 +3344,37 @@ bool draw() {
         ni++;
     }
     g_stats.phase[7] += ticks() - bind_start;
+    /* WHY does the fullscreen composite program come with NO texture? Measured
+     * 0.8.28.0: skipping draws with an empty texture mask removes the magenta and
+     * restores the HUD colours, so that draw paints the frame -- yet fp->textures
+     * says it samples nothing. Print what the GAME left in the texture registers
+     * and what this renderer resolved, for that exact program, so "the registers
+     * are empty" and "the registers hold a texture we failed to resolve" are told
+     * apart. Log only. */
+    if (fp->hash == 0xd962a5a2efcab5cduLL) {
+        /* Skip the first 200 occurrences (boot/menu draws): the in-game quad at
+         * t=64s is hundreds of occurrences in, and every clock-based gate so far
+         * (frame_draw, frame_serial, steady_clock) was already past its
+         * threshold at boot. Counted on THIS program, nothing else can drift. */
+        static std::atomic<uint32_t> nprobe{0};
+        const uint32_t occ = nprobe.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5006) {
+            std::string regs;
+            std::string resolved;
+            for (uint32_t u = 0; u < 4; ++u) {
+                const uint32_t b = 0x1A00 + u * 0x20;
+                char m[128];
+                std::snprintf(m, sizeof m, " u%u[off 0x%x fmt 0x%x addr 0x%x c0 0x%x]",
+                              u, R(b) & 0x7FFFFFFF, R(b + 4), R(b + 8), R(b + 0xC));
+                regs += m;
+                std::snprintf(m, sizeof m, " u%u:%s", u, texture_units[u] ? "texture" : "none");
+                resolved += m;
+            }
+            LOG_INFO("rsx", "composite probe fp d962a5a2: fp->textures 0x%x, dims 0x%x, colors %zu, depth %d, surface %ux%u |%s |%s",
+                     fp->textures, fp->dims, colors.size(), depth ? 1 : 0, w, h,
+                     regs.c_str(), resolved.c_str());
+        }
+    }
     static const VkSampler dummy_sampler = sampler(TextureRegs{}, 1, false);
     for (uint32_t t = 0; t < 4; t++) {
         images[ni] = {dummy_sampler, g_dummy[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -3193,6 +3615,63 @@ bool draw() {
             decode_vertices(d.type, d.size, d.src + size_t(v0) * d.stride, d.stride, nv, d.out + size_t(v0) * 4);
         }
     }
+    /* COMPOSITE QUAD PROBE (log only). fp d962a5a2efcab5cd is one slot, and
+     * skipping it removed a fullscreen opaque magenta in 0.8.28.0. A one-slot
+     * program that samples nothing can only tint through (1) the vertex colour
+     * it copies, (2) the immediate attribute SET_VERTEX_DATA4F the game set when
+     * that attribute has no array, or (3) a blend state wider than intended.
+     * Print all three at the draw, so the magenta is attributed to data, to the
+     * immediate fallback, or to blend -- not guessed. */
+    if (fp->hash == 0xd962a5a2efcab5cduLL) {
+        static std::atomic<uint32_t> ncomp{0};
+        const uint32_t occ = ncomp.fetch_add(1, std::memory_order_relaxed);
+        if (occ >= 5000 && occ < 5006) {
+            const uint32_t a = fp_ea + fp->start_slot * 16;
+            uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+            if (readable(a, 16)) {
+                /* Same 16-bit rotation the decompiler's reader applies
+                 * (fragment_program): the guest words are half-swapped, and the
+                 * raw host words decoded as "register r50, mask 0" in 0.8.30.0. */
+                const uint32_t* q = reinterpret_cast<const uint32_t*>(vm::ptr(a));
+                w0 = (q[0] << 16) | (q[0] >> 16); w1 = (q[1] << 16) | (q[1] >> 16);
+                w2 = (q[2] << 16) | (q[2] >> 16); w3 = (q[3] << 16) | (q[3] >> 16);
+            }
+            const uint32_t op = ((w0 >> 24) & 0x3F) | (((w2 >> 31) & 1) << 6);
+            const uint32_t srcword = w1;
+            const uint32_t stype = srcword & 3;
+            uint32_t attr = 0; std::string srcdesc;
+            if (stype == 1) { attr = (w0 >> 13) & 0xF; srcdesc = "input attr " + std::to_string(attr); }
+            else if (stype == 0) srcdesc = "register r" + std::to_string((srcword >> 2) & 0x3F);
+            else if (stype == 2) srcdesc = "literal";
+            else srcdesc = "zero";
+            const uint32_t dst = (w0 >> 1) & 0x3F;
+            const uint32_t dmask = (w0 >> 9) & 0xF;
+            LOG_INFO("rsx", "composite slot ea 0x%x start %u len %u words %08x %08x %08x %08x opcode 0x%x src %s dst r%u mask 0x%x bits(w1>>18) %u no_dest %u",
+                     a, fp->start_slot, 1u, w0, w1, w2, w3, op, srcdesc.c_str(), dst, dmask,
+                     (w1 >> 18) & 7, (w0 >> 30) & 1);
+            for (uint32_t v = 0; v < 4 && v < vcount; ++v) {
+                std::string av;
+                for (uint32_t i = 0; i < 16; ++i) {
+                    if (!vdata[i]) continue;
+                    const uint32_t f = R(VERTEX_ARRAY_FORMAT + i * 4);
+                    const uint32_t ty = f & 7, sz = (f >> 4) & 0xF, st = (f >> 8) & 0xFF;
+                    const float* d = vdata[i] + (vstrides[i] == 0 ? 0 : v * 4);
+                    char m[160];
+                    std::snprintf(m, sizeof m, " a%u[ty%u sz%u st%u imm%d %.3f %.3f %.3f %.3f]", i, ty, sz, st,
+                                  g_imm_set[i] ? 1 : 0,
+                                  (sz || g_imm_set[i]) ? d[0] : 0.0f, (sz || g_imm_set[i]) ? d[1] : 0.0f,
+                                  (sz || g_imm_set[i]) ? d[2] : 0.0f, (sz || g_imm_set[i]) ? d[3] : 0.0f);
+                    av += m;
+                }
+                LOG_INFO("rsx", "composite vert %u:%s", v, av.c_str());
+            }
+            LOG_INFO("rsx", "composite state fs.flags0 0x%x ALPHA_TEST_ENABLE 0x%x SHADER_PACKER 0x%x SURFACE_FORMAT 0x%x omask 0x%x depth_test %u func 0x%x mask %u | COLOR_MASK 0x%x BLEND_ENABLE 0x%x BLEND_ENABLE_MRT 0x%x BLEND_SFACTOR 0x%x BLEND_DFACTOR 0x%x BLEND_EQUATION 0x%x color_write_mask0 0x%x",
+                     0u, R(ALPHA_TEST_ENABLE), R(SHADER_PACKER), R(SURFACE_FORMAT) & 0x1F,
+                     R(OUTPUT_MASK), R(DEPTH_TEST_ENABLE), R(DEPTH_FUNC), R(DEPTH_MASK),
+                     R(COLOR_MASK), R(BLEND_ENABLE), R(BLEND_ENABLE_MRT), R(BLEND_SFACTOR), R(BLEND_DFACTOR), R(BLEND_EQUATION),
+                     color_write_mask(0));
+        }
+    }
     {
         static const bool fill = std::getenv("PS3BASE_VTXFILL") != nullptr;
         static std::atomic<uint32_t> fn{0};
@@ -3290,8 +3769,14 @@ bool draw() {
     k.topology_class = topology_class(topo);
     g_stats.phase[4] += ticks() - ph;
     ph = ticks();
-    VkPipeline pipe = pipeline(k, vp->module, fp->module);
-    if (!pipe) return skip(__LINE__);
+    /* No Vulkan device: there is no VkPipeline to create, and the wgpu backend
+     * builds its own from the SPIR-V below. Requiring one here skipped every
+     * draw (measured: 1201 of them on a Series X). */
+    const bool need_pipe = vk().device != VK_NULL_HANDLE;
+    VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module) : VK_NULL_HANDLE;
+    if (need_pipe && !pipe) return skip(__LINE__);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase post-pipeline"); }
 
     static int draw_log = std::getenv("GOWA_DRAW_LOG") ? std::atoi(std::getenv("GOWA_DRAW_LOG")) : 0;
     static uint64_t draw_every = std::getenv("GOWA_DRAW_LOG_EVERY") ? std::strtoull(std::getenv("GOWA_DRAW_LOG_EVERY"), nullptr, 0) : 1;
@@ -3375,7 +3860,10 @@ bool draw() {
             g_qreset_needed = false;
         }
     }
-    if (mv::enabled()) mv_draw(colors, w, h, fp->hash, vp->hash, vcount);
+    /* The motion-vector pass is a Vulkan pass with its own pipeline; without a
+     * device it has nothing to draw into. Called anyway, it was the null call
+     * that killed the process 44 us after the pipeline gate. */
+    if (need_pipe && mv::enabled()) mv_draw(colors, w, h, fp->hash, vp->hash, vcount);
     begin_pass(colors, depth, w, h);
     cmd = frame_cmd();
     g_draws_since_submit++;
@@ -3391,6 +3879,8 @@ bool draw() {
     }
     if (!ds.set || ds.push_textures != fp->textures || ds.push_images != ni || std::memcmp(ds.images, images, ni * sizeof images[0]) != 0 || std::memcmp(ds.ubo, ubo, sizeof ubo) != 0) {
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline_layout, 0, nw, writes);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase B-after-push-desc"); }
         ds.push_textures = fp->textures;
         ds.push_images = ni;
         std::memcpy(ds.images, images, ni * sizeof images[0]);
@@ -3403,21 +3893,29 @@ bool draw() {
         ds.vo[i] = voffs[i];
         ds.vs[i] = vstrides[i];
     }
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase C-before-ib"); }
     if (ds.ib != ib.buffer || ds.ibo != ib.offset) {
         vkCmdBindIndexBuffer(cmd, ib.buffer, ib.offset, VK_INDEX_TYPE_UINT32);
         ds.ib = ib.buffer;
         ds.ibo = ib.offset;
     }
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase D-after-ib"); }
     float ps = colors.empty() ? (depth ? depth->scale : 1.0f) : colors[0]->scale;
     VkViewport viewport{0, 0, float(w) * ps, float(h) * ps, 0.0f, 1.0f};
     if (!ds.set || std::memcmp(&ds.viewport, &viewport, sizeof viewport) != 0) {
         counted_set("Viewport"), vkCmdSetViewport(cmd, 0, 1, &viewport);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase E-after-viewport"); }
         ds.viewport = viewport;
     }
     uint32_t scx0 = x0 ? up(x0, ps) : 0, scy0 = y0 ? up(y0, ps) : 0;
     VkRect2D scissor{{int32_t(scx0), int32_t(scy0)}, {up(x1, ps) - scx0, up(y1, ps) - scy0}};
     if (!ds.set || std::memcmp(&ds.scissor, &scissor, sizeof scissor) != 0) {
         counted_set("Scissor"), vkCmdSetScissor(cmd, 0, 1, &scissor);
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase F-after-scissor"); }
         ds.scissor = scissor;
     }
     uint32_t lw = R(LINE_WIDTH);
@@ -3497,6 +3995,441 @@ bool draw() {
     static const bool skip_color_only = std::getenv("GOWA_SKIP_COLOR_ONLY") != nullptr;
     bool skip_draw = g_skip_init && draw_index >= g_skip_lo && draw_index <= g_skip_hi && (!skip_color_only || k.write_masks != 0);
     if (!(g_experiment & 1) && !skip_draw) vkCmdDrawIndexed(cmd, index_count, 1, 0, -static_cast<int32_t>(vmin), 0);
+    /* The WebGPU mirror runs alongside, never instead: it replays the SAME
+     * decoded draw to a second device so the two images of one frame can be
+     * compared. Inert unless PS3BASE_WGPU is set.
+     *
+     * The buffers and samplers are the ones the Vulkan path just built:
+     * vdata[] holds the decoded float4 vertices, idx_out the expanded index
+     * list already biased to vmin, and the uniform blocks are the structs
+     * uploaded above. Re-decoding any of it here would make a pixel
+     * difference unattributable, so nothing is re-derived. */
+    { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
+      if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase pre-mirror"); }
+    /* Differential probe, Vulkan side: the same numbers the mirror probe logs, read
+     * from the variables the Vulkan path draws with. Both builds reach this line, so
+     * the two runs can be compared without guessing which side is wrong. */
+    static const bool mirror_probe = std::getenv("PS3BASE_MIRROR_PROBE") != nullptr;  /* 0.8.199.0: hoiste, pas par draw */
+    if (mirror_probe) {
+        static std::atomic<uint32_t> mpv{0};
+        const uint32_t k = mpv.fetch_add(1, std::memory_order_relaxed);
+        if (k < 6 || (k % 500) == 0) {
+            const float* v0 = vdata[0];
+            LOG_INFO("mirrorprobe", "vk #%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
+                     k, vcount, index_count,
+                     v0 ? v0[0] : 0.0f, v0 ? v0[1] : 0.0f, v0 ? v0[2] : 0.0f, v0 ? v0[3] : 0.0f,
+                     v0 ? v0[4] : 0.0f, v0 ? v0[5] : 0.0f, v0 ? v0[6] : 0.0f, v0 ? v0[7] : 0.0f,
+                     g_vp_constants[0], g_vp_constants[1], g_vp_constants[2], g_vp_constants[3],
+                     g_vp_constants[4], g_vp_constants[5], g_vp_constants[6], g_vp_constants[7]);
+        }
+    }
+    if (wgpu::enabled()) {
+        {
+            static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+            static std::atomic<uint32_t> m{0};
+            if (log_m) {
+                const uint32_t n = m.fetch_add(1, std::memory_order_relaxed);
+                if ((n % 200) == 0) LOG_INFO("rsx", "mirror block entered #%u", n);
+            }
+        }
+        wgpu::DrawInputs win;
+        /* The declared mask and the data are separate: a declared slot can have no
+         * host data (the edge-compute path keeps its stream on the GPU), and the
+         * mirror still has to bind something for it. */
+        win.vertex_inputs = vp->inputs | 1u;
+        for (uint32_t bi = 0; bi < 16; bi++) if ((vp->inputs & (1u << bi)) && vdata[bi]) win.vertex[bi] = vdata[bi];
+        win.vertex_count = vcount;
+        /* The mirror only knows POINT/LINE/TRIANGLE-LIST (WebGPU has no strip and
+         * no fan), and it was handed the guest's RAW index buffer with the triangle
+         * class: a 4-vertex strip then drew ONE triangle, which is exactly what the
+         * console showed -- a diagonal across the legal screen with two different
+         * halves of the map, and text pushed off to one side. The Vulkan path never
+         * had this bug: it converts quads itself and hands strips/fans to the
+         * driver as real topologies. Convert here, per family, with the winding the
+         * OS expects. */
+        {
+            static thread_local std::vector<uint32_t> conv;
+            const uint32_t* src = reinterpret_cast<const uint32_t*>(ib.ptr);
+            const bool is_strip = (g_prim == 6 || g_prim == 9);
+            const bool is_fan = (g_prim == 7 || g_prim == 10);
+            const bool is_quad = (g_prim == 8);
+            if ((is_strip || is_fan || is_quad) && src && index_count >= 3) {
+                conv.clear();
+                conv.reserve(size_t(index_count) + size_t(index_count) / 2 + 6);
+                if (is_strip) {
+                    for (uint32_t i = 0; i + 2 < index_count; ++i) {
+                        if ((i & 1) == 0) { conv.push_back(src[i]); conv.push_back(src[i + 1]); conv.push_back(src[i + 2]); }
+                        else { conv.push_back(src[i + 1]); conv.push_back(src[i]); conv.push_back(src[i + 2]); }
+                    }
+                } else if (is_fan) {
+                    for (uint32_t i = 1; i + 1 < index_count; ++i) {
+                        conv.push_back(src[0]); conv.push_back(src[i]); conv.push_back(src[i + 1]);
+                    }
+                } else {
+                    for (uint32_t i = 0; i + 3 < index_count; i += 4) {
+                        conv.push_back(src[i]);     conv.push_back(src[i + 1]); conv.push_back(src[i + 2]);
+                        conv.push_back(src[i + 2]); conv.push_back(src[i + 3]); conv.push_back(src[i]);
+                    }
+                }
+                if (!conv.empty()) {
+                    win.indices = conv.data();
+                    win.index_count = uint32_t(conv.size());
+                } else {
+                    win.indices = src;
+                    win.index_count = index_count;
+                }
+            } else {
+                win.indices = src;
+                win.index_count = index_count;
+            }
+        }
+        win.base_vertex = -static_cast<int32_t>(vmin);
+        win.uniform[0] = g_vp_constants;
+        win.uniform_size[0] = sizeof g_vp_constants;
+        win.uniform[1] = &vs;
+        win.uniform_size[1] = sizeof vs;
+        win.uniform[2] = lits.data();
+        win.uniform_size[2] = uint32_t(lits.size() * 4);
+        win.uniform[3] = &fs;
+        win.uniform_size[3] = sizeof fs;
+        /* 0.8.208.0: remplissage texture_scale retire -- le champ
+         * DrawInputs n a aucun consommateur dans le backend wgpu
+         * (grep = 0 occurrence dans wgpu_backend.cpp); les echelles
+         * texture reelles voyagent dans fs.texscale du bloc
+         * FragmentState (binding 3). Copier 16 floats par draw vers
+         * un champ jamais lu etait du travail mort. */
+        /* 0.8.207.0: releve des TextureRegs des unites touchees, reutilise
+         * plus bas pour texture_offset/main (un texture_regs par unite). */
+        uint32_t mir_tex_offset[16] = {};
+        bool mir_tex_main[16] = {};
+        /* The decoded images, taken from the Texture objects the Vulkan path
+         * just bound, so both APIs sample the same bytes. */
+        for (uint32_t tu = 0; tu < 16; tu++) {
+            if (!(fp->textures & (1u << tu))) continue;
+            Texture* ht = texture_units[tu];
+            if (!ht || ht->host_pixels.empty()) {
+                static uint64_t sn = 0;
+                if (sn++ < 6) LOG_INFO("wgpu", "mirror tex unit %u SKIPPED (texture %s, host pixels %zu)", tu,
+                                       ht ? "present" : "null", ht ? ht->host_pixels.size() : size_t(0));
+                continue;
+            }
+            win.texture[tu].pixels = ht->host_pixels.data();
+            {
+                static uint64_t tn = 0;
+                if (tn++ < 4) LOG_INFO("wgpu", "mirror tex unit %u: %zu bytes %ux%u", tu,
+                                       ht->host_pixels.size(), ht->host_width, ht->host_height);
+            }
+            win.texture[tu].width = ht->host_width;
+            win.texture[tu].height = ht->host_height;
+            /* The bytes are the DECODER output, whose width is the format's,
+             * not always four: reading width*height*4 from a 1-byte R8 atlas is
+             * a read past the end and it segfaulted the process. */
+            win.texture[tu].bytes_per_texel = ht->host_bytes_per_texel;
+            win.texture[tu].vk_format = ht->host_vk_format;
+            /* The length the decode really produced. It is the only bound the
+             * backend can trust: the declared size (width*height*bytes_per_texel)
+             * is wrong by 16x for a block format. */
+            win.texture[tu].bytes = ht->host_pixels.size();
+            win.texture[tu].content_hash = ht->hash;  /* 0.8.193.0: hash source deja calcule par le renderer */
+            /* The view mapping this draw applies. Vulkan applies it in the
+             * image view; wgpu-native has no such feature, so the mirror folds
+             * it into the converted texels. Ignoring it cost 17.4% of pixels
+             * and turned the logo red into a saturated (255,89,96). */
+            const VkComponentMapping& m = texture_mappings[tu];
+            win.texture[tu].mapping[0] = int(m.r);
+            win.texture[tu].mapping[1] = int(m.g);
+            win.texture[tu].mapping[2] = int(m.b);
+            win.texture[tu].mapping[3] = int(m.a);
+            /* The unit's sampler REGISTERS, the same four the Vulkan path feeds
+             * to sampler_slow(). They travel as registers rather than as a
+             * VkSampler or as converted WebGPU enums: the RSX -> WebGPU table is
+             * the backend's job, and passing a converted value would be reading
+             * a Vulkan enum again -- the trap that produced the wrong blend
+             * factors. The mip count clamps the LOD range exactly as the Vulkan
+             * sampler does. */
+            {
+                const TextureRegs tr = texture_regs(tu);
+                mir_tex_offset[tu] = tr.offset;
+                mir_tex_main[tu] = ((tr.format & 3) - 1) == 1;
+                win.texture[tu].sampler.address = tr.address;
+                win.texture[tu].sampler.control0 = tr.control0;
+                win.texture[tu].sampler.filter = tr.filter;
+                win.texture[tu].sampler.levels = ht->layout.levels;
+                /* The same shadow rule fp_key() uses: a depth format with a
+                 * non-trivial compare class. It is not on FpEntry, so it is
+                 * evaluated here from the registers the sampler is built from. */
+                {
+                    const uint32_t tcode = ((tr.format >> 8) & 0xFF) & ~0x60u;
+                    const uint32_t tzf = (tr.address >> 28) & 7;
+                    win.texture[tu].sampler.shadow = tcode >= 0x90 && tcode <= 0x93 && tzf != 0 && tzf != 7;
+                }
+            }
+            /* The decoded MIP CHAIN, level by level with the byte offset and the
+             * dimensions the decoder wrote. Level 0 is region 0 (layer 0); the
+             * Vulkan path copies each region separately, so the offsets are the
+             * decoder's own and not something re-derived here. Without this the
+             * mirror could only offer level 0 while the RSX sampler asked for
+             * up to level 10. */
+            {
+                win.texture[tu].mip_count = 0;
+                for (const TextureRegion& rg : ht->layout.regions) {
+                    if (rg.layer != 0) continue;   /* the mirror binds 2D/1D only */
+                    if (win.texture[tu].mip_count >= 16) break;
+                    auto& mr = win.texture[tu].mips[win.texture[tu].mip_count++];
+                    mr.level = rg.level;
+                    mr.offset = rg.offset;
+                    mr.width = rg.width;
+                    mr.height = rg.height;
+                }
+                static uint64_t mn = 0;
+                if (mn++ < 8) {
+                    std::string chain;
+                    for (uint32_t k = 0; k < win.texture[tu].mip_count; k++) {
+                        char b[48];
+                        std::snprintf(b, sizeof b, " %ux%u@%llu", win.texture[tu].mips[k].width, win.texture[tu].mips[k].height,
+                                      (unsigned long long)win.texture[tu].mips[k].offset);
+                        chain += b;
+                    }
+                    LOG_INFO("wgpu", "mirror tex unit %u mip chain (%u levels, %zu decoded bytes):%s", tu, win.texture[tu].mip_count, ht->host_pixels.size(), chain.c_str());
+                }
+            }
+            win.texture_mask |= (1u << tu);
+        }
+        win.fp_texture_mask = fp->textures;
+        win.color_format = uint32_t(wgpu::format_for(colors.empty() ? VK_FORMAT_UNDEFINED : colors[0]->format));
+        win.depth_format = depth ? uint32_t(wgpu::format_for(depth->format)) : 0;
+        win.topology = k.topology_class;
+        win.depth_test = dtest;
+        win.depth_write = dtest && R(DEPTH_MASK);
+        win.depth_compare = uint32_t(wgpu::compare_for(depth_op));
+        /* 0.8.254.0: meme polygon offset que le vkCmdSetDepthBias Vulkan
+         * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU
+         * prend un entier en unites du format de profondeur. */
+        if (R(POLY_OFFSET_FILL)) {
+            /* Garde: un registre garbage (NaN/inf/hors int32) ferait un UB ou
+             * une erreur de validation WebGPU (NonFiniteFloatValueError). */
+            const float b = RF(POLY_OFFSET_BIAS);
+            win.depth_bias = std::isfinite(b)
+                ? int32_t(std::lround(double(std::clamp(b, -16777216.0f, 16777216.0f)))) : 0;
+            const float sc = RF(POLY_OFFSET_SCALE);
+            win.depth_bias_slope = std::isfinite(sc) ? sc : 0.0f;
+        }
+        win.blend_enable = k.blend_mask & 1;
+        /* Convert through the renderer own table first: k.* holds RSX codes, and
+         * WebGPU factors/ops are numbered like the Vulkan ones, not like RSX. */
+        win.sfactor = uint32_t(wgpu::blend_for(int(blend_factor(k.sfactor & 0xFFFF))));
+        win.dfactor = uint32_t(wgpu::blend_for(int(blend_factor(k.dfactor & 0xFFFF))));
+        win.sfactor_alpha = uint32_t(wgpu::blend_for(int(blend_factor(k.sfactor >> 16))));
+        win.dfactor_alpha = uint32_t(wgpu::blend_for(int(blend_factor(k.dfactor >> 16))));
+        win.equation = uint32_t(wgpu::equation_for(int(blend_op(k.equation & 0xFFFF))));
+        win.equation_alpha = uint32_t(wgpu::equation_for(int(blend_op(k.equation >> 16))));
+
+        /* 0.8.255.0 SONDE OMBRE (diagnostic poteau): le budget BLEND+NOWRITE
+         * du backend est grille par la copie fullscreen. Ici on cible les
+         * draws blend actif + depth write coupe + geometrie (idx > 6) et on
+         * donne le polygon offset brut. Place APRES le remplissage des champs
+         * (blend/eq/vp/fp) pour que la condition et les hash soient reels. */
+        {
+            /* Exclut la passe copie (cmp Always=8) et son vertex shader
+             * 1123da4b qui a sature la sonde 255/256 ; une seule ligne par
+             * couple (vp,fp) pour couvrir les programmes d'ombre du jeu. */
+            static std::set<std::pair<uint64_t, uint64_t>> po_seen;
+            if (win.blend_enable && !win.depth_write && win.index_count > 6 &&
+                win.depth_compare != 8u && vp->hash != 0x1123da4b4ae7dbe3ull &&
+                po_seen.size() < 64 &&
+                po_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) {
+                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u",
+                         (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
+                         unsigned(R(POLY_OFFSET_FILL)), double(RF(POLY_OFFSET_BIAS)), double(RF(POLY_OFFSET_SCALE)),
+                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)));
+            }
+        }
+        /* The blend constant, in the same order the Vulkan path passes it to
+         * vkCmdSetBlendConstants. Without it the mirror had no constant to
+         * blend against. */
+        {
+            const uint32_t bc = R(BLEND_COLOR);
+            win.blend_constant[0] = ((bc >> 16) & 0xFF) / 255.0f;
+            win.blend_constant[1] = ((bc >> 8) & 0xFF) / 255.0f;
+            win.blend_constant[2] = (bc & 0xFF) / 255.0f;
+            win.blend_constant[3] = ((bc >> 24) & 0xFF) / 255.0f;
+        }
+        win.write_mask = k.write_masks & 0xF;
+        win.cull = uint32_t(wgpu::cull_for(cull));
+        win.front_face_cw = cw;
+        /* The target is the whole surface; viewport and scissor are state
+         * WITHIN it, exactly as in the Vulkan pass above, where the viewport
+         * is (0, 0, w*ps, h*ps) and the scissor is the sub-rectangle. */
+        win.target_width = up(w, ps);
+        win.target_height = up(h, ps);
+        win.target_offset = colors.empty() ? 0 : colors[0]->offset;
+        win.target_main = !colors.empty() && colors[0]->main;
+        /* 0.8.207.0: les TextureRegs des unites deja lues plus haut (meme
+         * draw, meme etat de registres) sont reutilises ici au lieu d un
+         * second texture_regs() par unite: un seul relevé de registres par
+         * unite et par draw. (Les unites declarees sans donnees hote sont
+         * absentes du releve mais restent dans texture_mask via
+         * fp_texture_mask; le backend lie alors le dummy comme avant.) */
+        for (uint32_t tu = 0; tu < 16; tu++) {
+            if (fp->textures & (1u << tu)) {
+                /* 0.8.246.0 CORRECTION DU MAGENTA: le releve se fait ICI,
+                 * comme dans le binaire 206 sain. La 0.8.207 l avait deplace
+                 * plus haut (tableau mir_tex_*) en croyant economiser un
+                 * releve de registres; mesure du 11/12: la 232 (releve
+                 * deplace) est magenta des l entree en jeu, la 245 (releve
+                 * remis ici, tout le reste identique) affiche la rue avec
+                 * HUD. Les deux tableaux mir_tex_* restent remplis plus haut
+                 * mais ne sont plus la source de texture_offset/main. */
+                const TextureRegs tr = texture_regs(tu);
+                win.texture_offset[tu] = tr.offset;
+                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
+            }
+        }
+        /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so
+         * the viewport stays positive-Y-down exactly as the Vulkan one. */
+        win.viewport[0] = 0.0f; win.viewport[1] = 0.0f;
+        win.viewport[2] = float(win.target_width);
+        win.viewport[3] = float(win.target_height);
+        win.scissor[0] = scissor.offset.x; win.scissor[1] = scissor.offset.y;
+        win.scissor[2] = int32_t(scissor.extent.width); win.scissor[3] = int32_t(scissor.extent.height);
+        win.vp_hash = vp->hash;
+        /* NDC QUAD RENDERER PROBE (log only). This fullscreen quad has no
+         * slot-3 array: the mirror binds a zero stand-in for a declared slot
+         * with no data. Print, for fp 9db5d20f…, the declared inputs, which
+         * slots carry host data, and the immediate attribute values. */
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> nndr{0};
+            const uint64_t occ = nndr.fetch_add(1, std::memory_order_relaxed);
+            if (occ >= 5 && occ < 10) {
+                std::string dm;
+                for (uint32_t bi = 0; bi < 16; bi++) if ((vp->inputs & (1u << bi)) || bi == 0) {
+                    char b[64];
+                    std::snprintf(b, sizeof b, " s%u:%s(imm%d %.3f %.3f %.3f %.3f)", bi,
+                                    vdata[bi] ? "data" : "none", g_imm_set[bi] ? 1 : 0,
+                                    vdata[bi] ? vdata[bi][0] : 0.0f, vdata[bi] ? vdata[bi][1] : 0.0f,
+                                    vdata[bi] ? vdata[bi][2] : 0.0f, vdata[bi] ? vdata[bi][3] : 0.0f);
+                    dm += b;
+                }
+                LOG_INFO("rsx", "ndc454 occ %llu |%s",
+                         (unsigned long long)occ, dm.c_str());
+            }
+        }
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> n454{0};
+            const uint64_t occ2 = n454.fetch_add(1, std::memory_order_relaxed);
+            if (occ2 >= 5 && occ2 < 10) {
+                const TextureRegs tr0 = texture_regs(0);
+                LOG_INFO("rsx", "ndc texregs occ %llu u0 ctrl0 0x%x fmt 0x%x off 0x%x rect 0x%x ctrl1 0x%x addr 0x%x fptex 0x%x bound %s",
+                         (unsigned long long)occ2, tr0.control0, tr0.format, tr0.offset, tr0.rect, tr0.control1, tr0.address, fp->textures,
+                         g_last_bound_texture ? "texture" : "null");
+            }
+        }
+        if (fp->hash == 0x9db5d20f92f6796cull) {
+            static std::atomic<uint64_t> nmt{0};
+            const uint64_t occ3 = nmt.fetch_add(1, std::memory_order_relaxed);
+            if (occ3 >= 5 && occ3 < 10) {
+                const TextureRegs tr0 = texture_regs(0);
+                TextureLayout lay{};
+                const bool okd = describe_texture(tr0, lay);
+                LOG_INFO("rsx", "ndc dims occ %llu dims 0x%x dim_u0 %u fptex 0x%x surf0 %d surfsz %zu",
+                         (unsigned long long)occ3, fp->dims, (fp->dims >> 0) & 3, fp->textures,
+                         surfaces_at(tr0.offset).empty() ? 0 : 1, surfaces_at(tr0.offset).size());
+                LOG_INFO("rsx", "ndc describe occ %llu ok %d ea 0x%x readable %d srcsize 0x%x decsize 0x%x fmt %d %ux%u levels %u regions %zu viewtype %d",
+                         (unsigned long long)occ3, okd ? 1 : 0,
+                         lv2::rsx_address(tr0.offset, (tr0.format & 3) - 1),
+                         readable(lv2::rsx_address(tr0.offset, (tr0.format & 3) - 1), lay.source_size) ? 1 : 0,
+                         lay.source_size, lay.decoded_size, int(lay.format), lay.width, lay.height, lay.levels, lay.regions.size(), int(lay.view_type));
+            }
+        }
+        win.fp_hash = fp->hash;
+        /* The SPIR-V compiled for wgpu-native, not the Vulkan one: SPIR-V 1.5 with
+         * split samplers. If either is missing the mirror skips this draw rather
+         * than substituting the 1.6 module, which naga would reject anyway -- a
+         * silent substitution would turn "the shader did not translate" into
+         * "the image differs", which is the one confusion this must not make. */
+        win.vs_spirv = vp->spirv_wgpu.empty() ? nullptr : vp->spirv_wgpu.data();
+        win.vs_words = vp->spirv_wgpu.size();
+        win.fs_spirv = fp->spirv_wgpu.empty() ? nullptr : fp->spirv_wgpu.data();
+        win.fs_words = fp->spirv_wgpu.size();
+        if (!win.vs_spirv || !win.fs_spirv) {
+            static std::atomic<uint32_t> no_shader{0};
+            if (no_shader.fetch_add(1) < 10)
+                LOG_WARN("wgpu", "no wgpu module for vp %016llx fp %016llx; draw not mirrored",
+                         (unsigned long long)vp->hash, (unsigned long long)fp->hash);
+            return skip(__LINE__);
+        }
+        {
+            static std::atomic<uint32_t> md{0};
+            static const bool log_m = std::getenv("PS3BASE_DRAW_LOG") != nullptr;
+            if (log_m) {
+                const uint32_t n = md.fetch_add(1, std::memory_order_relaxed);
+                if ((n % 200) == 0) LOG_INFO("rsx", "mirror draw #%u", n);
+                /* capture from the draw path: the guest flips only ONCE in a run
+                 * ("rsx: flip 1"), so the host hand-over must not depend on flips. */
+                if ((n % 60) == 0) gpu::wgpu::capture_frame_for_host();
+            }
+        }
+        /* Differential probe of the mirror's inputs. The Linux+Vulkan build renders
+         * these same decoded draws into a 98.8% non-black surface; the wgpu mirror
+         * records them into a black target with a correct viewport, no validation
+         * error and no depth rejection. What is left is the DATA: the vertices and
+         * the transform constants. Logging them here (a place BOTH builds reach)
+        static const bool mirror_probe = std::getenv("PS3BASE_MIRROR_PROBE") != nullptr;  /* 0.8.199.0: hoiste */
+        if (mirror_probe) {
+            static std::atomic<uint32_t> mp{0};
+            const uint32_t k = mp.fetch_add(1, std::memory_order_relaxed);
+            if (k < 6 || (k % 500) == 0) {
+                const float* v0 = win.vertex[0];
+                const float* u0 = static_cast<const float*>(win.uniform[0]);
+                uint32_t datamask = 0;
+                for (uint32_t bi = 0; bi < 16; bi++) if (win.vertex[bi]) datamask |= 1u << bi;
+                LOG_INFO("mirrorprobe", "#%u nv %u idx %u vtx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | u0 %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f | tgt %ux%u texmask 0x%x | declared 0x%x data 0x%x",
+                         k, win.vertex_count, win.index_count,
+                         v0 ? v0[0] : 0.0f, v0 ? v0[1] : 0.0f, v0 ? v0[2] : 0.0f, v0 ? v0[3] : 0.0f,
+                         v0 ? v0[4] : 0.0f, v0 ? v0[5] : 0.0f, v0 ? v0[6] : 0.0f, v0 ? v0[7] : 0.0f,
+                         u0 ? u0[0] : 0.0f, u0 ? u0[1] : 0.0f, u0 ? u0[2] : 0.0f, u0 ? u0[3] : 0.0f,
+                         u0 ? u0[4] : 0.0f, u0 ? u0[5] : 0.0f, u0 ? u0[6] : 0.0f, u0 ? u0[7] : 0.0f,
+                         win.target_width, win.target_height, win.texture_mask, win.vertex_inputs, datamask);
+            }
+        }
+        /* CONSOLE vs WINE at the same draw. Same mirror code, same game, but on
+         * the console the picture only fills the bottom-right corner of the
+         * 1280x720 frame while Wine fills all of it. These are the values that
+         * decide it -- the RSX surface window, viewport, scissor and the colour
+         * target size -- logged for the first draws only, so the log stays small
+         * on a device that throttles when it is written to. */
+        {
+            static std::atomic<int> probe{0};
+            if (probe.fetch_add(1, std::memory_order_relaxed) < 20) {
+                LOG_INFO("drawprobe2",
+                         "draw %d: surface clip %u,%u %ux%u | window off %u,%u | "
+                         "viewport %u %u | scale %.4f %.4f | offset %.2f %.2f | scissor %u,%u %ux%u",
+                         probe.load() - 1,
+                         unsigned(R(SURFACE_CLIP_HORIZONTAL) & 0xFFFF), unsigned(R(SURFACE_CLIP_VERTICAL) & 0xFFFF),
+                         clip_w(), clip_h(),
+                         unsigned(R(0x0210) & 0xFFFF), unsigned(R(0x0214) & 0xFFFF),
+                         unsigned(R(0x0A00) >> 16), unsigned(R(0x0A04) >> 16),
+                         as_float(R(0x0A10)), as_float(R(0x0A14)),
+                         as_float(R(0x0A08)), as_float(R(0x0A0C)),
+                         unsigned(R(SCISSOR_HORIZONTAL) & 0xFFFF), unsigned(R(SCISSOR_VERTICAL) & 0xFFFF),
+                         unsigned(R(SCISSOR_HORIZONTAL) >> 16), unsigned(R(SCISSOR_VERTICAL) >> 16));
+            }
+        }
+        {
+            const auto _rd_t1 = std::chrono::steady_clock::now();
+            wgpu::draw(win);
+            const auto _rd_t2 = std::chrono::steady_clock::now();
+            auto us = [](auto a, auto b) { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count()); };
+            t_rdraw_before_us.fetch_add(us(_rd_t0, _rd_t1), std::memory_order_relaxed);
+            t_rdraw_mirror_us.fetch_add(us(_rd_t1, _rd_t2), std::memory_order_relaxed);
+            const uint64_t n = n_rdraw.fetch_add(1, std::memory_order_relaxed) + 1;
+            if ((n % 1200) == 0) {
+                LOG_INFO("drawprof2", "renderer draw: before mirror %llu us, mirror %llu us (per draw, %llu draws)",
+                         (unsigned long long)(t_rdraw_before_us.load() / n),
+                         (unsigned long long)(t_rdraw_mirror_us.load() / n),
+                         (unsigned long long)n);
+            }
+        }    }
     if (query) {
         vkCmdEndQuery(cmd, g_qpool, qidx);
         g_counter_queries.push_back(qidx);
@@ -4100,6 +5033,19 @@ void frame_complete_body();
 
 void sync_decodes() { g_texture_pool.sync(); }
 
+/* One line per run saying what the WebGPU mirror actually did. Printed from the
+ * RSX stats path because the process does not return from main, so an atexit
+ * hook never fires and the numbers would otherwise be invisible. */
+static void wgpu_report_once() {
+    static bool done = false;
+    if (done || !wgpu::enabled()) return;
+    done = true;
+    const wgpu::Stats st = wgpu::stats();
+    LOG_INFO("wgpu", "summary: %llu draws replayed, %llu pipelines, %llu textures, %.1f MiB uploaded, %llu skipped, %zu first-error",
+             (unsigned long long)st.draws, (unsigned long long)st.pipelines, (unsigned long long)st.textures,
+             double(st.upload_bytes) / (1024.0 * 1024.0), (unsigned long long)st.skipped, st.first_error.size());
+    if (!st.first_error.empty()) LOG_WARN("wgpu", "first error: %s", st.first_error.c_str());
+}
 uint32_t needs_full_wait() { return (g_dumps.empty() ? 0u : 2u) | (g_qpool && g_qused ? 4u : 0u) | (mv::pending() ? 8u : 0u) | (edge_compute::enabled() ? 16u : 0u); }
 
 void frame_complete(bool all) {
@@ -4245,7 +5191,10 @@ void method(uint32_t reg, uint32_t arg) {
         if (handled) return;
     }
     if (immediate_method(reg, arg)) return;
-    if (!enabled()) return;
+    /* Not "only when Vulkan is up": the wgpu backend is a renderer in its own
+     * right, and on a console it is the only one. Gating here starved it of
+     * every draw (measured: draw 0k/s in the stream, mirror never called). */
+    if (!enabled() && !wgpu::device_ready()) return;
     switch (reg) {
     case CLEAR_SURFACE: clear(arg); break;
     case BEGIN_END:
@@ -4404,7 +5353,35 @@ static void dump_presented(uint32_t buffer_id, uint64_t n)
 }
 
 bool present(uint32_t buffer_id) {
-    if (!enabled()) return false;
+    /* Not "only when Vulkan is up": the wgpu backend presents the frame on a
+     * host that has no Vulkan, and this early return is why the first decoded
+     * draw reached the mirror and then never reached the screen. */
+    if (!enabled() && !wgpu::device_ready()) return false;
+    /* The WebGPU mirror's frame ends here, with the Vulkan frame: submitting
+     * and reading back per present is what makes the two images the SAME
+     * moment of the SAME run rather than two runs that happen to look alike.
+     * The capture path is what writes the comparison image. */
+    if (wgpu::enabled()) {
+        /* Close the frame once, here: presentation and capture then read the
+         * SAME submitted frame instead of two different moments. */
+        wgpu::present_frame();
+        static const long every_w = std::getenv("PS3BASE_WGPU_DUMP")
+                                          ? std::atol(std::getenv("PS3BASE_WGPU_DUMP"))
+                                          : 0;
+        static std::atomic<uint64_t> seq_w{0};
+        const uint64_t kw = seq_w.fetch_add(1, std::memory_order_relaxed);
+        if (every_w > 0 && (kw % static_cast<uint64_t>(every_w)) == 0) {
+            const char* dir = std::getenv("PS3BASE_WGPU_DIR");
+            const std::string base = dir ? dir : "frames";
+            std::error_code ec;
+            std::filesystem::create_directories(base, ec);
+            char nm[512];
+            std::snprintf(nm, sizeof nm, "%s/wgpu_%06llu.ppm", base.c_str(),
+                          static_cast<unsigned long long>(kw));
+            if (wgpu::capture_ppm(nm, 0, 0)) LOG_INFO("wgpu", "captured %s", nm);
+            else LOG_WARN("wgpu", "capture failed at present %llu", static_cast<unsigned long long>(kw));
+        }
+    }
     end_pass();
     {
         static const long every = std::getenv("PS3BASE_DUMP_FRAMES")
@@ -4576,6 +5553,7 @@ bool present(uint32_t buffer_id) {
         for (auto [l, c] : g_skip_lines) sk += " " + std::to_string(l) + ":" + std::to_string(c);
         if (!sk.empty()) LOG_INFO("rsx", "skip reasons:%s", sk.c_str());
         if (std::getenv("PS3BASE_TEX_LOG")) tex_stats_dump();
+    wgpu_report_once();
     LOG_INFO("rsx", "renderer: %llu draws, %llu skipped, %llu vertices, %llu pipelines, %llu uploads, %zu textures, %zu surfaces", (unsigned long long)g_stats.draws,
                  (unsigned long long)g_stats.skipped, (unsigned long long)g_stats.vertices, (unsigned long long)g_stats.pipelines, (unsigned long long)g_stats.uploads, g_textures.size(),
                  g_surfaces.size());

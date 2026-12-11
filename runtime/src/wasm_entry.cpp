@@ -8,6 +8,8 @@
  * What it proves when it runs: the guest executes real game code in wasm, which is
  * the milestone's claim. It does not draw.
  */
+#include "runtime/guest_argv.h"
+#include "runtime/stack_budget.h"
 #include "runtime/menu_marker.h"
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
@@ -158,19 +160,7 @@ int main(int argc, char** argv) {
      * branch. No disc means no TITLE_ID, so the generic form is used. */
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     auto push_strings = [](uint32_t& sp, const char* const* list, int count) {
-        std::vector<uint32_t> addrs;
-        for (int i = 0; i < count; i++) {
-            uint32_t len = static_cast<uint32_t>(std::strlen(list[i])) + 1;
-            sp -= (len + 15) & ~15u;
-            pgw::write(sp, list[i], len);
-            addrs.push_back(sp);
-        }
-        sp -= static_cast<uint32_t>((addrs.size() + 1) * 8 + 15) & ~15u;
-        const uint32_t ptrs = sp;
-        for (size_t i = 0; i < addrs.size(); i++)
-            vm::write64(ptrs + static_cast<uint32_t>(i) * 8, addrs[i]);
-        vm::write64(ptrs + static_cast<uint32_t>(addrs.size()) * 8, 0);
-        return ptrs;
+        return guestargv::push_strings(sp, list, count);
     };
     const char* argv0 = "/dev_bdvd/PS3_GAME/USRDIR/EBOOT.SELF";
     const char* args[] = {argv0};

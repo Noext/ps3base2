@@ -1,3 +1,4 @@
+#include "runtime/spurs_ef.h"
 #include "common.h"
 
 /* cellSpurs: the SPURS task scheduler, event flags and lock-free queues.
@@ -40,15 +41,18 @@ constexpr int32_t SPURS_TASK_ERROR_ALIGN = SPURS_ERROR(0x22);
 constexpr int32_t SPURS_TASK_ERROR_NOMEM = SPURS_ERROR(0x24);
 
 /* refs/jdc-ps3recomp/libs/spurs/cellSpurs.c:239-257, the real field offsets. */
-constexpr uint32_t EF_EVENTS = 0x00u;          /* be u16: event bits */
-constexpr uint32_t EF_SPU_USED_SLOTS = 0x08u;  /* be u16: wait slots in use */
-constexpr uint32_t EF_SPU_WAIT_MODE = 0x0Au;   /* be u16: per-slot mode */
-constexpr uint32_t EF_IS_IWL = 0x0Du;          /* u8: addr is wkl, not taskset */
-constexpr uint32_t EF_DIRECTION = 0x0Eu;       /* u8: direction */
-constexpr uint32_t EF_CLEAR_MODE = 0x0Fu;      /* u8: 0 = AUTO, 1 = MANUAL */
-constexpr uint32_t EF_SPU_WAIT_MASK_ARR = 0x10u;
-constexpr uint32_t EF_ADDR = 0x70u;            /* be u64: taskset EA */
-constexpr uint32_t EF_GUEST_SIZE = 0x80u;
+/* The field table lives in runtime/spurs_ef.h and has a test: every field must lie
+ * inside EF_GUEST_SIZE, or the seven handlers guarding that size would pass while
+ * the access ran off the end. */
+constexpr uint32_t EF_EVENTS = spursef::kEvents;
+constexpr uint32_t EF_SPU_USED_SLOTS = spursef::kSpuUsedSlots;
+constexpr uint32_t EF_SPU_WAIT_MODE = spursef::kSpuWaitMode;
+constexpr uint32_t EF_IS_IWL = spursef::kIsIwl;
+constexpr uint32_t EF_DIRECTION = spursef::kDirection;
+constexpr uint32_t EF_CLEAR_MODE = spursef::kClearMode;
+constexpr uint32_t EF_SPU_WAIT_MASK_ARR = spursef::kSpuWaitMaskArr;
+constexpr uint32_t EF_ADDR = spursef::kAddr;
+constexpr uint32_t EF_GUEST_SIZE = spursef::kGuestSize;
 
 constexpr uint32_t CELL_SPURS_EVENT_FLAG_SPU2PPU = 1;
 constexpr uint32_t CELL_SPURS_EVENT_FLAG_ANY2ANY = 3;
@@ -135,6 +139,11 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagGetDirection) {
     const uint32_t flag = a32(ctx, 0);
     const uint32_t out = a32(ctx, 1);
     if (!flag || !out) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    /* flag needs EF_GUEST_SIZE and out needs 4: the same guards Wait and
+     * TryWait apply. These two checked only non-null, so an unmapped flag
+     * was read and an unmapped out written past the boundary. */
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE) || !vm::range_mapped(out, 4))
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
     vm::write32(out, vm::ptr(flag)[EF_DIRECTION]);
     ret(ctx, CELL_OK_);
 }
@@ -143,6 +152,11 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagGetClearMode) {
     const uint32_t flag = a32(ctx, 0);
     const uint32_t out = a32(ctx, 1);
     if (!flag || !out) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    /* flag needs EF_GUEST_SIZE and out needs 4: the same guards Wait and
+     * TryWait apply. These two checked only non-null, so an unmapped flag
+     * was read and an unmapped out written past the boundary. */
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE) || !vm::range_mapped(out, 4))
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
     vm::write32(out, vm::ptr(flag)[EF_CLEAR_MODE]);
     ret(ctx, CELL_OK_);
 }

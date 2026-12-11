@@ -45,8 +45,143 @@ add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservati
 target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
 target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
-file(GLOB GOWA_RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/lv2/*.cpp runtime/src/hle/*.cpp runtime/src/media/*.cpp runtime/src/spu/*.cpp runtime/src/spu/edge/*.cpp runtime/src/spu/renjob/*.cpp runtime/src/spu/scream/*.cpp runtime/src/spu/cloth/*.cpp runtime/src/spu/shadows/*.cpp runtime/src/spu/meshprep/*.cpp runtime/src/spu/pm/*.cpp runtime/src/spu/edgejob/*.cpp runtime/src/spu/meshhier/*.cpp runtime/src/spu/anim/*.cpp runtime/src/spu/tasks/*.cpp runtime/src/spu/mpjob/*.cpp runtime/src/jobsys/*.cpp runtime/src/rsx/*.cpp runtime/src/gpu/*.cpp runtime/src/crypto/*.cpp)
-# The funnel must live in ps3base_ppu_ops, not in the runtime object library: the
+# ---------------------------------------------------------------------------
+# PS3BASE_PLATFORM_ONLY: the platform core alone, with the tests that pin it.
+#
+# The platform layer -- guest memory, host threads, guest fibres, the crash
+# reporter, the clocks -- is what a new host has to port: Windows x64 today, an
+# application package on a console tomorrow. It is also the only part of this
+# tree that can be built and tested WITHOUT lifting a title, because a full
+# configure refuses to run without the generated PPU sources (by design: the
+# export gate is there so an incomplete lift cannot be mistaken for a working
+# build).
+#
+#   cmake -B build-platform -DPS3BASE_PLATFORM_ONLY=ON
+#   cmake --build build-platform -j 4
+#   ctest --test-dir build-platform --output-on-failure
+#
+# The Windows cross-check uses the same option and a toolchain file:
+#   cmake -B build-win -DPS3BASE_PLATFORM_ONLY=ON \
+#         -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake
+#
+# It stops the configure here: everything below -- glslang, Vulkan, SDL, the
+# lifted sources, the renderer, the launcher -- is not part of this surface.
+# ---------------------------------------------------------------------------
+option(PS3BASE_PLATFORM_ONLY "Build only the platform core (guest memory, threads, fibres, crash, clocks) and its tests" OFF)
+if(PS3BASE_PLATFORM_ONLY)
+    if(WIN32)
+        # WaitOnAddress/WakeByAddress* (host::wait_on) are Windows 8 declarations
+        # that the SDK hides behind the Windows version macro; winmm is
+        # timeBeginPeriod (init_timers), dbghelp is the crash reporter's walker.
+        target_compile_definitions(ps3base_ppu_ops PUBLIC _WIN32_WINNT=0x0A00)
+        # synchronization is WaitOnAddress/WakeByAddress* (wait_on); the MSVC SDK
+        # carries them in that library, and a mingw build needs it named.
+        target_link_libraries(ps3base_ppu_ops PUBLIC winmm dbghelp synchronization)
+    else()
+        target_link_libraries(ps3base_ppu_ops PUBLIC pthread ${CMAKE_DL_LIBS})
+    endif()
+    enable_testing()
+
+    # The memory core: exactly what the full build compiles into
+    # ps3base_ppu_ops, plus the two files only some tests need. Kept explicit
+    # rather than globbed, so the platform surface cannot grow by accident.
+    set(PS3BASE_PLATFORM_SOURCES
+        runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp
+        runtime/src/backtrace_port.cpp runtime/src/symbols.cpp runtime/src/memory.cpp
+        runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp
+        runtime/src/host.cpp runtime/src/hostsleep.cpp)
+    add_library(ps3base_platform STATIC ${PS3BASE_PLATFORM_SOURCES})
+    target_include_directories(ps3base_platform PUBLIC runtime/include)
+    target_compile_options(ps3base_platform PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+    target_link_libraries(ps3base_platform PUBLIC ps3base_ppu_ops)
+
+    if(WIN32)
+        # PE/COFF has no weak data reference: see tests/platform_image_table.cpp.
+        set(PS3BASE_PLATFORM_IMAGE_TABLE tests/platform_image_table.cpp)
+    else()
+        set(PS3BASE_PLATFORM_IMAGE_TABLE "")
+    endif()
+
+    # A game tree carried over from an older runtime may not have every test
+    # below: the platform work adds them over time. A missing SOURCE is a
+    # different thing from a failing test, so it is named and skipped -- a gate
+    # that stops on a test it does not have teaches the reader nothing about the
+    # platform. The skip is printed, never silent.
+    function(ps3base_platform_test name)
+        set(missing "")
+        foreach(src ${ARGN})
+            if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${src}")
+                list(APPEND missing ${src})
+            endif()
+        endforeach()
+        if(missing)
+            message(STATUS "platform: skip ${name} (missing ${missing})")
+            return()
+        endif()
+        add_executable(${name} ${ARGN} ${PS3BASE_PLATFORM_IMAGE_TABLE})
+        target_include_directories(${name} PRIVATE runtime/include runtime/src)
+        target_compile_options(${name} PRIVATE ${PS3BASE_ARCH_FLAGS})
+        target_link_libraries(${name} PRIVATE ps3base_platform)
+        add_test(NAME ${name} COMMAND ${name})
+    endfunction()
+
+    ps3base_platform_test(platform_contract tests/platform_contract.cpp)
+    ps3base_platform_test(memory_map tests/memory_map.cpp)
+    ps3base_platform_test(memspace tests/memspace.cpp runtime/src/cycles.cpp)
+    ps3base_platform_test(write_paths tests/write_paths.cpp)
+    ps3base_platform_test(lock_counter tests/lock_counter.cpp)
+    ps3base_platform_test(reservation_increment tests/reservation_increment.cpp)
+    ps3base_platform_test(reservation_line tests/reservation_line.cpp)
+    ps3base_platform_test(guest_spinlock tests/guest_spinlock.cpp)
+    ps3base_platform_test(stack_budget tests/stack_budget.cpp)
+    ps3base_platform_test(lv2_clock tests/lv2_clock.cpp)
+    # hook_flags is NOT here on purpose: it builds its own image table to prove
+    # the per-image arrays stay in bounds, so it must not be given the empty one.
+    ps3base_platform_test(fiber_stack tests/fiber_stack.cpp)
+    # cellFiber is the one HLE module the platform owns: it starts a guest fibre
+    # on a host stack, and that is the part with no POSIX equivalent on Windows.
+    ps3base_platform_test(cellfiber_contract tests/cellfiber_contract.cpp runtime/src/hle/cellFiber.cpp)
+
+    message(STATUS "PS3BASE_PLATFORM_ONLY: platform core and ${CMAKE_SYSTEM_NAME} tests only")
+    return()
+endif()
+
+file(GLOB GOWA_RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/lv2/*.cpp runtime/src/hle/*.cpp runtime/src/media/*.cpp runtime/src/spu/*.cpp runtime/src/spu/edge/*.cpp runtime/src/spu/renjob/*.cpp runtime/src/spu/scream/*.cpp runtime/src/spu/cloth/*.cpp runtime/src/spu/shadows/*.cpp runtime/src/spu/meshprep/*.cpp runtime/src/spu/pm/*.cpp runtime/src/spu/edgejob/*.cpp runtime/src/spu/meshhier/*.cpp runtime/src/spu/anim/*.cpp runtime/src/spu/tasks/*.cpp runtime/src/spu/mpjob/*.cpp runtime/src/jobsys/*.cpp runtime/src/rsx/*.cpp runtime/src/gpu/*.cpp runtime/src/platform/*.cpp runtime/src/crypto/*.cpp runtime/src/game/*.cpp)
+
+# The God of War SPU job rewrites. They are registered only by
+# spu::install_gowa_natives(), whose whole body is inside
+# `#ifdef PS3BASE_PROFILE_GOWA` -- and no build defines that macro, so on every
+# configuration in this tree the function is empty and none of these files is
+# ever reached. They still compiled and linked on every build, 5.8k lines of
+# them. OFF measures what they cost; ON is the default because turning code off
+# by default is a decision for whoever ships the other title, not for this
+# build. Files with an external reference (edge_gpu, renjob, pm, the
+# adapters) are always kept: the renderer and the job system call into them.
+option(PS3BASE_GOWA_SPU_NATIVES "Compile the God of War SPU job rewrites" ON)
+if(NOT PS3BASE_GOWA_SPU_NATIVES)
+    list(REMOVE_ITEM GOWA_RUNTIME_SOURCES
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/cloth/cloth_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/scj_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/scream_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/shadows/shadows_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/meshprep/meshprep_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/tasks/tk_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/mpjob/mpj_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/meshhier/mh_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/anim/an_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edgejob/ej_adapters.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_cull.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_index_fast.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_native.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_ovl.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_ovl_probe.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_skin.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_softbody.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_vcomp.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_vdecomp.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_xform.cpp"
+        "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_adapters.cpp")
+endif()
 # small test binaries link memory.cpp and reservation.cpp directly, and
 # pgw::write would otherwise be an undefined reference there. It is removed from
 # the GLOB for the same reason codewatch.cpp is -- defining it twice breaks every
@@ -85,8 +220,9 @@ if(NOT EXISTS "${PS3BASE_SPU_NATIVE_GEN_DIR}/generated.txt")
         "No generated SPU natives in ${PS3BASE_SPU_NATIVE_GEN_DIR}.\n"
         "They come from your own SPU blocks:\n"
         "  python3 tools/setup.py --steps spu --elf <decrypted title.elf>\n"
-        "A title with no SPU natives can still build: create the stamp with an\n"
-        "empty file to say so explicitly.")
+        "A title with no SPU natives can still build: create this stamp as an\n"
+        "empty file to say so explicitly:\n"
+        "  mkdir -p ${PS3BASE_SPU_NATIVE_GEN_DIR} && : > ${PS3BASE_SPU_NATIVE_GEN_DIR}/generated.txt")
 endif()
 file(GLOB GOWA_SPU_GEN_SUBDIRS LIST_DIRECTORIES true RELATIVE "${PS3BASE_SPU_NATIVE_GEN_DIR}" "${PS3BASE_SPU_NATIVE_GEN_DIR}/*")
 set(GOWA_SPU_GEN_SOURCES)
@@ -134,6 +270,35 @@ endforeach()
 # too -- its static initialisers would otherwise run against nothing at startup
 # and fault before main().
 list(REMOVE_ITEM GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/jobsys/jobs_modules.cpp")
+# The generated table predates some optional tables (landmarks, function spans,
+# inline hook sites). ELF resolved those weak references to null; PE/COFF cannot
+# (see image.h), so the runtime supplies empty ones when the lift has none. The
+# detection is a text search of the generated table, so a fresh lift that carries
+# them gets its own definitions and this fallback is not compiled at all.
+file(READ "${PS3BASE_GENERATED_DIR}/table.cpp" PS3BASE_TABLE_TEXT)
+# One flag per optional table, set only when the lift actually carries it: a
+# lift may have some and not the others, and defining a table twice is a link
+# error under COFF (measured on Minecraft: landmarks + spans present, inline
+# hook sites absent).
+set(PS3BASE_IMAGE_OPT_DEFS "")
+foreach(pair "landmarks=PS3BASE_HAS_LANDMARKS"
+             "function_spans=PS3BASE_HAS_FUNCTION_SPANS"
+             "inline_hook_sites=PS3BASE_HAS_INLINE_HOOK_SITES")
+    string(REPLACE "=" ";" _pair "${pair}")
+    list(GET _pair 0 _sym)
+    list(GET _pair 1 _def)
+    string(FIND "${PS3BASE_TABLE_TEXT}" "${_sym}" _pos)
+    if(_pos EQUAL -1)
+        message(STATUS "table.cpp has no ${_sym}: empty table supplied by the runtime")
+    else()
+        list(APPEND PS3BASE_IMAGE_OPT_DEFS ${_def}=1)
+    endif()
+endforeach()
+list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp")
+if(PS3BASE_IMAGE_OPT_DEFS)
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/src/image_fallback.cpp"
+        PROPERTIES COMPILE_DEFINITIONS "${PS3BASE_IMAGE_OPT_DEFS}")
+endif()
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/window_title.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/rdcapture.cpp")
 list(APPEND GOWA_RUNTIME_SOURCES ${GOWA_SPU_GEN_SOURCES})
@@ -150,7 +315,13 @@ add_library(ps3base_volk OBJECT third_party/volk/volk.c)
 target_include_directories(ps3base_volk PUBLIC third_party/volk third_party/Vulkan-Headers/include)
 if(WIN32)
     target_compile_definitions(ps3base_volk PUBLIC VK_USE_PLATFORM_WIN32_KHR VK_NO_PROTOTYPES)
-    set(PS3BASE_SYS_LIBS dbghelp winmm)
+    # The full Windows build needs more than the platform gate: the crash
+    # reporter (dbghelp), timers (winmm), WaitOnAddress (synchronization), the
+    # shader compiler (d3dcompiler), the launcher's DWM calls (dwmapi), cellVdec's
+    # Media Foundation decoder (mfplat mfreadwrite mfuuid), the audio GUIDs
+    # (ksuser) and the COM entry points those use (ole32 oleaut32).
+    set(PS3BASE_SYS_LIBS dbghelp winmm synchronization d3dcompiler dwmapi mfplat
+        mfreadwrite mfuuid ksuser ole32 oleaut32)
 else()
     target_compile_definitions(ps3base_volk PUBLIC VK_NO_PROTOTYPES)
     find_package(SDL3 REQUIRED CONFIG)
@@ -174,7 +345,24 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/stb/stb_image.h" AND NOT EXISTS "${CM
     list(APPEND GOWA_RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
 endif()
 
+
+# WebGPU backend, for the D3D12 path the console requires (taken from the
+# explore/rR2 branch of this repository, which measured it on the web build).
+#
+# It compiles BESIDE the Vulkan renderer and stays inert until PS3BASE_WGPU=1, so
+# a build that has it behaves exactly like one that does not on the Vulkan path --
+# that is what makes an A/B comparison of the two images honest.
+set(WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native prefix")
+
 add_library(ps3base_runtime OBJECT ${GOWA_RUNTIME_SOURCES})
+
+if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    target_include_directories(ps3base_runtime PRIVATE "${WGPU_DIR}/include")
+    target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_HAVE_WGPU=1)
+    message(STATUS "WebGPU backend: wgpu-native at ${WGPU_DIR}")
+else()
+    message(STATUS "WebGPU backend disabled: ${WGPU_DIR}/include/webgpu/webgpu.h missing (stub)")
+endif()
 file(GLOB GOWA_EDGE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/*.cpp")
 file(GLOB GOWA_RENJOB_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/renjob/*.cpp")
 file(GLOB GOWA_SCREAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/src/spu/scream/*.cpp")
@@ -188,6 +376,13 @@ set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/src/spu/texcreator_nati
 # which is a checked-in artefact of tools/lv2/gen_syscall_table.py.
 target_include_directories(ps3base_runtime PRIVATE third_party/renderdoc third_party/volk third_party/Vulkan-Headers/include third_party/glslang third_party/stb "${CMAKE_SOURCE_DIR}/runtime/src/lv2" "${CMAKE_BINARY_DIR}/include")
 target_compile_definitions(ps3base_runtime PRIVATE VK_NO_PROTOTYPES)
+# PS3BASE_USLEEP_CALLER: name the guest sites that call sys_timer_usleep, with
+# their caller lr. The code was in process.cpp but no build defined the macro, so
+# the probe could not be switched on -- the same dead-check shape as the tests.
+option(PS3BASE_USLEEP_CALLER "log which guest site calls sys_timer_usleep" OFF)
+if(PS3BASE_USLEEP_CALLER)
+    target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_USLEEP_CALLER=1)
+endif()
 target_link_libraries(ps3base_runtime PUBLIC ps3base_ppu_ops)
 target_compile_options(ps3base_runtime PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 if(NOT WIN32)
@@ -251,7 +446,11 @@ set_source_files_properties(${PS3BASE_GENERATED_SOURCES} PROPERTIES SKIP_PRECOMP
 
 set(GOWA_SPU_GENERATED_DIR "${CMAKE_SOURCE_DIR}/out/spu" CACHE PATH "Directory with generated SPU sources")
 if(NOT EXISTS "${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp")
-    message(FATAL_ERROR "SPU AOT sources not found in ${GOWA_SPU_GENERATED_DIR}. Run: python tools/setup.py")
+    message(FATAL_ERROR
+        "No SPU AOT sources in ${GOWA_SPU_GENERATED_DIR}: expected ${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp.\n"
+        "A title with no SPU code generates an EMPTY registry rather than none:\n"
+        "  python3 tools/lift.sh (from the port) writes it, or make one by hand:\n"
+        "  mkdir -p ${GOWA_SPU_GENERATED_DIR} && : > ${GOWA_SPU_GENERATED_DIR}/spu_registry.cpp")
 endif()
 file(GLOB GOWA_SPU_SOURCES CONFIGURE_DEPENDS "${GOWA_SPU_GENERATED_DIR}/spu_*.cpp")
 add_library(ps3base_spu STATIC ${GOWA_SPU_SOURCES})
@@ -299,6 +498,30 @@ else()
     message(STATUS "Launcher disabled: third_party/imgui or third_party/stb missing")
 endif()
 target_link_libraries(ps3base PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+
+# The WebGPU backend is optional: link the release drop only when it is present,
+# so a checkout without it still builds and runs the Vulkan path.
+if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    # main.cpp asks the backend to come up when PS3BASE_WGPU=1, and that file
+    # belongs to the executable target, not to ps3base_runtime: both need the
+    # define and the include directory, or the call is compiled out silently.
+    target_include_directories(ps3base PRIVATE "${WGPU_DIR}/include")
+    target_compile_definitions(ps3base PRIVATE PS3BASE_HAVE_WGPU=1)
+    # Prefer the import library when there is one: it comes from the same wgpu
+    # build as the DLL that ships beside the binary, so a newer entry point
+    # (measured: wgpuRenderPassEncoderDrawIndexed) cannot go missing, and the
+    # link stays dynamic the way the console requires.
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
+        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.so")
+    endif()
+    if(WIN32)
+        target_link_libraries(ps3base PRIVATE ws2_32 userenv bcrypt ntdll ole32 oleaut32)
+    endif()
+endif()
 target_include_directories(ps3base PRIVATE runtime/include)
 target_compile_options(ps3base PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
 
@@ -322,6 +545,20 @@ add_executable(hook_flags tests/hook_flags.cpp)
 target_include_directories(hook_flags PRIVATE runtime/include)
 target_compile_options(hook_flags PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME hook_flags COMMAND hook_flags)
+
+# celluserinfo_bounds: the two cellUserInfo constants were far larger than the
+# console values, so the handler wrote 64 and 192 bytes past the caller buffer.
+# cellUserInfo is cited zero times in the lifted tree, so it stayed latent.
+add_executable(celluserinfo_bounds tests/celluserinfo_bounds.cpp)
+target_include_directories(celluserinfo_bounds PRIVATE runtime/include runtime/src)
+# Only the three symbols it uses: hle::find, vm::g_base, and the reservation
+# path that vm::write32 goes through. Linking ps3base_runtime would drag in
+# Vulkan and fail to link.
+target_link_libraries(celluserinfo_bounds PRIVATE ps3base_ppu_ops)
+# The handler source is included directly: the registry is 15 lines in
+# ppu_runtime.cpp and linking that TU drags in the dispatch table and the
+# world. cellfiber_contract does the same.
+add_test(NAME celluserinfo_bounds COMMAND celluserinfo_bounds)
 
 # cellfiber_contract: the cellFiber HLE against the REAL library's behaviour,
 # read from the lifted firmware code. Pins three things that were wrong and are
@@ -364,6 +601,178 @@ add_test(NAME crash_stack
 # description: reverting either rule stops it at the first check.
 add_test(NAME ppu_dispatch_table
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/ppu_dispatch_table.py")
+
+# inline_hook_codegen: the emitter can place a hook before one instruction, not
+# only at a function entry. Without this the flag was set and no generated code
+# ever read that index, which is how four game patches and all 23 add_guard
+# sites came to be dead. Verified by disarming the emit: 3 of 7 checks fail.
+# check_hle_read_guards_selftest: the read-guard detector must FIRE on an unguarded
+# fixture and stay quiet on a guarded one. Both detectors were untested, and a
+# detector that silently reports 0 looks exactly like clean code -- the one failure
+# mode a detector must not have. Verified by neutralising the detector: 2 of 4 checks
+# fail.
+# check_hle_write_guards_selftest: the write twin, for the same reason. Both detectors
+# found dozens of defect classes and neither was tested. Verified by neutralising the
+# detector: 2 of 4 checks fail.
+# check_hle_guard_budget: the unguarded counts may not go UP. Removing a guard is a
+# one-line edit and was measured to be invisible: with the read_src_bytes guard deleted,
+# ctest was still 69/69. A number that can silently regress is a snapshot, not a
+# measurement. Verified by deleting that guard: reads go 46 -> 52 and this fails.
+# pngdec_src: CellPngDecSrc's extent as a decision, not a number spelled at the call
+# site. read_src_bytes read up to +24 with no guard at all; the size written inline
+# afterwards could not be tested. Verified by widening the structure or by pointing a
+# field offset past kSrcBytes: the boundary and containment checks fail.
+# osk_dialog_info: CellOskDialogInputFieldInfo extent as a decision. The handler read
+# three words after a null check; the size was implicit, so nothing could be tested.
+# Verified by shrinking the structure: the coverage check fails.
+# np_presence: the presence-details extent as a decision. The handler read pres + 0x208
+# after a null check -- a 520-byte overrun. Verified by shrinking the structure.
+# vdec_open_params: the two caller extents cellVdecOpen reads, as decisions. open()
+# checked both for null then read 12 and 8 bytes. Verified by shrinking either.
+# rtc_datetime: CellRtcDateTime extent, and the guard moved INTO the function that
+# writes. Two callers guarded p with a magic 18 while fill_now writes 16; a third
+# caller would have had no guard at all. Verified by shrinking the structure.
+# check_guard_headers_used: an extracted extent must be USED by its handler. The budget
+# catches a removed guard (the count goes up); it cannot catch the size being spelled as
+# a literal instead of the constant. Verified by replacing kSrcBytes with 28: 2 checks
+# fail. Scoped per function, because `p` in cellRtc is a date in one handler and a u64
+# tick in another.
+add_test(NAME check_guard_headers_used
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(lv2_clock tests/lv2_clock.cpp)
+target_compile_options(lv2_clock PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(lv2_clock PRIVATE runtime/include)
+add_test(NAME lv2_clock COMMAND lv2_clock)
+# fs_access: what cellFsAccess answers. It returned CELL_OK unconditionally, telling a
+# caller that a file it cannot see exists and is readable. The decision is a header: a
+# missing path is ENOENT, a write bit is EACCES because the VFS is read-only.
+add_executable(fs_access tests/fs_access.cpp)
+target_compile_options(fs_access PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(fs_access PRIVATE runtime/include)
+add_test(NAME fs_access COMMAND fs_access)
+# np_basic: the ORDER of sceNpBasicSetPresenceDetails2's checks, separated from the
+# handler because np.cpp pulls in sysutil and cbwatch and cannot be called from a unit
+# test. The defect was an order: the extent was checked after reads had already run past
+# the caller pointer.
+# stack_budget: the guest stack push budget, extracted because an unbounded push
+# walked the pointer into the guard page and faulted far from its cause.
+add_executable(stack_budget tests/stack_budget.cpp)
+target_compile_options(stack_budget PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(stack_budget PRIVATE runtime/include)
+add_test(NAME stack_budget COMMAND stack_budget)
+add_executable(np_basic tests/np_basic.cpp)
+target_compile_options(np_basic PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(np_basic PRIVATE runtime/include)
+add_test(NAME np_basic COMMAND np_basic)
+
+add_executable(spurs_ef tests/spurs_ef.cpp)
+target_compile_options(spurs_ef PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(spurs_ef PRIVATE runtime/include)
+add_test(NAME spurs_ef COMMAND spurs_ef)
+
+add_executable(fiber_stack tests/fiber_stack.cpp)
+target_compile_options(fiber_stack PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(fiber_stack PRIVATE runtime/include)
+add_test(NAME fiber_stack COMMAND fiber_stack)
+
+add_executable(vdec_slots tests/vdec_slots.cpp)
+target_compile_options(vdec_slots PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_slots PRIVATE runtime/include)
+add_test(NAME vdec_slots COMMAND vdec_slots)
+
+add_executable(savedata_scratch tests/savedata_scratch.cpp)
+target_compile_options(savedata_scratch PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_scratch PRIVATE runtime/include)
+add_test(NAME savedata_scratch COMMAND savedata_scratch)
+
+add_executable(savedata_guards tests/savedata_guards.cpp)
+target_compile_options(savedata_guards PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_guards PRIVATE runtime/include)
+add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
+
+# cellSync2 had no test, and 13 of its 14 handlers are imported by this title.
+# Static, like savedata_guards: the handlers take a ppu::Context& and block on
+# host primitives, so driving them would mostly test the harness.
+# The TROPHY.TRP parser behind sceNpTrophyGetRequiredDiskSpace, which this title
+# imports and which once produced the "Not enough free space" dialogue.
+add_executable(trp_parser tests/trp_parser.cpp)
+target_compile_options(trp_parser PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(trp_parser PRIVATE runtime/include runtime/src)
+add_test(NAME trp_parser COMMAND trp_parser)
+
+add_executable(sync2_contract tests/sync2_contract.cpp)
+target_compile_options(sync2_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(sync2_contract PRIVATE runtime/include)
+add_test(NAME sync2_contract COMMAND sync2_contract ${CMAKE_SOURCE_DIR})
+add_executable(savedata_sfo tests/savedata_sfo.cpp runtime/src/hle/savedata_sfo.cpp)
+target_compile_options(savedata_sfo PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_sfo PRIVATE runtime/include runtime/src)
+target_link_libraries(savedata_sfo PRIVATE ps3base_ppu_ops)
+add_test(NAME savedata_sfo COMMAND savedata_sfo)
+add_executable(savedata_encrypted tests/savedata_encrypted.cpp runtime/src/hle/savedata_sfo.cpp)
+target_compile_options(savedata_encrypted PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_encrypted PRIVATE runtime/include runtime/src)
+target_link_libraries(savedata_encrypted PRIVATE ps3base_ppu_ops)
+add_test(NAME savedata_encrypted COMMAND savedata_encrypted)
+add_executable(crash_registers tests/crash_registers.cpp)
+target_compile_options(crash_registers PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME crash_registers COMMAND crash_registers ${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/crash.cpp)
+add_executable(savedata_userdata tests/savedata_userdata.cpp)
+target_compile_options(savedata_userdata PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_userdata PRIVATE runtime/include runtime/src)
+add_test(NAME savedata_userdata COMMAND savedata_userdata)
+add_executable(l10n_codes tests/l10n_codes.cpp)
+target_compile_options(l10n_codes PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(l10n_codes PRIVATE runtime/include)
+add_test(NAME l10n_codes COMMAND l10n_codes)
+add_executable(savedata_guest tests/savedata_guest.cpp runtime/src/hle/savedata_sfo.cpp)
+target_compile_options(savedata_guest PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(savedata_guest PRIVATE runtime/include runtime/src)
+target_link_libraries(savedata_guest PRIVATE ps3base_ppu_ops)
+add_test(NAME savedata_guest COMMAND savedata_guest)
+
+add_executable(rtc_datetime tests/rtc_datetime.cpp)
+target_compile_options(rtc_datetime PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(rtc_datetime PRIVATE runtime/include)
+add_test(NAME rtc_datetime COMMAND rtc_datetime)
+
+add_executable(vdec_open_params tests/vdec_open_params.cpp)
+target_compile_options(vdec_open_params PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_open_params PRIVATE runtime/include)
+add_test(NAME vdec_open_params COMMAND vdec_open_params)
+
+add_executable(np_presence tests/np_presence.cpp)
+target_compile_options(np_presence PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(np_presence PRIVATE runtime/include)
+add_test(NAME np_presence COMMAND np_presence)
+
+add_executable(osk_dialog_info tests/osk_dialog_info.cpp)
+target_compile_options(osk_dialog_info PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(osk_dialog_info PRIVATE runtime/include)
+add_test(NAME osk_dialog_info COMMAND osk_dialog_info)
+
+add_executable(pngdec_src tests/pngdec_src.cpp)
+target_compile_options(pngdec_src PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(pngdec_src PRIVATE runtime/include)
+add_test(NAME pngdec_src COMMAND pngdec_src)
+
+add_test(NAME check_hle_guard_budget
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_guard_budget.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(NAME check_hle_write_guards_selftest
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_write_guards_selftest.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(NAME check_hle_read_guards_selftest
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_hle_read_guards_selftest.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(NAME inline_hook_codegen
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/test_inline_hook_codegen.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # ppu_seed_forms: the two seed forms, and why the named one exists. An absolute
 # seed is only valid for the layout it was recorded in; layout_for.py recomputes
@@ -445,16 +854,21 @@ target_compile_options(wgpu_map_obj PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_executable(wgpu_map tests/wgpu_map.cpp $<TARGET_OBJECTS:wgpu_map_obj>)
 add_executable(pipeline_key tests/pipeline_key.cpp)
 target_include_directories(pipeline_key PRIVATE runtime/include)
+add_test(NAME pipeline_key COMMAND pipeline_key)
 add_executable(pipeline_cache tests/pipeline_cache.cpp runtime/src/gpu/pipeline_cache.cpp)
 target_include_directories(pipeline_cache PRIVATE runtime/include)
+add_test(NAME pipeline_cache COMMAND pipeline_cache)
 add_executable(pipeline_cost tests/pipeline_cost.cpp runtime/src/gpu/pipeline_cache.cpp)
 target_include_directories(pipeline_cost PRIVATE runtime/include)
 add_executable(wgsl_map tests/wgsl_map.cpp runtime/src/gpu/wgsl_map.cpp)
 target_include_directories(wgsl_map PRIVATE runtime/include)
+add_test(NAME wgsl_map COMMAND wgsl_map)
 add_executable(command_ring tests/command_ring.cpp runtime/src/gpu/command_ring.cpp)
 target_include_directories(command_ring PRIVATE runtime/include)
+add_test(NAME command_ring COMMAND command_ring)
 add_executable(audio_ring tests/audio_ring.cpp runtime/src/gpu/audio_ring.cpp)
 target_include_directories(audio_ring PRIVATE runtime/include)
+add_test(NAME audio_ring COMMAND audio_ring)
 target_include_directories(wgpu_map PRIVATE runtime/include)
 target_compile_options(wgpu_map PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME wgpu_map COMMAND wgpu_map)
@@ -485,7 +899,11 @@ add_test(NAME spurs COMMAND spurs)
 add_executable(mmapper_conformance tests/mmapper_conformance.cpp
     runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
     runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp
-    runtime/src/host.cpp runtime/src/log.cpp runtime/src/lv2/object.cpp)
+    runtime/src/host.cpp runtime/src/log.cpp runtime/src/lv2/object.cpp
+    # lv2/memory.cpp defines lv2::container_exists, which lv2/mmapper.cpp calls;
+    # object.h declares it. Without this the test fails to LINK rather than to
+    # pass, so the conformance check was never running.
+    runtime/src/lv2/memory.cpp)
 target_include_directories(mmapper_conformance PRIVATE runtime/include runtime/src runtime/src/lv2)
 target_compile_options(mmapper_conformance PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(mmapper_conformance PRIVATE pthread)
@@ -496,8 +914,12 @@ add_test(NAME mmapper_conformance COMMAND mmapper_conformance)
 # library is present, so a machine without it still configures.
 # Point this at a wgpu-native prefix to build the smoke test:
 #   cmake -DWGPU_DIR=/path/to/wgpu-native ...
-# Empty by default, so a clean checkout configures without it.
-set(WGPU_DIR "" CACHE PATH "wgpu-native prefix (optional; enables wgpu_smoke)")
+# The cache entry is declared once, at line 355, and defaults to
+# third_party/wgpu-native (absent from a clean checkout, so the stub is used).
+# This used to be a second `set(WGPU_DIR "" CACHE ...)`: a cache `set` is a
+# no-op once the entry exists, so the "empty by default" comment was false and
+# dropping a wgpu-native tree there would have enabled wgpu_smoke (which needs
+# a GPU) without anybody asking.
 if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
     add_executable(wgpu_smoke tests/wgpu_smoke.cpp)
     target_include_directories(wgpu_smoke PRIVATE "${WGPU_DIR}/include" runtime/include)
@@ -524,7 +946,9 @@ add_executable(write_paths tests/write_paths.cpp runtime/src/ppu_ops.cpp runtime
 target_include_directories(write_paths PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(write_paths PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(write_paths PRIVATE ${CMAKE_DL_LIBS} pthread)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/write_paths.run")
 add_test(NAME write_paths COMMAND write_paths)
+set_tests_properties(write_paths PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/write_paths.run")
 
 # Two guest threads, one shared counter, one million increments each. A lost
 # update proves the reservation fast path is broken.
@@ -754,7 +1178,11 @@ add_test(NAME avconf COMMAND avconf)
 # return codes and structure offsets are read back out of guest memory. Runs on
 # a machine with no game, no GPU and no network.
 add_executable(sysutil tests/sysutil.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
-target_include_directories(sysutil PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+# "runtime/include" is relative to the build directory, which works for targets
+# built in-tree but not for one configured out of tree: sysutil failed with
+# "runtime/regions.h file not found". Use the absolute path, as every other
+# target here does.
+target_include_directories(sysutil PRIVATE "${CMAKE_SOURCE_DIR}/runtime/include" "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_BINARY_DIR}/include")
 target_compile_options(sysutil PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sysutil COMMAND sysutil)
@@ -799,6 +1227,126 @@ target_include_directories(cellAudio PRIVATE runtime/include "${CMAKE_SOURCE_DIR
 target_compile_options(cellAudio PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(cellAudio PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME cellAudio COMMAND cellAudio)
+# --- Tests that existed as files but were never built -----------------------
+# A test that is not a CMake target is a test that silently rots: ppu_op_fuzz
+# sat unbuilt while its 4,000,296 checks passed, and nothing would have noticed
+# if they had not. These three are wired so `ninja` builds them and ctest runs
+# them.
+add_executable(ppu_op_fuzz tests/ppu_op_fuzz.cpp)
+target_link_libraries(ppu_op_fuzz PRIVATE ps3base_ppu_ops)
+target_compile_options(ppu_op_fuzz PRIVATE ${PS3BASE_ARCH_FLAGS} -std=c++20)
+add_test(NAME ppu_op_fuzz COMMAND ppu_op_fuzz)
+
+add_executable(pngdec_convert tests/pngdec_convert.cpp)
+target_link_libraries(pngdec_convert PRIVATE ps3base_ppu_ops)
+target_compile_options(pngdec_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pngdec_convert COMMAND pngdec_convert)
+
+# cellNetCtl.cpp is already built by the `netctl` target above, with a much
+# lighter link set. An earlier change here added a second target for the same
+# source; it was redundant and is gone. `netctl` is the registered test.
+add_executable(commit_if_merge tests/commit_if_merge.cpp)
+target_compile_options(commit_if_merge PRIVATE ${PS3BASE_ARCH_FLAGS})
+# The merge drives the REAL loop from runtime/merge_bytes.h. The buffers in the
+# test are exactly `size` bytes with no slack, so an overread must be caught by
+# the sanitizer rather than silently staying inside an allocation. Could not
+# fail without this: the failure mode this test exists for is a read one past
+# the end. 
+target_include_directories(commit_if_merge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include)
+target_compile_options(commit_if_merge PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(commit_if_merge PRIVATE -fsanitize=address,undefined)
+add_test(NAME commit_if_merge COMMAND commit_if_merge)
+add_executable(guest_index_overflow tests/guest_index_overflow.cpp)
+target_compile_options(guest_index_overflow PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME guest_index_overflow COMMAND guest_index_overflow)
+add_executable(prx_load_list tests/prx_load_list.cpp)
+target_compile_options(prx_load_list PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(prx_load_list PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+add_test(NAME prx_load_list COMMAND prx_load_list)
+
+# _sys_prx_get_module_id_by_name used to answer "not found" unconditionally,
+# without consulting the registry it already maintains. This pins the real
+# lookup: a registered name is found and the id is the registry key, an
+# unregistered name is not, and the match is exact, not a prefix. object.h
+# pulls in ppu/ops.h, which lives in the generated out/include, so link the
+# ops library rather than hand-listing its include dir.
+add_executable(prx_get_module_id tests/prx_get_module_id.cpp runtime/src/lv2/object.cpp)
+target_compile_options(prx_get_module_id PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(prx_get_module_id PRIVATE ps3base_ppu_ops)
+target_include_directories(prx_get_module_id PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" runtime/include "${CMAKE_SOURCE_DIR}/out/include")
+add_test(NAME prx_get_module_id COMMAND prx_get_module_id)
+
+# sys_event_queue_tryreceive had three guest-index defects: a negative size
+# returned CELL_OK having received nothing, `arr + n*32` wrapped in uint32_t,
+# and neither `arr` nor `number` was validated.
+add_executable(event_tryreceive tests/event_tryreceive.cpp)
+target_compile_options(event_tryreceive PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(event_tryreceive PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" runtime/include "${CMAKE_SOURCE_DIR}/out/include")
+add_test(NAME event_tryreceive COMMAND event_tryreceive)
+
+# A failed event-flag wait must not write the caller's output: both trywait and
+# the blocking wait wrote it before taking the EBUSY/ECANCELED/ETIMEDOUT path.
+add_executable(event_flag_output tests/event_flag_output.cpp)
+target_compile_options(event_flag_output PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(event_flag_output PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+add_test(NAME event_flag_output COMMAND event_flag_output)
+
+# sys_semaphore_post computed `value + n` in int32_t. max may be INT32_MAX, so
+# a post at a full semaphore overflowed negative, slipped past the EBUSY guard,
+# and left the count negative -- every later wait would block forever.
+add_executable(semaphore_post tests/semaphore_post.cpp)
+target_compile_options(semaphore_post PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(semaphore_post PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+add_test(NAME semaphore_post COMMAND semaphore_post)
+
+# The one range check four handlers share. The per-handler tests used to restate
+# this arithmetic locally and passed with the bug reintroduced in the handler.
+add_executable(guest_range tests/guest_range.cpp)
+target_compile_options(guest_range PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(guest_range PRIVATE runtime/include)
+add_test(NAME guest_range COMMAND guest_range)
+
+# The SPU segment table: `base + i * 0x18` in uint32_t wrapped to low, mapped
+# guest memory. Latent for this title (it never calls the SPU), not for the other
+# title that shares this runtime.
+add_executable(spu_segments tests/spu_segments.cpp)
+target_compile_options(spu_segments PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(spu_segments PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+add_test(NAME spu_segments COMMAND spu_segments)
+
+# cellVdecGetPicture's destination decision: null, past 4 GiB, and a length that
+# does not fit pgw::write's uint32_t. Calls the real function the handler uses.
+add_executable(vdec_dest tests/vdec_dest.cpp)
+target_compile_options(vdec_dest PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(vdec_dest PRIVATE runtime/include)
+add_test(NAME vdec_dest COMMAND vdec_dest)
+
+# cellVdecGetPicture: a null destination returned CELL_OK having delivered
+# nothing, the destination range was unchecked, and a size_t length was
+# truncated into pgw::write's uint32_t parameter.
+add_executable(vdec_get_picture tests/vdec_get_picture.cpp)
+target_compile_options(vdec_get_picture PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME vdec_get_picture COMMAND vdec_get_picture)
+
+# The dead-test gap hid three times in this tree (tests never compiled, targets
+# never linked, tests built but never registered), and each time the suite looked
+# green because the missing check was not in the list. This test runs
+# tools/check-tests.sh, which fails when a built executable is not registered, so
+# the gap is a red test instead of a prose note. See docs/dev/test-runner-gaps.md.
+add_test(NAME check_tests COMMAND ${CMAKE_SOURCE_DIR}/tools/check-tests.sh ${CMAKE_BINARY_DIR})
+
+# The range-extent detector found two guards that stopped short of what they protected --
+# 0x1100 against 0x1200, 4 bytes against 0xa2c. It returns 0 with the count printed, so it
+# fails only when a guard is provably shorter than a read inside its scope. A review aid that
+# runs nowhere is a file; this makes it a test.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME check_range_extents
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-range-extents.py
+                     ${CMAKE_SOURCE_DIR}/runtime/src)
+    set_tests_properties(check_range_extents PROPERTIES
+                         FAIL_REGULAR_EXPRESSION "guard\(s\) too short[^0]*[1-9]")
+endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
     add_executable(ppu_conformance tests/ppu_conformance/harness.cpp "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
@@ -810,13 +1358,36 @@ endif()
 set(GOWA_JOBS_OWN "${CMAKE_SOURCE_DIR}/runtime/src/jobsys/jobs_whole.cpp" "${CMAKE_SOURCE_DIR}/runtime/src/jobsys/jobs_inplace.cpp")
 set(GOWA_BENCH_GEN ${GOWA_SPU_GEN_SOURCES})
 list(FILTER GOWA_BENCH_GEN EXCLUDE REGEX "/jwhole/w_[0-9a-f]+_gen[.]cpp$")
-add_executable(spu_bench tests/spu_bench/bench.cpp runtime/src/spu/interpreter.cpp runtime/src/spu/aot.cpp runtime/src/spu/hle.cpp runtime/src/spu/hle_builtin.cpp runtime/src/spu/texcreator_native.cpp ${GOWA_EDGE_SOURCES} ${GOWA_RENJOB_SOURCES} ${GOWA_SCREAM_SOURCES} ${GOWA_CLOTH_SHADOWS_SOURCES} ${GOWA_MESHPREP_SOURCES} ${GOWA_PM_SOURCES} ${GOWA_BENCH_GEN} ${GOWA_JOBS_OWN} runtime/src/log.cpp)
-target_include_directories(spu_bench PRIVATE runtime/include runtime/src/spu)
-target_link_libraries(spu_bench PRIVATE ps3base_spu ps3base_ppu_ops $<$<BOOL:${WIN32}>:dbghelp>)
-target_compile_options(spu_bench PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_CLANG}-frounding-math ${PS3BASE_EH})
 
-add_executable(spu_live tests/spu_bench/bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
-target_include_directories(spu_live PRIVATE runtime/include runtime/src/spu)
+# spu_bench compiles edge_ovl.cpp, which #includes edge_ovl_gen.h. That header is
+# generated by tests/edge/ovl_cgen.py from a *different title's* ELF
+# (bin/01.12/GOWA.patched.elf), which a clean checkout must not contain: game
+# material stays out of git by rule. Without it spu_bench cannot compile, so a
+# full `ninja` fails even though the game itself builds and runs -- the game only
+# compiles edge_ovl_probe.cpp, which has its own no-codegen stub.
+#
+# Build spu_bench only when the generated header is present; otherwise it is
+# skipped with a note instead of breaking the whole build.
+if(EXISTS "${CMAKE_SOURCE_DIR}/runtime/src/spu/edge/edge_ovl_gen.h")
+    add_executable(spu_bench tests/spu_bench/bench.cpp runtime/src/spu/interpreter.cpp runtime/src/spu/aot.cpp runtime/src/spu/hle.cpp runtime/src/spu/hle_builtin.cpp runtime/src/spu/texcreator_native.cpp ${GOWA_EDGE_SOURCES} ${GOWA_RENJOB_SOURCES} ${GOWA_SCREAM_SOURCES} ${GOWA_CLOTH_SHADOWS_SOURCES} ${GOWA_MESHPREP_SOURCES} ${GOWA_PM_SOURCES} ${GOWA_BENCH_GEN} ${GOWA_JOBS_OWN} runtime/src/log.cpp)
+    target_include_directories(spu_bench PRIVATE runtime/include runtime/src/spu)
+    target_link_libraries(spu_bench PRIVATE ps3base_spu ps3base_ppu_ops $<$<BOOL:${WIN32}>:dbghelp>)
+    target_compile_options(spu_bench PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_CLANG}-frounding-math ${PS3BASE_EH})
+else()
+    message(STATUS "spu_bench skipped: edge_ovl_gen.h not generated (run tools/setup.py edge_ovl with the title ELF)")
+endif()
+
+# spu_live links the whole runtime object set, which contains the HLE image
+# decoders and therefore calls stb_image. stb_image_impl.cpp is only added to
+# GOWA_RUNTIME_SOURCES when third_party/stb is present, so spu_live failed to
+# link with undefined stbi_load_from_memory. Give it the same implementation
+# the runtime gets, under the same condition.
+set(SPU_LIVE_STB)
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/stb/stb_image.h" AND EXISTS "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+    set(SPU_LIVE_STB "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+endif()
+add_executable(spu_live tests/spu_bench/bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk> ${SPU_LIVE_STB})
+target_include_directories(spu_live PRIVATE runtime/include runtime/src/spu "${CMAKE_SOURCE_DIR}/third_party/stb")
 target_compile_definitions(spu_live PRIVATE SPU_BENCH_LIVE)
 target_link_libraries(spu_live PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
 target_compile_options(spu_live PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_CLANG}-frounding-math ${PS3BASE_EH})
@@ -871,3 +1442,51 @@ add_executable(spu_conformance tests/spu_conformance/harness.cpp runtime/src/spu
 target_include_directories(spu_conformance PRIVATE runtime/include)
 target_link_libraries(spu_conformance PRIVATE ps3base_ppu_ops)
 target_compile_options(spu_conformance PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+# NOT registered with ctest: the harness takes <dir> <rpcs3 output> and needs
+# conformance vectors generated from RPCS3, which this checkout does not carry.
+# Registering it without them makes ctest red on a test that cannot run, which
+# is the opposite failure from the one this round is fixing.
+
+# --- UWP host -------------------------------------------------------------
+# A DLL the UWP shell loads: see runtime/src/platform/uwp_entry.cpp for why the
+# boundary is a C symbol, and the guide (5.16) for the shell side.
+option(PS3BASE_BUILD_UWP_DLL "Build the runtime as a DLL the UWP shell loads" OFF)
+if(PS3BASE_BUILD_UWP_DLL)
+    # vk_nop.cpp is part of the runtime object library (runtime/src/gpu/*.cpp):
+    # it fills every Vulkan entry point with a no-op, because an app container has
+    # no Vulkan but the RSX decoder still records commands on its way to wgpu.
+    add_library(ps3base_uwp SHARED runtime/src/platform/uwp_entry.cpp runtime/src/main.cpp
+                runtime/src/launcher/stb_image_impl.cpp
+                "${PS3BASE_GENERATED_DIR}/table.cpp"
+                $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
+    set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
+    target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1)
+    # The GTA profile (runtime/src/game/profile_gta.cpp) is compiled only when
+    # this macro is set, exactly like profile_gowa.cpp. It lives in the runtime
+    # object library, so the definition goes there: `$<TARGET_OBJECTS:...>` is
+    # compiled once, with that target's definitions, and reused by the link.
+    # Only this target is a GTA build; every other configuration keeps an empty
+    # profile register, which main.cpp documents as supported.
+    target_compile_definitions(ps3base_runtime PRIVATE PS3BASE_PROFILE_GTA=1)
+    target_include_directories(ps3base_uwp PRIVATE runtime/include third_party/volk third_party/stb)
+    target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+    target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops
+                          ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+    # main.cpp is compiled HERE, not in the object library, so it needs the same
+    # WebGPU define: without it the wgpu device was never brought up and the
+    # console ran with no renderer at all (measured: no "device ready" line).
+    if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+        target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_HAVE_WGPU=1)
+        target_include_directories(ps3base_uwp PRIVATE "${WGPU_DIR}/include")
+    endif()
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        target_link_libraries(ps3base_uwp PRIVATE "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    endif()
+    # The DLL keeps wgpu dynamic: linking the STATIC archive pulls Rust's std in
+    # and drags ws2_32/ntdll along, which the app container refuses. The import
+    # library must come from the same wgpu build as the DLL it will load, or a
+    # newer entry point (measured: wgpuRenderPassEncoderDrawIndexed) is missing.
+    # The runtime's entry is main(); the DLL calls it under a C name.
+    target_compile_definitions(ps3base_uwp PRIVATE main=ps3base_main)
+endif()
+

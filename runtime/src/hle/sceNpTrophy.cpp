@@ -175,7 +175,11 @@ bool load_installed(Context& c) {
     return true;
 }
 
-void write_game_details(uint32_t ea, const GameDetails& d) {
+bool write_game_details(uint32_t ea, const GameDetails& d) {
+    /* GameDetails is 1176 bytes (static_assert in nptrophy_hle.h). Every other
+     * pointer in this file is range_mapped before it is written; these four were
+     * not, so an unmapped one crashed in the writer instead of returning an error. */
+    if (!vm::range_mapped(ea, sizeof(GameDetails))) return false;
     vm::write32(ea + 0, d.numTrophies);
     vm::write32(ea + 4, d.numPlatinum);
     vm::write32(ea + 8, d.numGold);
@@ -184,30 +188,37 @@ void write_game_details(uint32_t ea, const GameDetails& d) {
     pgw::write(ea + offsetof(GameDetails, title), d.title, TITLE_MAX_SIZE);
     pgw::write(ea + offsetof(GameDetails, description), d.description, GAME_DESCR_MAX_SIZE);
     pgw::fill(ea + offsetof(GameDetails, reserved), 0, sizeof(d.reserved));
+    return true;
 }
 
-void write_game_data(uint32_t ea, const GameData& d) {
+bool write_game_data(uint32_t ea, const GameData& d) {
+    if (!vm::range_mapped(ea, sizeof(GameData))) return false;
     vm::write32(ea + 0, d.unlockedTrophies);
     vm::write32(ea + 4, d.unlockedPlatinum);
     vm::write32(ea + 8, d.unlockedGold);
     vm::write32(ea + 12, d.unlockedSilver);
     vm::write32(ea + 16, d.unlockedBronze);
+    return true;
 }
 
-void write_trophy_details(uint32_t ea, const TrophyDetails& d) {
+bool write_trophy_details(uint32_t ea, const TrophyDetails& d) {
+    if (!vm::range_mapped(ea, sizeof(TrophyDetails))) return false;
     vm::write32(ea + 0, static_cast<uint32_t>(d.trophyId));
     vm::write32(ea + 4, d.trophyGrade);
     pgw::write(ea + offsetof(TrophyDetails, name), d.name, NAME_MAX_SIZE);
     pgw::write(ea + offsetof(TrophyDetails, description), d.description, DESCR_MAX_SIZE);
     vm::ptr(ea + offsetof(TrophyDetails, hidden))[0] = d.hidden;
     pgw::fill(ea + offsetof(TrophyDetails, reserved), 0, sizeof(d.reserved));
+    return true;
 }
 
-void write_trophy_data(uint32_t ea, const TrophyData& d) {
+bool write_trophy_data(uint32_t ea, const TrophyData& d) {
+    if (!vm::range_mapped(ea, sizeof(TrophyData))) return false;
     vm::write64(ea + 0, d.timestamp);
     vm::write32(ea + 8, static_cast<uint32_t>(d.trophyId));
     vm::ptr(ea + offsetof(TrophyData, unlocked))[0] = d.unlocked;
     pgw::fill(ea + offsetof(TrophyData, reserved), 0, sizeof(d.reserved));
+    return true;
 }
 
 /* Extract an already-selected TRP. The selection itself (prepare_entries) is
@@ -575,6 +586,15 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
         return ret(ctx, ERR_CONF_DOES_NOT_EXIST);
     }
 
+    /* The writers below range-guard; these two early fills did not. */
+    if (details_ea && !vm::range_mapped(details_ea, sizeof(GameDetails))) {
+        LOG_ERROR("sceNpTrophy", "GetGameInfo: details buffer out of range");
+        return ret(ctx, ERR_INVALID_ARGUMENT);
+    }
+    if (data_ea && !vm::range_mapped(data_ea, sizeof(GameData))) {
+        LOG_ERROR("sceNpTrophy", "GetGameInfo: data buffer out of range");
+        return ret(ctx, ERR_INVALID_ARGUMENT);
+    }
     if (details_ea) pgw::fill(details_ea, 0, sizeof(GameDetails));
     if (data_ea) pgw::fill(data_ea, 0, sizeof(GameData));
 
@@ -593,8 +613,13 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
     copy_trunc(details.description, sizeof(details.description), conf.title_description);
     game_info(tropusr, conf, details_ea ? &details : nullptr, data_ea ? &data : nullptr);
 
-    if (details_ea) write_game_details(details_ea, details);
-    if (data_ea) write_game_data(data_ea, data);
+    const bool gd_ok = !details_ea || write_game_details(details_ea, details);
+    const bool gd_data = !data_ea || write_game_data(data_ea, data);
+    if (!gd_ok || !gd_data) {
+        LOG_ERROR("sceNpTrophy", "GetGameInfo: %s buffer out of range",
+                  !gd_ok ? "details" : "data");
+        return ret(ctx, ERR_INVALID_ARGUMENT);
+    }
 
     LOG_INFO("sceNpTrophy", "sceNpTrophyGetGameInfo: %u trophies, %u unlocked",
              details.numTrophies, data.unlockedTrophies);
@@ -731,8 +756,13 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyInfo) {
         return ret(ctx, rc);
     }
 
-    if (details_ea) write_trophy_details(details_ea, details);
-    if (data_ea) write_trophy_data(data_ea, data);
+    const bool td_ok = !details_ea || write_trophy_details(details_ea, details);
+    const bool td_data = !data_ea || write_trophy_data(data_ea, data);
+    if (!td_ok || !td_data) {
+        LOG_ERROR("sceNpTrophy", "GetTrophyInfo: %s buffer out of range",
+                  !td_ok ? "details" : "data");
+        return ret(ctx, ERR_INVALID_ARGUMENT);
+    }
     ret(ctx, 0);
 }
 

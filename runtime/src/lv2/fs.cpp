@@ -1,7 +1,9 @@
+#include "runtime/fs_access.h"
 #include "object.h"
 #include "runtime/pgwrite.h"
 #include "runtime/vfs.h"
 #include "../crypto/edat.h"
+#include "../hle/savedata_sfo.h"
 #include "runtime/trace.h"
 #include "runtime/hostsleep.h"
 
@@ -46,6 +48,10 @@ struct Fd {
     bool is_dir = false;
     std::vector<DirEntry> entries;
     size_t dir_pos = 0;
+    /* A save written by a real console is encrypted and this port cannot decrypt it. The
+     * check runs once per open file, not per read: a save is read in several pieces and
+     * the answer cannot change while the descriptor is open. */
+    bool checked_encryption = false;
 };
 
 std::mutex g_lock;
@@ -261,6 +267,18 @@ LV2_SYSCALL(801, sys_fs_open) {
 
 LV2_SYSCALL(802, sys_fs_read) {
     auto fd = get_fd(u32arg(ctx, 0));
+    /* Refuse a console-encrypted file here rather than hand the title noise it will
+     * dereference: measured as signal 11 on the auto_load thread, 3 ms after the first
+     * read of SYS-DATA. The check in cellSaveData never fired on a real save, which is
+     * why it moved here -- this is the path the title actually takes. */
+    if (fd && !fd->checked_encryption) {
+        fd->checked_encryption = true;
+        if (::hle::savedata::looks_encrypted(fd->host)) {
+            LOG_WARN("fs", "%s is encrypted (a console save); this port cannot decrypt it",
+                     fd->guest.c_str());
+            return CELL_EACCES;
+        }
+    }
     uint32_t buf = u32arg(ctx, 1);
     uint64_t n = u64arg(ctx, 2);
     uint32_t nread = u32arg(ctx, 3);
@@ -528,7 +546,27 @@ LV2_SYSCALL(814, sys_fs_unlink) {
 }
 
 LV2_SYSCALL(816, sys_fs_access) {
-    return CELL_OK;
+    /* cellFsAccess(path, mode): does the caller have the requested access to
+     * this path? This used to return CELL_OK unconditionally, which tells a
+     * caller that a file it cannot see exists and is readable -- exactly the
+     * 'never a fake success' case: the failure then surfaces later, when the
+     * open the probe was guarding fails instead.
+     *
+     * The access bits are POSIX R_OK|W_OK|X_OK|F_OK, which on the guest side are
+     * the same values. Only existence is answered for real: this port serves
+     * files read-only from the VFS, so W_OK on an existing path is refused
+     * rather than promised, and F_OK is existence. */
+    std::string guest, host;
+    if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
+    const int32_t mode = s32arg(ctx, 1);
+    std::error_code ec;
+    /* The decision lives in runtime/fs_access.h with a test: a missing file is ENOENT, and a
+     * write bit on an existing path is EACCES because the VFS is read-only. */
+    const bool exists = fsys::exists(host, ec);
+    if (!exists) LOG_INFO("fs", "access '%s' -> ENOENT (host '%s')", guest.c_str(), host.c_str());
+    else if (fsaccess::wants_write(mode))
+        LOG_INFO("fs", "access '%s' -> EACCES (write requested, VFS is read-only)", guest.c_str());
+    return fsaccess::answer(exists, mode);
 }
 
 LV2_SYSCALL(818, sys_fs_lseek) {

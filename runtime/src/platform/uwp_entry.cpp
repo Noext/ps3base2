@@ -1,0 +1,352 @@
+/* The UWP entry of the runtime, exported as a plain C symbol.
+ *
+ * WHY A DLL AND A C SYMBOL: the UWP shell is built with clang-cl (MSVC ABI) and
+ * the runtime with mingw, so the two cannot share C++ objects. A C entry called
+ * through LoadLibrary/GetProcAddress crosses that boundary without touching the
+ * runtime's own types, and the shell passes its logger and its writable folder
+ * rather than letting the DLL guess.
+ *
+ * MEASURED BEFORE CHOOSING THIS (2026-12-08): a MinGW DLL loads inside the app
+ * container (LoadLibrary -> 0, imports KERNEL32 + msvcrt), which is what makes
+ * this viable; what failed earlier was wgpu-native's MinGW build, whose imports
+ * included api-ms-win-crt-private-l1-1-0.dll and desktop-only DLLs.
+ */
+#if defined(PS3BASE_UWP)
+
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+// The runtime's own entry, renamed by -Dmain=ps3base_main. C++ linkage, so it is
+// declared without extern "C" -- that mismatch cost one build.
+int ps3base_main(int argc, char** argv);
+
+namespace ps3base::uwp { void set_swapchain_panel(void* panel_native); }
+namespace gpu::wgpu { void set_panel(void* panel_native); bool init(unsigned, unsigned); bool device_ready(); void run_self_test(); }
+namespace gpu::wgpu { bool latest_frame(std::vector<unsigned char>& rgba, unsigned& w, unsigned& h); void capture_frame_for_host(); void request_frame(); }
+
+namespace {
+void (*g_log)(const char*) = nullptr;
+
+void say(const char* text) {
+    if (g_log) g_log(text);
+}
+
+// <windows.h> is avoided on purpose: its macros clash with the C++/WinRT headers
+// in the rest of the shell, and all that is needed here are three calls.
+extern "C" int __stdcall SetEnvironmentVariableW(const wchar_t* name, const wchar_t* value);
+extern "C" unsigned long __stdcall GetEnvironmentVariableW(const wchar_t* name, wchar_t* buf, unsigned long n);
+
+constexpr int MAX_PATH_LIKE = 1024;
+extern "C" int _putenv_s(const char*, const char*);
+extern "C" void* __stdcall CreateFileW(const wchar_t*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
+extern "C" int __stdcall SetStdHandle(unsigned long, void*);
+extern "C" int __stdcall CloseHandle(void*);
+extern "C" int __stdcall CreateDirectoryW(const wchar_t*, void*);
+extern "C" int __stdcall SetCurrentDirectoryW(const wchar_t*);
+
+
+
+// A packaged app starts with an empty writable folder: the runtime expects
+// <root>/bin/<profile>/EBOOT.elf and <disc dir>, so the tree is created here
+// rather than by hand over the Device Portal (whose folder API refused).
+void make_tree(const wchar_t* dir) {
+    wchar_t path[MAX_PATH_LIKE];
+    int base = 0;
+    for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
+    path[base] = 0;
+    const wchar_t* leaves[] = {L"bin", L"bin\\gta", L"disc", L"out-gta", L"out-gta\\gen", L"out-gta\\gen\\reloc", L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR"};
+    for (const wchar_t* leaf : leaves) {
+        int i = base;
+        for (const wchar_t* s = leaf; *s && i < MAX_PATH_LIKE - 1; ++s) path[i++] = *s;
+        path[i] = 0;
+        CreateDirectoryW(path, nullptr);
+    }
+}
+
+/* A packaged app has no console, so anything a library writes to stderr --
+ * a Rust panic from wgpu-native, for instance -- disappears. Point the standard
+ * error handle at a file in the writable folder and it becomes visible.
+ * Measured need: the app vanished after its first mirrored draw with an empty
+ * log, while the same code under Wine printed a Rust panic on stderr. */
+void redirect_stderr(const wchar_t* dir) {
+    wchar_t path[MAX_PATH_LIKE];
+    int i = 0;
+    for (const wchar_t* s2 = dir; *s2 && i < MAX_PATH_LIKE - 32; ++s2) path[i++] = *s2;
+    const wchar_t* leaf = L"stderr.log";
+    for (const wchar_t* s2 = leaf; *s2 && i < MAX_PATH_LIKE - 1; ++s2) path[i++] = *s2;
+    path[i] = 0;
+    void* h = CreateFileW(path, 0x40000000 /* GENERIC_WRITE */, 1 /* share read */, nullptr,
+                          2 /* CREATE_ALWAYS */, 0x80 /* NORMAL */, nullptr);
+    if (h && h != (void*)-1) SetStdHandle((unsigned long)-12 /* STD_ERROR_HANDLE */, h);
+}
+void set_env_crt(const char* name, const wchar_t* dir, const wchar_t* leaf) {
+    char value[2048];
+    int i = 0;
+    for (const wchar_t* s = dir; *s && i < 1800; ++s) value[i++] = static_cast<char>(*s);
+    for (const wchar_t* s = leaf; *s && i < 2046; ++s) value[i++] = static_cast<char>(*s);
+    value[i] = 0;
+    // getenv() reads the CRT's own copy: SetEnvironmentVariableW alone was
+    // invisible to the runtime, which is why the first attempt produced no log.
+    _putenv_s(name, value);
+}
+void set_env(const wchar_t* name, const wchar_t* dir, const wchar_t* leaf) {
+    wchar_t value[MAX_PATH_LIKE];
+    int i = 0;
+    for (const wchar_t* s = dir; *s && i < MAX_PATH_LIKE - 64; ++s) value[i++] = *s;
+    for (const wchar_t* s = leaf; *s && i < MAX_PATH_LIKE - 1; ++s) value[i++] = *s;
+    value[i] = 0;
+    SetEnvironmentVariableW(name, value);
+}
+}  // namespace
+
+// Called by the shell on a worker thread once the SwapChainPanel exists.
+// panel_native  : the ISwapChainPanelNative (kept as void*, no Windows headers).
+// log_fn        : the shell's logger, which knows where a packaged app may write.
+// writable_dir  : that folder, e.g. ...\LocalState\ (with a trailing backslash).
+/* Bring the wgpu device up ON THE CALLING THREAD. A XAML SwapChainPanel wants to be
+ * configured from the UI thread, and doing it on the render thread crashed inside
+ * wgpuSurfaceConfigure (measured). The shell calls this from its Loaded handler,
+ * then starts the game thread, which finds the device already up. */
+extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native, void (*log_fn)(const char*)) {
+    if (log_fn) g_log = log_fn;
+    /* preinit: the wgpu switches must be set here, not only in main(), because
+     * this runs FIRST. Measured: without them init() looked at PS3BASE_WGPU,
+     * saw nothing, and "refused" on the UI thread while the game then ran with
+     * no renderer at all. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU", L"1");
+    _putenv_s("PS3BASE_WGPU", "1");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
+    _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
+    /* The console runs out of GPU memory where a desktop does not: measured,
+     * wgpuDeviceCreateTexture failed with "Not enough memory left" after 841
+     * textures and 531 MiB uploaded, and every draw after that was skipped, so
+     * the panel showed black while the Vulkan renderer kept working. The cache
+     * budget is the knob that bounds it. */
+    /* Measured on the console: the dedicated GPU memory reported to a Dev Mode app
+     * is 512 MiB, and the device was LOST at the moment the game entered its world
+     * (new 128x128 targets, textures streaming) with 478 MiB of textures already
+     * cached. Keep far more room for the world's own targets. */
+    /* (le chemin du script pilote par le portail est pose dans ps3base_uwp_main,
+     * qui recoit le dossier inscriptible) */
+    /* 512 MiB, not 192: the old value was chosen while the package ran as an APP
+     * (1 GB limit) and the game asks for about 478 MiB of textures in game. Now that
+     * the package runs as a GAME (CommitLimit 8.09 GB measured while running), the
+     * budget must stop being the thing that decides. Keep the LOWEST value that shows
+     * the world without refusals -- measure, do not guess. */
+    /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
+     * where the time went (draw / textures / hash / present / fence). The game clock
+     * is the authority on speed -- one game minute is one real second. */
+    SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
+    _putenv_s("GOWA_SLOW_FRAME_MS", "50");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
+     * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
+    /* 0.8.265.0 ESSAI: 800 au lieu de 400. La mesure 0.8.264 (ledger) donne
+     * chunkpost 7,8 ms/1000 draws = 2,5 flush par fenetre: chaque Finish+Submit
+     * d une liste de 400 draws coute ~3 ms. Une liste deux fois plus longue
+     * divise le nombre de flush; le cout d enregistrement par draw dans une
+     * liste plus longue est le risque mesure a surveiller (tail). */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"800");
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "800");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
+     * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
+    _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
+    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
+    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
+    /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
+    SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
+    _putenv_s("PS3BASE_LOG", "info");
+    ps3base::uwp::set_swapchain_panel(panel_native);
+    /* no surface this run: configuring the panel swapchain crashes inside
+     * wgpuSurfaceConfigure whatever the thread (measured on the console). The
+     * runtime stays offscreen until the shell hands it finished pixels. */
+    gpu::wgpu::set_panel(panel_native);
+    const bool ok = gpu::wgpu::init(1280, 720);
+    say(ok ? "runtime: wgpu device up on the UI thread" : "runtime: wgpu device refused on the UI thread");
+    return ok ? 0 : 1;
+}
+
+
+/* Hand a finished frame to the host as BGRA8 (0.8.121.0: readback natif de la
+ * cible BGRA8Unorm, aucune conversion de canal; la coquille uploade tel quel
+ * dans une texture BGRA et fait CopyResource direct). The host owns the swapchain (a
+ * SwapChainPanel cannot be configured from the runtime: it aborts inside our
+ * wgpu build), so the picture travels as pixels. Returns 1 on success. */
+extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, int dst_bytes, int* out_w, int* out_h) {
+    if (!dst || dst_bytes <= 0) return 0;
+    /* Ask for a capture before reading: the host polls faster than the game
+     * flips, and a published frame is never overwritten until a newer one is
+     * asked for and captured. */
+    gpu::wgpu::request_frame();
+    std::vector<unsigned char> px;
+    unsigned w = 0, h = 0;
+    if (!gpu::wgpu::latest_frame(px, w, h) || w == 0 || h == 0) return 0;
+    const int need = int(w * h * 4);
+    if (need > dst_bytes) return 0;
+    memcpy(dst, px.data(), size_t(need));
+    if (out_w) *out_w = int(w);
+    if (out_h) *out_h = int(h);
+    return 1;
+}
+
+extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+                                                     void (*log_fn)(const char*),
+                                                     const wchar_t* writable_dir) {
+    g_log = log_fn;
+    // Hand the host panel to the renderer before anything looks for a surface.
+    ps3base::uwp::set_swapchain_panel(panel_native);
+    (void)panel_native;   /* no surface: see the note below */
+    char line[160];
+    snprintf(line, sizeof line, "runtime: ps3base_uwp_main entered, panel %p", panel_native);
+    say(line);
+
+    // The packaged working directory is read-only, so both the log and the game
+    // data have to be pointed at the one folder the app may write.
+    if (writable_dir) {
+        make_tree(writable_dir);
+        redirect_stderr(writable_dir);
+        SetCurrentDirectoryW(writable_dir);
+        set_env(L"GOWA_ROOT", writable_dir, L"");
+        set_env_crt("GOWA_ROOT", writable_dir, L"");
+        set_env(L"PS3BASE_PROFILE", L"", L"gta");
+        set_env_crt("PS3BASE_PROFILE", L"", L"gta");
+        set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
+        set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
+        set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
+        set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
+        say("runtime: PS3BASE_LOG_FILE and PS3BASE_DISC_DIR pointed at the writable folder");
+    }
+    /* 0.8.246.0: identite du binaire en PREMIERE ligne de gowa.log. Le script
+     * d empaquetage relit cette ligne et refuse le paquet si elle ne
+     * correspond pas a son MANIFEST.txt (paquet 226/DLL 206 mesure). */
+    { extern void ps3base_log_build_id(void); ps3base_log_build_id(); }
+    /* The console runs out of GPU memory where a desktop does not: measured,
+     * wgpuDeviceCreateTexture failed with "Not enough memory left" after 841
+     * textures and 531 MiB uploaded, and every draw after that was skipped, so
+     * the panel showed black while the Vulkan renderer kept working. The cache
+     * budget is the knob that bounds it. */
+    /* Measured on the console: the dedicated GPU memory reported to a Dev Mode app
+     * is 512 MiB, and the device was LOST at the moment the game entered its world
+     * (new 128x128 targets, textures streaming) with 478 MiB of textures already
+     * cached. Keep far more room for the world's own targets. */
+    /* Drivable from the portal: a vpad.txt in LocalState is re-read whenever it
+     * changes and replayed from that moment, so the menu can be walked into the
+     * world without a person at the pad, and the real pad keeps working. */
+    if (writable_dir) {
+        /* No <windows.h> in this translation unit on purpose (it is the portable
+         * part of the entry), so the path is built with the C library. The console
+         * path is ASCII (Q:\Users\UserMgr0\AppData\Local\Packages\...), and the
+         * byte-wise copy below says so instead of pretending to handle UTF-8. */
+        wchar_t vpad[1024];
+        /* %ls, NOT %s: in the Microsoft C library a wide printf's %s takes a NARROW
+         * string, so passing the wide directory produced "Q\vpad.txt" -- the drive
+         * and the whole folder were cut at the first zero byte, and the runtime
+         * reported GetLastError 3 (path not found) for a file that was there. */
+        swprintf(vpad, 1024, L"%ls\\vpad.txt", writable_dir);
+        char narrow[2048];
+        size_t k = 0;
+        for (; vpad[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(vpad[k]);
+        narrow[k] = 0;
+        SetEnvironmentVariableW(L"PS3BASE_VPAD_FILE", vpad);
+        _putenv_s("PS3BASE_VPAD_FILE", narrow);
+    }
+    /* 512 MiB, not 192: the old value was chosen while the package ran as an APP
+     * (1 GB limit) and the game asks for about 478 MiB of textures in game. Now that
+     * the package runs as a GAME (CommitLimit 8.09 GB measured while running), the
+     * budget must stop being the thing that decides. Keep the LOWEST value that shows
+     * the world without refusals -- measure, do not guess. */
+    /* MEASURE ONLY: every presentation slower than 50 ms publishes its real gap and
+     * where the time went (draw / textures / hash / present / fence). The game clock
+     * is the authority on speed -- one game minute is one real second. */
+    SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"50");
+    _putenv_s("GOWA_SLOW_FRAME_MS", "50");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
+    /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
+     * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
+    _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
+     * position des draws d'ombre. Journal seul, aucun effet de rendu. */
+    SetEnvironmentVariableW(L"GOWA_PASS_TRACE", L"1");
+    _putenv_s("GOWA_PASS_TRACE", "1");
+    /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
+     * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
+    _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
+    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
+    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
+    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
+    /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
+    SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
+    _putenv_s("PS3BASE_LOG", "info");
+    /* the magenta self-test is over: the game draws now */
+    /* per-draw logging is OFF: measured on the console, a run with it on
+     * produced 119 000 log lines in 35 s and only ONE frame flip and THREE
+     * mirror draws -- the logging itself was throttling the guest. */
+    SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");
+    _putenv_s("PS3BASE_SKIP_LOG", "1");
+    if (!GetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_SKIP_LOG", L"1");
+        _putenv_s("PS3BASE_SKIP_LOG", "1");
+    }
+    if (!GetEnvironmentVariableW(L"GOWA_TRACE_AT", nullptr, 0)) {
+        SetEnvironmentVariableW(L"GOWA_TRACE_AT", L"20");
+        _putenv_s("GOWA_TRACE_AT", "20");
+    }
+    // The runtime only brings its wgpu backend up when asked; on this host it is
+    // the ONLY renderer (there is no Vulkan in an app container), and the panel
+    // was handed over above.
+    if (!GetEnvironmentVariableW(L"PS3BASE_WGPU", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_WGPU", L"1");
+        _putenv_s("PS3BASE_WGPU", "1");
+    }
+    if (!GetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
+        _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
+    }
+    // Frame dump: reads guest memory directly, so it works headless. One frame
+    // every 400 flips is about one every 10 s at 40 fps.
+    if (!GetEnvironmentVariableW(L"PS3BASE_DUMP_FRAMES", nullptr, 0)) {
+        if (writable_dir) {
+            set_env(L"PS3BASE_FRAME_DIR", writable_dir, L"frames");
+            set_env_crt("PS3BASE_FRAME_DIR", writable_dir, L"frames");
+        }
+        SetEnvironmentVariableW(L"PS3BASE_DUMP_FRAMES", L"400");
+        _putenv_s("PS3BASE_DUMP_FRAMES", "400");
+    }
+    // Thread placement pins guest threads to core ids read from the host; inside
+    // an app container the usable cores are a subset, and pinning to a core the
+    // container does not own starves the thread. Measure with it off first.
+    /* GOWA_PLACE forced off: pinning guest threads to cores the UWP container does
+     * not own starved the guest -- measured 2026-12-08 as "draw 0k/s", and again
+     * tonight. Not conditional any more: an inherited value must not win. */
+    {
+        SetEnvironmentVariableW(L"GOWA_PLACE", L"off");
+        _putenv_s("GOWA_PLACE", "off");   /* _putenv_s: getenv must see it too */
+        const char* eff = std::getenv("GOWA_PLACE");
+        char pl[96];
+        std::snprintf(pl, sizeof pl, "runtime: GOWA_PLACE forced off (effective %s)", eff ? eff : "(null)");
+        say(pl);
+    }
+
+    const char* argv[] = {"ps3base", "--no-launcher", nullptr};
+    int rc = ps3base_main(2, const_cast<char**>(argv));
+
+    snprintf(line, sizeof line, "runtime: ps3base_main returned %d", rc);
+    say(line);
+    return rc;
+}
+
+#endif  // PS3BASE_UWP
+
+/* the self-test export was dropped: run_self_test() is not in the UWP link set. */

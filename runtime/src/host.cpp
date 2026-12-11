@@ -288,10 +288,19 @@ std::vector<Core> cpu_cores() {
 
 int logical_cpus() {
     DWORD_PTR proc = 0, sys = 0;
-    if (!GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys)) return 0;
-    int n = 0;
-    for (DWORD_PTR m = proc; m; m &= m - 1) n++;
-    return n;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys) && proc) {
+        int n = 0;
+        for (DWORD_PTR m = proc; m; m &= m - 1) n++;
+        return n;
+    }
+    /* MEASURED under Wine: GetProcessAffinityMask succeeds but reports an empty
+     * process mask, so the count above said zero and platform_contract failed
+     * its "at least one CPU" check on a host that has four. The group-wide
+     * active-processor count is the answer the caller wants ("how many CPUs may
+     * this process use"), and it is also right on a >64-core machine where the
+     * process mask covers a single group. */
+    const WORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return n ? static_cast<int>(n) : 1;
 }
 
 void init_timers() { timeBeginPeriod(1); }

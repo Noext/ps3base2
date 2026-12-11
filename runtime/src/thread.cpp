@@ -51,6 +51,19 @@ void body(std::shared_ptr<Thread> t) {
         }
     }
     LOG_INFO("ppu", "thread 0x%x '%s' start entry opd 0x%08x", t->id, t->name.c_str(), t->entry_opd);
+    /* PS3BASE_THREAD_ARG_TRACE=1: the argument buffer AS THE THREAD SEES IT. The create-time dump
+     * showed shader-path leftovers at +16 and the fault read 5 there -- something rewrote the word
+     * between create and the prologue. This dump is taken after that window, so it names what the
+     * title actually handed its own thread, and settles whether the word was written too late,
+     * never, or by a recycled allocation. */
+    if (std::getenv("PS3BASE_THREAD_ARG_TRACE")) {
+        const uint32_t a = static_cast<uint32_t>(t->ctx.gpr[3]);
+        if (a && a < 0xC0000000u && vm::range_mapped(a, 64)) {
+            const uint32_t* w = reinterpret_cast<const uint32_t*>(vm::ptr(a));
+            LOG_INFO("threadarg", "at-start '%s' arg 0x%08x: %08x %08x %08x %08x %08x %08x %08x %08x",
+                     t->name.c_str(), a, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        }
+    }
     /* A thread that starts and immediately exits has stopped running too, so a
      * creator waiting on it is released rather than parked for the whole budget. */
     uint64_t status = 0;
@@ -84,7 +97,15 @@ void body(std::shared_ptr<Thread> t) {
         lv2::syscall_error_report("process exit");
         lv2::queue_counts_report("process exit");
         std::fflush(nullptr);
+#if defined(_WIN32) && defined(__MINGW32__)
+        /* mingw's libstdc++ does not declare std::quick_exit, and the closest
+         * observable behaviour is ExitProcess: the process ends now with this
+         * status, no destructors, no CRT teardown -- which is what quick_exit
+         * does, minus the at_quick_exit list this tree never registers. */
+        ExitProcess(e.status);
+#else
         std::quick_exit(e.status);
+#endif
     }
     LOG_INFO("ppu", "thread 0x%x '%s' exit 0x%llx lr=0x%08x", t->id, t->name.c_str(),
              static_cast<unsigned long long>(status), static_cast<uint32_t>(t->ctx.lr));
@@ -318,7 +339,26 @@ void remove(uint32_t id) {
     g_threads.erase(id);
 }
 
+uint32_t process_tls() {
+    std::lock_guard lk(g_lock);
+    for (auto& [id, t] : g_threads) {
+        if (t->exited) continue;
+        const uint32_t tp = static_cast<uint32_t>(t->ctx.gpr[13]);
+        if (tp) return tp;
+    }
+    return 0;
+}
+
 void call_opd(ppu::Context& ctx, uint8_t* base, uint32_t opd) {
+    /* An OPD is two words: entry point and TOC. Neither read was bounded, and this is the
+     * path every indirect call takes -- a bad opd inside a hook or the wasm boot faults here,
+     * where the traceback points at the reader rather than at the caller that got the address
+     * wrong. vm::read32 would fault loudly, not silently; the guard turns that into a message
+     * that names the address. */
+    if (!opd || !vm::range_mapped(opd, 8)) {
+        LOG_ERROR("thread", "call_opd: 0x%08x + 8 is not mapped, not calling", opd);
+        return;
+    }
     uint32_t code = vm::read32(opd);
     ctx.gpr[2] = vm::read32(opd + 4);
     ctx.lr = 0;

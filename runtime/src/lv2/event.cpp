@@ -1,4 +1,6 @@
 #include "event.h"
+#include "waitstats.h"
+#include "runtime/guest_range.h"
 
 #include <cstdlib>
 #include <map>
@@ -140,6 +142,7 @@ LV2_SYSCALL(129, sys_event_queue_destroy) {
 }
 
 LV2_SYSCALL(130, sys_event_queue_receive) {
+    waits::Timer _w(waits::EVENT_RECEIVE);
     auto q = get<EventQueue>(u32arg(ctx, 0));
     if (!q) return CELL_ESRCH;
     if (q->type != 1) return CELL_EINVAL;
@@ -182,17 +185,30 @@ LV2_SYSCALL(130, sys_event_queue_receive) {
 LV2_SYSCALL(131, sys_event_queue_tryreceive) {
     auto q = get<EventQueue>(u32arg(ctx, 0));
     if (!q) return CELL_ESRCH;
-    uint32_t arr = u32arg(ctx, 1);
-    int32_t size = s32arg(ctx, 2);
-    uint32_t number = u32arg(ctx, 3);
+    const uint32_t arr = u32arg(ctx, 1);
+    const int32_t size = s32arg(ctx, 2);
+    const uint32_t number = u32arg(ctx, 3);
+    /* Three defects lived here, all of them the guest-index class this runtime
+     * has been bitten by before:
+     *
+     *   1. A negative size fell through the loop and returned CELL_OK having
+     *      received nothing -- a fake success, forbidden by the repo rules.
+     *   2. `arr + n * 32` was computed in uint32_t. With arr = 0xffffffe0 and a
+     *      large n it wraps back into mapped space while the real address is
+     *      past 4 GiB, and vm::write64 does not bounds-check.
+     *   3. Neither `arr` nor `number` was validated at all.
+     *
+     * Both ends are now computed in 64 bits and bounded before any access. */
+    if (const int32_t rc = event_tryreceive_check(size, arr, number)) return rc;
     std::lock_guard lk(q->m);
     int32_t n = 0;
     while (n < size && !q->events.empty()) {
         const Event& e = q->events.front();
-        vm::write64(arr + n * 32, e.source);
-        vm::write64(arr + n * 32 + 8, e.data1);
-        vm::write64(arr + n * 32 + 16, e.data2);
-        vm::write64(arr + n * 32 + 24, e.data3);
+        const uint32_t at = static_cast<uint32_t>(uint64_t(arr) + uint64_t(n) * 32ull);
+        vm::write64(at, e.source);
+        vm::write64(at + 8, e.data1);
+        vm::write64(at + 16, e.data2);
+        vm::write64(at + 24, e.data3);
         q->events.pop_front();
         q->received++;
         n++;

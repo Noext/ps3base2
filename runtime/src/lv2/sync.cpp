@@ -1,4 +1,5 @@
 #include "object.h"
+#include "waitstats.h"
 
 #include "runtime/syncwatch.h"
 
@@ -228,6 +229,7 @@ LV2_SYSCALL(106, sys_cond_destroy) {
 }
 
 LV2_SYSCALL(107, sys_cond_wait) {
+    waits::Timer _w(waits::COND_WAIT);
     auto c = get<Cond>(u32arg(ctx, 0));
     if (!c) return CELL_ESRCH;
     /* PS3BASE_COND_TRACE: name the cond, its mutex owner and the timeout. A
@@ -440,10 +442,17 @@ LV2_SYSCALL(93, sys_semaphore_trywait) {
 LV2_SYSCALL(94, sys_semaphore_post) {
     auto s = get<Semaphore>(u32arg(ctx, 0));
     if (!s) return CELL_ESRCH;
-    int32_t n = s32arg(ctx, 1);
+    const int32_t n = s32arg(ctx, 1);
     if (n < 0) return CELL_EINVAL;
     std::lock_guard lk(s->m);
-    if (s->value + n > s->max) return CELL_EBUSY;
+    /* `value + n` was int32_t arithmetic. sys_semaphore_create only rejects
+     * max <= 0, so max may be INT32_MAX, and a post of 1 at a full semaphore
+     * overflowed to INT32_MIN: the guard `value + n > max` then compared a
+     * negative number, passed, and `value += n` left the semaphore NEGATIVE.
+     * A negative count makes every later wait block forever -- the opposite of
+     * the EBUSY the caller was owed. Computed in 64 bits, which cannot overflow
+     * for these operands. */
+    if (!semaphore_post_fits(s->value, n, s->max)) return CELL_EBUSY;
     s->value += n;
     for (int32_t k = 0; k < n; k++) syncwatch::pop(syncwatch::K_SEMAPHORE, u32arg(ctx, 0));
     s->cv.notify_all();
@@ -573,9 +582,15 @@ LV2_SYSCALL(85, sys_event_flag_wait) {
     if (flag_watched(u32arg(ctx, 0)))
         flag_trace(ok ? "wait-ok" : "wait-to", u32arg(ctx, 0), bits, mode,
                    static_cast<uint32_t>(ctx.lr), before, f->pattern);
+    /* Same ordering defect as trywait had: the output was written before the
+     * cancel and timeout returns, so a call that reports CELL_ECANCELED or
+     * CELL_ETIMEDOUT still overwrote the caller's slot. Write it only on the
+     * path that actually produces a result. */
+    if (!event_flag_writes_output(ok, f->cancel_gen != gen, !ok)) {
+        if (f->cancel_gen != gen) return CELL_ECANCELED;
+        return CELL_ETIMEDOUT;
+    }
     if (result) vm::write64(result, f->pattern);
-    if (f->cancel_gen != gen) return CELL_ECANCELED;
-    if (!ok) return CELL_ETIMEDOUT;
     flag_consume(f->pattern, bits, mode);
     return CELL_OK;
 }
@@ -586,8 +601,13 @@ LV2_SYSCALL(86, sys_event_flag_trywait) {
     uint64_t bits = u64arg(ctx, 1);
     uint32_t mode = u32arg(ctx, 2);
     std::lock_guard lk(f->m);
+    /* The output was written BEFORE the match was checked, so a failed trywait
+     * clobbered the caller's slot with the current pattern even though it
+     * returned CELL_EBUSY. The blocking wait (85) writes it only after the
+     * match succeeds; this now matches that order. A caller that inspects the
+     * slot after EBUSY would otherwise read a value the call never produced. */
+    if (!event_flag_writes_output(flag_match(f->pattern, bits, mode), false, false)) return CELL_EBUSY;
     if (uint32_t result = u32arg(ctx, 3)) vm::write64(result, f->pattern);
-    if (!flag_match(f->pattern, bits, mode)) return CELL_EBUSY;
     flag_consume(f->pattern, bits, mode);
     return CELL_OK;
 }

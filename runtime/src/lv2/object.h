@@ -28,6 +28,13 @@ uint32_t add_object(uint32_t base, std::shared_ptr<Object> obj);
 std::shared_ptr<Object> get_object(uint32_t id);
 bool remove_object(uint32_t id);
 
+/* Look up an object by its `name` field. The registry lives in object.cpp, so
+ * this is a plain function, not a template: a template in the header could not
+ * see the map. Returns false when nothing matches. Only types that set `name`
+ * (Prx, and the semaphores and event queues that carry one) can match. The id is
+ * the registry key, because Object itself does not store its own id. */
+bool get_object_by_name(const std::string& name, uint32_t& id_out, std::shared_ptr<Object>& obj_out);
+
 template <class T>
 std::shared_ptr<T> get(uint32_t id) {
     return std::dynamic_pointer_cast<T>(get_object(id));

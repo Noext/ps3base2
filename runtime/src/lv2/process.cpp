@@ -1,3 +1,4 @@
+#include "runtime/guest_range.h"
 #include "runtime/hostsleep.h"
 #include "runtime/pgwrite.h"
 #include "object.h"
@@ -76,7 +77,19 @@ LV2_SYSCALL(146, sys_time_set_current_time) {
 }
 
 LV2_SYSCALL(149, sys_time_get_system_time) {
-    return 0;
+    /* This returned a hardcoded 0, which is a fake success: it asserts that the
+     * system time is exactly the epoch, a value the console can never report.
+     * The runtime already has the correct clock -- lv2::system_time_us(), the
+     * same one the start gate's 5000 us budget and cellAudio's timestamps use --
+     * so the syscall now returns that instead of inventing a constant.
+     *
+     * Latent for this title: it never calls the syscall (0 in 85 s), so the
+     * frame rate is unchanged. Fixed because a wrong constant is worse than an
+     * unimplemented one -- a caller that trusts it gets a time that never moves.
+     *
+     * ASSUMPTION: the console returns microseconds here, which is the unit the
+     * start-gate note attributes to get_system_time (refs/rpcs3 timers.hpp:11). */
+    return static_cast<int64_t>(system_time_us());
 }
 
 LV2_SYSCALL(145, sys_time_get_current_time) {
@@ -113,6 +126,15 @@ LV2_SYSCALL(144, sys_time_get_timezone) {
 
 LV2_SYSCALL(141, sys_timer_usleep) {
     uint64_t us = u64arg(ctx, 0);
+    /* caller probe: WHO sleeps and for how long. The guest stalls in this
+     * syscall (14 720 calls in 17 s on the console) and the return address says
+     * which loop it is -- cheaper and safer than reading guest memory blind. */
+    {
+        static std::atomic<uint64_t> nprobe{0};
+        if ((nprobe.fetch_add(1) % 500) == 0) {
+            LOG_INFO("lv2", "usleep caller lr 0x%08x us %llu", uint32_t(ctx.lr), (unsigned long long)us);
+        }
+    }
     static const long min_us = std::getenv("GOWA_USLEEP_MIN") ? std::atol(std::getenv("GOWA_USLEEP_MIN")) : 100;
     static std::atomic<uint64_t> hist[8];
     static const bool stats = std::getenv("GOWA_USLEEP_STATS") != nullptr;
@@ -128,7 +150,18 @@ LV2_SYSCALL(141, sys_timer_usleep) {
          * loop at 0x2dc20c ruled out -- the caller addresses say where they come
          * from, instead of guessing from the one loop I happened to read. */
         static std::atomic<uint32_t> seen[64]; static std::atomic<int> n{0};
+        /* Two different questions, two registers:
+         *   ctx.cia -- the SYSCALL site. For the common shape this is inside a
+         *             shared helper (f_0001a6f4: yield then usleep), so it is the
+         *             same address for every caller and says nothing about who
+         *             is waiting.
+         *   ctx.lr  -- the helper CALLER, i.e. which guest function asked to
+         *             sleep. This is the register that answers "who is waiting".
+         * Log both: reading only one of them answers half the question and looks
+         * like a result. */
+        const uint32_t site = static_cast<uint32_t>(ctx.cia);
         const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+        (void)site;
         int slot = -1;
         for (int i = 0; i < 64; i++) {
             uint32_t cur = seen[i].load(std::memory_order_relaxed);
@@ -136,15 +169,116 @@ LV2_SYSCALL(141, sys_timer_usleep) {
             if (cur == 0 && seen[i].compare_exchange_strong(cur, lr)) { n.fetch_add(1); slot = i; break; }
         }
         static std::atomic<uint64_t> cnt[64];
+        static std::atomic<uint64_t> total{0};
+        /* Dump EVERY known site, not just the one that happens to cross the threshold first.
+         * The single-site log answered "who is waiting" for one caller and left ~560000 of the
+         * 1310733 measured sleeps unattributed, which is why nine levers each moved nothing:
+         * they each removed one wait while others kept the loop paced. docs/perf/0100. */
+        if (std::getenv("GOWA_USLEEP_SITES") && (total.fetch_add(1, std::memory_order_relaxed) % 500000) == 499999) {
+            uint64_t attributed = 0;
+            int used = 0;
+            for (int i = 0; i < 64; i++) {
+                const uint64_t k = cnt[i].load(std::memory_order_relaxed);
+                if (!k) continue;
+                attributed += k;
+                used++;
+                LOG_INFO("usleepsite", "lr=0x%08x count %llu", seen[i].load(std::memory_order_relaxed), (unsigned long long)k);
+            }
+            /* The total is printed so the dump can be checked against the histogram. Twelve sites
+             * once summed to 140000 against 1310733 measured, and nothing said so: a partial answer
+             * that looks complete is the failure mode this session kept hitting. */
+            LOG_INFO("usleepsite", "TOTAL attributed %llu across %d site(s); %d slot(s) free",
+                     (unsigned long long)attributed, used, 64 - used);
+        }
         if (slot >= 0) {
             const uint64_t c = cnt[slot].fetch_add(1) + 1;
-            if ((c % 50000) == 0) LOG_INFO("usleepcall", "lr=0x%08x count %llu", lr, (unsigned long long)c);
+            if ((c % 50000) == 0) {
+                if (lr == 0x00057268u && ctx.thread_id == 0x1000007u) {
+                    /* f_000570d4 is the RenderQueue spin. r30 is the value f_00056eec returned,
+                     * which is what keeps the loop going; r31 is the base of the object it works
+                     * on. Dumping them here is the measurement that replaces guessing at the flag. */
+                    LOG_INFO("usleepstate", "r28=0x%llx r29=0x%llx r30=0x%llx r31=0x%llx r3=0x%llx",
+                             (unsigned long long)ctx.gpr[28], (unsigned long long)ctx.gpr[29],
+                             (unsigned long long)ctx.gpr[30], (unsigned long long)ctx.gpr[31],
+                             (unsigned long long)ctx.gpr[3]);
+                }
+                /* A diagnostic trace, unguarded before: a run that did not ask for it still
+                 * paid the format and the write, every 50 000 calls. Behind its own variable
+                 * now, like every other probe in this file. */
+                if (std::getenv("GOWA_USLEEP_LOG"))
+                LOG_INFO("usleepcall", "th=0x%x site=0x%08x lr=0x%08x us=%llu count %llu", ctx.thread_id, site, lr,
+                         (unsigned long long)us, (unsigned long long)c);
+            }
         }
     }
 #endif
+    /* GOWA_USLEEP_CAP=<us>: an upper bound, for testing whether a guest poll loop
+     * is what paces the title. The floor below cannot answer that: f_000570d4 asks
+     * for 30 us and its own helper ADDS 100 before the syscall, so the request is
+     * always 130 -- above the default floor of 100. Lowering the floor therefore
+     * changed nothing and told us nothing. */
+    /* GOWA_USLEEP_YIELD_UNDER=<us>: under this threshold, do not sleep -- yield. */
+    /*
+     * Measured: f_000570d4 asks for 130 us and loops, 5434 times per second. At 24 images per
+     * second that is 226 sleeps per image, and a clock_nanosleep of 130 us returns in 150 to
+     * 200 us real, so 29 ms of every 41.7 ms frame is the overhead of waking up.
+     *
+     * yield() is not a spin: it RETURNS the CPU to the scheduler, which is what the earlier
+     * refuted experiment (cap below the floor) did not do -- that one kept the CPU and starved
+     * the RSX thread.
+     */
+    static const long yield_under = std::getenv("GOWA_USLEEP_YIELD_UNDER") ? std::atol(std::getenv("GOWA_USLEEP_YIELD_UNDER")) : 0;
+    if (yield_under > 0 && us < uint64_t(yield_under)) { host::sleep_us(0); return CELL_OK; }
+    static const long cap_us = std::getenv("GOWA_USLEEP_CAP") ? std::atol(std::getenv("GOWA_USLEEP_CAP")) : 0;
+    /* Floor first, then cap. The other order makes the cap useless: with the
+     * default floor of 100, capping 130 to 1 and then raising it back to 100
+     * leaves a 100 us sleep, so a "cap" test measures nothing. A cap is meant to
+     * be the last word. */
     if (min_us && us < uint64_t(min_us)) us = uint64_t(min_us);
+    if (cap_us > 0 && us > uint64_t(cap_us)) us = uint64_t(cap_us);
+    /* A cap below the floor turns a sleep into a busy wait, and that is not a
+     * neutral change: host::sleep_us() spins rather than yields under 100 us, so
+     * the calling thread burns its quantum instead of releasing it. Measured on
+     * the GTA frame loop, capping 130 us to 1 took the peak draw load from
+     * 9.2-11.0% to 4.0-4.4% across eight runs and cut flips 2.5x -- the game
+     * never reached the world, because the main thread stopped yielding and
+     * starved the RSX and audio threads. Say so instead of silently returning a
+     * busy wait for a knob whose name promises a shorter sleep. */
+    if (cap_us > 0 && min_us > 0 && cap_us < min_us) {
+        static const bool once = [] {
+            LOG_WARN("lv2", "GOWA_USLEEP_CAP=%ld is below the floor of %ld us: sleeps become a BUSY WAIT,",
+                     cap_us, min_us);
+            LOG_WARN("lv2", "the calling thread will spin instead of yielding. This starves other threads;",
+                     "");
+            LOG_WARN("lv2", "measured effect on a frame loop: 2.5x fewer frames, the game may not progress.",
+                     "");
+            return true;
+        }();
+        (void)once;
+    }
     guest::open_start_gate(guest::current());
-    host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
+    /* Requested versus ACTUAL sleep. The guest paces itself with 30 us sleeps in
+     * poll loops; if the host turns 30 us into 1 ms the guest runs twenty times
+     * slower and nothing else in the port is to blame. Measured: the mirror holds
+     * 60 images per second in the menu and 4 in the loaded phase, with submit at
+     * 0.4 ms and 0.03 ms per draw, so the time was going somewhere else. */
+    {
+        static std::atomic<uint64_t> calls{0}, req{0}, act{0};
+        const auto s0 = std::chrono::steady_clock::now();
+        host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
+        const auto s1 = std::chrono::steady_clock::now();
+        const uint64_t got = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count());
+        const uint64_t n = calls.fetch_add(1) + 1;
+        req.fetch_add(us);
+        act.fetch_add(got);
+        if ((n % 20000) == 0) {
+            const double r = double(req.load()), a = double(act.load());
+            LOG_INFO("usleepprof", "%llu calls: requested %.1f ms, actual %.1f ms, average %.1f us asked / %.1f us taken",
+                     (unsigned long long)n, r / 1000.0, a / 1000.0, r / double(n), a / double(n));
+            req = 0;
+            act = 0;
+        }
+    }
     return CELL_OK;
 }
 
@@ -155,9 +289,22 @@ LV2_SYSCALL(142, sys_timer_sleep) {
 }
 
 LV2_SYSCALL(865, sys_ss_random_number_generator) {
-    uint32_t buf = u32arg(ctx, 1);
-    uint64_t size = u64arg(ctx, 2);
-    for (uint64_t i = 0; i < size; i++) pgw::write8(buf + (i), static_cast<uint8_t>(static_cast<uint8_t>(std::rand())));
+    const uint32_t buf = u32arg(ctx, 1);
+    const uint64_t size = u64arg(ctx, 2);
+    /* Three defects lived here, all unvalidated guest input:
+     *
+     *   1. `buf + i` was uint32_t arithmetic, so with buf = 0xfffffff0 and two
+     *      dozen bytes requested the writes wrapped to 0x00000010 while the
+     *      true address was 0x100000010 -- and write8 does not bounds-check.
+     *   2. `size` was a u64 with no upper bound: 2^64-1 iterations, each a
+     *      guest write, is unbounded work the guest never asked for in good
+     *      faith.
+     *   3. A null `buf` was accepted.
+     *
+     * The range is now bounded in 64 bits before the first write. */
+    if (!guest::range_fits_nonnull(buf, size)) return CELL_EINVAL;
+    for (uint64_t i = 0; i < size; i++)
+        pgw::write8(static_cast<uint32_t>(uint64_t(buf) + i), static_cast<uint8_t>(std::rand()));
     return CELL_OK;
 }
 

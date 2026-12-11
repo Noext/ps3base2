@@ -1,4 +1,8 @@
+#include "runtime/vdec_slots.h"
+#include "runtime/vdec_open_params.h"
 #include "common.h"
+#include "runtime/guest_range.h"
+#include "runtime/vdec_dest.h"
 #include "runtime/pgwrite.h"
 #include "runtime/thread.h"
 #include "runtime/video_decoder.h"
@@ -29,11 +33,11 @@ enum : uint32_t { MSG_AUDONE = 0, MSG_PICOUT = 1, MSG_SEQDONE = 2, MSG_ERROR = 3
 enum : uint32_t { CODEC_MPEG2 = 0, CODEC_AVC = 1 };
 enum : uint32_t { FMT_ARGB = 0, FMT_RGBA = 1, FMT_UYVY = 2, FMT_YUV420 = 3 };
 
-constexpr uint32_t kItemSize = 0x50;
-constexpr uint32_t kInfoSize = 0x160;
-constexpr uint32_t kSlotSize = 0x200;
-constexpr uint32_t kSlots = 32;
-constexpr uint32_t kMemSize = 0x80000;
+constexpr uint32_t kItemSize = vdecslots::kItemSize;
+constexpr uint32_t kInfoSize = vdecslots::kInfoSize;
+constexpr uint32_t kSlotSize = vdecslots::kSlotSize;
+constexpr uint32_t kSlots = vdecslots::kSlots;
+constexpr uint32_t kMemSize = vdecslots::kMemSize;
 constexpr uint32_t kCmdDepth = 4;
 constexpr size_t kMaxInflight = 16;
 constexpr size_t kOutCap = 8;
@@ -428,6 +432,8 @@ bool codec_ok(uint32_t codec, uint32_t level) { return codec == CODEC_MPEG2 && l
 
 int32_t query_attr(uint32_t codec, uint32_t level, uint32_t attr) {
     if (!attr) return VDEC_ERROR_ARG;
+    /* 16 bytes are written below. */
+    if (!vm::range_mapped(attr, 16)) return VDEC_ERROR_ARG;
     vm::write32(attr, 0);
     if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
     vm::write32(attr, kMemSize);
@@ -439,14 +445,17 @@ int32_t query_attr(uint32_t codec, uint32_t level, uint32_t attr) {
 
 int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, uint32_t cb, uint32_t handle) {
     if (!res || !cb || !handle) return VDEC_ERROR_ARG;
+    /* res carries three words (mem_addr, mem_size, priority) and cb two (func, arg);
+     * both were checked for null only. */
+    if (!vm::range_mapped(res, vdecopen::kResBytes) || !vm::range_mapped(cb, vdecopen::kCbBytes)) return VDEC_ERROR_ARG;
     if (!codec_ok(codec, level)) return VDEC_ERROR_ARG;
     auto d = std::make_shared<Decoder>();
     d->codec = codec;
-    d->mem_addr = vm::read32(res);
-    d->mem_size = vm::read32(res + 4);
-    d->cb_func = vm::read32(cb);
-    d->cb_arg = vm::read32(cb + 4);
-    int32_t prio = static_cast<int32_t>(vm::read32(res + 8));
+    d->mem_addr = vm::read32(res + vdecopen::kResMemAddrOffset);
+    d->mem_size = vm::read32(res + vdecopen::kResMemSizeOffset);
+    d->cb_func = vm::read32(cb + vdecopen::kCbFuncOffset);
+    d->cb_arg = vm::read32(cb + vdecopen::kCbArgOffset);
+    int32_t prio = static_cast<int32_t>(vm::read32(res + vdecopen::kResPriorityOffset));
     {
         std::lock_guard lk(g_lock);
         d->handle = d->mem_addr && !g_decoders.count(d->mem_addr) ? d->mem_addr : g_next_handle++;
@@ -456,6 +465,7 @@ int32_t open(ppu::Context& ctx, uint32_t codec, uint32_t level, uint32_t res, ui
     d->thread = guest::spawn_host("_libvdec_native", prio, 0x10000, static_cast<uint32_t>(ctx.gpr[13]), [wd](guest::Thread& t) {
         if (auto dd = wd.lock()) dd->run(t);
     });
+    if (!vm::range_mapped(handle, 4)) return VDEC_ERROR_ARG;
     vm::write32(handle, d->handle);
     LOG_INFO("vdec", "open handle 0x%x codec %u level %u mem 0x%08x+0x%x cb 0x%08x(0x%x)", d->handle, codec, level, d->mem_addr, d->mem_size, d->cb_func, d->cb_arg);
     return CELL_OK;
@@ -483,8 +493,15 @@ void tap_open(const uint64_t*, uint64_t result) {
 
 void tap_item(const uint64_t* a, uint64_t result) {
     if (static_cast<int32_t>(result) != 0) return;
-    uint32_t item = vm::read32(static_cast<uint32_t>(a[1]));
-    uint32_t info = vm::read32(item + 0x48);
+    /* A tap runs on the guest's own pointers, so it is exactly as safe as they are -- and it
+     * runs on every GetPicItem call, successful or not. Both hops are range-checked: the out
+     * cell holds an item address, and the item holds an info address at +0x48. */
+    const uint32_t cell = static_cast<uint32_t>(a[1]);
+    if (!vm::range_mapped(cell, 4)) return;
+    const uint32_t item = vm::read32(cell);
+    if (!vm::range_mapped(item + 0x48, 4)) return;
+    const uint32_t info = vm::read32(item + 0x48);
+    if (!vm::range_mapped(info, 4)) return;
     dump_state().w = vm::read16(info);
     dump_state().h = vm::read16(info + 2);
 }
@@ -493,7 +510,11 @@ void tap_picture(const uint64_t* a, uint64_t result) {
     DumpState& d = dump_state();
     if (static_cast<int32_t>(result) != 0) return;
     uint32_t n = d.count++;
-    if (n % d.every) return;
+    /* d.every is set from the environment and could be 0: a modulo by zero faults in the tap,
+     * which runs on every decoded picture. Treat 0 as "dump every picture". */
+    const uint32_t every = d.every ? d.every : 1;
+    if (n % every) return;
+    if (!vm::range_mapped(static_cast<uint32_t>(a[1]), 4)) return;
     uint32_t type = vm::read32(static_cast<uint32_t>(a[1]));
     uint32_t buf = static_cast<uint32_t>(a[2]);
     size_t bytes = size_t(d.w) * d.h * (type <= FMT_RGBA ? 4 : type == FMT_UYVY ? 2 : 1);
@@ -527,25 +548,25 @@ static ModuleOverride g_smvd2_override("libsmvd2.sprx", hle_enabled);
 
 HLE_FUNC(libvdec, cellVdecQueryAttr) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, query_attr(vm::read32(type), vm::read32(type + 4), a32(ctx, 1)));
 }
 
 HLE_FUNC(libvdec, cellVdecQueryAttrEx) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, query_attr(vm::read32(type), vm::read32(type + 4), a32(ctx, 1)));
 }
 
 HLE_FUNC(libvdec, cellVdecOpen) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, open(ctx, vm::read32(type), vm::read32(type + 4), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3)));
 }
 
 HLE_FUNC(libvdec, cellVdecOpenEx) {
     uint32_t type = a32(ctx, 0);
-    if (!type) return ret(ctx, VDEC_ERROR_ARG);
+    if (!type || !vm::range_mapped(type, 8)) return ret(ctx, VDEC_ERROR_ARG);
     ret(ctx, open(ctx, vm::read32(type), vm::read32(type + 4), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3)));
 }
 
@@ -601,7 +622,7 @@ HLE_FUNC(libvdec, cellVdecDecodeAu) {
     auto d = get(a32(ctx, 0));
     uint32_t mode = a32(ctx, 1);
     uint32_t au = a32(ctx, 2);
-    if (!d || !au || mode > 2) return ret(ctx, VDEC_ERROR_ARG);
+    if (!d || !au || mode > 2 || !vm::range_mapped(au, 32)) return ret(ctx, VDEC_ERROR_ARG);
     Cmd c;
     c.kind = Cmd::Au;
     c.mode = mode;
@@ -644,6 +665,12 @@ HLE_FUNC(libvdec, cellVdecGetPicItem) {
     pic->item_given = true;
     uint32_t slots = d->mem_size >= kSlotSize ? std::min<uint32_t>(kSlots, d->mem_size / kSlotSize) : 0;
     if (!d->mem_addr || !slots) return ret(ctx, VDEC_ERROR_FATAL);
+    /* item points kSlotSize into a guest buffer the title handed us at open().
+     * mem_addr was never range-checked, so a bad one was a fault here rather
+     * than VDEC_ERROR_FATAL. */
+    if (!vm::range_mapped(pp, 4)) return ret(ctx, VDEC_ERROR_ARG);
+    if (!vm::range_mapped(d->mem_addr, uint64_t(slots) * kSlotSize))
+        return ret(ctx, VDEC_ERROR_FATAL);
     uint32_t item = d->mem_addr + (d->slot++ % slots) * kSlotSize;
     uint32_t info = item + kItemSize;
     pgw::fill(item, 0, kSlotSize);
@@ -672,7 +699,7 @@ HLE_FUNC(libvdec, cellVdecGetPicture) {
     auto d = get(a32(ctx, 0));
     uint32_t fmt = a32(ctx, 1);
     uint32_t buf = a32(ctx, 2);
-    if (!d || !fmt) return ret(ctx, VDEC_ERROR_ARG);
+    if (!d || !fmt || !vm::range_mapped(fmt, 9)) return ret(ctx, VDEC_ERROR_ARG);
     uint32_t type = vm::read32(fmt);
     uint32_t matrix = vm::read32(fmt + 4);
     uint8_t alpha = vm::ptr(fmt + 8)[0];
@@ -690,12 +717,24 @@ HLE_FUNC(libvdec, cellVdecGetPicture) {
         }
     }
     d->cv.notify_all();
-    if (buf) {
-        size_t n = Decoder::out_bytes(key, pic.frame);
-        vm::host_write(buf, n);
-        if (pic.conv_key == key) pgw::write(buf, pic.conv.data(), n);
-        else d->convert(pic.frame, key, vm::ptr(buf));
-    }
+    /* Three defects lived in the four lines below.
+     *
+     *   1. `buf == 0` skipped the copy and still returned CELL_OK: the picture
+     *      was dropped and the caller was told it had been delivered. That is
+     *      the fake success this repository forbids. A null destination is an
+     *      argument error.
+     *   2. `buf + n` was never checked. A destination near the top of the guest
+     *      window with a large frame writes past 4 GiB, and neither host_write
+     *      nor pgw::write bounds-checks.
+     *   3. `n` is a size_t but pgw::write takes uint32_t, so a frame larger than
+     *      4 GiB truncated the length and copied the wrong number of bytes.
+     *
+     * The range is now bounded in 64 bits before the first write. */
+    const size_t n = Decoder::out_bytes(key, pic.frame);
+    if (!vdec::destination_ok(buf, n)) return ret(ctx, VDEC_ERROR_ARG);
+    vm::host_write(buf, n);
+    if (pic.conv_key == key) pgw::write(buf, pic.conv.data(), static_cast<uint32_t>(n));
+    else d->convert(pic.frame, key, vm::ptr(buf));
     ret(ctx, CELL_OK);
 }
 

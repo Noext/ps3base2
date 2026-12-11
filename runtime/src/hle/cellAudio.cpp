@@ -521,7 +521,21 @@ HLE_FUNC(cellAudio, cellAudioPortOpen) {
                  static_cast<uint32_t>(rc));
         return ret(ctx, static_cast<int64_t>(rc));
     }
+    /* port_open writes the index through the caller pointer, but nothing upstream proves
+     * that pointer is mapped: pgw writes do not check. Read it only when it is. */
+    if (!vm::range_mapped(out, 4)) {
+        LOG_ERROR("cellAudio", "PortOpen: output pointer 0x%08x is not mapped", out);
+        return ret(ctx, ERR_PARAM);
+    }
     const uint32_t num = vm::read32(out);
+    /* num comes back through the caller pointer. port_open is supposed to write a valid
+     * index, but indexing a vector with a value that originated in guest memory without a
+     * bound check is how an out-of-range write becomes a crash far from its cause. */
+    constexpr uint32_t kPortCount = sizeof(g_mgr.ports) / sizeof(g_mgr.ports[0]);
+    if (num >= kPortCount) {
+        LOG_ERROR("cellAudio", "PortOpen: port_open wrote index %u, only %u ports exist", num, kPortCount);
+        return ret(ctx, ERR_PARAM);
+    }
     const Port& p = g_mgr.ports[num];
     LOG_INFO("cellAudio", "cellAudioPortOpen: port %u, %u ch, %u blocks, attr 0x%llx, level %.3f -> "
              "portSize 0x%x at 0x%08x, readIndexAddr 0x%08x (status 0x%x)",
@@ -609,8 +623,14 @@ HLE_FUNC(cellAudio, cellAudioCreateNotifyEventQueue) {
     const int32_t rc = audio::create_notify_event_queue(g_mgr, id_ea, key_ea, 0);
     if (rc) LOG_WARN("cellAudio", "cellAudioCreateNotifyEventQueue(id=0x%08x, key=0x%08x) -> 0x%08x", id_ea, key_ea,
                      static_cast<uint32_t>(rc));
-    else LOG_INFO("cellAudio", "cellAudioCreateNotifyEventQueue: id 0x%08x key 0x%llx", vm::read32(id_ea),
-                  static_cast<unsigned long long>(vm::read64(key_ea)));
+    else {
+        /* The queue was created; reading the caller's pointers for the log line must not be
+         * what faults. Both are dereferenced only when mapped. */
+        const uint32_t id_v = (id_ea && vm::range_mapped(id_ea, 4)) ? vm::read32(id_ea) : 0;
+        const uint64_t key_v = (key_ea && vm::range_mapped(key_ea, 8)) ? vm::read64(key_ea) : 0;
+        LOG_INFO("cellAudio", "cellAudioCreateNotifyEventQueue: id 0x%08x key 0x%llx", id_v,
+                 static_cast<unsigned long long>(key_v));
+    }
     ret(ctx, static_cast<int64_t>(rc));
 }
 

@@ -16,6 +16,17 @@ namespace hle {
 
 namespace {
 
+/* L10nResult, in the order the reference gives it
+ * (refs/rpcs3/rpcs3/Emu/Cell/Modules/cellL10n.h:5-11). ConversionOK is 0, so a
+ * clean conversion is unchanged; the other two are the failures a caller has to
+ * be able to tell apart -- an illegal source versus a destination too small. */
+enum L10nResult : int32_t {
+    ConversionOK = 0,
+    SRCIllegal = 1,
+    DSTExhausted = 2,
+    ConverterUnknown = 3,
+};
+
 /* Encode one code point as UTF-8. Returns the number of bytes written. */
 size_t utf8_encode(uint32_t cp, uint8_t* out)
 {
@@ -53,14 +64,17 @@ HLE_FUNC(cellL10n, UTF16stoUTF8s) {
     const uint32_t src_len_ea = a32(ctx, 1);
     const uint32_t dst_ea = a32(ctx, 2);
     const uint32_t dst_len_ea = a32(ctx, 3);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
     uint8_t* dst = dst_ea ? vm::ptr(dst_ea) : nullptr;
     uint32_t produced = 0;
 
     for (uint32_t i = 0; i < src_len; i++) {
+        if (src && !vm::range_mapped(src + i * 2, 2)) break;
         uint32_t unit = vm::read16(src + i * 2);
         /* A high surrogate takes its low half with it. An unpaired one becomes
          * U+FFFD rather than silently truncating the string. */
@@ -84,7 +98,7 @@ HLE_FUNC(cellL10n, UTF16stoUTF8s) {
     }
 
     /* The bytes written go back through the dst_len pointer. */
-    if (dst_len_ea) vm::write32(dst_len_ea, produced);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, produced);
     LOG_TRACE("cellL10n", "UTF16stoUTF8s: %u code units -> %u bytes", src_len, produced);
     ret(ctx, 0);
 }
@@ -96,13 +110,22 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
     const uint32_t src_len_ea = a32(ctx, 1);
     const uint32_t dst_ea = a32(ctx, 2);
     const uint32_t dst_len_ea = a32(ctx, 3);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
+    /* The source pointer is guarded, like the reverse direction does: a bad src
+     * returns SRCIllegal rather than faulting on the first byte. */
+    if (src_len && (!src || !vm::range_mapped(src, src_len))) return ret(ctx, SRCIllegal);
+
     uint32_t out_units = 0;
+    bool illegal = false;
+    bool exhausted = false;
 
     for (uint32_t i = 0; i < src_len;) {
+        if (!vm::range_mapped(src + i, 1)) return ret(ctx, SRCIllegal);
         const uint8_t b0 = vm::ptr(src)[i];
         uint32_t cp = 0;
         uint32_t adv = 1;
@@ -116,11 +139,18 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
             cp = ((b0 & 0x07u) << 18) | ((vm::ptr(src)[i + 1] & 0x3Fu) << 12) |
                  ((vm::ptr(src)[i + 2] & 0x3Fu) << 6) | (vm::ptr(src)[i + 3] & 0x3Fu);
             adv = 4;
-        } else { cp = 0xFFFD; }
+        } else {
+            /* An invalid leading byte, or a truncated multi-byte sequence, is
+             * SRCIllegal -- not a silent U+FFFD substitution with ConversionOK.
+             * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellL10n.cpp:2590 returns
+             * SRCIllegal when UTF8toUTF16 rejects the sequence. */
+            illegal = true;
+            cp = 0xFFFD;
+        }
         i += adv;
 
         if (cp >= 0x10000) {
-            if (dst_ea && out_units + 2 > dst_len / 2) break;
+            if (dst_ea && out_units + 2 > dst_len / 2) { exhausted = true; break; }
             const uint32_t v = cp - 0x10000;
             if (dst_ea) {
                 vm::write16(dst_ea + out_units * 2, static_cast<uint16_t>(0xD800 + (v >> 10)));
@@ -128,14 +158,18 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
             }
             out_units += 2;
         } else {
-            if (dst_ea && out_units + 1 > dst_len / 2) break;
+            if (dst_ea && out_units + 1 > dst_len / 2) { exhausted = true; break; }
             if (dst_ea) vm::write16(dst_ea + out_units * 2, static_cast<uint16_t>(cp));
             out_units++;
         }
     }
 
-    if (dst_len_ea) vm::write32(dst_len_ea, out_units);
-    ret(ctx, 0);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, out_units);
+    /* A truncated or invalid sequence reports SRCIllegal, a destination too
+     * small DSTExhausted, while the units decoded so far are still written and
+     * counted -- the caller can tell a clean conversion from a partial one by
+     * the return code. */
+    ret(ctx, illegal ? SRCIllegal : (exhausted ? DSTExhausted : ConversionOK));
 }
 
 /* l10n_get_converter( s32 src_code, s32 dst_code, s32* conv_id ) -- a handle for
@@ -167,13 +201,16 @@ HLE_FUNC(cellL10n, l10n_convert_str) {
     const uint32_t src_len_ea = a32(ctx, 2);
     const uint32_t dst_ea = a32(ctx, 3);
     const uint32_t dst_len_ea = a32(ctx, 4);
-    const uint32_t src_len = src_len_ea ? vm::read32(src_len_ea) : 0;
-    const uint32_t dst_len = dst_len_ea ? vm::read32(dst_len_ea) : 0;
+    /* Both lengths are POINTERS: read them only if they are mapped, else a bad
+     * pointer faults here rather than returning an error. */
+    const uint32_t src_len = (src_len_ea && vm::range_mapped(src_len_ea, 4)) ? vm::read32(src_len_ea) : 0;
+    const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
     uint8_t* dst = dst_ea ? vm::ptr(dst_ea) : nullptr;
     uint32_t produced = 0;
     for (uint32_t i = 0; i < src_len; i++) {
+        if (src_ea && !vm::range_mapped(src_ea + i * 2, 2)) break;
         uint32_t unit = vm::read16(src_ea + i * 2);
         if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < src_len) {
             const uint32_t low = vm::read16(src_ea + (i + 1) * 2);
@@ -192,7 +229,7 @@ HLE_FUNC(cellL10n, l10n_convert_str) {
         if (dst) std::memcpy(dst + produced, enc, n);
         produced += static_cast<uint32_t>(n);
     }
-    if (dst_len_ea) vm::write32(dst_len_ea, produced);
+    if (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) vm::write32(dst_len_ea, produced);
     ret(ctx, 0);
 }
 

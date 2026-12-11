@@ -682,8 +682,22 @@ def gen_insn(m, w):
     return None
 
 
+# Addresses that want a hook BEFORE one instruction rather than at a function
+# entry. The emitter can only place a hook where it generates code, so a
+# mid-function site is expressible only through this list; without it the
+# flag was set and no generated code ever read that index.
+inline_emitted = set()
+
+INLINE_HOOK_SITES = (
+    0x39ea58,   # skip_repeated_mip_eviction
+    0x41c480,   # wait_previous_edge_list_started
+    0x2d0258,   # fps_unlock_timestep
+    0x397540,   # restore_post_pass_keys
+    0x6287d8,   # pal_cadence_cible: the st32 of the frame target, before 0x6287dc
+)
+
 class Emitter:
-    def __init__(self, img, funcs, entries, import_base=0, image_index=0, text_lo=0):
+    def __init__(self, img, funcs, entries, import_base=0, image_index=0, text_lo=0, inline_hooks=()):
         self.img = img
         self.funcs = funcs
         self.entries = entries
@@ -691,6 +705,12 @@ class Emitter:
         self.image_index = image_index
         self.text_lo = text_lo
         self.unimpl = {}
+        # Addresses that want a hook BEFORE one instruction rather than at a
+        # function entry. The flag test below is the only place a hook can be
+        # placed, so a caller asking for a mid-function site had no mechanism at
+        # all: the flag was set and no generated code ever read that index. The
+        # four game patches and all 23 add_guard sites were in that state.
+        self.inline_hooks = set(inline_hooks)
 
     def fname(self, addr):
         return f"f_{addr:08x}"
@@ -735,6 +755,16 @@ class Emitter:
             m = mnemonic(w)
             if pc in labels:
                 out.append(f"L_{pc:x}:")
+            if pc in self.inline_hooks:
+                # A flag test before this instruction, so a caller can intervene
+                # mid-function. Same index formula as the entry test, so the
+                # runtime needs no second table.
+                # Read the flag EVERY time, like the entry test does. A
+                # "static const bool armed = ..." would cache the answer at the
+                # first execution of this instruction, so a hook armed later
+                # would never fire -- the same class of bug as hooking an
+                # address no generated code reads, one layer down.
+                out.append(f"        if (ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
             body = self.control(pc, w, m, f)
             if body is None:
                 body = gen_insn(m, w)
@@ -1273,7 +1303,35 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
                 ("in %s%s+0x%x" % (symbol + " " if symbol else "",
                                    "f_%08x" % owner, laddr - owner))
                 if owner else "NOT IN ANY LIFTED FUNCTION"))
-        em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo)
+        # Inline hook sites for THIS image, resolved from the same span map the
+        # landmarks use. A site is only placeable if it falls inside a lifted
+        # function, because the emitter can only insert before an instruction it
+        # actually generates.
+        # A site must be an instruction the emitter will actually generate, not
+        # merely inside a function span. The span test alone is too loose: a site
+        # in a gap between decoded instructions is silently skipped, with no hook
+        # and no warning -- the same silent-nothing shape this feature exists to
+        # remove. Check membership in the function it falls inside.
+        _inline = []
+        for _a in INLINE_HOOK_SITES:
+            if not (img.text_lo <= _a < img.text_hi):
+                continue
+            for _e, _f in funcs.items():
+                if _a in _f.insns:
+                    _inline.append(_a)
+                    break
+            else:
+                # The site is in this image but not an instruction of any lifted
+                # function. Dropping it silently is the exact failure this feature
+                # exists to remove: the caller believes a hook is armed and nothing
+                # reads the flag. Say it, once per site, at lift time.
+                print("%-16s inline hook 0x%08x is NOT an instruction of any lifted function:"
+                      % (spec["name"], _a))
+                print("%-16s   the hook would never fire; fix the address or drop it"
+                      % (spec["name"],))
+        _inline.sort()
+        inline_emitted.update(_inline)
+        em = Emitter(img, funcs, entries, len(imports), idx, img.text_lo, _inline)
         for imp in img.imports:
             imports.append(dict(imp, image=idx))
         for exp in img.exports:
@@ -1359,6 +1417,15 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
     for lo, hi, entry, imidx in spans:
         t.append("    {0x%08x, 0x%08x, 0x%08x, %d}," % (lo, hi, entry, imidx))
     t += ["};", f"const uint32_t function_span_count = {len(spans)};", ""]
+    # The addresses that actually got an inline hook emitted. The runtime needs
+    # this list: its guard refuses a hook at a non-entry address because the
+    # generated code used to test the flag only at f.entry. Now that the
+    # emitter can place a test before any instruction, a site in this list IS
+    # reachable, and refusing it would block the very feature that makes it
+    # work.
+    t.append("const uint32_t inline_hook_sites[] = {")
+    t += ["    0x%08xu," % a for a in sorted(inline_emitted)]
+    t += ["};", f"const uint32_t inline_hook_site_count = {len(inline_emitted)};", ""]
     t.append("const FuncEntry functions[] = {")
     t += [f"    {{0x{addr:x}, {name}}}," for addr, name in all_funcs]
     t += ["};", f"const uint32_t function_count = {len(all_funcs)};", ""]

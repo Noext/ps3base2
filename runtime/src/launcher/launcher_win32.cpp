@@ -115,7 +115,10 @@ Result run() {
     RECT r{0, 0, 1120, 640};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     int w = r.right - r.left, h = r.bottom - r.top;
-    HWND hwnd = CreateWindowW(wc.lpszClassName, ps3base::window_title_w(), WS_OVERLAPPEDWINDOW, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr,
+    /* window_title_w() returns a std::wstring: LPCWSTR needs its c_str(). This
+     * file had never been compiled on Windows since the fork, and MSVC would
+     * refuse it too. */
+    HWND hwnd = CreateWindowW(wc.lpszClassName, ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr,
                               wc.hInstance, nullptr);
     if (!hwnd || !create_device(hwnd)) {
         LOG_WARN("launcher", "launcher window failed");

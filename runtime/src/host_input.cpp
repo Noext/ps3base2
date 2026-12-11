@@ -71,6 +71,204 @@ bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 int g_slot = -1;
 ULONGLONG g_next_scan = 0;
+
+/* Scripted pad, Windows side.
+ *
+ * PS3BASE_VPAD_SCRIPT exists on POSIX through SDL's virtual joystick, which is
+ * what a container without /dev/uinput needs. Windows has no such device and no
+ * SDL here, so the same script syntax is applied DIRECTLY to the pad bytes at
+ * the end of poll_pad. It is the only way to drive a Windows build on a machine
+ * with no controller -- and therefore the only way to reach a menu under Wine.
+ *
+ * Format, unchanged: "name@at:hold,..." in seconds, e.g.
+ *   PS3BASE_VPAD_SCRIPT="start@20:0.3,cross@24:0.3"
+ * The clock starts at the first poll, like the POSIX version. */
+struct ScriptPress {
+    int button = -1;
+    double at = 0, hold = 0;
+    int axis_byte = -1;  /* 0.8.228.0 stick scripts: index into b[] (4=rx,5=ry,6=lx,7=ly) */
+    uint16_t axis_val = 128;  /* 0 = min, 255 = max (meme convention que le chemin SDL) */
+};
+std::vector<ScriptPress> g_script;
+bool g_script_loaded = false;
+ULONGLONG g_script_t0 = 0;
+
+/* PS3BASE_VPAD_FILE=<path>: the SAME script syntax, but read from a file that is
+ * re-read whenever it changes, and replayed from the moment it changed. WHY: on a
+ * console the only way to drive the game without a person at the pad is to drop
+ * that file through the Device Portal, and a script read once at start-up cannot
+ * follow a menu into the world. The real pad keeps working throughout -- the
+ * script ADDS presses, it never replaces the pad. */
+bool reload_script_file() {
+    const char* path = std::getenv("PS3BASE_VPAD_FILE");
+    /* ONE-SHOT instrumentation: is the variable seen at all? */
+    static bool told = false;
+    if (!told) {
+        told = true;
+        LOG_INFO("input", "reload_script_file: first call, PS3BASE_VPAD_FILE='%s'", path ? path : "(unset)");
+    }
+    if (!path || !*path) return false;
+    static uint64_t last_size = 0;
+    static uint64_t last_time = 0;
+    struct Stat { uint64_t size, time; };
+    Stat st{0, 0};
+    {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
+            /* Is the file missing, or unreadable from the container? The Windows
+             * error code says which (measured need: three attempts produced no line
+             * at all until the variable and this error were both logged). */
+            static bool told_err = false;
+            if (!told_err) {
+                told_err = true;
+                LOG_WARN("input", "vpad: cannot stat '%s' (GetLastError %lu)", path,
+                         (unsigned long)GetLastError());
+            }
+            return false;
+        }
+        st.size = (uint64_t(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        st.time = (uint64_t(fad.ftLastWriteTime.dwHighDateTime) << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    }
+    if (st.size == last_size && st.time == last_time) return false;
+    last_size = st.size;
+    last_time = st.time;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) {
+        static bool told_open = false;
+        if (!told_open) {
+            told_open = true;
+            LOG_WARN("input", "vpad: cannot open '%s' (GetLastError %lu)", path, (unsigned long)GetLastError());
+        }
+        return false;
+    }
+    LOG_INFO("input", "vpad: reading '%s' (%llu bytes)", path, (unsigned long long)st.size);
+    std::string text;
+    char buf[512];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    g_script.clear();
+    g_script_t0 = 0;   /* the times in the file are relative to THIS change */
+    g_script_loaded = true;
+    size_t pos = 0;
+    struct B { const char* n; int button; };
+    static const B names[] = {
+        {"cross", 0}, {"circle", 1}, {"square", 2}, {"triangle", 3},
+        {"start", 4}, {"select", 5}, {"up", 6}, {"down", 7}, {"left", 8}, {"right", 9},
+        {"l1", 10}, {"r1", 11}, {"l2", 12}, {"r2", 13}, {"l3", 14}, {"r3", 15},
+    };
+    /* 0.8.228.0 sticks in file scripts (test infrastructure only):
+     * the Windows file parser knew buttons only, so a scripted run could
+     * not walk with the left stick or turn the camera with the right stick
+     * without D-pad presses acting in menus. Same names/bytes as the SDL
+     * vscript path (b[6]=LX, b[7]=LY, b[4]=RX, b[5]=RY; - = 0, + = 255). */
+    struct A { const char* n; int byte; uint16_t val; };
+    static const A axes[] = {
+        {"lx-", 6, 0}, {"lx+", 6, 255}, {"ly-", 7, 0}, {"ly+", 7, 255},
+        {"rx-", 4, 0}, {"rx+", 4, 255}, {"ry-", 5, 0}, {"ry+", 5, 255},
+    };
+    while (pos < text.size()) {
+        size_t end = text.find(',', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string item = text.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = item.find('@');
+        if (at == std::string::npos) continue;
+        const std::string name = item.substr(0, at);
+        const std::string when = item.substr(at + 1);
+        const size_t colon = when.find(':');
+        int button = -1;
+        for (const B& b : names) if (name == b.n) button = b.button;
+        int axis_byte = -1; uint16_t axis_val = 128;
+        for (const A& a : axes) if (name == a.n) { axis_byte = a.byte; axis_val = a.val; }
+        if (button < 0 && axis_byte < 0) { LOG_WARN("input", "vpad file: unknown control '%s'", name.c_str()); continue; }
+        ScriptPress sp;
+        sp.button = button;
+        sp.axis_byte = axis_byte; sp.axis_val = axis_val;
+        sp.at = std::atof(when.substr(0, colon).c_str());
+        sp.hold = colon == std::string::npos ? 0.25 : std::atof(when.substr(colon + 1).c_str());
+        g_script.push_back(sp);
+        LOG_INFO("input", "vpad file: %s at %.2fs for %.2fs", name.c_str(), sp.at, sp.hold);
+    }
+    LOG_INFO("input", "vpad file reloaded: %zu presses", g_script.size());
+    return true;
+}
+
+void load_script() {
+    g_script_loaded = true;
+    if (std::getenv("PS3BASE_VPAD_FILE")) return;   /* the file drives it */
+    const char* env = std::getenv("PS3BASE_VPAD_SCRIPT");
+    if (!env) return;
+    struct B { const char* n; int button; };
+    static const B names[] = {
+        {"cross", 0}, {"circle", 1}, {"square", 2}, {"triangle", 3},
+        {"start", 4}, {"select", 5}, {"up", 6}, {"down", 7}, {"left", 8}, {"right", 9},
+        {"l1", 10}, {"r1", 11}, {"l2", 12}, {"r2", 13}, {"l3", 14}, {"r3", 15},
+    };
+    std::string s = env;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t end = s.find(',', pos);
+        if (end == std::string::npos) end = s.size();
+        const std::string item = s.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = item.find('@');
+        if (at == std::string::npos) continue;
+        const std::string name = item.substr(0, at);
+        const std::string when = item.substr(at + 1);
+        const size_t colon = when.find(':');
+        int button = -1;
+        for (const B& b : names) if (name == b.n) button = b.button;
+        if (button < 0) { LOG_WARN("input", "vpad script: unknown control '%s'", name.c_str()); continue; }
+        ScriptPress p;
+        p.button = button;
+        p.at = std::atof(when.substr(0, colon).c_str());
+        p.hold = colon == std::string::npos ? 0.25 : std::atof(when.substr(colon + 1).c_str());
+        g_script.push_back(p);
+        LOG_INFO("input", "vpad script: %s at %.2fs for %.2fs", name.c_str(), p.at, p.hold);
+    }
+}
+
+void apply_script(uint16_t* b) {
+    if (!g_script_loaded) load_script();
+    /* Cheap: one file attribute query, about four times a second is plenty for a
+     * person dropping a file through the portal. */
+    {
+        static uint64_t next_check = 0;
+        const uint64_t now = GetTickCount64();
+        if (now >= next_check) {
+            next_check = now + 250;
+            reload_script_file();
+        }
+    }
+    if (g_script.empty()) return;
+    if (!g_script_t0) g_script_t0 = GetTickCount64();
+    const double t = double(GetTickCount64() - g_script_t0) / 1000.0;
+    for (const ScriptPress& p : g_script) {
+        if (t < p.at || t >= p.at + p.hold) continue;
+        switch (p.button) {
+        case 0: press(b, 3, 0x40, 14); break;   /* cross */
+        case 1: press(b, 3, 0x20, 13); break;   /* circle */
+        case 2: press(b, 3, 0x80, 15); break;   /* square */
+        case 3: press(b, 3, 0x10, 12); break;   /* triangle */
+        case 4: press(b, 2, 0x08, 0); break;    /* start */
+        case 5: press(b, 2, 0x01, 0); break;    /* select */
+        case 6: press(b, 2, 0x10, 10); break;   /* up */
+        case 7: press(b, 2, 0x40, 11); break;   /* down */
+        case 8: press(b, 2, 0x80, 9); break;    /* left */
+        case 9: press(b, 2, 0x20, 8); break;    /* right */
+        case 10: press(b, 3, 0x04, 16); break;  /* l1 */
+        case 11: press(b, 3, 0x08, 17); break;  /* r1 */
+        case 12: b[3] |= 0x01; b[18] = 255; break;  /* l2 */
+        case 13: b[3] |= 0x02; b[19] = 255; break;  /* r2 */
+        case 14: press(b, 2, 0x02, 0); break;   /* l3 */
+        case 15: press(b, 2, 0x04, 0); break;   /* r3 */
+        default:
+            if (p.axis_byte >= 0 && p.axis_byte < 20) b[p.axis_byte] = p.axis_val;  /* 0.8.228.0 sticks */
+            break;
+        }
+    }
+}
 #endif
 
 }
@@ -78,6 +276,7 @@ ULONGLONG g_next_scan = 0;
 #ifdef _WIN32
 
 void poll_pad(uint16_t* b) {
+    { static bool told = false; if (!told) { told = true; LOG_INFO("input", "poll_pad: first call"); } }
     std::call_once(g_once, load);
     if (g_xinput) {
         XINPUT_STATE st{};
@@ -120,6 +319,7 @@ void poll_pad(uint16_t* b) {
             stick(st.Gamepad.sThumbLX, st.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, b[6], b[7]);
         }
     }
+    apply_script(b);
     if (!focused()) return;
     if (key(VK_BACK)) press(b, 2, 0x01, 0);
     if (key(VK_RETURN)) press(b, 2, 0x08, 0);
@@ -257,7 +457,22 @@ void virtual_pad_button(int sdl_button, bool down) {
     if (!g_vpad || sdl_button < 0 || sdl_button >= SDL_GAMEPAD_BUTTON_COUNT) return;
     SDL_SetJoystickVirtualButton(g_vpad, sdl_button, down);
     SDL_UpdateJoysticks();
-    if (input_log()) LOG_INFO("input", "vpad button %d %s t=%.3f", sdl_button, down ? "down" : "up", now_s());
+    /* SDL_UpdateJoysticks updates JOYSTICK devices; the GAMEPAD view that
+     * poll_pad reads (SDL_GetGamepadButton) is refreshed by pumping events.
+     * Measured: without this, SDL_GetGamepadButton returns false right after a
+     * successful SDL_SetJoystickVirtualButton, so no press ever reaches the game
+     * on the POSIX side -- while Windows, which writes the pad bytes directly,
+     * works. */
+    SDL_PumpEvents();
+    SDL_UpdateGamepads();
+    if (input_log()) {
+        /* Read it straight back: the press is applied and visible in the log, yet
+         * the guest read no non-zero byte, so the question is whether the WRITE
+         * takes effect on the joystick or is lost before the gamepad read. */
+        SDL_Gamepad* gp = pad();
+        const bool seen = gp && SDL_GetGamepadButton(gp, SDL_GamepadButton(sdl_button));
+        LOG_INFO("input", "vpad button %d %s t=%.3f -> gamepad reads %d", sdl_button, down ? "down" : "up", now_s(), seen ? 1 : 0);
+    }
 }
 
 /* Scripted pad input, through the virtual pad rather than through fill().
@@ -384,13 +599,74 @@ bool allow_unfocused() {
     return on;
 }
 
+/* No virtual pad available here (a container has neither /dev/input nor
+ * /dev/uinput), so apply the scripted presses to the pad BYTES, exactly as the
+ * Windows path does in apply_script(). Measured reason: with only the virtual
+ * path, PS3BASE_VPAD_SCRIPT was parsed and logged and changed nothing -- the
+ * Linux run stayed on the menu (3 surfaces, 4 textures) while the same script
+ * drove the Windows build through the menu and the loading phase (22, 58).
+ * Without this there is no Linux reference for the loaded phase at all. */
+void vscript_fill(uint16_t* b) {
+    if (!g_vscript_loaded) load_vscript();
+    if (g_vscript.empty()) return;
+    if (!g_vscript_started) { g_vscript_started = true; g_vscript_t0 = now_s(); }
+    const double t = now_s() - g_vscript_t0;
+    for (const VPress& pr : g_vscript) {
+        if (t < pr.at || t >= pr.at + pr.hold) continue;
+        if (pr.axis >= 0) {
+            switch (pr.axis) {
+            case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: b[3] |= 0x01; b[18] = 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: b[3] |= 0x02; b[19] = 255; break;
+            case SDL_GAMEPAD_AXIS_LEFTX: b[6] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_LEFTY: b[7] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHTX: b[4] = pr.value < 0 ? 0 : 255; break;
+            case SDL_GAMEPAD_AXIS_RIGHTY: b[5] = pr.value < 0 ? 0 : 255; break;
+            default: break;
+            }
+            continue;
+        }
+        switch (pr.button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH: press(b, 3, 0x40, 14); break;
+        case SDL_GAMEPAD_BUTTON_EAST: press(b, 3, 0x20, 13); break;
+        case SDL_GAMEPAD_BUTTON_WEST: press(b, 3, 0x80, 15); break;
+        case SDL_GAMEPAD_BUTTON_NORTH: press(b, 3, 0x10, 12); break;
+        case SDL_GAMEPAD_BUTTON_BACK: press(b, 2, 0x01, 0); break;
+        case SDL_GAMEPAD_BUTTON_START: press(b, 2, 0x08, 0); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: press(b, 2, 0x10, 10); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: press(b, 2, 0x40, 11); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: press(b, 2, 0x80, 9); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: press(b, 2, 0x20, 8); break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: press(b, 3, 0x04, 16); break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: press(b, 3, 0x08, 17); break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK: press(b, 2, 0x02, 0); break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK: press(b, 2, 0x04, 0); break;
+        default: break;
+        }
+    }
+}
+
 void poll_pad(uint16_t* b) {
+    /* No window gate. Measured: on Linux the presenter owns the window, so
+     * gpu::native_window() is null here and this returned before doing anything.
+     * PS3BASE_VPAD_SCRIPT was parsed, the virtual gamepad was attached
+     * ("ps3base virtual pad (id 3)"), and not one press ever reached the game --
+     * the Linux run stayed on the menu at 60 images per second while the same
+     * script drove the Windows build into the loaded phase. Reading a pad does
+     * not need a window; only the keyboard does, and that part already checks
+     * focus. */
     void* w = gpu::native_window();
-    if (!w) return;
+    (void)w;
     /* Drive the scripted virtual pad before reading it: SDL applies virtual
      * button/axis writes on SDL_UpdateJoysticks, so the state has to be pushed
      * before SDL_GetGamepadButton in the same frame sees it. */
     virtual_pad_tick();
+    /* The scripted presses are applied DIRECTLY to the pad bytes, always -- not
+     * only when no virtual pad exists. Measured: on this host
+     * SDL_SetJoystickVirtualButton + SDL_UpdateJoysticks + SDL_PumpEvents still
+     * leaves SDL_GetGamepadButton returning false for the button just written, so
+     * the virtual-pad route delivers nothing to the guest. The direct route is
+     * what the Windows side has always used, and it is the one that works. */
+    vscript_fill(b);
     if (SDL_Gamepad* p = pad()) {
         auto btn = [&](SDL_GamepadButton x) { return SDL_GetGamepadButton(p, x); };
         if (btn(SDL_GAMEPAD_BUTTON_BACK)) press(b, 2, 0x01, 0);

@@ -298,7 +298,16 @@ int main(int argc, char** argv)
          * (dup32): the lifter relies on that shape for 32-bit ops. */
         {
             uint32_t w = static_cast<uint32_t>(a);
-            uint32_t rot = n32 ? ((w << n32) | (w >> (32 - n32))) : w;
+            /* rotl32 rotates the LOW word, so the rotate amount is the low 5
+             * bits of the shift count. n32 above is masked to 6 bits (& 63),
+             * which is right for sld/srd but NOT for a 32-bit rotate: with
+             * n32 in 32..63 the ternary below is taken and w << n32 shifts a
+             * 32-bit value by >= 32, which is undefined behaviour. UBSan
+             * reported it at this line: 'shift exponent 32 is too large for
+             * 32-bit type'. The rotate count is n32 & 31, and the n32 == 0
+             * case is that same expression with a zero count. */
+            const uint32_t r32 = n32 & 31u;
+            uint32_t rot = r32 ? ((w << r32) | (w >> (32 - r32))) : w;
             const uint64_t want = (uint64_t(rot) << 32) | rot;
             check("rotl32", a, b, want, ppu::rotl32(a, n32));
         }

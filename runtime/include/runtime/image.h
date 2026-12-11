@@ -78,22 +78,43 @@ struct ImageEntry {
 
 /* Weak: the unit-test executables link runtime/src/memory.cpp (for the
  * allocator) without the generated table.cpp, and a strong symbol there would
- * fail the link. The real binaries always provide both. */
-extern const ImageEntry images[] __attribute__((weak));
-extern const uint32_t image_count __attribute__((weak));
+ * fail the link. The real binaries always provide both.
+ *
+ * PE/COFF has no weak DATA reference with this meaning. mingw emits the
+ * reference, marks the definition a COFF weak external, and the linker still
+ * refuses to bind a `.refptr` to it -- measured: eight undefined references in
+ * the Windows platform build. So on Windows the table is a REQUIRED definition
+ * instead, and a binary with no lift supplies an impossible-to-get-wrong empty
+ * one (tests/platform_image_table.cpp). Nothing changes on ELF. */
+#if defined(_WIN32)
+#define PS3BASE_WEAK_TABLE
+#else
+#define PS3BASE_WEAK_TABLE __attribute__((weak))
+#endif
+
+extern const ImageEntry images[] PS3BASE_WEAK_TABLE;
+extern const uint32_t image_count PS3BASE_WEAK_TABLE;
 extern const FuncEntry functions[];
 extern const uint32_t function_count;
 
 /* Weak for the same reason images[] is: a unit-test executable links the runtime
  * for one subsystem and provides no landmark table. */
-extern const LandmarkEntry landmarks[] __attribute__((weak));
-extern const uint32_t landmark_count __attribute__((weak));
+extern const LandmarkEntry landmarks[] PS3BASE_WEAK_TABLE;
+extern const uint32_t landmark_count PS3BASE_WEAK_TABLE;
 
 /* Weak for the same reason images[] is: a generated table from a lift that the
  * landmark/span support predates links this file with no span table at all, and
  * a strong undefined symbol would break that link rather than degrade. */
-extern const FunctionSpan function_spans[] __attribute__((weak));
-extern const uint32_t function_span_count __attribute__((weak));
+extern const FunctionSpan function_spans[] PS3BASE_WEAK_TABLE;
+extern const uint32_t function_span_count PS3BASE_WEAK_TABLE;
+
+/* Guest addresses that got an inline hook emitted before an instruction. The
+ * emitter can now place a flag test before any instruction, so these ARE
+ * reachable, and set_hook_flag() must accept them even though they are not
+ * function entries. Empty (and the pointer null) on a tree lifted before
+ * inline hooks existed. */
+extern const uint32_t inline_hook_sites[] PS3BASE_WEAK_TABLE;
+extern const uint32_t inline_hook_site_count PS3BASE_WEAK_TABLE;
 extern const ImportEntry imports[];
 extern const uint32_t import_count;
 extern const ExportEntry exports[];

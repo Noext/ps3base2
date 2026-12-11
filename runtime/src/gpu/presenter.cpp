@@ -3,6 +3,7 @@
 #include "runtime/host.h"
 #include "gpu/presenter.h"
 #include "gpu/rsx.h"
+#include "gpu/wgpu_backend.h"
 #include "vk_context.h"
 #include "dlssg.h"
 #include "dlssnr.h"
@@ -27,6 +28,10 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #endif
+
+/* Generated in vk_nop.cpp: assigns a no-op to every vk* entry point volk
+ * declares, so recording commands without a device cannot call a null. */
+void install_vk_nops();
 
 namespace gpu {
 
@@ -583,14 +588,79 @@ double last_gpu_ms() { return g_last_gpu_ms; }
 
 uint64_t cmd_generation() { return g_cmd_generation; }
 
-#ifndef _WIN32
+/* The window handle, for a second API that needs one (the wgpu mirror's
+ * surface). A UWP build has none: it presents through a SwapChainPanel. */
+#if defined(PS3BASE_UWP)
+void* native_window() { return nullptr; }
+#elif defined(_WIN32)
+void* native_window() { return reinterpret_cast<void*>(g.hwnd); }
+#else
 void* native_window() { return g.window; }
 #endif
 
+/* A Vulkan entry point that does nothing. Every function the decoder might
+ * call is pointed here when the host has no Vulkan, so recording commands is
+ * harmless and the decoded draws still reach the wgpu backend. */
+
 bool init() {
     if (std::getenv("GOWA_HEADLESS")) return false;
+    /* PS3BASE_NO_VK reproduces, on a desktop, the state a console is always in:
+     * no Vulkan at all. Same code path as a missing loader, but deliberate, so
+     * the Vulkan-free decode can be debugged where symbols and a debugger exist. */
+    if (std::getenv("PS3BASE_NO_VK")) {
+        LOG_WARN("gpu", "Vulkan disabled on request, running the wgpu path");
+        install_vk_nops();
+        /* 0.8.105.0 FENETRE D3D12-SEUL: PS3BASE_NO_VK coupait aussi la creation
+         * de la fenetre Win32, donc PS3BASE_WGPU_PRESENT n avait aucune surface
+         * a presenter (mesure run12/run13: 'present requested but no surface',
+         * aucune fenetre dans la session). Meme classe/titre/thread que le
+         * chemin Vulkan ci-dessous, appele AVANT wgpu::init (main.cpp: gpu::init
+         * puis wgpu::init) pour que native_window() rende le HWND a la surface
+         * wgpu. Aucun swapchain Vulkan cree: g_enabled reste faux. */
+#ifdef _WIN32
+        if (std::getenv("PS3BASE_WGPU_PRESENT")) {
+            std::mutex wm2; std::condition_variable wcv2;
+            std::thread([&] {
+                host::set_thread_name("Window");
+                placement::apply("window");
+                WNDCLASSW wc{};
+                wc.lpfnWndProc = wnd_proc;
+                wc.hInstance = GetModuleHandleW(nullptr);
+                wc.lpszClassName = L"GOWA";
+                wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+                RegisterClassW(&wc);
+                float ws = window_scale();
+                int cw = int(1280 * ws), ch = int(720 * ws);
+                RECT work{};
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+                RECT frame{0, 0, 0, 0};
+                AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+                fit_window(cw, ch, (work.right - work.left) - (frame.right - frame.left), (work.bottom - work.top) - (frame.bottom - frame.top));
+                RECT r{0, 0, cw, ch};
+                AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+                HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+                if (h && want_fullscreen()) toggle_fullscreen(h);
+                { std::lock_guard lk(wm2); g.hwnd = h; }
+                wcv2.notify_all();
+                MSG msg;
+                while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            }).detach();
+            std::unique_lock lk(wm2);
+            wcv2.wait(lk, [&] { return g.hwnd != nullptr; });
+            LOG_INFO("gpu", "window for wgpu surface: hwnd %p (Win32, PS3BASE_NO_VK)", (void*)g.hwnd);
+        }
+#endif
+        return false;
+    }
     if (!dlssg::load_vulkan() && volkInitialize() != VK_SUCCESS) {
         LOG_WARN("gpu", "Vulkan loader not available, running headless");
+        /* No Vulkan, but the RSX decoder must still run: on a console the wgpu
+         * backend is the renderer, and it takes the same decoded draws. The
+         * decoder does record commands as it goes, so every vk* entry point has
+         * to be callable. Point them all at one no-op instead of leaving them
+         * null -- a null call was an immediate access violation at 1.2 s. */
+        ::install_vk_nops();
+        LOG_INFO("gpu", "all Vulkan entry points are no-ops, decoding continues");
         return false;
     }
     std::mutex wm;
@@ -614,7 +684,10 @@ bool init() {
         fit_window(cw, ch, (work.right - work.left) - (frame.right - frame.left), (work.bottom - work.top) - (frame.bottom - frame.top));
         RECT r{0, 0, cw, ch};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-        HWND h = CreateWindowExW(0, L"GOWA", L"God of War: Ascension", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
+        /* The title is the disc's own (window_title_w reads TITLE from PARAM.SFO);
+         * it was hardcoded to the fork's origin game, which is the wrong name on
+         * every other title and the wrong name on a console build. */
+        HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                                  r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (h && want_fullscreen()) toggle_fullscreen(h);
         {
@@ -711,6 +784,13 @@ bool init() {
     std::vector<const char*> exts;
     Uint32 sdl_n = 0;
     if (const char* const* se = SDL_Vulkan_GetInstanceExtensions(&sdl_n)) exts.assign(se, se + sdl_n);
+    /* The headless presentation target needs its instance extension enabled HERE,
+     * before vkCreateInstance: vkCreateHeadlessSurfaceEXT is not reachable otherwise. */
+    static const bool want_headless = [] {
+        const char* e = std::getenv("GOWA_HEADLESS_SURFACE");
+        return e && e[0] == '1';
+    }();
+    if (want_headless) exts.push_back("VK_EXT_headless_surface");
 #endif
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "ps3base";
@@ -733,6 +813,38 @@ bool init() {
     if (!SDL_Vulkan_CreateSurface(g.window, g.instance, nullptr, &g.surface)) {
         LOG_ERROR("gpu", "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
         return false;
+    }
+    /* THE HEADLESS SURFACE FALLBACK (piste A tour 54): a container has only
+     * /dev/dri/renderD128 and no DRI3, and RADV refuses a DRI3 XCB surface
+     * ("No DRI3 support detected - required for presentation"). The device loop
+     * below then finds only llvmpipe, so the discrete card is never selected --
+     * that is the wall tours 51, 52 and 53 kept hitting, and it is a fact of the
+     * ENVIRONMENT, not of the runtime.
+     *
+     * MEASURED on the RX 6600 in harbor: with an xcb surface RADV answers
+     * present=NO, llvmpipe present=YES; with VK_EXT_headless_surface RADV answers
+     * present=YES and 2 formats. So the same card can render and present into a
+     * headless surface, and the swapchain below works unchanged.
+     *
+     * The SDL window is KEPT: it is where SDL delivers key events, which is how
+     * the pad is driven. Only the Vulkan presentation target changes.
+     *
+     * Off by default; GOWA_HEADLESS_SURFACE=1 asks for it. The reason it is a
+     * switch rather than a fallback is that on a real desktop the DRI3 surface is
+     * the one a human can see, and silently choosing headless there would hide
+     * every frame. */
+    if (want_headless) {
+        auto mk = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(vkGetInstanceProcAddr(g.instance, "vkCreateHeadlessSurfaceEXT"));
+        if (!mk) {
+            LOG_ERROR("gpu", "GOWA_HEADLESS_SURFACE=1 but VK_EXT_headless_surface was not enabled on the instance");
+            return false;
+        }
+        VkHeadlessSurfaceCreateInfoEXT hci{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        if (VkResult hr = mk(g.instance, &hci, nullptr, &g.surface); hr != VK_SUCCESS) {
+            LOG_ERROR("gpu", "vkCreateHeadlessSurfaceEXT failed %d", int(hr));
+            return false;
+        }
+        LOG_INFO("gpu", "presenting into a HEADLESS surface (GOWA_HEADLESS_SURFACE=1): the card is selected by its own present support");
     }
 #endif
     uint32_t n = 0;
@@ -860,7 +972,12 @@ bool init() {
     }
     load_slot(0);
     g.ready = true;
-    g_enabled = true;
+    /* no device, no presenter: with the Vulkan no-ops installed the calls
+     * above "succeed" and this used to set g_enabled = true on the CONSOLE,
+     * which silently disabled the host hand-over (flip() only captures in the
+     * !g_enabled branch). Measured: exactly ONE frame published in 50 s. */
+    g_enabled = g.device != VK_NULL_HANDLE;
+    LOG_INFO("gpu", "presenter enabled=%d (device %p)", int(g_enabled), (void*)g.device);
     LOG_INFO("gpu", "Vulkan presenter on %s, swapchain %ux%u", props.deviceName, g.swap_extent.width, g.swap_extent.height);
     return true;
 }
@@ -873,7 +990,9 @@ void shutdown() {
 }
 
 void set_display_buffer(uint32_t id, uint32_t offset, uint32_t pitch, uint32_t width, uint32_t height) {
-    if (id >= 8) return;
+    /* id >= 8 guards ONLY the dump (it indexes g.buffers[id]). Returning here killed
+     * the host hand-over after eight flips: measured as ONE published frame in 50 s
+     * and a frozen picture on the TV. */
     std::lock_guard lk(g.m);
     g.buffers[id] = {offset, pitch, width, height};
     LOG_INFO("gpu", "display buffer %u: offset 0x%x pitch %u %ux%u", id, offset, pitch, width, height);
@@ -882,6 +1001,11 @@ void set_display_buffer(uint32_t id, uint32_t offset, uint32_t pitch, uint32_t w
 const VkCtx& vk() { return g.ctx; }
 
 uint64_t frame_serial() { return g_frame_serial; }
+
+void end_frame_host() {
+    gpu::rsx::frame_complete(false);
+    g_frame_serial++;
+}
 
 VkCommandBuffer frame_cmd() {
     begin_frame();
@@ -1082,7 +1206,7 @@ void present_image(VkImage img, VkImageLayout& layout, uint32_t w, uint32_t h) {
 }
 
 void flip(uint32_t id) {
-    if (id >= 8) return;
+    /* NOT an early return: see the note above. Only the dump is guarded. */
     /* The frame dump works whether or not there is a GPU: it reads guest memory
      * directly. Headless runs are exactly where it is needed. */
     {
@@ -1091,12 +1215,46 @@ void flip(uint32_t id) {
                                       : 0;
         static std::atomic<uint64_t> n{0};
         const uint64_t k = n.fetch_add(1, std::memory_order_relaxed);
-        if (every > 0 && (k % static_cast<uint64_t>(every)) == 0) {
+        if (every > 0 && id < 8 && (k % static_cast<uint64_t>(every)) == 0) {
             std::lock_guard lk(g.m);
             dump_frame_png(g.buffers[id], k);
         }
     }
-    if (!g_enabled) return;
+    /* The wgpu backend is the only renderer on a host without Vulkan, and this is
+     * the frame boundary the guest actually reaches: rsx::present() is the Vulkan
+     * path and a console never gets there. Without this call the mirror drew and
+     * nothing was ever presented -- measured as a panel that kept whatever the
+     * shell last put in it. */
+    if (!g_enabled) {
+        /* The host (the UWP shell) cannot read the wgpu device from its own
+         * thread, so the frame is captured here, on the game thread. */
+        if (gpu::wgpu::device_ready()) gpu::wgpu::capture_frame_for_host();
+        {
+            /* Readback proof: the runtime renders offscreen, so dump what it
+             * would hand to a host. PPM, every PS3BASE_WGPU_READBACK frames. */
+            static const long every = std::getenv("PS3BASE_WGPU_READBACK") ? std::atol(std::getenv("PS3BASE_WGPU_READBACK")) : 0;
+            static uint64_t n = 0;
+            if (every > 0 && (n++ % uint64_t(every)) == 0 && gpu::wgpu::device_ready()) {
+                std::vector<uint8_t> px;
+                uint32_t w = 0, h = 0;
+                if (gpu::wgpu::read_frame(px, w, h)) {
+                    const char* dir = std::getenv("PS3BASE_FRAME_DIR") ? std::getenv("PS3BASE_FRAME_DIR") : "frames";
+                    char nm[512];
+                    std::snprintf(nm, sizeof nm, "%s/readback.ppm", dir);
+                    if (FILE* f = std::fopen(nm, "wb")) {
+                        std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+                        for (uint32_t i = 0; i < w * h; i++) {
+                            std::fwrite(&px[size_t(i) * 4], 1, 3, f);
+                        }
+                        std::fclose(f);
+                        LOG_INFO("wgpu", "readback %ux%u -> %s", w, h, nm);
+                    }
+                }
+            }
+        }
+        if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
+        return;
+    }
     std::lock_guard lk(g.m);
     const DisplayBuffer d = g.buffers[id];
     if (!d.width || !d.height || !d.pitch) return;

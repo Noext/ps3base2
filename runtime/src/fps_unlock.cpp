@@ -63,7 +63,12 @@ const Config& config() {
 }
 
 float f32(uint32_t ea) { return std::bit_cast<float>(vm::read32(ea)); }
-void put_f32(uint32_t ea, float v) { vm::write32(ea, std::bit_cast<uint32_t>(v)); }
+void put_f32(uint32_t ea, float v) {
+    /* Keyed on an address the title supplied, so it is only as safe as that address: a
+     * non-zero but unmapped one faults like a null. Same guard shape as the rest of the tree. */
+    if (!vm::range_mapped(ea, 4)) return;
+    vm::write32(ea, std::bit_cast<uint32_t>(v));
+}
 
 bool words_match(uint32_t ea, uint64_t expect, size_t n) {
     if (!vm::range_mapped(ea, n * 4)) return false;

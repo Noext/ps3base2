@@ -15,8 +15,8 @@
 #include <thread>
 #include <vector>
 
-#include <dlfcn.h>
 #include "runtime/backtrace_port.h"
+#include "runtime/symbols.h"
 
 namespace cw {
 
@@ -55,17 +55,10 @@ bool seen(uint32_t a) {
 }
 
 std::string frame(void* p) {
-    Dl_info info{};
-    char b[80];
-    if (dladdr(p, &info) && info.dli_sname)
-        std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_sname,
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(info.dli_saddr)));
-    else if (info.dli_fname)
-        std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_fname,
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(info.dli_fbase)));
-    else
-        std::snprintf(b, sizeof b, " %p", p);
-    return b;
+    /* symbols::of is dladdr on POSIX and module+offset on Windows: the caller
+     * prints a name when the loader has one and a lookup-able offset otherwise,
+     * on both platforms. */
+    return " " + symbols::of(p);
 }
 
 std::string bt(int depth) {
@@ -190,8 +183,7 @@ void note_line(uint32_t ea) {
 }
 
 
-void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
-    if (!g_note_on.load(std::memory_order_relaxed)) return;
+void note_hit_armed(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
     const uint32_t a0 = addr & ~127u;
     const uint32_t a1 = (addr + (size ? size : 1) - 1) & ~127u;
     const uint32_t k0 = a0 >> 7, k1 = a1 >> 7;
@@ -244,19 +236,7 @@ std::string host_stack() {
     void* pcs[16];
     const int n = backtrace_port::capture(pcs, 16);
     std::string s;
-    char b[160];
-    for (int i = 1; i < n; i++) {
-        Dl_info info{};
-        if (dladdr(pcs[i], &info) && info.dli_sname)
-            std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_sname,
-                          static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pcs[i]) - reinterpret_cast<uintptr_t>(info.dli_saddr)));
-        else if (info.dli_fname)
-            std::snprintf(b, sizeof b, " %s+0x%llx", info.dli_fname,
-                          static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pcs[i]) - reinterpret_cast<uintptr_t>(info.dli_fbase)));
-        else
-            std::snprintf(b, sizeof b, " %p", pcs[i]);
-        s += b;
-    }
+    for (int i = 1; i < n; i++) s += " " + symbols::of(pcs[i]);
     return s;
 }
 
@@ -396,25 +376,7 @@ void init() {
  * Measures how specific the shape is, so a future run can be judged against a
  * number instead of a feeling.
  * ---------------------------------------------------------------------- */
-void measure_pattern() {
-    std::thread([] {
-        for (;;) {
-            host::sleep_ms(5000);
-            if (!g_on.load()) return;
-            uint32_t hits = 0, run3 = 0;
-            for (uint64_t a = 0x30000000ull; a < 0x3D000000ull; a += 4) {
-                uint32_t v = vm::read32(static_cast<uint32_t>(a));
-                if (v != 0x00721f30u) continue;
-                const uint32_t w1 = vm::read32(static_cast<uint32_t>(a) - 4);
-                const uint32_t w2 = vm::read32(static_cast<uint32_t>(a) - 8);
-                const uint32_t w3 = vm::read32(static_cast<uint32_t>(a) - 12);
-                if (w1 <= 0x10000 && w2 <= 0x10000 && w3 <= 0x10000) run3++;
-                hits++;
-            }
-            LOG_INFO("codewatch", "pattern t=%.1f: %u occurrences of 0x00721f30 in the heap, %u preceded by three small ints", logging::uptime(), hits, run3);
-        }
-    }).detach();
-}
+
 
 /* ------------------------------------------------------------------------
  * Sweep. Some stores do not cross rsv::store_range at all: direct

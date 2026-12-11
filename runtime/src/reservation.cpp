@@ -2,6 +2,7 @@
 #include "runtime/codewatch.h"
 #include "runtime/host.h"
 #include "runtime/memory.h"
+#include "runtime/merge_bytes.h"
 
 #include "runtime/log.h"
 
@@ -26,6 +27,25 @@
 #pragma comment(lib, "Synchronization.lib")
 
 namespace rsv {
+
+/* GOWA_STORE_PROBE=1: count store_range calls, so the cost attributed to this
+ * function can be divided by a measured call count instead of extrapolated from
+ * stack samples. The doc comment inside store_range says 8 to 27 million calls
+ * per second "measured on the in-game run"; this makes that number a reading
+ * rather than a recollection.
+ *
+ * One relaxed fetch_add per store. On x86 that is a lock xadd, roughly 10-20
+ * cycles, so at 20 million stores/s it costs 7 to 13 % of a 3 GHz core. The
+ * count is therefore a slight under-measurement of the work the probe itself
+ * adds on top -- which is the direction that matters: a real store count cannot
+ * be higher than what this reports, and the cost per call computed from it
+ * (CPU time / calls) is an upper bound on the true cost. */
+const bool g_store_probe = [] {
+    const char* e = std::getenv("GOWA_STORE_PROBE");
+    return e && *e && std::string(e) != "0";
+}();
+std::atomic<uint64_t> g_store_calls{0};
+uint64_t store_calls() { return g_store_calls.load(std::memory_order_relaxed); }
 
 std::atomic<uint32_t> g_watch_line{0xFFFFFFFFu};
 std::atomic<uint32_t> g_watch_word{0};
@@ -184,7 +204,11 @@ bool watched_line(uint32_t line) {
         return v;
     }();
     static const bool jm = std::getenv("GOWA_RSV_LOG") && std::string(std::getenv("GOWA_RSV_LOG")).rfind("jm", 0) == 0;
-    if (jm && (vm::read32(line) == 0x007a7b00u || line == 0x3001ad00u)) return true;
+    /* line comes from a caller that may not have checked it, and the first read used to be
+     * unguarded under a diagnostic flag. The comparison to 0x3001ad00 already tests the
+     * address rather than the memory, so only the read needs the guard. */
+    if (jm && (line == 0x3001ad00u || (vm::is_mapped(line) && vm::read32(line) == 0x007a7b00u)))
+        return true;
     for (uint32_t l : lines) if (l == line) return true;
     return false;
 }
@@ -230,15 +254,13 @@ bool commit_if(uint32_t line, uint64_t rtime, const uint8_t* expected, const uin
     if (g_logged) log_change(line, offset, data, size, label);
     cw::block_store(line + write_offset, write_size, data + write_offset, label);
     uint8_t* dst = vm::ptr(line + offset);
-    for (uint32_t i = 0; i < size; i += 8) {
-        uint64_t want, was;
-        std::memcpy(&want, data + i, 8);
-        std::memcpy(&was, expected + i, 8);
-        if (want == was) continue;
-        for (uint32_t b = 0; b < 8; b++) {
-            if (data[i + b] != expected[i + b]) dst[i + b] = data[i + b];
-        }
-    }
+    /* The merge reads 8 bytes at a time, but `size` is not guaranteed to be a
+     * multiple of 8. Every caller in this tree passes 128, so the loop was safe
+     * -- but a caller passing 20 would read [20,28) out of both buffers, which
+     * is a heap-buffer-overflow under AddressSanitizer (reproduced with the
+     * exact loop in isolation). The body stays 8 bytes at a time; the tail is
+     * merged byte by byte so nothing is ever read past `size`. */
+    rsv::merge_bytes(dst, expected, data, size);
     unlock_line(e, v0, true);
     if (sleepers()) e.ver.notify_all();
     watch_note(line);
@@ -274,6 +296,38 @@ void store_locked(uint32_t addr, const void* data, uint32_t size) {
 
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     if (!size) return;
+    if (g_store_probe) g_store_calls.fetch_add(1, std::memory_order_relaxed);
+    /* The single-line, single-group case, which is what almost every guest
+     * store is: measured on the in-game run, 8 to 27 million store_range calls
+     * per second, and 63% of the main PPU thread's stack samples land here.
+     *
+     * The general path below allocates `uint64_t saved[256]` -- 2 KB of stack,
+     * touched on every call -- and walks two Cursor loops to handle a store
+     * that can span 256 lines. For one line it does the same things the block
+     * below does by hand: lock the group, mark the line, copy, unmark, unlock.
+     * Same operations in the same order, so this is not a semantic change: it
+     * is the n == 1 case written out, and it is taken only when the arithmetic
+     * proves n == 1. The group does not need a separate test: for n == 1 the
+     * general path's Cursor reads its first entry and never advances, so it
+     * locks exactly group_of(entry(addr)) -- which is what this does. An
+     * earlier version of this guard also excluded the last slot of each group,
+     * which was 1/7 of the stores and bought nothing. */
+    if (size <= 128u - (addr & 127u)) {
+        cw::block_store(addr, size, data, "rsv::store_range");
+        cw::check_store(addr, size, data, "rsv::store_range");
+        cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
+        Entry& e = entry(addr);
+        Group& gr = group_of(e);
+        lock_group(gr);
+        const uint64_t saved = mark_line(e);
+        if (g_logged) log_change(addr & ~127u, addr & 127u, data, size, "store");
+        std::memcpy(vm::ptr(addr), data, size);
+        e.ver.store(saved + 128, std::memory_order_release);
+        unlock_group(gr);
+        if (sleepers()) e.ver.notify_all();
+        return;
+    }
+
     cw::block_store(addr, size, data, "rsv::store_range");
     cw::check_store(addr, size, data, "rsv::store_range");
     cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);

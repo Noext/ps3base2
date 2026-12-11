@@ -75,3 +75,5 @@ __pycache__/
 
 # Generated at run time by the title, never a source file.
 /vfs/dev_hdd1/
+/out
+third_party/wgpu-native/*

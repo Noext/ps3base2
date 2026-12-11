@@ -12,6 +12,7 @@
  * assets; the memory-stream form returns an explicit error rather than an empty
  * picture.
  */
+#include "runtime/pngdec_src.h"
 #include "common.h"
 #include "runtime/kernel.h"
 #include "runtime/vfs.h"
@@ -112,6 +113,13 @@ void release_image_handle(uint32_t id) {
  * error is informative rather than mysterious. */
 bool read_src_bytes(uint32_t src_ea, std::vector<uint8_t>& out) {
     if (!src_ea) { LOG_WARN("pngdec", "SRC: src_ea 0 -> no source structure"); return false; }
+    /* CellPngDecSrc spans 28 bytes: select, fileName, fileOffset, fileSize, and the
+     * buffer form's streamPtr/streamSize at +20/+24. Only null was checked, so a caller
+     * passing a 4-byte pointer had the rest read past it. */
+    if (!vm::range_mapped(src_ea, pngdec::kSrcBytes)) {
+        LOG_WARN("pngdec", "SRC: structure at 0x%08x is not 28 mapped bytes", src_ea);
+        return false;
+    }
     /* CellPngDecSrc: s32 srcSelect, char* fileName, s64 fileOffset, u32
      * fileSize. srcSelect 0 means "from file". */
     const int32_t select = static_cast<int32_t>(vm::read32(src_ea));
@@ -196,8 +204,11 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
                                        uint32_t slot_ea, uint32_t id, const char* who)
 {
     if (!thread_in_ea || !slot_ea) return false;
-    const uint32_t malloc_fn = vm::read32(thread_in_ea + 0x0C);
-    const uint32_t malloc_arg = vm::read32(thread_in_ea + 0x10);
+    /* CellPngDecThreadInParam spans at least 0x1C bytes (the last documented field is
+     * cbCtrlFreeArg at +0x18); only null was checked. */
+    if (!vm::range_mapped(thread_in_ea, pngdec::kThreadInParamBytes)) return false;
+    const uint32_t malloc_fn = vm::read32(thread_in_ea + pngdec::kMallocFuncOffset);
+    const uint32_t malloc_arg = vm::read32(thread_in_ea + pngdec::kMallocArgOffset);
     if (malloc_fn) {
         /* Call the title's allocator for a handle-sized block, then write our
          * id into it. The slot receives that pointer, which is what the title
@@ -215,6 +226,10 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
         hle::call_guest(ctx, malloc_fn, 16, malloc_arg);
         const uint64_t result = ctx.gpr[3];
         if (result) {
+            /* result is a guest block the title's allocator handed back; slot_ea is a
+             * caller pointer. Both are written 4 bytes here. */
+            if (!vm::range_mapped(static_cast<uint32_t>(result), 4) ||
+                !vm::range_mapped(slot_ea, 4)) return false;
             vm::write32(static_cast<uint32_t>(result), id);
             vm::write32(slot_ea, static_cast<uint32_t>(result));
             LOG_INFO(who, "handle %u allocated by the caller at 0x%x", id,
@@ -224,6 +239,7 @@ static bool allocate_handle_via_caller(ppu::Context& ctx, uint32_t thread_in_ea,
     }
     /* No allocator supplied: fall back to a runtime-owned slot. This is what a
      * title that does not care about its own allocator gets. */
+    if (!vm::range_mapped(slot_ea, 4)) return false;
     vm::write32(slot_ea, id);
     LOG_INFO(who, "handle %u (runtime-owned slot 0x%x)", id, slot_ea);
     return true;
@@ -247,7 +263,9 @@ HLE_FUNC(cellPngDec, cellPngDecCreate) {
 }
 
 HLE_FUNC(cellPngDec, cellPngDecDestroy) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     release_image_handle(handle);
     LOG_INFO("cellPngDec", "Destroy: handle %u, rc 0", handle);
     ret(ctx, 0);
@@ -265,6 +283,15 @@ HLE_FUNC(cellPngDec, cellPngDecSetParameter) {
     const uint32_t sub = a32(ctx, 1), in_param = a32(ctx, 2), out_param = a32(ctx, 3);
     ImageHandle* ih = get_image_handle(sub);
     if (!ih || !in_param) { LOG_ERROR("pngdec", "SetParameter: bad sub %u / in 0x%08x", sub, in_param); return ret(ctx, (int32_t)0x80611201); }
+    /* CellPngDecInParam is 32 bytes and CellPngDecOutParam is 36. Every other
+     * pointer in this file is range_mapped before it is read or written; this
+     * one was not, so a null or unmapped pair crashed in the handler rather than
+     * returning the error a title expects. */
+    if (!vm::range_mapped(in_param, 32) || (out_param && !vm::range_mapped(out_param, 36))) {
+        LOG_ERROR("pngdec", "SetParameter: in/out param out of range (in 0x%08x out 0x%08x)",
+                 in_param, out_param);
+        return ret(ctx, (int32_t)0x80611201);
+    }
     uint32_t w[8]; for (int i = 0; i < 8; i++) w[i] = vm::read32(in_param + 4 * i);
     LOG_INFO("pngdec", "SetParameter RAW in=0x%08x: %08x %08x %08x %08x %08x %08x %08x %08x",
              in_param, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
@@ -294,7 +321,9 @@ HLE_FUNC(cellPngDec, cellPngDecSetParameter) {
 }
 
 HLE_FUNC(cellPngDec, cellPngDecOpen) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     const uint32_t main_ea = a32(ctx, 1);
     const uint32_t src_ea = a32(ctx, 2);
     const uint32_t info_ea = a32(ctx, 3);
@@ -350,7 +379,7 @@ HLE_FUNC(cellPngDec, cellPngDecOpen) {
 
     /* *stream receives the sub-handle, not the main one. Writing the main handle
      * here made every sub-stream resolve to the same state. */
-    if (main_ea) vm::write32(main_ea, sub);
+    if (main_ea && vm::range_mapped(main_ea, 4)) vm::write32(main_ea, sub);
     LOG_INFO("cellPngDec", "Open: handle %u -> sub %u %dx%d, %zu bytes of RGBA, rc 0",
              handle, sub, w, h, ih->rgba.size());
     ret(ctx, 0);
@@ -361,6 +390,9 @@ HLE_FUNC(cellPngDec, cellPngDecReadHeader) {
     ImageHandle* ih = get_image_handle(sub);
     const uint32_t info = a32(ctx, 2);
     if (!ih || !info) return ret(ctx, (int32_t)0x80611201);
+    /* CellPngDecInfo is 28 bytes (7 u32, refs cellPngDec.h:146-155). The sibling
+     * SetParameter range-guards its out_param; this one checked only non-null. */
+    if (!vm::range_mapped(info, 28)) return ret(ctx, (int32_t)0x80611201);
     const int32_t src_space = ih->src_color_type == 0 ? 1 : ih->src_color_type == 4 ? 9
                             : ih->src_color_type == 2 ? 2 : ih->src_color_type == 3 ? 4 : 10;
     vm::write32(info + 0, ih->width);  vm::write32(info + 4, ih->height);
@@ -379,7 +411,14 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
     /* The stream argument is the sub-handle itself (measured: arg1 == 3, the value
      * Open returned), not a pointer to it. Dangling pointers were read as
      * handles, which is what faulted at guest 0x3. */
-    const uint32_t handle = a32(ctx, 1) ? a32(ctx, 1) : vm::read32(a32(ctx, 0));
+    const uint32_t stream_arg = a32(ctx, 1);
+    const uint32_t handle_ea = a32(ctx, 0);
+    /* Le commentaire ci-dessus disait que le repli ne dereference qu'une adresse mappee ;
+     * ce n'etait pas vrai. Le repli lisait a32(ctx, 0) sans aucune garde. */
+    const uint32_t handle = stream_arg ? stream_arg
+                          : (handle_ea && vm::range_mapped(handle_ea, 4)) ? vm::read32(handle_ea)
+                                                                          : 0;
+
     const uint32_t stream = a32(ctx, 1);
     const uint32_t data = a32(ctx, 2);
     const uint32_t ctrl = a32(ctx, 3);
@@ -400,7 +439,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
         /* (2) early exit */
         LOG_INFO("pngdec", "D2 EXIT: ih %s valid %s data 0x%08x",
                  ih ? "ok" : "null", (ih && ih->valid) ? "yes" : "no", data);
-        if (out_info) vm::write32(out_info + 12, 1);   /* ST_RESET */
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);   /* ST_RESET */
         ret(ctx, 0);
         return;
     }
@@ -412,14 +451,14 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
         LOG_ERROR("pngdec", "DecodeData: h%u rgba %zu != %zux%zu*4 = %zu", handle,
                   ih->rgba.size(), static_cast<size_t>(ih->width),
                   static_cast<size_t>(ih->height), expect);
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, static_cast<int32_t>(0x80611203));
         return;
     }
     if (ih->want_space == 4) {
         LOG_ERROR("pngdec", "DecodeData: PALETTE output requested but stb_image yields no palette "
                   "indices; cannot satisfy this without a palette-preserving decoder");
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, (int32_t)0x80611201);
         return;
     }
@@ -438,7 +477,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
                  data, ih->width, ih->height, pitch);
         LOG_WARN("pngdec", "DecodeData: destination 0x%08x too small for %ux%u pitch %u",
                  data, ih->width, ih->height, pitch);
-        if (out_info) vm::write32(out_info + 12, 1);
+        if (out_info && vm::range_mapped(out_info, 16)) vm::write32(out_info + 12, 1);
         ret(ctx, 0);
         return;
     }
@@ -476,7 +515,7 @@ HLE_FUNC(cellPngDec, cellPngDecDecodeData) {
                  b0[8],b0[9],b0[10],b0[11],b0[12],b0[13],b0[14],b0[15]);
     }
 
-    if (out_info) {
+    if (out_info && vm::range_mapped(out_info, 16)) {
         vm::write32(out_info + 0, 0);                 /* chunkInformation */
         vm::write32(out_info + 4, 0);                 /* numText */
         vm::write32(out_info + 8, 0);                 /* numUnknownChunk */
@@ -561,14 +600,18 @@ HLE_FUNC(cellJpgDec, cellJpgDecCreate) {
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDestroy) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     release_image_handle(handle);
     LOG_INFO("cellJpgDec", "Destroy: handle %u, rc 0", handle);
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     const uint32_t main_ea = a32(ctx, 1);
     const uint32_t src_ea = a32(ctx, 2);
     ImageHandle* ih = get_image_handle(handle);
@@ -590,19 +633,37 @@ HLE_FUNC(cellJpgDec, cellJpgDecOpen) {
     ih->rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
     stbi_image_free(px);
     ih->valid = true;
-    if (main_ea) vm::write32(main_ea, handle);
+    if (main_ea && vm::range_mapped(main_ea, 4)) vm::write32(main_ea, handle);
     LOG_INFO("cellJpgDec", "Open: handle %u -> %dx%d, %zu bytes of RGBA, rc 0",
              handle, w, h, ih->rgba.size());
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecReadHeader) {
-    LOG_INFO("cellJpgDec", "ReadHeader: handle %u, rc 0", vm::read32(a32(ctx, 0)));
-    ret(ctx, 0);
+    /* Le pendant PNG remplit une CellPngDecInfo de 28 octets ; celui-ci ne remplit rien,
+     * parce que la structure CellJpgDecInfo n a pas ete relevee du binaire.
+     *
+     * Il rendait 0, ce qui est un FAUX SUCCES : l appelant repart avec une structure non
+     * remplie en croyant que l en-tete a ete lu. La regle du depot est explicite : une
+     * fonction non implementee rend une erreur explicite et journalise son nom.
+     *
+     * Le code d erreur a ete releve depuis : refs/rpcs3/.../cellJpgDec.h:8 donne
+     * CELL_JPGDEC_ERROR_ARG = 0x80611103. La valeur precedente, 0x80611201, n existait dans
+     * aucune constante du module -- elle avait ete inventee pour rendre un echec explicite.
+     *
+     * Mesure : ce handler n est JAMAIS appele par ce titre (0 sur quatre runs de 300 s),
+     * donc le changement est latent et sans risque de regression.
+     */
+    const uint32_t jpg_handle_ea = a32(ctx, 0);
+    const uint32_t jpg_handle = (jpg_handle_ea && vm::range_mapped(jpg_handle_ea, 4)) ? vm::read32(jpg_handle_ea) : 0;
+    LOG_WARN("cellJpgDec", "ReadHeader: handle %u -> ERR_ARG (stub, nothing filled)", jpg_handle);
+    ret(ctx, (int32_t)0x80611103);
 }
 
 HLE_FUNC(cellJpgDec, cellJpgDecDecodeData) {
-    const uint32_t handle = vm::read32(a32(ctx, 0));
+    const uint32_t handle_ea = a32(ctx, 0);
+    if (!handle_ea || !vm::range_mapped(handle_ea, 4)) return ret(ctx, (int32_t)0x80611201);
+    const uint32_t handle = vm::read32(handle_ea);
     ImageHandle* ih = get_image_handle(handle);
     LOG_INFO("cellJpgDec", "DecodeData: handle %u, image %dx%d, rc 0",
              handle, ih ? ih->width : 0, ih ? ih->height : 0);
