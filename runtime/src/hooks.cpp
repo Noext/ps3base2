@@ -8,6 +8,9 @@
 #include "runtime/hooks.h"
 #include "runtime/game_profile.h"
 #include "runtime/log.h"
+#include <map>
+#include <mutex>
+#include <tuple>
 #include "runtime/memory.h"
 #include "runtime/jobsys.h"
 #include "jobsys/jobs_graph.h"
@@ -1097,20 +1100,34 @@ static bool arg40_probe(ppu::Context& ctx) {
      * lock traffic consumed 2000 hits before FGGameSim in round 116), and
      * emit one line only when (object, value) changes, so a single pass
      * shows FGGameSim's object and its field evolution. */
-    if (ctx.thread_id != 0x1000014u) return false;
-    static std::atomic<int> n{0};
-    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    /* Manche 204: elargi a main_thread (0x1000000) + FG, fenetre 20-45 s
+     * (uptime), agrege par (seconde, thread, arg, field) vide une ligne
+     * par seconde -- meme patron que condagg, aucun log par evenement. */
+    if (ctx.thread_id != 0x1000014u && ctx.thread_id != 0x1000000u) return false;
+    const double up = logging::uptime();
+    if (up < 20.0 || up >= 45.0) return false;
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
     const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
-    static uint32_t last_arg = 0xffffffffu;
-    static uint32_t last_v40 = 0xffffffffu;
-    const bool changed = (arg != last_arg || v40 != last_v40);
-    last_arg = arg;
-    last_v40 = v40;
-    if (changed) {
-        LOG_INFO("arg40", "#%d th=0x%x lr=0x%08x arg=0x%08x [arg+40]=0x%08x field=%u", k, ctx.thread_id,
-                 static_cast<uint32_t>(ctx.lr), arg, v40, field);
+    struct AKey { int sec; uint32_t th; uint32_t arg; uint32_t field; bool operator<(AKey const& o) const { return std::tie(sec,th,arg,field) < std::tie(o.sec,o.th,o.arg,o.field); } };
+    static std::map<AKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    {
+        std::lock_guard lk(agg_m);
+        if (last_sec < 0) last_sec = sec;
+        while (last_sec < sec) {
+            for (auto& [kk,vv] : agg) {
+                if (kk.sec == last_sec)
+                    LOG_INFO("argagg", "sec=%d th=0x%x arg=0x%08x field=%u n=%llu", kk.sec, kk.th, kk.arg, kk.field, vv);
+            }
+            for (auto it = agg.begin(); it != agg.end(); ) {
+                if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+            }
+            ++last_sec;
+        }
+        agg[{sec,ctx.thread_id,arg,field}]++;
     }
     return false;
 }
