@@ -93,7 +93,7 @@ MAX_READS = 21
 # whole structure, and cellSaveData's dg/cb/fg are g_scratch + offset -- a buffer
 # this process allocated with vm::alloc, at a different offset than the one the
 # detector followed.
-MAX_WRITES = 20
+MAX_WRITES = 17
 
 
 def count(tool):

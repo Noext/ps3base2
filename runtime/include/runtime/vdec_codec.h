@@ -1,7 +1,7 @@
 /* ps3base -- the cellVdec codec contract, as far as this tree is willing to answer it.
  *
  * Every value below is READ, not remembered:
- *   /root/Dev/ps3/refs/rpcs3/rpcs3/Emu/Cell/Modules/cellVdec.h
+ *   refs/rpcs3/rpcs3/Emu/Cell/Modules/cellVdec.h
  *     CellVdecError         :4-14      error codes
  *     CellVdecCodecType     :16-28     the type values (sparse: 4, 6, 8, 10, 12 are absent)
  *     CellVdecAttr          :104-110   the 16 bytes cellVdecQueryAttr writes
