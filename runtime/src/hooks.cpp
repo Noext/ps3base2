@@ -1108,6 +1108,29 @@ static bool arg40_probe(ppu::Context& ctx) {
     if (up >= 45.0) return false;
     const uint32_t arg = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t v40 = arg && vm::range_mapped(arg + 40, 4) ? vm::read32(arg + 40) : 0xdeadbeefu;
+    /* Manche 229: compteurs des deux pools EA lus une fois par seconde
+     * (tetes [0x1af0000-8648]=A, [0x1af0000-8644]=B ; champs +0/+4/+8).
+     * Agreges par (seconde, thread, arg, field) avec max observes. */
+    static uint32_t s_last_pool_sec = 0xffffffffu;
+    static uint32_t s_pa = 0, s_pb = 0, s_a0 = 0, s_a1 = 0, s_b0 = 0, s_b1 = 0, s_b2 = 0;
+    static uint32_t s_maxa1 = 0, s_maxb1 = 0;
+    {
+        const int psec = static_cast<int>(up);
+        static std::mutex pool_m;
+        std::lock_guard plk(pool_m);
+        if (static_cast<uint32_t>(psec) != s_last_pool_sec) {
+            if (s_last_pool_sec != 0xffffffffu)
+                LOG_INFO("poolagg", "sec=%u pa=0x%08x a0=0x%08x maxa1=0x%08x pb=0x%08x b0=0x%08x maxb1=0x%08x b2=0x%08x", s_last_pool_sec, s_pa, s_a0, s_maxa1, s_pb, s_b0, s_maxb1, s_b2);
+            s_last_pool_sec = static_cast<uint32_t>(psec);
+            s_maxa1 = 0; s_maxb1 = 0;
+            auto rd = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+            s_pa = rd(0x1aede38u); s_pb = rd(0x1aede3cu);
+            s_a0 = rd(s_pa); s_a1 = rd(s_pa + 4);
+            s_b0 = rd(s_pb); s_b1 = rd(s_pb + 4); s_b2 = rd(s_pb + 8);
+        }
+        if (s_a1 > s_maxa1) s_maxa1 = s_a1;
+        if (s_b1 > s_maxb1) s_maxb1 = s_b1;
+    }
     const uint32_t field = (v40 >> 28) & 0xf;  /* rotl32(v,4)&0xf = top nibble */
     struct AKey { int sec; uint32_t th; uint32_t arg; uint32_t field; bool operator<(AKey const& o) const { return std::tie(sec,th,arg,field) < std::tie(o.sec,o.th,o.arg,o.field); } };
     static std::map<AKey,unsigned long long> agg;
