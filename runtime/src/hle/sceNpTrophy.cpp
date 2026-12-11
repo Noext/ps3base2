@@ -552,7 +552,18 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetRequiredDiskSpace) {
 }
 
 /* sceNpTrophyGetGameInfo(context, handle, details, data)
- * refs/.../sceNpTrophy.cpp:945-1060. */
+ * refs/.../sceNpTrophy.cpp:945-1060.
+ *
+ * Both structures are output-only. Leaving them unfilled was not a cosmetic
+ * gap: the caller wrote the returned counts into its own list and walked it,
+ * so a garbage count meant a walk off the end -- which is a vm::write32 fault
+ * at address 0x18, three functions away from here.
+ *
+ *   SceNpTrophyGameDetails: u32 numTrophies, numPlatinum, numGold, numSilver,
+ *                           numBronze; char title[128]; char description[1024];
+ *                           u8 reserved[4]           (1200 bytes)
+ *   SceNpTrophyGameData:    u32 unlocked*5          (20 bytes)
+ */
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
     const uint32_t context = a32(ctx, 0);
     const uint32_t handle = a32(ctx, 1);
@@ -763,6 +774,22 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyInfo) {
                   !td_ok ? "details" : "data");
         return ret(ctx, ERR_INVALID_ARGUMENT);
     }
+    ret(ctx, 0);
+}
+
+/* These two lived in np.cpp while the rest of the module was here, because the
+ * module arrived in two sessions. That put two HLE_FUNC macros on one registry
+ * key, with the winner decided by static-initialisation order across translation
+ * units -- the same collision np.cpp's own comment records for sceNpCommerce2.
+ * Both read state this file owns, so both belong here. */
+HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 16)) pgw::fill(p, 0, 16);
+    if (uint32_t p = a32(ctx, 3) && vm::range_mapped(p, 4)) vm::write32(p, 0);
+    ret(ctx, 0);
+}
+
+HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
+    if (uint32_t p = a32(ctx, 2) && vm::range_mapped(p, 4)) vm::write32(p, 0);
     ret(ctx, 0);
 }
 

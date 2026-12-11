@@ -654,6 +654,20 @@ add_test(NAME check_guard_headers_used
          COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_guard_headers_used.py"
          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# check_stub_success: a handler must not answer success without doing anything (D-002).
+# 18 handlers still do: an empty body that returns 0 tells the caller the work ran, and
+# the failure then surfaces far from its cause. The port answers ENOSYS *by name* when it
+# has no handler at all, so an empty OK is strictly worse than no handler.
+# The count may not go up: removing a stub lowers it, adding one fails the test with its
+# file and line. Verified detecting by appending one `HLE_FUNC(x, y) { ret(ctx, 0); }` to
+# cellRtc.cpp: the count went 18 -> 19 and the test failed; the file was restored.
+# One handler is exempt because zero IS its answer: cellFiberPpuSelf returns the fiber id
+# of the calling PPU thread, which is 0 when that thread is not a fiber (RPCS3
+# cellFiber.cpp:221). The first version of the script counted it and was wrong.
+add_test(NAME check_stub_success
+         COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/check_stub_success.py"
+         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_executable(lv2_clock tests/lv2_clock.cpp)
 target_compile_options(lv2_clock PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(lv2_clock PRIVATE runtime/include)
@@ -710,6 +724,20 @@ add_test(NAME savedata_guards COMMAND savedata_guards ${CMAKE_SOURCE_DIR})
 # host primitives, so driving them would mostly test the harness.
 # The TROPHY.TRP parser behind sceNpTrophyGetRequiredDiskSpace, which this title
 # imports and which once produced the "Not enough free space" dialogue.
+# The three defects that had drifted into cellJpgDec's tail: a neighbour module's
+# error code, a fake success, and a leaked handle.
+# Two HLE_FUNC macros on one registry key compile and run, with the winner
+# decided by link order. np.cpp and sceNpTrophy.cpp had eight such pairs.
+add_executable(hle_unique tests/hle_unique.cpp)
+target_compile_options(hle_unique PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(hle_unique PRIVATE runtime/include)
+add_test(NAME hle_unique COMMAND hle_unique ${CMAKE_SOURCE_DIR})
+
+add_executable(jpgdec_tail tests/jpgdec_tail.cpp)
+target_compile_options(jpgdec_tail PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(jpgdec_tail PRIVATE runtime/include)
+add_test(NAME jpgdec_tail COMMAND jpgdec_tail ${CMAKE_SOURCE_DIR})
+
 add_executable(trp_parser tests/trp_parser.cpp)
 target_compile_options(trp_parser PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(trp_parser PRIVATE runtime/include runtime/src)

@@ -31,7 +31,17 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #   which would stop measuring anything. Measured 2026-12-07, docs/perf/0095.
 #
 # If you change the scope, change these numbers in the same commit and say why.
-MAX_READS = 26
+# 2026-12-08: 26 -> 7, the DETECTOR again. check-hle-read-guards.py now follows
+# `lhs = rhs` and knows a vm::alloc buffer is mapped, like its write twin -- that
+# removed the seven reads through cellSaveData's `cb` and `list_set`, which are
+# `g_scratch + offset`.
+#
+# The seven that remain are ALL reads from the guest stack (`sp+0x70`,
+# ctx.gpr[1]+0x70), which is mapped for the whole life of the PPU thread. They
+# are left reported on purpose: a rule "anything off sp is fine" would also clear
+# `sp + 0x100000`, which is the class this detector exists to catch. See
+# docs/perf/0235-audit-lectures-hle.md for the full triage.
+MAX_READS = 7
 # 2026-12-08: 55 -> 24. Not a fix in the runtime -- a fix in the DETECTOR.
 # check-hle-guards.py now follows `lhs = rhs` inside a handler, so a write
 # through a pointer derived from a guarded one (cellVdecGetPicItem's `item =
@@ -42,7 +52,16 @@ MAX_READS = 26
 # wrote `current` with only a null check on its early path, and `list_num` with no
 # extent check at all. Both now refuse an unmapped pointer with the handler's own
 # error instead of faulting. See docs/perf/0238-celluserinfo-gardes.md.
-MAX_WRITES = 22
+#
+# 2026-12-08: 22 -> 6, and this one is the DETECTOR, not the runtime. It now knows
+# two more things: a buffer assigned from vm::alloc() is mapped (that removed the
+# sixteen cellSaveData hits, all of them `g_scratch + offset`), and the tree's two
+# house guards vdec::destination_ok and fill_guest count like range_mapped (one
+# more). The remaining six were each read and judged: cellAudio's pointer comes
+# from alloc_index_area, cellFiber writes the guest stack, cellL10n tests dst_ea
+# and the module is never imported by this title, and cellSaveData's `fg` is a
+# parameter its caller checks with fill_guest. See docs/perf/0239-guards-intersection.md.
+MAX_WRITES = 6
 
 
 def count(tool):

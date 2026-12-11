@@ -523,4 +523,25 @@ HLE_FUNC(cellGame, cellGameContentErrorDialog) {
     ret(ctx, msgdialog::open(2u << 4, text.c_str(), 0, 0));
 }
 
+/* cellGameGetDiscContentInfoUpdatePath(updatePath) -- the last cellGame import
+ * without a handler, out of 11.
+ *
+ * refs/rpcs3/.../cellGame.cpp:1685-1695 answers CELL_OK after writing NOTHING:
+ * it is a todo() followed by a null check. A caller therefore receives success
+ * and an untouched buffer, and cannot tell the two apart -- the fake success
+ * D-002 forbids, inherited from the reference rather than invented here.
+ *
+ * The honest answer is that this runtime has no update path to report: the
+ * disc-content update it would name is a PSN concept and nothing here produces
+ * one. CELL_GAME_ERROR_NOTSUPPORTED says that in the caller's own enum, which is
+ * what matters -- a title branching on the cellGame codes understands it, where
+ * ENOSYS (what an unhandled import used to get) is not a member of that enum at
+ * all. */
+HLE_FUNC(cellGame, cellGameGetDiscContentInfoUpdatePath) {
+    const uint32_t update_path = a32(ctx, 0);
+    if (!update_path || !vm::range_mapped(update_path, 1)) return ret(ctx, ERR_PARAM);
+    LOG_INFO("cellGame", "cellGameGetDiscContentInfoUpdatePath: no disc-content update path -> NOTSUPPORTED");
+    ret(ctx, ERR_NOTSUPPORTED);
+}
+
 }  // namespace hle

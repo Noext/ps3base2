@@ -23,7 +23,11 @@ ROOT = Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
 WRITE = re.compile(r"\b(?:vm|pgw)::(?:write32|write64|write16|write8|write|fill)\s*\(\s*(\w+)")
-GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|fits|in_range)\s*\(\s*(\w+)")
+# Two more guards the tree grew and this list did not know:
+#   vdec::destination_ok(buf, n) -- cellVdecGetPicture's 64-bit extent check;
+#   fill_guest(ea, size, "name") -- cellSaveData's, which also names the field.
+# Both take the guarded address as their first argument, like range_mapped.
+GUARD = re.compile(r"\b(?:range_mapped|readable|writable|mapped|fits|in_range|destination_ok|fill_guest)\s*\(\s*(\w+)")
 # Several HLE files wrap range_mapped in a one-line helper (cellKb and
 # cellSysutil call it mapped(), audio_hle.h and voice_hle.h call it readable()).
 # Counting only the literal name missed every write those wrappers guard, and
@@ -62,6 +66,13 @@ def check_file(path):
         for a in ASSIGN.finditer(line):
             rhs = set(re.findall(r"\b([A-Za-z_]\w*)\b", a.group(2)))
             if rhs & guarded:
+                guarded.add(a.group(1))
+            # A buffer the runtime allocated is mapped for its whole size: a
+            # handler writing into its own scratch is writing into memory this
+            # process owns. cellSaveData's sixteen remaining hits were all
+            # `g_scratch + offset`, which range_mapped could never confirm
+            # because the extent is a constant the detector does not evaluate.
+            if "vm::alloc(" in a.group(2):
                 guarded.add(a.group(1))
         for w in WRITE.finditer(line):
             var = base_var(w.group(1))
