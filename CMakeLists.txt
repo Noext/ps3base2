@@ -1222,7 +1222,7 @@ add_test(NAME cellstorage COMMAND cellstorage)
 # listsave2: cellSaveDataListSave2 through the handler -- funcList, the default
 # pick (most recent usable save), then run_op's funcStat/file/done sequence. The
 # VFS root is a temporary directory; guest descriptors come from vm::alloc.
-add_executable(listsave2 tests/listsave2.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+add_executable(listsave2 tests/listsave2.cpp runtime/src/hle/savedata_sfo.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
 target_include_directories(listsave2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(listsave2 PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(listsave2 PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1238,7 +1238,7 @@ add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
 # argument as a big-endian doubleword (low half at +0x74), sp+0x78 the 10th
 # (low half at +0x7c). Three handlers used to read the wrong half or the wrong
 # slot, and no test filled a stack slot.
-add_executable(savedata_arity tests/savedata_arity.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+add_executable(savedata_arity tests/savedata_arity.cpp runtime/src/hle/savedata_sfo.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
 target_include_directories(savedata_arity PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(savedata_arity PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(savedata_arity PRIVATE ${CMAKE_DL_LIBS} pthread)
