@@ -221,6 +221,28 @@ inline uint32_t check_list_args(const ListArgs& a, Op op) {
     return 0;
 }
 
+/* Whether the operation continues after a callback wrote `result` in the
+ * CellSaveDataCBResult. Only CBRESULT_OK_NEXT (0) means "next entry": OK_LAST
+ * (1) and OK_LAST_NOCONFIRM (2) end the operation, and a negative value is an
+ * error the caller reports. RPCS3 reads the same word at every callback
+ * (cellSaveData.cpp:1251-1257 clears the result before handing it to funcDone,
+ * which is only reached when the title did not end the operation).
+ *
+ * This is the LEGO boot case: the title writes 1 and the runtime that ignores
+ * it calls the file callback anyway. */
+inline bool stat_continues(int32_t cbresult) { return cbresult == CBRESULT_OK_NEXT; }
+
+/* After funcList returns OK_NEXT, the number of entries the title wrote into
+ * fixedList decides what happens: zero means it picked nothing, and the
+ * console's browser result is "cancelled"; one or more means delete_save runs
+ * for each of them and funcDone is delivered
+ * (cellSaveData.cpp:1230-1257). */
+enum class DeleteSelection { Cancel, Delete };
+
+inline DeleteSelection delete_selection(uint32_t fixed_list_num) {
+    return fixed_list_num == 0 ? DeleteSelection::Cancel : DeleteSelection::Delete;
+}
+
 /* The CellSaveDataDoneGet the done callback receives, refs/.../cellSaveData.h:320-327:
  *   be s32 excResult; char dirName[32]; be s32 sizeKB; be s32 hddFreeSizeKB;
  *   char reserved[64]; */

@@ -30,6 +30,7 @@
 #include <mutex>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <chrono>
 #include <filesystem>
@@ -755,6 +756,25 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
         if (ltr) LOG_INFO("spulist", "ACK tag %u stalled=%d list 0x%05x remaining 0x%x", tagid, had ? 1 : 0, cursor.list, cursor.remaining);
         if (!had) return;
         lk.unlock();
+        /* PS3BASE_SPU_LIST_ELEMS: read-only. Print what the resumed walk will
+         * decode first, from the cursor as stored. This is the line that
+         * separates "the guest wrote a bad element" from "the walker resumed
+         * at the wrong place": the element bytes here are the walker's, at
+         * ack time, after the guest had its chance to fill them. */
+        if (std::getenv("PS3BASE_SPU_LIST_ELEMS") && had) {
+            char buf[640];
+            int n = std::snprintf(buf, sizeof buf, "RESUME thread 0x%x '%s' tag %u cmd 0x%02x lsa 0x%05x list 0x%05x rem 0x%x ackpc 0x%05x :",
+                                  id, name.c_str(), tagid, cmd, cursor.lsa, cursor.list, cursor.remaining, ctx.pc);
+            uint32_t at = cursor.list & 0x3FFF8u, rem = cursor.remaining;
+            for (int k = 0; k < 4 && rem >= 8; k++, at += 8, rem -= 8) {
+                uint32_t w0 = 0, w1 = 0;
+                std::memcpy(&w0, ls + at, 4);
+                std::memcpy(&w1, ls + at + 4, 4);
+                if (n < (int)sizeof buf - 44)
+                    n += std::snprintf(buf + n, sizeof buf - n, " [%08x]=%08x/%08x", at, __builtin_bswap32(w0), __builtin_bswap32(w1));
+            }
+            LOG_INFO("spulistelems", "%s", buf);
+        }
         const bool done = run_list(tagid, cmd, cursor.lsa, cursor.list, cursor.remaining);
         if (done) {
             std::lock_guard lk2(m);
@@ -857,7 +877,70 @@ uint8_t* SpuThread::translate(uint32_t ea, uint32_t size, bool write, bool& hand
                 return nullptr;
             }
         }
-        LOG_ERROR("spu", "thread 0x%x DMA to unsupported SPU window 0x%08x size 0x%x", id, ea, size);
+        /* A DMA to a window this thread group does not own: the SPU read a
+         * descriptor nobody ever wrote. The pc and the lsa are what say WHICH
+         * instruction and WHERE; without them the message is a dead end, because
+         * the caller learns that the address is impossible but not which of its
+         * kernels produced it. */
+        LOG_ERROR("spu", "thread 0x%x '%s' DMA to unsupported SPU window 0x%08x size 0x%x "
+                  "(pc 0x%05x lsa 0x%05x write %d)",
+                  id, name.c_str(), ea, size, ctx.pc, lsa, int(write));
+        /* GOWA_SPU_DUMP_LS=<dir>: the first refused DMA of each thread writes its
+         * whole local store, plus a text file with the registers and the words
+         * around the pc. The answer to "why this address" is in what the local
+         * store holds, not in the path that called translate(). One dump per
+         * thread: a faulting kernel repeats the same transfer thousands of times. */
+        if (const char* dump = std::getenv("GOWA_SPU_DUMP_LS")) {
+            static std::mutex dump_m;
+            static std::unordered_set<uint32_t> dumped;
+            std::lock_guard lk(dump_m);
+            if (dumped.insert(id).second) {
+                std::error_code ec;
+                std::filesystem::create_directories(dump, ec);
+                std::string base = std::string(dump) + "/ls_" + std::to_string(id);
+                if (FILE* f = std::fopen((base + ".bin").c_str(), "wb")) {
+                    std::fwrite(ls, 1, LS_SIZE, f);
+                    std::fclose(f);
+                }
+                /* GOWA_SPU_DUMP_MEM=<ea>[,<ea>...]: guest memory around each
+                 * address, 0x400 bytes, at the same moment as the local store.
+                 * A kernel that computes a wild address read a descriptor first;
+                 * the descriptor is what has to be looked at, and the local store
+                 * alone cannot show where it came from. */
+                if (const char* memspec = std::getenv("GOWA_SPU_DUMP_MEM")) {
+                    std::string spec = memspec;
+                    size_t pos = 0;
+                    while (pos < spec.size()) {
+                        size_t comma = spec.find(',', pos);
+                        if (comma == std::string::npos) comma = spec.size();
+                        uint32_t ea = static_cast<uint32_t>(std::strtoul(spec.substr(pos, comma - pos).c_str(), nullptr, 16));
+                        pos = comma + 1;
+                        char name[64];
+                        std::snprintf(name, sizeof name, "%s/mem_%08x.bin", dump, ea);
+                        if (FILE* m = std::fopen(name, "wb")) {
+                            if (vm::is_mapped(ea) && vm::is_mapped(ea + 0x3FF)) {
+                                std::fwrite(vm::ptr(ea), 1, 0x400, m);
+                            }
+                            std::fclose(m);
+                        }
+                    }
+                }
+                if (FILE* f = std::fopen((base + ".txt").c_str(), "w")) {
+                    std::fprintf(f, "thread 0x%x '%s'\npc 0x%05x lsa 0x%05x ea 0x%08x size 0x%x write %d\n",
+                                 id, name.c_str(), ctx.pc, lsa, ea, size, int(write));
+                    for (int r = 0; r < 128; r++)
+                        std::fprintf(f, "r%-3d %08x %08x %08x %08x\n", r,
+                                     ctx.gpr[r].u32[0], ctx.gpr[r].u32[1],
+                                     ctx.gpr[r].u32[2], ctx.gpr[r].u32[3]);
+                    for (int k = -8; k < 8; k++) {
+                        uint32_t a = (ctx.pc + k * 4) & 0x3FFFF, w;
+                        std::memcpy(&w, ls + a, 4);
+                        std::fprintf(f, "%05x: %08x\n", a, __builtin_bswap32(w));
+                    }
+                    std::fclose(f);
+                }
+            }
+        }
         handled = true;
         return nullptr;
     }
@@ -1033,6 +1116,43 @@ void SpuThread::clear_snap(uint32_t k) {
     d.size = 0;
 }
 
+/* PS3BASE_DMA_PUT_LOG: which 64 KiB pages the SPUs push to memory, and how
+ * often. Printed from the frame tick, so the window lines up with the RSX
+ * statistics it is compared against. */
+namespace {
+std::atomic<uint64_t> g_put_pages[0x10000];
+std::atomic<uint64_t> g_put_total{0};
+}
+
+void dma_put_note(uint32_t ea, uint32_t size) {
+    static const bool on = std::getenv("PS3BASE_DMA_PUT_LOG") != nullptr;
+    if (!on) return;
+    g_put_pages[(ea >> 16) & 0xFFFF].fetch_add(1, std::memory_order_relaxed);
+    g_put_total.fetch_add(1, std::memory_order_relaxed);
+}
+
+void dma_put_dump() {
+    static const bool on = std::getenv("PS3BASE_DMA_PUT_LOG") != nullptr;
+    if (!on) return;
+    char buf[512];
+    size_t o = 0;
+    o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, "PUT %llu pages:",
+                                           static_cast<unsigned long long>(g_put_total.exchange(0))));
+    for (uint32_t k = 0; k < 8; k++) {
+        uint32_t best = 0;
+        uint64_t bestc = 0;
+        for (uint32_t p = 0; p < 0x10000; p++) {
+            const uint64_t c = g_put_pages[p].load(std::memory_order_relaxed);
+            if (c > bestc) { bestc = c; best = p; }
+        }
+        if (!bestc || o + 24 >= sizeof buf) break;
+        o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, " %05x0000 x%llu",
+                                               best, static_cast<unsigned long long>(bestc)));
+        g_put_pages[best].store(0, std::memory_order_relaxed);
+    }
+    LOG_INFO("spuput", "%s", buf);
+}
+
 void SpuThread::forget_ls(uint32_t lsa, uint32_t size) {
     if (!size) return;
     uint64_t cand = 0;
@@ -1195,6 +1315,12 @@ bool SpuThread::dma_direct(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t siz
             edge_direct_puts++;
             return true;
         }
+        /* PS3BASE_DMA_PUT_LOG: a histogram of SPU->memory targets, by 64 KiB
+         * page, printed every 5 s. "The film never reaches its texture" needs
+         * the addresses on both sides before any conclusion: the texture bases
+         * are RSX local (0xc0...), and this says whether the SPUs write there at
+         * all. Read-only, one atomic add per PUT. */
+        dma_put_note(ea, size);
         rsv::store_range(ea, ls + lsa, size);
         return true;
     }
@@ -1415,6 +1541,7 @@ void SpuThread::dma(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, uint
         }
         uint32_t guest = ea;
         if (ea < 0xF0000000u) {
+            dma_put_note(guest, size);
             rsv::store_range(guest, ls + lsa, size);
         } else {
             std::memcpy(p, ls + lsa, size);
@@ -1551,7 +1678,15 @@ bool SpuThread::run_list(uint32_t tag, uint32_t cmd, uint32_t lsa, uint32_t list
              * lives and how much of the list is left. Re-read at ack time. */
             spu::ListCursor resume;
             resume.lsa = cur;
-            resume.list = uint32_t(list + (elem_index + 1) * 8);
+            /* 'list' has already advanced past the notified element, and RPCS3
+             * resumes exactly there (item_ptr++ before the stall test,
+             * args.eal = item_ptr - ls at SPUThread.cpp:3475). Adding
+             * (elem_index + 1) * 8 skipped every element between the next one
+             * and that offset: on R&C 2's GhettoSpurs kernel the walk resumed
+             * two elements past a 2-element list, inside a 16-byte block the
+             * kernel maintains at LS 0x1550, and interpreted its second half
+             * as a DMA element (ea 0xffffff15, size 7) at every ack. */
+            resume.list = list;
             resume.remaining = size;   /* bytes of list still to consume */
             lists.stall(tag, cmd, resume);
             this->tag.fence |= 1u << tag;
@@ -1597,6 +1732,28 @@ void SpuThread::process_mfc(uint32_t cmd) {
         break;
     case 0x24: case 0x25: case 0x26: case 0x34: case 0x35: case 0x36:
     case 0x44: case 0x45: case 0x46:
+
+        /* PS3BASE_SPU_LIST_ELEMS: read-only diagnostic. Print the command as
+         * the walker will see it: lsa/ea/size from the MFC registers, then the
+         * first elements laid out in local storage right now. A list built
+         * element by element across stalls (the SPURS frame allocator) has its
+         * later elements written between the stall and the ack, so a launch
+         * shot alone cannot tell what a resume reads -- hence the resume log
+         * in the WrListStallAck handler below. No behaviour change. */
+        if (std::getenv("PS3BASE_SPU_LIST_ELEMS")) {
+            char buf[640];
+            int n = std::snprintf(buf, sizeof buf, "LAUNCH thread 0x%x '%s' tag %u cmd 0x%02x lsa 0x%05x ea 0x%05x size 0x%04x pc 0x%05x :",
+                                  id, name.c_str(), tag, cmd, lsa, ea, size, ctx.pc);
+            uint32_t at = ea & 0x3FFF8u, rem = size;
+            for (int k = 0; k < 4 && rem >= 8; k++, at += 8, rem -= 8) {
+                uint32_t w0 = 0, w1 = 0;
+                std::memcpy(&w0, ls + at, 4);
+                std::memcpy(&w1, ls + at + 4, 4);
+                if (n < (int)sizeof buf - 44)
+                    n += std::snprintf(buf + n, sizeof buf - n, " [%08x]=%08x/%08x", at, __builtin_bswap32(w0), __builtin_bswap32(w1));
+            }
+            LOG_INFO("spulistelems", "%s", buf);
+        }
         run_list(tag, cmd, lsa, ea, size);
         break;
     case 0xD0: {
@@ -1624,6 +1781,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
         raddr = line;
         rtime = ver;
         std::memcpy(rdata, snap, 128);
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "GETLLAR thread 0x%x pc 0x%05x line 0x%08x ver=%llu lost=%d", id, ctx.pc, line, static_cast<unsigned long long>(ver), lost_lr?1:0); }
         std::memcpy(ls + (lsa & 0x3FF80), snap, 128);
         if (dma_watched(line, 128)) log_watched_dma("GETLLAR", 0xD0, line, lsa & 0x3FF80, 128, snap);
         forget_ls(lsa & 0x3FF80, 128);
@@ -1634,7 +1792,44 @@ void SpuThread::process_mfc(uint32_t cmd) {
     }
     case 0xB4: {
         uint32_t line = ea & ~127u;
+        /* PS3BASE_PUTLLC_DUMP=1: for the first successful commits on
+         * PS3BASE_PUTLLC_LINE, capture snapshot/payload/guest-after so a
+         * successful SPU write can be compared byte-for-byte with what the
+         * PPU later reads from the same guest line. */
+        static const bool dump_on = std::getenv("PS3BASE_PUTLLC_DUMP") != nullptr;
+        static const uint32_t dump_line = [] {
+            const char* e = std::getenv("PS3BASE_PUTLLC_LINE");
+            return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~127u : 0xFFFFFFFFu;
+        }();
+        static std::atomic<int> dump_n{0};
+        const bool dump_this = dump_on && line == dump_line && raddr == line;
+        uint8_t before[128]{};
+        if (dump_this) std::memcpy(before, vm::ptr(line), 128);
         bool ok = raddr == line && rsv::commit_if(line, rtime, rdata, ls + (lsa & 0x3FF80), 0, 128);
+        if (dump_this && ok) {
+            const int dn = dump_n.fetch_add(1, std::memory_order_relaxed);
+            if (dn < 12) {
+                const uint8_t* payload = ls + (lsa & 0x3FF80);
+                const uint8_t* after = vm::ptr(line);
+                auto hexrange = [](const uint8_t* p, uint32_t lo, uint32_t hi, char* out, size_t cap) {
+                    size_t o = 0;
+                    for (uint32_t i = lo; i < hi && o + 3 < cap; i++) o += static_cast<size_t>(std::snprintf(out + o, cap - o, "%02x", p[i]));
+                    if (o < cap) out[o] = 0;
+                };
+                char b70[40]{}, p70[40]{}, a70[40]{};
+                hexrange(before, 0x70, 0x80, b70, sizeof(b70));
+                hexrange(payload, 0x70, 0x80, p70, sizeof(p70));
+                hexrange(after, 0x70, 0x80, a70, sizeof(a70));
+                int first = -1, last = -1, taildiff = 0;
+                for (int i = 0; i < 128; i++) if (payload[i] != before[i]) { if (first < 0) first = i; last = i; }
+                for (int i = 0x70; i < 128; i++) if (payload[i] != before[i]) taildiff++;
+                LOG_INFO("putllcdump",
+                         "#%d th=0x%x pc=0x%05x line=0x%08x changed=[%d,%d] tail70diff=%d before70=%s payload70=%s after70=%s payload_eq_after=%d snap_eq_before=%d",
+                         dn, id, ctx.pc, line, first, last, taildiff, b70, p70, a70,
+                         std::memcmp(payload, after, 128) == 0 ? 1 : 0,
+                         std::memcmp(rdata, before, 128) == 0 ? 1 : 0);
+            }
+        }
         if (ok && trace::on(trace::ATOMIC)) trace::emit(trace::T_ATOMIC, slot | (0xB4u << 16), line, lsa & 0x3FF80, 128, ctx.pc, id);
         if (!ok) {
             std::lock_guard lk(m);
@@ -1655,6 +1850,26 @@ void SpuThread::process_mfc(uint32_t cmd) {
                          raddr, static_cast<unsigned long long>(rtime));
         }
 #endif
+        /* PS3BASE_PUTLLC_LINE=<hex>: env-gated per-line journal (no global cap)
+         * for one 128-byte line: who (thread/pc), result, whether the data
+         * differed from the reservation snapshot, and version drift. Splits
+         * "never attempted" from "attempted and lost to a version bump on
+         * unchanged data" -- the latter is what RPCS3 tolerates via its
+         * cmp_rdata path when spu_accurate_reservations is off. */
+        {
+            static const uint32_t want_line = [] {
+                const char* e = std::getenv("PS3BASE_PUTLLC_LINE");
+                return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~127u : 0xFFFFFFFFu;
+            }();
+            if (line == want_line) {
+                const bool same = std::memcmp(ls + (lsa & 0x3FF80), rdata, 128) == 0;
+                const uint64_t cur = rsv::version(line).load();
+                LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
+                         ok ? "OK" : "FAIL", id, ctx.pc, line, same ? 1 : 0,
+                         static_cast<unsigned long long>(rtime), static_cast<unsigned long long>(cur),
+                         raddr);
+            }
+        }
         if (!ok && std::getenv("GOWA_PUTLLC_TRACE")) {
             static std::atomic<int> n{0};
             if (n.fetch_add(1) < 40)
@@ -1671,6 +1886,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
     case 0xB0:
     case 0xB8: {
         uint32_t line = ea & ~127u;
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x", cmd==0xB0?"PUTLLUC":"PUTQLLUC", id, ctx.pc, line); }
         rsv::store_unconditional(line, ls + (lsa & 0x3FF80));
         critpath::spu_stored(cp, slot, line, 128);
         if (trace::on(trace::ATOMIC)) trace::emit(trace::T_ATOMIC, slot | (cmd << 16), line, lsa & 0x3FF80, 128, ctx.pc, id);

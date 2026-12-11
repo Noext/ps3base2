@@ -29,6 +29,12 @@ constexpr uint32_t kFileGetBytes = 0x44;
 constexpr uint32_t kFileSet = 0xA00;
 constexpr uint32_t kFileSetBytes = 0x10;
 
+/* CellSaveDataDoneGet (cellSaveData.h:320-327) is 0x6C bytes. It used to live
+ * at 0xC00 as a local constant in cellSaveData.cpp; declaring it here keeps the
+ * overlap test able to see it. */
+constexpr uint32_t kDoneGet = 0xC00;
+constexpr uint32_t kDoneGetBytes = 0x6C;
+
 /* Regions used by cellSaveDataAutoSave2, carved out of the same buffer. */
 constexpr uint32_t kListGet = 0x40;
 constexpr uint32_t kListGetBytes = 0x60;
@@ -53,6 +59,7 @@ inline constexpr Region kRegions[] = {
     {"stat_set", kStatSet, kStatSetBytes},
     {"file_get", kFileGet, kFileGetBytes},
     {"file_set", kFileSet, kFileSetBytes},
+    {"done_get", kDoneGet, kDoneGetBytes},
 };
 constexpr unsigned kRegionCount = sizeof(kRegions) / sizeof(kRegions[0]);
 

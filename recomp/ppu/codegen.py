@@ -1086,7 +1086,7 @@ def load_seeds(path):
     return seeds
 
 
-def lift(img, seeds=(), log=None):
+def lift(img, seeds=(), log=None, allow_split=None):
     """Every function reachable from the OPD, the seeds, and the unclaimed islands.
 
     The seeds must survive every round: the island loop re-runs discover() with a
@@ -1095,7 +1095,7 @@ def lift(img, seeds=(), log=None):
     discover() found the function, then the next call forgot it.
     """
     seeds = tuple(seeds)
-    funcs, entries = discover(img, seeds, log)
+    funcs, entries = discover(img, seeds, log, allow_split)
     extra = set()
     while True:
         isl, _ = islands(img, funcs)
@@ -1103,7 +1103,7 @@ def lift(img, seeds=(), log=None):
         if not found:
             break
         extra |= found
-        funcs, entries = discover(img, seeds + tuple(extra), log)
+        funcs, entries = discover(img, seeds + tuple(extra), log, allow_split)
     return funcs, entries
 
 
@@ -1243,21 +1243,43 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
         static_seeds = []
         if os.environ.get("PS3BASE_STATIC_SEEDS", "1") != "0":
             static_seeds = load_static_seeds(out_dir, spec["name"], img.text_lo, img.text_hi)
-        mine = [a for a in seed_addrs if img.text_lo <= a < img.text_hi]
-        mine = sorted(set(mine + static_seeds))
+        dyn = [a for a in seed_addrs if img.text_lo <= a < img.text_hi]
+        static_set = set(static_seeds)
+        mine = sorted(set(dyn) | static_set)
+        # Only a seed the runtime DISCOVERED may split an existing function: the
+        # title was seen jumping there, so it is an entry the lift missed (a
+        # computed jump lands on a label the pass did not know was an entry).
+        # A seed the binary states about itself -- relocation, function
+        # descriptor -- keeps the old refusal: that is the measured case that
+        # cut a function whose jump table then pointed past the cut.
+        allow_split = set(dyn) - static_set
         if static_seeds:
             print("%-16s %6d static seed(s), %d dynamic" % (spec["name"], len(static_seeds), len(seed_addrs)))
         rejected = [0]
+        splits = [0]
+        seen = set()
 
-        def seed_log(m, _name=spec["name"], _c=rejected):
+        def seed_log(m, _name=spec["name"], _c=rejected, _s=splits, _seen=seen):
             # A 40,000-seed image rejects tens of thousands of interior seeds;
             # printing each one buries the useful lines. Show the first few, then
-            # a count at the end.
+            # a count at the end. A split is always shown, but only once: lift()
+            # calls discover() again for every island round, and the same cut is
+            # re-attempted each time -- un-deduplicated it printed five times and
+            # made one split look like five.
+            if "(discovery)" in m:
+                if m in _seen:
+                    return
+                _seen.add(m)
+                _s[0] += 1
+                print("%-16s %s" % (_name, m))
+                return
             _c[0] += 1
             if _c[0] <= 5:
                 print("%-16s %s" % (_name, m))
 
-        funcs, entries = lift(img, mine, log=seed_log)
+        funcs, entries = lift(img, mine, log=seed_log, allow_split=allow_split)
+        if splits[0]:
+            print("%-16s %d interior seed(s) split a function (discovery)" % (spec["name"], splits[0]))
         if rejected[0] > 5:
             print("%-16s ... and %d more interior seeds rejected" % (spec["name"], rejected[0] - 5))
         # Resolve this image's landmarks against the functions just lifted. The
@@ -1286,7 +1308,14 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
             laddr = (img.text_lo + loff) & 0xFFFFFFFF
             owner = 0
             for slo, shi, sentry in _spans:
-                if slo <= laddr <= shi:
+                # A span can begin before the entry it is named by: explore()
+                # walks backwards from the entry along a branch, so min(insns)
+                # < entry. The table expresses an offset as entry+0x.., and a
+                # landmark before its entry cannot be written that way -- the
+                # generated table used to carry it as a negative offset and
+                # printed `0x-0000170`, which does not compile. Report no owner
+                # for those rather than a value the table cannot hold.
+                if slo <= laddr <= shi and sentry <= laddr:
                     owner = sentry
                     break
             # The export name of the owning function, when the module exports it.

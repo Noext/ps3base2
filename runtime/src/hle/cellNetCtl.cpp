@@ -72,16 +72,22 @@ namespace {
  * (cellNetCtl.cpp:299-301, :373). Delivery goes through hle::sysutil_post,
  * drained by cellSysutilCheckCallback -- the thread a real firmware uses. */
 void netctl_send_sysutil(uint64_t event) {
-    for (int slot = 0; slot < 4; slot++) {
-        const uint32_t fn = callback_function(slot);
-        if (!fn) continue;
-        const uint32_t arg = callback_arg(slot);
-        sysutil_post([fn, arg, event](ppu::Context& c) {
+    /* ONE queue entry per system command, delivered to every registered slot
+     * when the queue is drained. The slot is resolved at drain time, not at
+     * post time: netstart_hack's half-second delay exists precisely so a title
+     * can register its callback after LoadAsync returns (cellNetCtl.cpp:291-302,
+     * :330), and capturing the pointer here meant a title that registers late
+     * received nothing and waited forever. */
+    sysutil_post([event](ppu::Context& c) {
+        for (int slot = 0; slot < 4; slot++) {
+            const uint32_t fn = callback_function(slot);
+            if (!fn) continue;
+            const uint32_t arg = callback_arg(slot);
             /* CellSysutilCallback = void(u64 status, u64 param, void* userdata):
              * the EVENT is the first argument and the caller's pointer THIRD. */
             call_guest(c, fn, event, 0, arg);
-        });
-    }
+        }
+    });
 }
 
 /* The transition a registered handler receives when the interface comes up.

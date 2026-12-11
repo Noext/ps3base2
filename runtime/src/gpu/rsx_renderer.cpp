@@ -477,6 +477,25 @@ std::vector<std::pair<uint32_t, uint32_t>> g_ranges;
 bool g_indexed = false;
 std::vector<uint32_t> g_inline;
 std::vector<uint32_t> g_elements;
+/* Immediate-vertex submission (NV4097_SET_VERTEX_DATA{3F,2F,4F,...}_M). Some
+ * titles -- R&C 2's movie quads among them -- never issue a draw command: they
+ * write the attributes of each vertex between BEGIN and END and let the RSX
+ * emit the primitive. A vertex is complete when an attribute register is
+ * written a second time since the last one, which is the same boundary the
+ * hardware uses. Measured: prim 8 with 4 vertices of SET_VERTEX_DATA3F_M +
+ * SET_VERTEX_DATA2F_M and no DRAW_ARRAYS, which drew nothing at all. */
+struct ImmVertex {
+    /* Unwritten components default to (0,0,0,1), as in RPCS3 fetch_attribute:
+     * attribute_size < 4 fills w with the type scale, hence w = 1 after the
+     * division. A 2S position therefore reads w = 1 in the vertex program
+     * (R&C2's movie VP does o[0].w = v0.w); zero made the quad degenerate. */
+    float attr[16][4] = {};
+    bool have[16] = {};
+    ImmVertex() { for (auto& a : attr) a[3] = 1.0f; }
+};
+std::vector<ImmVertex> g_imv;
+uint32_t g_imv_count[16];
+uint32_t g_imv_index[16];
 
 struct CompileFrame {
     std::chrono::steady_clock::duration time{};
@@ -2418,8 +2437,37 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
              * "s->main != (loc == 1)" required main to be TRUE for a LOCAL
              * texture and could never match one. That is why a texture whose
              * data is produced by rendering into a local surface was read from
-             * guest memory instead -- which holds nothing, and sampled as noise. */
-            if (s->offset != t.offset || s->width < w || s->height < h) continue;
+             * guest memory instead -- which holds nothing, and sampled as noise.
+             * RSX horizontal 2x AA (centred/quincunx): the surface lives in
+             * memory at twice the clip width (pitch 0x2800 for a 1280 clip in
+             * R&C2), and the fullscreen composition quad re-reads it as a
+             * 2560-wide texture to downsample. The clip-sized surface must
+             * still match: the texture IS the surface at AA width. Accept a
+             * surface whose pitch-derived memory width is an integer
+             * multiple (2 or 4) of the clip width and equals the rect width
+             * (or a multiple of it), at the same height. */
+            if (s->offset != t.offset) continue;
+            {
+                uint32_t memw = s->width;
+                if (s->pitch && s->format) {
+                    /* bytes per pixel from the Vulkan format is overkill here:
+                     * pitch/width gives the AA factor directly when the clip
+                     * width is the pitch-implied width at 1x. Derive factor
+                     * from pitch vs the 5120-byte display pitch class by
+                     * comparing pitch/4 to width for 4-byte formats only:
+                     * memw = pitch/4 when that is a small multiple of width. */
+                    uint32_t pw = s->pitch / 4;
+                    if (s->width && pw > s->width && pw % s->width == 0 && pw / s->width <= 4) memw = pw;
+                }
+                bool aa_match = !s->depth() && memw >= w && memw > s->width && h == s->height && w % s->width == 0 && memw == w;
+                if (std::getenv("PS3BASE_BIND_DEBUG")) {
+                    static std::atomic<uint32_t> dbg_seen{0};
+                    if (dbg_seen.fetch_add(1) < 4000)
+                        LOG_INFO("binddbg", "unit %u off 0x%x rect %ux%u dim %u fmt 0x%x -> cand pitch 0x%x w %ux%u memw %u aa %d depth %d", unit, t.offset, w, h, dim, t.format, s->pitch, s->width, s->height, memw, aa_match ? 1 : 0, s->depth() ? 1 : 0);
+                }
+                if (!aa_match && (s->width < w || s->height < h)) continue;
+                if (aa_match && !exact && !larger) larger = s;
+            }
             if (s->depth() == depth_fmt) {
                 if (s->width == w && s->height == h) exact = s;
                 else if (!larger) larger = s;
@@ -2430,7 +2478,12 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         Surface* src = exact ? exact : larger ? larger : redirect;
         bool target = src && (std::find(colors.begin(), colors.end(), src) != colors.end() || src == depth);
         if (src && (src != exact || target || src == redirect)) {
-            TempImage* tmp = copy_to_temp(src, w, h, src == redirect);
+            /* AA case: rect (2560) wider than the clip surface (1280). Copy
+             * at surface size; sampling the copied region with the quad's
+             * 0..1 UVs then shows the whole frame, the hardware filter
+             * doing the AA downsample the PS3 quad performed. */
+            uint32_t cw = std::min(w, src->width), ch = std::min(h, src->height);
+            TempImage* tmp = copy_to_temp(src, cw, ch, src == redirect);
             if (!tmp) return b;
             VkComponentMapping m;
             if (src == redirect) {
@@ -2518,8 +2571,8 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         static const bool snap = std::getenv("PS3BASE_TEXIMG") != nullptr;
         static std::atomic<uint32_t> sn{0};
         const uint32_t code = (t.format >> 8) & 0xFF;
-        /* Only the mono-channel glyph atlas: 0x81 is what the text draws bind. */
-        if (snap && code == 0x81 && sn.fetch_add(1) < 2) {
+        /* Glyph atlases: mono B8 (0x81) and BC3 font shapes (0xc8/0x88). */
+        if (snap && (code == 0x81 || code == 0xC8 || code == 0x88) && sn.fetch_add(1) < 6) {
             char nm[128];
             std::snprintf(nm, sizeof nm, "teximg_f%02x_%ux%u_%llx_off%x.ppm",
                           code, tex->layout.width, tex->layout.height,
@@ -3233,6 +3286,41 @@ bool g_mv_done = false;
 std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
 
+/* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
+namespace {
+uint32_t g_begin_reg_hist[0x2000] = {};
+uint64_t g_begin_reg_total = 0;
+bool g_begin_counting = false;
+void begin_count_reset() {
+    std::memset(g_begin_reg_hist, 0, sizeof g_begin_reg_hist);
+    g_begin_reg_total = 0;
+}
+void begin_count(uint32_t reg) {
+    if (!g_begin_counting) return;
+    g_begin_reg_hist[(reg >> 2) & 0x1FFF]++;
+    g_begin_reg_total++;
+}
+void draw_begin_dump() {
+    static std::atomic<uint64_t> n{0};
+    const uint64_t i = n.fetch_add(1);
+    if (i >= 6) return;
+    char buf[512];
+    size_t o = 0;
+    o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, "prim %u methods %llu regs:", g_prim,
+                                           static_cast<unsigned long long>(g_begin_reg_total)));
+    for (uint32_t k = 0; k < 6; k++) {
+        uint32_t best = 0, bestc = 0;
+        for (uint32_t r = 0; r < 0x2000; r++) {
+            if (g_begin_reg_hist[r] > bestc) { bestc = g_begin_reg_hist[r]; best = r; }
+        }
+        if (!bestc || o + 32 >= sizeof buf) break;
+        o += static_cast<size_t>(std::snprintf(buf + o, sizeof buf - o, " 0x%04x x%u", best << 2, bestc));
+        g_begin_reg_hist[best] = 0;
+    }
+    LOG_INFO("rsx", "begin dump: %s", buf);
+}
+}  // namespace
+
 /* Where do the seconds go? slowframe counts ~7.9 ms per draw and the mirror's own
  * marks explain at most 2 ms, so time the RENDERER side of a draw and the mirror call
  * separately: "before" is everything this function does up to the call, "mirror" is
@@ -3252,6 +3340,14 @@ bool draw() {
             if ((n % 200) == 0) LOG_INFO("rsx", "draw entered #%u", n);
         }
     }
+    /* PS3BASE_DRAW_REGS: which methods the title actually wrote between BEGIN
+     * and END. A quad that arrives with every vertex source empty is either a
+     * title that filled its vertex list through a method this runtime does not
+     * route to g_inline/g_ranges, or one that submitted nothing at all -- and
+     * only the register histogram tells those apart. Counted only while the
+     * knob is on, so the hot path is untouched. */
+    static const bool regs_on = std::getenv("PS3BASE_DRAW_REGS") != nullptr;
+    if (regs_on) draw_begin_dump();
     {
         static std::atomic<uint32_t> dn{0};
         static const bool on = std::getenv("PS3BASE_VTX_LOG") != nullptr;
@@ -3287,6 +3383,7 @@ bool draw() {
     static std::vector<uint32_t> raw;
     bool inline_draw = false;
     uint32_t inline_stride = 0;
+    bool imv_draw = false;
     g_stats.phase[0] += ticks() - ph;
     ph = ticks();
     static std::vector<uint32_t> indices;
@@ -3298,8 +3395,35 @@ bool draw() {
     if (!fast_ib) {
         raw.clear();
         build_indices(raw, inline_draw, inline_stride);
+        /* Immediate vertices: no draw command was issued, so the vertex list is
+         * the one collected between BEGIN and END. Synthesise its indices and
+         * let the attribute loop below take each value from g_imv. */
+        if (raw.empty() && !g_imv.empty()) {
+            for (size_t v = 0; v < g_imv.size(); v++) raw.push_back(static_cast<uint32_t>(v));
+            inline_draw = true;
+            inline_stride = 16;
+            imv_draw = true;
+        }
         topo = expand(g_prim, raw, indices, restart);
-        if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) return skip(__LINE__);
+        if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) {
+            /* PS3BASE_DRAW_SKIP_LOG: name what was empty. A skipped draw that
+             * only increments a counter says nothing about whether the title
+             * submitted no primitives, submitted them without a draw command,
+             * or used a primitive this expander does not know. The three
+             * fields below separate those cases: g_prim names the primitive,
+             * the range/element/inline counts say how the vertex list was
+             * built, and topo says whether expand() recognised the primitive. */
+            static const bool skip_log = std::getenv("PS3BASE_DRAW_SKIP_LOG") != nullptr;
+            if (skip_log) {
+                static std::atomic<uint64_t> n{0};
+                const uint64_t i = n.fetch_add(1);
+                if (i < 40 || (i % 200) == 0)
+                    LOG_INFO("rsx", "draw skip: prim %u topo %d ranges %zu elements %zu inline %zu indexed %d raw %zu imv %zu vtxfmt0 0x%x stride0 %u",
+                             g_prim, static_cast<int>(topo), g_ranges.size(), g_elements.size(), g_inline.size(),
+                             g_indexed ? 1 : 0, raw.size(), g_imv.size(), R(VERTEX_ARRAY_FORMAT), inline_stride);
+            }
+            return skip(__LINE__);
+        }
         const uint32_t* ip = indices.data();
         size_t n = indices.size();
         for (size_t i = 0; i < n; i++) {
@@ -3538,7 +3662,13 @@ bool draw() {
         if (inline_draw) inline_offset += host;
         if (!(vp->inputs & (1u << i))) continue;
         RingAlloc a;
-        bool constant = !size;
+        /* Immediate-mode draws ignore the array format entirely (RPCS3
+         * RSXDrawCommands: in immediate rendering all vertex setup is
+         * ignored, and a push buffer with >1 vertex wins over the array).
+         * A size-0 (disabled) array format therefore must not collapse an
+         * imv_draw attribute to its single last immediate value: the
+         * per-vertex values in g_imv are the vertices. */
+        bool constant = !size && !imv_draw;
         uint32_t base = 0;
         if (!constant && !inline_draw) {
             uint32_t off = R(VERTEX_ARRAY_OFFSET + i * 4);
@@ -3579,7 +3709,18 @@ bool draw() {
         }
         if (!ring_alloc(uint64_t(vcount) * 16, 16, a)) return skip(__LINE__);
         float* out = reinterpret_cast<float*>(a.ptr);
-        if (inline_draw) {
+        if (imv_draw) {
+            /* Value of attribute i for vertex v, straight out of the immediate
+             * submission. Attributes the title never wrote keep the constant
+             * already uploaded above. */
+            std::memset(out, 0, size_t(vcount) * 16);
+            for (uint32_t v = 0; v < vcount && size_t(vmin + v) < g_imv.size(); v++) {
+                if (g_imv[vmin + v].have[i])
+                    std::memcpy(out + v * 4, g_imv[vmin + v].attr[i], 16);
+                else
+                    std::memcpy(out + v * 4, g_imm[i], 16);
+            }
+        } else if (inline_draw) {
             for (uint32_t v = 0; v < vcount; v++) {
                 size_t pos = size_t(vmin + v) * inline_stride + my_inline;
                 if (pos + attribute_bytes(type, size) <= stream.size()) decode_attribute(type, size, &stream[pos], out + v * 4);
@@ -4941,6 +5082,43 @@ void complete_writebacks(std::vector<Writeback>& list) {
     list.clear();
 }
 
+/* Called for every immediate attribute write. `a` is the attribute index, and
+ * the write completes a vertex only when this attribute was already written
+ * since the previous one; then the finished vertex is kept and a new one
+ * starts. Values land in g_imv_cur.attr[a], with the usual default w = 1 for
+ * the 3F/2F forms handled by the caller. */
+/* Immediate submission arrives grouped per attribute: for a 4-vertex quad the
+ * title writes SET_VERTEX_DATA3F_M (three registers) four times, then
+ * SET_VERTEX_DATA2F_M (two registers) four times. A vertex is therefore one
+ * write of an attribute's component 0, and the number of such writes is that
+ * attribute's vertex count. Measured: 0x1510 x4 + 0x1880 x4 = 4 vertices for
+ * prim 8, which hardware draws as a quad and this runtime drew as nothing. */
+void imm_attr_store(uint32_t a, uint32_t c, float f) {
+    if (!g_in_begin || a >= 16) return;
+    /* The value belongs to the vertex this attribute last began: the register
+     * group for one vertex is written in order, so the index stands. */
+    const uint32_t v = g_imv_count[a] ? g_imv_count[a] - 1 : 0;
+    if (v >= g_imv.size()) g_imv.resize(v + 1);
+    g_imv[v].attr[a][c] = f;
+    g_imv[v].have[a] = true;
+}
+
+uint32_t imm_attr_begin(uint32_t a) {
+    if (!g_in_begin) return 0;
+    return g_imv_count[a]++;
+}
+
+void imm_vertex_finish() {
+    uint32_t n = 0;
+    for (uint32_t a = 0; a < 16; a++) n = std::max(n, g_imv_count[a]);
+    static const bool dbg = std::getenv("PS3BASE_IMV_LOG") != nullptr;
+    if (dbg) {
+        static std::atomic<uint64_t> k{0};
+        if (k.fetch_add(1) < 8)
+            LOG_INFO("rsx", "imv finish: verts %u stored %zu cnt0 %u cnt1 %u", n, g_imv.size(), g_imv_count[0], g_imv_count[1]);
+    }
+    if (g_imv.size() > n) g_imv.resize(n);
+}
 void set_immediate(uint32_t attr, const float* v, uint32_t n) {
     if (attr >= 16) return;
     for (uint32_t i = 0; i < 4; i++) g_imm[attr][i] = i < n ? v[i] : (i == 3 ? 1.0f : 0.0f);
@@ -4952,17 +5130,19 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
     std::memcpy(&f, &arg, 4);
     if (reg >= 0x1C00 && reg < 0x1D00) {
         uint32_t a = (reg - 0x1C00) / 16, c = ((reg - 0x1C00) / 4) & 3;
-        if (c == 0) set_immediate(a, g_imm[a], 4);
+        if (c == 0) { set_immediate(a, g_imm[a], 4); imm_attr_begin(a); }
         g_imm[a][c] = f;
         g_imm_set[a] = true;
+        imm_attr_store(a, c, f);
         return true;
     }
     if (reg >= 0x1500 && reg < 0x1600) {
         uint32_t a = (reg - 0x1500) / 16, c = ((reg - 0x1500) / 4) & 3;
         if (c < 3) {
-            if (c == 0) g_imm[a][3] = 1.0f;
+            if (c == 0) { g_imm[a][3] = 1.0f; imm_attr_begin(a); }
             g_imm[a][c] = f;
             g_imm_set[a] = true;
+            imm_attr_store(a, c, f);
         }
         return true;
     }
@@ -4971,36 +5151,61 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
         if (c == 0) {
             g_imm[a][2] = 0.0f;
             g_imm[a][3] = 1.0f;
+            imm_attr_begin(a);
         }
         g_imm[a][c] = f;
+        g_imm_set[a] = true;
+        imm_attr_store(a, c, f);
         return true;
     }
+    /* RPCS3 nv4097 set_vertex_data*_m -> util::push_vertex_data: EVERY immediate
+     * format feeds BOTH the per-attribute register (constant path) AND the push
+     * buffer when in_begin_end, where a write of component 0 opens a new vertex.
+     * Conversions match decode_attribute (vertex arrays): 2S/4S are big-endian
+     * int16 pairs, SCALED4S_M is normalised s16, 4UB is bytes/255. The film quad
+     * (R&C2) is submitted as 2S_M vertices only, so the 2S path must store into
+     * g_imv like 3F/2F/4F already do, or the draw is skipped with 0 vertices. */
     if (reg >= 0x1E40 && reg < 0x1E80) {
+        uint32_t a = (reg - 0x1E40) / 4;
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, f); }
         float v[1] = {f};
-        set_immediate((reg - 0x1E40) / 4, v, 1);
+        set_immediate(a, v, 1);
         return true;
     }
     if (reg >= 0x1940 && reg < 0x1980) {
+        uint32_t a = (reg - 0x1940) / 4;
         float v[4] = {(arg & 0xFF) / 255.0f, ((arg >> 8) & 0xFF) / 255.0f, ((arg >> 16) & 0xFF) / 255.0f, (arg >> 24) / 255.0f};
-        set_immediate((reg - 0x1940) / 4, v, 4);
+        if (a < 16) { imm_attr_begin(a); for (uint32_t c = 0; c < 4; c++) imm_attr_store(a, c, v[c]); }
+        set_immediate(a, v, 4);
         return true;
     }
     if (reg >= 0x1900 && reg < 0x1940) {
+        uint32_t a = (reg - 0x1900) / 4;
+        /* arg is already host-order (LineReader byte-swaps FIFO words). RPCS3
+         * set_vertex_data_impl applies the LE->BE conversion and then swaps
+         * the two 16-bit halves back ((be << 16) | (be >> 16)), so relative to
+         * the LineReader word the components arrive low half first: reading
+         * hi/lo here transposes UVs (glyphs were rotated 90 degrees in the
+         * RC2 menu/attract). Store lo first, for every attribute. */
         float v[2] = {float(int16_t(arg & 0xFFFF)), float(int16_t(arg >> 16))};
-        set_immediate((reg - 0x1900) / 4, v, 2);
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, v[0]); imm_attr_store(a, 1, v[1]); }
+        set_immediate(a, v, 2);
         return true;
     }
     if ((reg >= 0x1980 && reg < 0x1A00) || (reg >= 0x0A80 && reg < 0x0B00)) {
         bool scaled = reg < 0x1000;
         uint32_t b = scaled ? 0x0A80 : 0x1980;
         uint32_t a = (reg - b) / 8, c = ((reg - b) / 4) & 1;
-        float x = float(int16_t(arg & 0xFFFF)), y = float(int16_t(arg >> 16));
+        float x = float(int16_t(arg >> 16)), y = float(int16_t(arg & 0xFFFF));
         if (scaled) {
             x = (x + 0.5f) / 32767.5f;
             y = (y + 0.5f) / 32767.5f;
         }
+        if (c == 0 && a < 16) imm_attr_begin(a);
+        if (a < 16) { imm_attr_store(a, c * 2, x); imm_attr_store(a, c * 2 + 1, y); }
         g_imm[a][c * 2] = x;
         g_imm[a][c * 2 + 1] = y;
+        g_imm_set[a] = true;
         return true;
     }
     return false;
@@ -5178,6 +5383,7 @@ void method(uint32_t reg, uint32_t arg) {
         }
         return;
     }
+    begin_count(reg);
     switch (reg) {
     case INLINE_ARRAY:
         if (g_in_begin) g_inline.push_back(arg);
@@ -5229,8 +5435,14 @@ void method(uint32_t reg, uint32_t arg) {
             g_inline.clear();
             g_elements.clear();
             g_indexed = false;
+            begin_count_reset();
+            g_begin_counting = true;
+            g_imv.clear();
+            for (uint32_t a = 0; a < 16; a++) { g_imv_count[a] = 0; g_imv_index[a] = 0; }
         } else if (g_in_begin) {
             g_in_begin = false;
+            g_begin_counting = false;
+            imm_vertex_finish();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
             g_stats.draw_ticks += ticks() - t0;

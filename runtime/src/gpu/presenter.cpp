@@ -1283,4 +1283,15 @@ bool display_buffer(uint32_t id, uint32_t& offset, uint32_t& pitch, uint32_t& wi
     return width != 0;
 }
 
+/* Called from ring_alloc when the current slot cannot hold another request:
+ * submit the frame being recorded (without presenting it) and start a fresh
+ * frame on the recycled slot. The guest keeps its draws; only the submit
+ * boundary moves. Returns false when nothing is recording. */
+bool ring_recycle_now() {
+    if (!g.recording) return false;
+    flush_without_present();
+    begin_frame();
+    return true;
+}
+
 }

@@ -12,6 +12,9 @@
 
 #include <cstring>
 #include <map>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <string>
 #include <vector>
 
@@ -39,6 +42,39 @@ std::mutex g_lock;
 std::map<uint32_t, std::shared_ptr<Thread>> g_threads;
 uint32_t g_next_id = 0x01000000;
 thread_local Thread* t_current = nullptr;
+
+/* Host stack for guest threads. Lifted guest code runs as nested C++ calls:
+ * each guest frame is a host frame plus dispatch overhead, so deep guest
+ * recursion needs far more host stack than the guest stack size suggests.
+ * The std::thread default (~8 MiB) overflowed in R&C2 post-level play
+ * (core: PPU thread rsp at a page boundary pushing in cw::note_hit under
+ * deep guest recursion). On glibc, pthread_setattr_default_np() sets the
+ * default attributes for every thread created afterwards, std::thread
+ * included -- one call at startup is enough, no spawn-site changes.
+ * Windows/UWP equivalent: CreateThread(dwStackSize) or the linker /STACK
+ * option for the Xbox branch; the guest vm stack guard (Region::Stack)
+ * is unaffected either way. */
+namespace {
+constexpr std::size_t kHostStackBytes = 64ull * 1024 * 1024;
+void ensure_host_stack() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+#ifndef _WIN32
+        pthread_attr_t attr;
+        if (pthread_attr_init(&attr) == 0) {
+            pthread_attr_setstacksize(&attr, kHostStackBytes);
+            pthread_setattr_default_np(&attr);
+            pthread_attr_destroy(&attr);
+        }
+#endif
+    });
+}
+bool spawn_with_stack(std::thread& out, std::function<void()> fn) {
+    ensure_host_stack();
+    out = std::thread(std::move(fn));
+    return true;
+}
+}  // namespace
 
 void body(std::shared_ptr<Thread> t) {
     t_current = t.get();
@@ -274,7 +310,7 @@ void start(const std::shared_ptr<Thread>& t, int32_t creator_prio, uint32_t crea
             t->gate_creator_prio = creator_prio;
             t->gate_creator_id = creator_id;
         }
-        t->host = std::thread(body, t);
+        if (!spawn_with_stack(t->host, [t] { body(t); })) t->host = std::thread(body, t);
         t->host.detach();
     }
     if (!t->gate_armed.load(std::memory_order_acquire)) return;
@@ -308,7 +344,7 @@ std::shared_ptr<Thread> spawn_host(const std::string& name, int32_t prio, uint32
     if (!t) return nullptr;
     std::lock_guard lk(t->lock);
     t->started = true;
-    t->host = std::thread([t, fn = std::move(fn)]() {
+    auto host_fn = [t, fn = std::move(fn)]() {
         t_current = t.get();
         t->native = host::current_native();
         host::set_thread_name("PPU " + t->name);
@@ -322,7 +358,8 @@ std::shared_ptr<Thread> spawn_host(const std::string& name, int32_t prio, uint32
         }
         t->cv.notify_all();
         t_current = nullptr;
-    });
+    };
+    if (!spawn_with_stack(t->host, host_fn)) t->host = std::thread(std::move(host_fn));
     return t;
 }
 

@@ -68,18 +68,31 @@ namespace {
  * those is how "the dialog raised LOADED then FINISHED, and UNLOADED on unload"
  * is measured rather than described. */
 int g_posted = 0;
+/* Whether a callback is registered RIGHT NOW. The module must resolve the slot
+ * at drain time, so a title that registers after LoadAsync still gets the
+ * events; flipping this between post and drain is how that is measured. */
+bool g_registered = true;
+std::vector<std::function<void(ppu::Context&)>> g_queue;
+int g_guest_calls = 0;
+uint32_t g_last_guest_fn = 0;
+uint64_t g_last_guest_event = 0;
 }
 
 namespace hle {
-uint32_t callback_function(int slot) { return slot == 0 ? 0x00100000u : 0u; }
+uint32_t callback_function(int slot) {
+    return (g_registered && slot == 0) ? 0x00100000u : 0u;
+}
 uint32_t callback_arg(int) { return 0x42424242u; }
 void sysutil_post(std::function<void(ppu::Context&)> fn) {
-    /* The queued lambda would need a guest to call into; what this test checks
-     * is that the command was RAISED, once per event. */
-    (void)fn;
     g_posted++;
+    g_queue.push_back(std::move(fn));
 }
-void call_guest(ppu::Context&, uint32_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {}
+void call_guest(ppu::Context&, uint32_t fn, uint64_t a0, uint64_t, uint64_t,
+                uint64_t, uint64_t) {
+    g_guest_calls++;
+    g_last_guest_fn = fn;
+    g_last_guest_event = a0;
+}
 }
 
 namespace cbwatch {
@@ -464,6 +477,33 @@ int main() {
               "LoadAsync with size 12 type 0 -> CELL_OK");
         CHECK(g_posted == 2,
               "LoadAsync raised TWO system commands (LOADED then FINISHED), as netstart_hack does");
+
+        /* The events are queued, and the callback slot is resolved when the
+         * queue is drained. A title that calls LoadAsync and only THEN
+         * registers its cellSysutil callback must still receive LOADED and
+         * FINISHED -- that is what netstart_hack's half second is for
+         * (cellNetCtl.cpp:291-302, :330). Capturing the pointer at post time
+         * delivered nothing in that case and the title waited forever. */
+        {
+            g_queue.clear();
+            g_guest_calls = 0;
+            g_registered = false;   /* no callback at the moment of the call */
+            vm::write32(param + 0, 12);
+            vm::write32(param + 4, 0);
+            CHECK(low32(call(ctx, hle::hle_cellNetCtl_cellNetCtlNetStartDialogLoadAsync, param)) == 0,
+                  "LoadAsync with no callback registered yet -> CELL_OK");
+            CHECK(g_guest_calls == 0, "nothing is delivered at post time");
+            g_registered = true;    /* the title registers afterwards */
+            for (auto& fn : g_queue) fn(ctx);
+            CHECK(g_guest_calls == 2,
+                  "a callback registered after LoadAsync receives BOTH events when the queue drains");
+            CHECK(g_last_guest_fn == 0x00100000u,
+                  "the delivered function is the one the slot resolves to at drain time");
+            CHECK(g_last_guest_event == nc::SYSUTIL_NET_CTL_NETSTART_FINISHED,
+                  "the last event delivered is FINISHED");
+            g_queue.clear();
+            g_guest_calls = 0;
+        }
 
         /* A type of 2 is INVALID_TYPE; a size of 16 is INVALID_SIZE -- and a
          * refused call raises NO system command: a title watching for LOADED

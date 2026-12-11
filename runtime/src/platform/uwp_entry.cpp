@@ -60,6 +60,21 @@ extern "C" int __stdcall SetCurrentDirectoryW(const wchar_t*);
 
 
 
+/* Wide copies of the two build strings. The macros are narrow literals so
+ * CMake can pass them with a plain -D; wide printf's %hs converts them. */
+static const wchar_t* wide_profile() {
+    static wchar_t w[64];
+    static bool ready = false;
+    if (!ready) { swprintf(w, 64, L"%hs", PS3BASE_UWP_PROFILE); ready = true; }
+    return w;
+}
+static const wchar_t* wide_title_id() {
+    static wchar_t w[64];
+    static bool ready = false;
+    if (!ready) { swprintf(w, 64, L"%hs", PS3BASE_UWP_TITLE_ID); ready = true; }
+    return w;
+}
+
 // A packaged app starts with an empty writable folder: the runtime expects
 // <root>/bin/<profile>/EBOOT.elf and <disc dir>, so the tree is created here
 // rather than by hand over the Device Portal (whose folder API refused).
@@ -69,10 +84,10 @@ void make_tree(const wchar_t* dir) {
     for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
     path[base] = 0;
     wchar_t bin[64], out[80], out_gen[96], out_reloc[112];
-    swprintf(bin, 64, L"bin\\%ls", L"" PS3BASE_UWP_PROFILE);
-    swprintf(out, 80, L"out-%ls", L"" PS3BASE_UWP_PROFILE);
-    swprintf(out_gen, 96, L"out-%ls\\gen", L"" PS3BASE_UWP_PROFILE);
-    swprintf(out_reloc, 112, L"out-%ls\\gen\\reloc", L"" PS3BASE_UWP_PROFILE);
+    swprintf(bin, 64, L"bin\\%ls", wide_profile());
+    swprintf(out, 80, L"out-%ls", wide_profile());
+    swprintf(out_gen, 96, L"out-%ls\\gen", wide_profile());
+    swprintf(out_reloc, 112, L"out-%ls\\gen\\reloc", wide_profile());
     const wchar_t* leaves[] = {L"bin", bin, L"disc", out, out_gen, out_reloc, L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR",
                                L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\home\\00000001\\savedata",
                                L"vfs\\dev_hdd1", L"vfs\\dev_usb000"};
@@ -234,8 +249,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         SetCurrentDirectoryW(writable_dir);
         set_env(L"GOWA_ROOT", writable_dir, L"");
         set_env_crt("GOWA_ROOT", writable_dir, L"");
-        set_env(L"PS3BASE_PROFILE", L"", L"" PS3BASE_UWP_PROFILE);
-        set_env_crt("PS3BASE_PROFILE", L"", L"" PS3BASE_UWP_PROFILE);
+        set_env(L"PS3BASE_PROFILE", L"", wide_profile());
+        set_env_crt("PS3BASE_PROFILE", L"", wide_profile());
         set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
@@ -246,12 +261,14 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * or every question about the title answers ''. Measured on LEGO under
          * Linux: without PATCH_DIR, CATEGORY '' and ContentPermit
          * '/dev_bdvd/PS3_GAME' for a title that has no disc. */
-        set_env(L"PS3BASE_TITLE_ID", L"", L"" PS3BASE_UWP_TITLE_ID);
-        set_env_crt("PS3BASE_TITLE_ID", L"", L"" PS3BASE_UWP_TITLE_ID);
+        wchar_t patch_leaf[160];
+        swprintf(patch_leaf, 160, L"vfs\\dev_hdd0\\game\\%ls", wide_title_id());
+        set_env(L"PS3BASE_TITLE_ID", L"", wide_title_id());
+        set_env_crt("PS3BASE_TITLE_ID", L"", wide_title_id());
         set_env(L"PS3BASE_VFS_DIR", writable_dir, L"vfs");
         set_env_crt("PS3BASE_VFS_DIR", writable_dir, L"vfs");
-        set_env(L"PS3BASE_PATCH_DIR", writable_dir, L"vfs\\dev_hdd0\\game\\" L"" PS3BASE_UWP_TITLE_ID);
-        set_env_crt("PS3BASE_PATCH_DIR", writable_dir, L"vfs\\dev_hdd0\\game\\" L"" PS3BASE_UWP_TITLE_ID);
+        set_env(L"PS3BASE_PATCH_DIR", writable_dir, patch_leaf);
+        set_env_crt("PS3BASE_PATCH_DIR", writable_dir, patch_leaf);
         /* 0.8.281.0 SONDE OMBRES: dump de tous les shaders GLSL (VP/FP) dans
          * <LocalState>\dumps pour analyser l'echantillonnage des ombres.
          * Journal seul, aucun effet de rendu. */

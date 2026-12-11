@@ -7,6 +7,9 @@
 namespace vfs {
 
 void init();
+/* Point an existing guest mount at a new host directory
+ * (cellSysCacheMount remounts /dev_hdd1 onto the title cache dir). */
+void remount(const std::string& guest_prefix, const std::string& host_dir);
 std::string host_path(const std::string& guest);
 std::string disc_root();
 std::string patch_root();

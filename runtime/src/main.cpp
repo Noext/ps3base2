@@ -10,6 +10,7 @@
 #include "runtime/loader.h"
 #include "runtime/log.h"
 #include "spu/aot.h"
+#include "spu/thread.h"
 #include "runtime/stacks.h"
 #include "runtime/sysutil_events.h"
 #include "hle/common.h"
@@ -336,7 +337,11 @@ int main(int argc, char** argv) {
     uint32_t sp = main_thread->stack_addr + main_thread->stack_size;
     /* argv[0] for the CRT. A profile may override it; otherwise it is derived
      * from the disc metadata, which is what a generic boot wants. */
-    std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    /* Match cellGameBootCheck choice of SFO: a PSN/HDD title has no disc SFO. */
+    std::string title_id = vfs::disc_sfo().str("CATEGORY") == "DG" || vfs::patch_sfo().strings.empty()
+        ? vfs::disc_sfo().str("TITLE_ID")
+        : vfs::patch_sfo().str("TITLE_ID");
+    if (title_id.empty()) title_id = vfs::disc_sfo().str("TITLE_ID");
     std::string self_path = profile.self_path(title_id);
     if (self_path.empty()) {
         const std::string dir = vfs::patch_sfo().strings.empty()
@@ -530,6 +535,9 @@ int main(int argc, char** argv) {
          * run: a title that aborts never reaches the end of main(), and the whole
          * point of the counter is to be readable in a run that dies. */
         if (tick % 30 == 0 && tick) LOG_INFO("main", "%s", pgw::stats().c_str());
+        /* Self-guarded by PS3BASE_DMA_PUT_LOG: it must print even when the
+         * status dump is off, which is the normal run. */
+        spu::dma_put_dump();
         if (status && tick % 3 == 2) {
             spu::status_dump();
             guest::status_dump();
