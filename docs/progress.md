@@ -1261,3 +1261,34 @@ de l'arbre et non de l'environnement :
 - `tools/check-tests.sh` réclamait un exécutable pour `build_id_generator` et
   `error_codes_ref`, qui sont des tests Python, pas des cibles compilées. Ils sont
   ajoutés à sa liste de tests-scripts.
+
+## Milestone: GTA en jeu sur la VM Windows avec le binaire de `unifie`
+
+**Critère :** l'exe construit depuis `unifie` (et non un ancien binaire) affiche le
+monde sur la VM Windows, prouvé par une capture ouverte.
+
+```
+$ ninja -C /workspace/uwp2 -j8 ps3base.exe          # build mingw de unifie
+$ ls -la /workspace/uwp2/ps3base.exe
+-rwxr-xr-x 72416665  ps3base.exe        md5 5e3ddaa8587559f754df16b5020149ee
+
+$ bash /tmp/unif/vm/deploy.sh /tmp/unif/ps3base-unifie.exe
+SESSION1_OK
+$ ssh maxime@192.168.100.13 "certutil -hashfile C:\agent-gta\ps3base-unifie.exe MD5"
+5e3ddaa8587559f754df16b5020149ee        # le md5 sur la VM est celui du binaire construit
+
+$ bash /tmp/unif/vm/capture.sh
+   /tmp/unif/vm/win.png: PNG image data, 1280 x 720, 8-bit/color RGBA
+$ md5sum /tmp/unif/preuve/gta-vm-unifie.png
+902c96d740f8bb367b37e3733a0b911c
+```
+
+Capture ouverte et décrite : Carl Johnson de dos dans l'allée de Grove Street, HUD
+complet — `07:07`, `$350`, barre de vie, icône de poing, radar en bas à gauche avec
+le marqueur `CJ`, vélo posé contre le mur de droite. Le rendu est net, sans bande
+noire, et la fenêtre est bien en session 1 (l'exe est un binaire CUI, il ne rend
+rien en session 0).
+
+Le binaire est autonome : `objdump -p` ne liste que des DLL système plus
+`wgpu_native.dll` (les runtimes mingw sont liés statiquement), et la VM n'a donc
+que `wgpu_native.dll` à côté de l'exe.
