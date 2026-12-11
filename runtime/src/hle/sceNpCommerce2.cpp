@@ -489,11 +489,77 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetBGDLAvailability) {
     hle::ret(ctx, 0);
 }
 
-COM2_REFUSAL(sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult);
-COM2_REFUSAL(sceNpCommerce2GetProductInfoListCreateReq);
-COM2_REFUSAL(sceNpCommerce2GetProductInfoListGetResult);
-COM2_REFUSAL(sceNpCommerce2GetProductInfoListStart);
-COM2_REFUSAL(sceNpCommerce2InitGetProductInfoListResult);
+/* sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult(result, index,
+ * gameProductInfo) -- :669-682. It validates the two pointers and answers
+ * CELL_OK WITHOUT writing the output, and index is never bounded. Writing
+ * anything there would invent a product; leaving it is what the console-side
+ * library does. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult) {
+    const uint32_t result = hle::a32(ctx, 0);
+    const uint32_t info = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    if (!hle::g_module.initialized()) return hle::ret(ctx, hle::com2::ERR_NOT_INITIALIZED);
+    if (!result || !info) return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
+    COM2_LOG("GetGameProductInfoFromGetProductInfoListResult", "-> 0 (nothing written)");
+    hle::ret(ctx, 0);
+}
+
+/* sceNpCommerce2GetProductInfoListCreateReq(ctx_id, u32* req_id) --
+ * :597-614, byte-identical to GetProductInfoCreateReq after the name: init,
+ * pointer, live context. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListCreateReq) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    const uint32_t req_id = hle::a32(ctx, 1);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_create_req(ctx_id, req_id != 0);
+    COM2_LOG("GetProductInfoListCreateReq", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2GetProductInfoListGetResult(req_id, buf, buf_size, fill_size)
+ * -- :631-644, byte-identical to GetProductInfoGetResult. NOTE: the 262144
+ * threshold is checked BEFORE the pointers, so a small buffer is
+ * INSUFFICIENT_BUF_SIZE even with null pointers. With no store the body answers
+ * CELL_OK and writes no fill_size, which is the reference's own behaviour
+ * (npcommerce-detail.md flags it as a possible caller hang, untested here). */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListGetResult) {
+    const uint32_t buf = hle::a32(ctx, 1);
+    const uint32_t buf_size = hle::a32(ctx, 2);
+    const uint32_t fill_size = hle::a32(ctx, 3);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_get_result(buf_size, buf != 0, fill_size != 0);
+    COM2_LOG("GetProductInfoListGetResult", "buf_size %u -> 0x%08x", buf_size,
+             static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2GetProductInfoListStart(req_id, cpptr<char> productIds,
+ * u32 productNum) -- :616-629. req_id is NOT examined (no table of requests
+ * exists); the table pointer and the count are, with 60 as the ceiling. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2GetProductInfoListStart) {
+    const uint32_t ids = hle::a32(ctx, 1);
+    const uint32_t num = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.get_product_info_list_start(ids != 0, num);
+    COM2_LOG("GetProductInfoListStart", "num %u -> 0x%08x", num, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
+/* sceNpCommerce2InitGetProductInfoListResult(result, data, data_size) --
+ * :646-667. The memset of the 44-byte result and the CommonData fill are dead
+ * code: check_and_get_data refuses every size, so the only outcomes past the
+ * argument checks are INVALID_ARGUMENT and INVALID_RESULT_DATA. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2InitGetProductInfoListResult) {
+    const uint32_t result = hle::a32(ctx, 0);
+    const uint32_t data = hle::a32(ctx, 1);
+    const uint32_t data_size = hle::a32(ctx, 2);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.init_get_product_info_result(result != 0, data != 0, data_size);
+    COM2_LOG("InitGetProductInfoListResult", "size %u -> 0x%08x", data_size,
+             static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
 /* These ten were left out of the first refusal list: they fell through to the
  * unresolved branch, which answers r3 = 0 and logs one line that does not name
  * the function. Registered here for the same reason as the others. */

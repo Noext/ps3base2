@@ -75,6 +75,7 @@ constexpr uint32_t CTX_ID_BASE = 0x5001;
 
 /* refs/.../sceNpCommerce2.h:170. Every GetResult call demands a buffer of at
  * least this size before it looks at pointers (sceNpCommerce2.cpp:408). */
+constexpr uint32_t GETPRODLIST_MAX_COUNT = 60;
 constexpr uint32_t RECV_BUF_SIZE = 262144;
 /* refs/.../sceNpCommerce2.h:174. */
 constexpr uint32_t GETCAT_MAX_COUNT = 60;
@@ -324,6 +325,16 @@ public:
         if (!com2_init_) return ERR_NOT_INITIALIZED;
         if (!has_req_id) return ERR_INVALID_ARGUMENT;
         if (!find_ctx(ctx_id)) return ERR_CTX_NOT_FOUND;
+        return 0;
+    }
+
+    /* sceNpCommerce2GetProductInfoListStart, ...cpp:616-629. productIds is a
+     * TABLE (cpptr), and unlike the single-product twin the count is bounded by
+     * GETPRODLIST_MAX_COUNT = 60. */
+    int32_t get_product_info_list_start(bool has_product_ids, uint32_t product_num) {
+        if (!com2_init_) return ERR_NOT_INITIALIZED;
+        if (!has_product_ids || !product_num || product_num > GETPRODLIST_MAX_COUNT)
+            return ERR_INVALID_ARGUMENT;
         return 0;
     }
 

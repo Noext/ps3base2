@@ -218,7 +218,7 @@ int main() {
      * (same). The other 23 are named refusals. */
     /* Four more have a real body since the Finish half of an async pair only
      * validates the init state and the context (sceNpCommerce2.cpp:797-811). */
-    CHECK(refused == 19, "19 are NAMED refusals answering CELL_ENOSYS, and 7 have a real body");
+    CHECK(refused == 14, "14 are NAMED refusals answering CELL_ENOSYS, and 12 have a real body");
     {
         auto it = hle::test_registry().find("sceNpCommerce2::sceNpCommerce2DoCheckoutFinishAsync");
         CHECK(it != hle::test_registry().end(), "DoCheckoutFinishAsync is registered");
@@ -240,6 +240,32 @@ int main() {
         CHECK(low32(call(ctx, hle::hle_sceNpCommerce2_sceNpCommerce2Init))
                   == static_cast<int32_t>(0x80023002),
               "a second Init answers 0x80023002");
+    {
+        /* The five GetProductInfoList* are bodies now. The one assertion worth
+         * pinning is the ORDER: the 262144 floor is checked BEFORE the
+         * pointers, so a small buffer is INSUFFICIENT_BUF_SIZE even with both
+         * pointers null (sceNpCommerce2.cpp:631-644). */
+        auto it = hle::test_registry().find("sceNpCommerce2::sceNpCommerce2GetProductInfoListGetResult");
+        CHECK(it != hle::test_registry().end(), "GetProductInfoListGetResult is registered");
+        if (it != hle::test_registry().end()) {
+            ctx.gpr[3] = 0;      /* req_id */
+            ctx.gpr[4] = 0;      /* buf, null on purpose */
+            ctx.gpr[5] = 1000;   /* below 262144 */
+            ctx.gpr[6] = 0;      /* fill_size, null on purpose */
+            it->second(ctx, nullptr);
+            CHECK(low32(ctx.gpr[3]) == static_cast<int32_t>(0x80023018),
+                  "buf_size 1000 -> INSUFFICIENT_BUF_SIZE, checked before the pointers");
+        }
+        auto st = hle::test_registry().find("sceNpCommerce2::sceNpCommerce2GetProductInfoListStart");
+        if (st != hle::test_registry().end()) {
+            ctx.gpr[3] = 7;      /* req_id, not examined */
+            ctx.gpr[4] = 0x1000; /* productIds */
+            ctx.gpr[5] = 61;     /* one past the 60 ceiling */
+            st->second(ctx, nullptr);
+            CHECK(low32(ctx.gpr[3]) == static_cast<int32_t>(0x80023003),
+                  "productNum 61 -> INVALID_ARGUMENT, the ceiling is 60");
+        }
+    }
     }
 
     /* --- 3. CreateCtx writes the id into guest memory ------------------- */
