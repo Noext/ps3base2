@@ -4555,6 +4555,24 @@ Verification avant installation (chaque version, dans le bac) : `build_rc=0`,
 `strings ps3base_uwp.dll | grep -c PS3BASE_VPAD_FILE` >= 1, stage copie du stage sain
 precedent, entree `libstdc%2B%2B-6.dll` unique dans le paquet signe (voir 5.107), donnees du
 jeu verifiees par GET avant/apres (voir 5.105/5.108).
+### 5.112 Entree en jeu a froid qui marche (11 decembre 2026) + reference 231
+
+- **Sequence prouvee a froid (Console 0.8.230/231, captures neuves purgees a chaque etape)** :
+  licence « LA VIE EST MERVEILLEUSE » -> Cross (menu principal, verifier « Start Game ») ->
+  Cross (logo/credits Rockstar, plein ecran) -> Cross (ecran de chargement quasi noir) ->
+  attente 40-60 s sans appui -> rue HUD (minimap Jefferson + CJ). Le step2 direct ne donne
+  PAS la rue : il donne le logo Rockstar. Attendre le chargement est obligatoire.
+- **Gel licence connu** : parfois la premiere relance reste figee sur la licence
+  (`pres=0.5/s`, `pres1=2000ms`, md5 identique entre captures) ; remede prouve :
+  terminate + relance une fois, puis reprendre la sequence ci-dessus depuis la licence.
+- **Pause plein ecran** : la carte pause tourne a ~2,8/s sur les versions saines ; ne jamais
+  conclure sur la cadence depuis la pause. Un parcours scripte ne doit agir qu en jeu
+  (HUD verifie par capture ouverte), sticks seuls (gauche marche, droit camera), jamais de
+  croix directionnelle qui navigue dans les menus.
+- **Reference du test decisif course** : 0.8.231 = Grove enregistreur 227 (`74579915...`) +
+  DLL sticks sans attente (`30d26d8a...`). 0.8.230 etait la meme coquille avec la DLL 226 :
+  reference sans attente MAIS sans sticks (un parcours sticks y est ignore).
+  La seule difference attendue entre 231 et sa suite 232 est l attente GPU bloquante.
 
 ### 5.111 Retour image TV (11 decembre 2026) : rouge prouve, quad en crash, canaux DXGI (0.8.221 a 0.8.225)
 
