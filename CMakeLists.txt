@@ -833,6 +833,16 @@ target_include_directories(refusal_handlers PRIVATE runtime/include "${CMAKE_SOU
 target_compile_options(refusal_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(refusal_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME refusal_handlers COMMAND refusal_handlers)
+# mic_handlers: the nine cellMic exports ssx imports. A console with no
+# microphone still has the library: Init/End answer CELL_OK and every device call
+# answers DEVICE_NOT_FOUND (0x8014010e) -- never CELL_OK with a slot that does not
+# exist. IsAttached is the one deliberate divergence (the reference returns the
+# constant 1 with a TODO).
+add_executable(mic_handlers tests/mic_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(mic_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(mic_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(mic_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME mic_handlers COMMAND mic_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
