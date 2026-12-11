@@ -316,6 +316,54 @@ int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
  * TWO arguments -- cbResult first, doneGet second
  * (refs/.../cellSaveData.h:335) -- and cbResult is cleared except for the
  * caller's userdata (cellSaveData.cpp:1251-1255). */
+/* Enumerate the saves this title may see: valid directory name, a readable
+ * PARAM.SFO carrying a valid SAVEDATA_DIRECTORY, the prefix filter, then the
+ * sort the caller asked for. Shared by LIST_DELETE and LIST_SAVE so the two
+ * cannot drift apart. */
+void enumerate_saves(const std::string& root, const std::vector<std::string>& prefixes,
+                     uint32_t sort_type, uint32_t sort_order, std::vector<savedata::Entry>& entries) {
+    std::error_code ec;
+    for (const auto& de : fsys::directory_iterator(root, ec)) {
+        if (!de.is_directory()) continue;
+        const std::string name = de.path().filename().string();
+        if (!savedata::is_valid_dir_name(name)) continue;
+        if (!savedata::name_matches(name, prefixes)) continue;
+
+        /* RPCS3 reads SAVEDATA_DIRECTORY / SAVEDATA_LIST_PARAM out of the
+         * entry's own PARAM.SFO and skips it when the SFO is empty or the
+         * directory field is invalid (cellSaveData.cpp:872-899), instead of
+         * listing whatever name the directory happens to have. */
+        vfs::Psf sfo;
+        if (!sfo.load(de.path().string() + "/PARAM.SFO") || sfo.strings.empty()) {
+            LOG_WARN("savedata", "list: '%s' has no readable PARAM.SFO, skipped", name.c_str());
+            continue;
+        }
+        const std::string dir_name = sfo.str("SAVEDATA_DIRECTORY");
+        if (!savedata::is_valid_dir_name(dir_name)) {
+            LOG_WARN("savedata", "list: '%s' has invalid SAVEDATA_DIRECTORY '%s', skipped",
+                     name.c_str(), dir_name.c_str());
+            continue;
+        }
+        savedata::Entry e;
+        e.dir_name = dir_name;
+        e.escaped = name;
+        e.list_param = sfo.str("SAVEDATA_LIST_PARAM");
+        e.title = sfo.str("TITLE");
+        e.subtitle = sfo.str("SUB_TITLE");
+        for (const auto& f : fsys::directory_iterator(de.path(), ec)) {
+            if (!f.is_regular_file()) continue;
+            if (savedata::is_system_file(f.path().filename().string())) continue;
+            e.size += f.file_size(ec);
+        }
+        /* RPCS3 uses the directory's own mtime for sorting
+         * (cellSaveData.cpp:908-910). */
+        struct _stat64 st {};
+        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
+        entries.push_back(std::move(e));
+    }
+    savedata::sort_entries(entries, sort_type, sort_order);
+}
+
 void call_done(const Op& op, int32_t override_exc = -1, int32_t known_size_kb = -1) {
     if (!op.func_done) return;
     if (!g_scratch || !vm::range_mapped(op.func_done, 4)) {
@@ -989,6 +1037,126 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
  *      available and returns CELL_CANCEL (:1283-1286). That is what happens
  *      here -- CELL_CANCEL, named in the log, never CELL_OK, because no
  *      directory was removed. */
+/* cellSaveDataListSave2(version, setList, setBuf, funcList, funcStat,
+ *                       funcFile, container, userdata)
+ * Fiche docs/conformite/scan/savedata-listsave.json et
+ * scan/savedata-variants.json.
+ *
+ * The console shows the list, asks which entry to overwrite, confirms, then runs
+ * the stat/file callbacks. This runtime has no browser, so it takes the default
+ * choice of docs/conformite/decisions/ui-systeme.md: the entry the title put in
+ * fixedList, otherwise the most recent usable save. With no save at all the
+ * console would offer "new save" (listSet->newData); that path needs the newData
+ * layout, so it answers CELL_CANCEL (1) -- the console's own answer with no
+ * dialogue -- instead of inventing a directory name.
+ *
+ * The stat/file sequence is run_op's, unchanged: funcStat first (it may refuse),
+ * then funcFile per file, then funcDone. */
+HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
+    const uint32_t version = a32(ctx, 0);
+    const uint32_t set_list = a32(ctx, 1);
+    const uint32_t set_buf = a32(ctx, 2);
+    const uint32_t func_list = a32(ctx, 3);
+    const uint32_t func_stat = a32(ctx, 4);
+    const uint32_t func_file = a32(ctx, 5);
+    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+
+    LOG_INFO("savedata",
+             "cellSaveDataListSave2 v 0x%x setList 0x%08x setBuf 0x%08x funcList 0x%08x "
+             "funcStat 0x%08x funcFile 0x%08x userdata 0x%08x",
+             version, set_list, set_buf, func_list, func_stat, func_file, userdata);
+
+    if (version > 1) return ret(ctx, ERR_PARAM);
+    if (!set_list || !set_buf || !func_list || !func_stat || !func_file) return ret(ctx, ERR_PARAM);
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
+        return ret(ctx, ERR_PARAM);
+
+    std::unique_lock<std::mutex> lk(g_lock);
+    if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
+    if (!g_scratch) return ret(ctx, ERR_ACCESS);
+
+    const std::string root = save_root();
+    const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    const uint32_t sort_type = vm::read32(set_list + 0x0);
+    const uint32_t sort_order = vm::read32(set_list + 0x4);
+    const uint32_t prefix_ea = vm::read32(set_list + 0x8);
+    const std::string raw_prefix = prefix_ea ? gstr(prefix_ea, savedata::PREFIX_SIZE) : std::string();
+    const std::vector<std::string> prefixes =
+        savedata::effective_prefixes(raw_prefix, false /* the asterisk rule is LIST_DELETE only */,
+                                     title_id);
+
+    std::vector<savedata::Entry> entries;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
+
+    const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
+    const uint32_t buf_size = vm::read32(set_buf + 0x20);
+    const uint32_t buf = vm::read32(set_buf + 0x24);
+    const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
+    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    for (uint32_t i = 0; i < listing.dir_list_num; i++) {
+        const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
+        if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
+        pgw::fill(at, 0, savedata::DIR_LIST_SIZE);
+        put_str(at + 0x00, entries[i].dir_name, savedata::DIRNAME_SIZE);
+        pgw::write(at + 0x20, entries[i].list_param.data(),
+                   std::min<size_t>(entries[i].list_param.size(), 8));
+    }
+
+    const uint32_t cb = g_scratch + CB_RESULT;
+    const uint32_t list_get = cb + 0x40;
+    const uint32_t list_set = list_get + 0x60;
+    pgw::fill(list_get, 0, 0x60);
+    pgw::fill(list_set, 0, 0x18);
+    vm::write32(list_get + 0x0, listing.dir_num);
+    vm::write32(list_get + 0x4, listing.dir_list_num);
+    vm::write32(list_get + 0x8, buf);
+    vm::write32(list_set + 0x0, 0);   /* focusPosition: first row */
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, userdata);
+    call_guest(ctx, func_list, cb, list_get, list_set);
+    const int32_t list_result = static_cast<int32_t>(vm::read32(cb));
+    LOG_INFO("savedata", "cellSaveDataListSave2: funcList returned %d, %u listed", list_result,
+             listing.dir_list_num);
+    if (list_result != savedata::CBRESULT_OK_NEXT) {
+        if (list_result == savedata::CBRESULT_OK_LAST ||
+            list_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
+            return ret(ctx, 0);
+        return ret(ctx, ERR_CBRESULT);
+    }
+
+    /* The title's selection, else the default choice. */
+    std::string dir_name;
+    const uint32_t fixed_num = vm::read32(list_set + 0x08);
+    const uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    if (fixed_num > 0 && fixed_list && vm::range_mapped(fixed_list, savedata::DIR_LIST_SIZE)) {
+        const std::string n = gstr(fixed_list, savedata::DIRNAME_SIZE);
+        if (savedata::is_valid_dir_name(n)) dir_name = n;
+    }
+    const char* ui = std::getenv("PS3BASE_UI");
+    const bool cancel_ui = ui && std::string(ui) == "cancel";
+    if (dir_name.empty() && savedata::ui_policy_from(cancel_ui) == savedata::UiPolicy::Default) {
+        const int pick = savedata::newest_usable(entries);
+        if (pick >= 0) {
+            dir_name = entries[pick].dir_name;
+            LOG_INFO("savedata", "cellSaveDataListSave2: UI default -> newest '%s' (mtime %lld)",
+                     dir_name.c_str(), static_cast<long long>(entries[pick].mtime));
+        }
+    }
+    if (dir_name.empty()) {
+        LOG_INFO("savedata",
+                 "cellSaveDataListSave2: no selection and no usable save; creating a new entry needs "
+                 "listSet->newData, which this runtime does not do yet -> CELL_CANCEL (1)");
+        return ret(ctx, 1);
+    }
+
+    Op op{ctx, dir_name, root + "/" + dir_name, set_buf, func_stat, func_file, userdata, true, 0};
+    lk.unlock();   /* run_op takes the same lock */
+    const int32_t rc = run_op(op);
+    LOG_INFO("savedata", "cellSaveDataListSave2 '%s' -> 0x%08x", dir_name.c_str(),
+             static_cast<uint32_t>(rc));
+    ret(ctx, rc);
+}
+
 HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     const uint32_t set_list = a32(ctx, 0);
     const uint32_t set_buf = a32(ctx, 1);
@@ -1056,46 +1224,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
         savedata::effective_prefixes(raw_prefix, true /* asterisk rule: LIST_DELETE only */, title_id);
 
     std::vector<savedata::Entry> entries;
-    std::error_code ec;
-    for (const auto& de : fsys::directory_iterator(root, ec)) {
-        if (!de.is_directory()) continue;
-        const std::string name = de.path().filename().string();
-        if (!savedata::is_valid_dir_name(name)) continue;
-        if (!savedata::name_matches(name, prefixes)) continue;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
 
-        /* RPCS3 reads SAVEDATA_DIRECTORY / SAVEDATA_LIST_PARAM out of the
-         * entry's own PARAM.SFO and skips it when the SFO is empty or the
-         * directory field is invalid (cellSaveData.cpp:872-899), instead of
-         * listing whatever name the directory happens to have. */
-        vfs::Psf sfo;
-        if (!sfo.load(de.path().string() + "/PARAM.SFO") || sfo.strings.empty()) {
-            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' has no readable PARAM.SFO, skipped", name.c_str());
-            continue;
-        }
-        const std::string dir_name = sfo.str("SAVEDATA_DIRECTORY");
-        if (!savedata::is_valid_dir_name(dir_name)) {
-            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' has invalid SAVEDATA_DIRECTORY '%s', skipped",
-                     name.c_str(), dir_name.c_str());
-            continue;
-        }
-        savedata::Entry e;
-        e.dir_name = dir_name;
-        e.escaped = name;
-        e.list_param = sfo.str("SAVEDATA_LIST_PARAM");
-        e.title = sfo.str("TITLE");
-        e.subtitle = sfo.str("SUB_TITLE");
-        for (const auto& f : fsys::directory_iterator(de.path(), ec)) {
-            if (!f.is_regular_file()) continue;
-            if (savedata::is_system_file(f.path().filename().string())) continue;
-            e.size += f.file_size(ec);
-        }
-        /* RPCS3 uses the directory's own mtime for sorting
-         * (cellSaveData.cpp:908-910). */
-        struct _stat64 st {};
-        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
-        entries.push_back(std::move(e));
-    }
-    savedata::sort_entries(entries, sort_type, sort_order);
 
     const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
     LOG_INFO("savedata",
