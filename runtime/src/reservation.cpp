@@ -234,7 +234,7 @@ bool commit_if(uint32_t line, uint64_t rtime, const uint8_t* expected, const uin
         write_size = size;
     }
     Entry& e = entry(line);
-    static const bool strict = std::getenv("GOWA_RSV_STRICT") != nullptr;
+    static const bool strict = std::getenv("PS3BASE_RSV_STRICT") != nullptr || std::getenv("GOWA_RSV_STRICT") != nullptr;
     if ((strict || !data_only) && e.ver.load(std::memory_order_acquire) != rtime) {
         rlog("commit_stale", line, "rtime=%llu ver=%llu",
              static_cast<unsigned long long>(rtime),
@@ -274,27 +274,31 @@ void store_unconditional(uint32_t line, const uint8_t* data) {
     Entry& e = entry(line);
     uint64_t v0 = lock_line(e);
     rlog("putlluc", line, "ver=%llu", static_cast<unsigned long long>(v0));
+    static const bool strict = std::getenv("PS3BASE_RSV_STRICT") != nullptr || std::getenv("GOWA_RSV_STRICT") != nullptr;
+    const bool diff = strict || std::memcmp(vm::ptr(line), data, 128) != 0;
     if (g_logged) log_change(line, 0, data, 128, "putlluc");
     cw::block_store(line, 128, data, "rsv::store_unconditional");
     cw::check_store(line, 128, data, "rsv::store_unconditional");
     cw::note_hit(line, 128, "rsv::store_unconditional", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)));
-    std::memcpy(vm::ptr(line), data, 128);
-    unlock_line(e, v0, true);
-    if (sleepers()) e.ver.notify_all();
-    watch_note(line);
+    if (diff) std::memcpy(vm::ptr(line), data, 128);
+    unlock_line(e, v0, diff);
+    if (diff && sleepers()) e.ver.notify_all();
+    if (diff) watch_note(line);
 }
 
 void store_locked(uint32_t addr, const void* data, uint32_t size) {
     Entry& e = entry(addr & ~127u);
     uint64_t v0 = lock_line(e);
+    static const bool strict = std::getenv("PS3BASE_RSV_STRICT") != nullptr || std::getenv("GOWA_RSV_STRICT") != nullptr;
+    const bool diff = strict || std::memcmp(vm::ptr(addr), data, size) != 0;
     if (g_logged) log_change(addr & ~127u, addr & 127u, static_cast<const uint8_t*>(data), size, "store");
     cw::block_store(addr, size, static_cast<const uint8_t*>(data), "rsv::store_locked");
     cw::check_store(addr, size, static_cast<const uint8_t*>(data), "rsv::store_locked");
     cw::note_hit(addr, size, "rsv::store_locked", size >= 4 ? __builtin_bswap32(*static_cast<const uint32_t*>(data)) : 0);
-    std::memcpy(vm::ptr(addr), data, size);
-    unlock_line(e, v0, true);
-    if (sleepers()) e.ver.notify_all();
-    watch_note(addr);
+    if (diff) std::memcpy(vm::ptr(addr), data, size);
+    unlock_line(e, v0, diff);
+    if (diff && sleepers()) e.ver.notify_all();
+    if (diff) watch_note(addr);
 }
 
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
@@ -401,23 +405,32 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(changed[k], std::memory_order_release);
     for (uint32_t k = 0; k < ng - split; k++) unlock_group(g_groups[k]);
     for (uint32_t k = 0; k < split; k++) unlock_group(g_groups[gi0 + k]);
+    for (uint32_t k = 0; k < n; k++)
+        if (changed[k] != saved[k]) watch_note(addr + (k << 7));
     if (sleepers())
-        for (uint32_t k = 0; k < n; k++) entry(addr + (k << 7)).ver.notify_all();
+        for (uint32_t k = 0; k < n; k++)
+            if (changed[k] != saved[k]) entry(addr + (k << 7)).ver.notify_all();
 }
 
 void merge_bits(uint32_t addr, const uint8_t* data, const uint8_t* base, uint32_t size) {
     Entry& e = entry(addr & ~127u);
     uint64_t v0 = lock_line(e);
     uint8_t* dst = vm::ptr(addr);
+    bool diff = false;
     for (uint32_t i = 0; i < size; i++) {
         uint8_t changed = data[i] ^ base[i];
-        if (changed) dst[i] = static_cast<uint8_t>((dst[i] & ~changed) | (data[i] & changed));
+        if (changed) {
+            uint8_t want = static_cast<uint8_t>((dst[i] & ~changed) | (data[i] & changed));
+            if (want != dst[i]) diff = true;
+            dst[i] = want;
+        }
     }
     cw::block_store(addr, size, dst, "rsv::merge_bits");
     cw::check_store(addr, size, dst, "rsv::merge_bits");
     cw::note_hit(addr, size, "rsv::merge_bits", size >= 4 ? vm::read32(addr) : 0);
-    unlock_line(e, v0, true);
-    if (sleepers()) e.ver.notify_all();
+    unlock_line(e, v0, diff);
+    if (diff && sleepers()) e.ver.notify_all();
+    if (diff) watch_note(addr);
 }
 
 bool sleepers() {
@@ -569,7 +582,7 @@ bool copy_range_prefetch(uint32_t addr, uint8_t* dst, uint32_t size, uint32_t& d
 }
 
 bool lost(uint32_t line, uint64_t rtime, const uint8_t* rdata) {
-    static const bool strict = std::getenv("GOWA_RSV_STRICT") != nullptr;
+    static const bool strict = std::getenv("PS3BASE_RSV_STRICT") != nullptr || std::getenv("GOWA_RSV_STRICT") != nullptr;
     if (strict && entry(line).ver.load(std::memory_order_acquire) != rtime) return true;
     return std::memcmp(vm::ptr(line), rdata, 128) != 0;
 }
