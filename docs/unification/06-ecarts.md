@@ -569,3 +569,34 @@ non tranchables sans la console (E-03).
 **Ce que ça coûte** : le critère « au moins aussi bien que la branche du jeu »
 n'est **pas** satisfait pour R&C 2 tant que ceci n'est pas résolu. Le build et
 les 114 tests unitaires sont verts ; c'est le démarrage qui ne l'est pas.
+
+---
+
+## E-12 — `reservation_race` est instable : environ une exécution sur cinq
+
+Le test arrive avec `spurs-rc2` (`tests/reservation_race.cpp`, 364 lignes) et
+vérifie trois invariants du protocole de réservation. Sur l'arbre fusionné il
+échoue par intermittence :
+
+```
+$ for i in 1..8; do ./reservation_race ; done
+pass pass pass pass pass pass FAIL pass
+[FAIL] I2: a successful commit in a quiet window is not silently overwritten
+11 checks, 1 failures
+```
+
+Mesuré deux fois : 3/5 puis 7/8. Le même binaire, la même machine, la même
+minute : c'est une course, pas un test faux.
+
+**Où ça compte** : `I2` est précisément l'invariant que la composition de
+`reservation.cpp` devait préserver — la branche rapide de `38006946` supprimée,
+sa règle « mêmes octets, pas de bump » appliquée au chemin rapide, et
+`945efc1a` (store identique) conservé. Le test attrape donc soit une course que
+la composition a laissée, soit une course qui existait sur `spurs-rc2` et que
+son propre arbre ne déclenchait pas.
+
+**À faire** : instrumenter le chemin rapide de `rv::store_range` (compteur de
+bumps par ligne, fenêtre calme) et rejouer `I2` en boucle serrée. Tant que ce
+n'est pas fait, la porte « tests unitaires verts » est verte **au sens de 113
+tests déterministes sur 114** : `reservation_race` est le 114e et il n'est pas
+déterministe.
