@@ -1,5 +1,26 @@
 # Compteur FPS : masqué par défaut, activable sans recompiler
 
+> **À lire d'abord — mesuré sur le run qui a affiché le logo.** Le compteur que ce
+> document pilote est celui du **runtime** (chemin wgpu) : il dessine dans la
+> texture de surface, avant `Present`. Or sur console `present_frame()` sort à
+> `if (!g.surface) return;` (`wgpu_backend.cpp:4924`) parce que `uwp_entry.cpp:246`
+> ignore volontairement le panneau : **le runtime n'a pas de surface**. Vérifié
+> dans le journal du run : `fps_overlay` = **0 occurrence**, `surface from panel`
+> = 0. Donc l'interrupteur ci-dessous **ne change rien à l'écran sur console**
+> aujourd'hui.
+>
+> Le compteur que Maxime voyait à la TV est celui de la **coquille**
+> (`panel_dx.cpp`), qui présente elle-même (`dx: presented N frames 1280x720`).
+> C'est le changement de coquille qui le fait disparaître : la coquille de la
+> 0.8.282 (295 424 o) est celle d'où il avait été retiré ; celle du partage
+> (263 680 o) le dessinait encore.
+>
+> Ce document reste valable pour deux choses : la politique « masqué par
+> défaut », et l'API `gpu::overlay::fps_toggle()` que la combinaison de manette
+> utilisera. Quand le runtime aura une surface sur console (ou sur la VM/PC), il
+> s'appliquera tel quel.
+
+
 Le compteur dessiné par le runtime (dans la texture de surface, avant `Present`)
 est **éteint par défaut**, exactement comme dans la 0.8.282.
 
