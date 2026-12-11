@@ -864,21 +864,7 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
             const bool have_obj = bound_q && lv2::get<lv2::EventQueue>(bound_q) != nullptr;
             if (uint32_t q = spup[port]) {
                 if (auto queue = lv2::get<lv2::EventQueue>(q)) {
-                    /* The outbound mailbox is a notification, not a speculative
-                     * write: real hardware back-pressures a full event queue,
-                     * it never drops the event. Dropping one here is what froze
-                     * the PPU handler that posts the SPURS workload semaphore
-                     * (`_spuWkL`): the handler stayed in sys_event_queue_receive
-                     * while the SPU believed its completion had been sent.
-                     * Wait for space instead, bounded so a guest that never
-                     * drains cannot stall the SPU forever. */
-                    for (int spins = 0;; spins++) {
-                        r = lv2::push_event(queue, {SPU_USER_EVENT_KEY, id, (uint64_t(port) << 32) | data0, data1});
-                        if (r != lv2::CELL_EBUSY) break;
-                        if (spins >= 10000) break;
-                        if (spins < 64) std::this_thread::yield();
-                        else host::sleep_us(100);
-                    }
+                    r = lv2::push_event(queue, {SPU_USER_EVENT_KEY, id, (uint64_t(port) << 32) | data0, data1});
                 }
             }
             if (std::getenv("PS3BASE_SPU_MBOX")) {
