@@ -19,6 +19,80 @@
 #include <chrono>
 
 extern "C" void grove_log_appdata(const char* text);
+extern "C" void grove_writable_dir(wchar_t* out, int cap);  /* 0.8.227.0 LocalState */
+
+/* 0.8.227.0 ENREGISTREUR VIDEO + DETECTEUR (reference du test decisif):
+ * chaque trame NOUVELLE (is_new) est reduite 640x360 et cumulee dans un
+ * anneau RAM de 900 trames (~30 s a 30 i/s max, surcharge au-dela: les
+ * plus anciennes sont ecrasees, jamais d attente). Toutes les 60 s de
+ * boucle, l anneau est ecrit dans LocalState\rec_000.bin, rec_001.bin...
+ * (format: en-tetes puis pixels BGRA 640x360 bruts trame par trame) puis
+ * vide. Detecteur par trame: % de blocs 32x32 (sur echantillon 160x90)
+ * dont la variance est quasi nulle (grand aplat uniforme) + ecart moyen
+ * absolu avec la trame precedente (meme echantillon). Journalise toutes
+ * les 5 s. Aucun effet sur le rendu: lecture seule de buf. Si la cadence
+ * chute, c est la taille (640x360) qui sera reduite, pas la cadence. */
+namespace {
+constexpr int kRecW = 640, kRecH = 360;
+constexpr size_t kRecFrames = 300;  /* 0.8.227.0 anneau ~276 Mio (300 x 640x360x4) */
+constexpr size_t kRecBytes = size_t(kRecW) * kRecH * 4;
+unsigned char* g_rec_ring = nullptr;
+size_t g_rec_head = 0;
+HANDLE g_rec_file = nullptr;
+unsigned long long g_rec_seq = 0;
+unsigned long long g_rec_written = 0;
+unsigned char* g_prev_small = nullptr;
+void rec_flush() {
+    if (!g_rec_file || !g_rec_ring) return;
+    DWORD wr = 0;
+    for (size_t i = 0; i < kRecFrames; ++i) {
+        const unsigned char* fr = g_rec_ring + i * kRecBytes;
+        if (!fr[0] && !fr[1] && !fr[2] && !fr[3]) continue;
+        WriteFile(g_rec_file, fr, DWORD(kRecBytes), &wr, nullptr);
+        ++g_rec_written;
+    }
+    CloseHandle(g_rec_file); g_rec_file = nullptr;
+    ZeroMemory(g_rec_ring, kRecFrames * kRecBytes);
+}
+void rec_push(const unsigned char* buf, int w, int h) {
+    if (!g_rec_ring || w <= 0 || h <= 0) return;
+    if (!g_rec_file) {
+        char fn[64];
+        _snprintf_s(fn, sizeof fn, _TRUNCATE, "rec_%03llu.bin", g_rec_seq++);
+        wchar_t dir[MAX_PATH]{};
+        grove_writable_dir(dir, MAX_PATH);
+        wchar_t wfn[MAX_PATH * 2]{};
+        int p = 0;
+        for (int i = 0; dir[i] && p < MAX_PATH * 2 - 32; ++i) wfn[p++] = dir[i];
+        wfn[p++] = L'\\';
+        for (int i = 0; fn[i] && p < MAX_PATH * 2 - 1; ++i) wfn[p++] = wchar_t((unsigned char)fn[i]);
+        wfn[p] = 0;
+        g_rec_file = CreateFileW(wfn, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (g_rec_file == INVALID_HANDLE_VALUE) g_rec_file = nullptr;
+        else {
+            /* en-tete 32 o: magie + larges (640x360) -- l assemblage hors console lit ca */
+            unsigned char hdr[32]{};
+            const char* mg = "GROVEREC1";
+            for (int i = 0; mg[i]; ++i) hdr[i] = (unsigned char)mg[i];
+            const unsigned int wh[2] = { (unsigned int)kRecW, (unsigned int)kRecH };
+            memcpy(hdr + 16, wh, sizeof wh);
+            DWORD hw = 0; WriteFile(g_rec_file, hdr, sizeof hdr, &hw, nullptr);
+        }
+    }
+    unsigned char* dst = g_rec_ring + g_rec_head * kRecBytes;
+    for (int y = 0; y < kRecH; ++y) {
+        const unsigned char* srow = buf + size_t(y * h / kRecH) * size_t(w) * 4;
+        unsigned char* drow = dst + size_t(y) * kRecW * 4;
+        for (int x = 0; x < kRecW; ++x) {
+            const unsigned char* sp = srow + size_t(x * w / kRecW) * 4;
+            drow[x * 4 + 0] = sp[0]; drow[x * 4 + 1] = sp[1];
+            drow[x * 4 + 2] = sp[2]; drow[x * 4 + 3] = sp[3];
+        }
+    }
+    g_rec_head = (g_rec_head + 1) % kRecFrames;
+}
+}  // namespace
 
 using Microsoft::WRL::ComPtr;
 
@@ -90,7 +164,7 @@ bool make_swapchain(void* panel_unknown) {
      * mesures faussees par l HDMI debranche depuis ~18h12). */
     d.Width = 1280;
     d.Height = 720;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;  /* 0.8.225.0 echange R/B gratuit par le format (voir upload) */
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -132,7 +206,7 @@ bool make_swapchain(void* panel_unknown) {
     td.Height = d.Height;
     td.MipLevels = 1;
     td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;  /* 0.8.225.0 meme format que le swapchain (CopyResource) */
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DYNAMIC;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -146,7 +220,7 @@ bool make_swapchain(void* panel_unknown) {
     {
         D3D11_TEXTURE2D_DESC sd{};
         sd.Width = 1280; sd.Height = 720; sd.MipLevels = 1; sd.ArraySize = 1;
-        sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;  /* 0.8.225.0 octets BGRA lus comme RGBA: R/B echanges par le GPU, cout nul */
+        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
         /* 0.8.124.0: DEFAULT sans CPU access - DYNAMIC+WRITE est refuse sur
          * console ("src texture refused" au journal 0.8.122/123, ecran noir).
          * L upload passe par UpdateSubresource sur la texture DEFAULT. */
@@ -262,17 +336,9 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             D3D11_MAPPED_SUBRESOURCE m{};
             m.pData = up; m.RowPitch = UINT(1280) * 4;
             if (true) {
-            /* 0.8.225.0 ORDRE CANAUX (priorite image b) -- PAR LE FORMAT,
-             * cout nul: le readback runtime est BGRA brut (memcpy depuis la
-             * cible BGRA8Unorm, confirme en 0.8.115 ou le scaler CPU de la
-             * coquille faisait l echange 2,1,0 vers le back buffer BGRA).
-             * Le chemin GPU 0.8.121 a supprime cet echange: CJ bleu/jean brun,
-             * murs inverses. Ici swapchain + textures source/staging sont en
-             * DXGI_FORMAT_R8G8B8A8_UNORM et les memes octets BGRA sont
-             * uploades sans les toucher: le GPU les interprete comme RGBA,
-             * donc R et B sont echanges a l affichage, G/A inchanges, aucun
-             * scaler CPU reintroduit. Le magenta de boot (255,0,255) est
-             * invariant par cet echange. */
+            /* Upload BGRA natif: le runtime livre le readback BGRA tel quel
+             * (cible BGRA8Unorm) depuis 0.8.121.0: memcpy ligne a ligne,
+             * AUCUN swap de canal des deux cotes. */
             for (int y = 0; y < src_h; ++y)
                 memcpy(static_cast<unsigned char*>(m.pData) + size_t(y) * m.RowPitch,
                        frame + size_t(y) * size_t(src_w) * 4, size_t(src_w) * 4);
@@ -448,6 +514,9 @@ DWORD WINAPI present_loop(LPVOID param) {
     unsigned char* buf = static_cast<unsigned char*>(
         VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buf) return 0;
+    /* 0.8.227.0: anneau RAM de l enregistreur (echoue => enregistreur muet, rendu intact) */
+    g_rec_ring = static_cast<unsigned char*>(VirtualAlloc(nullptr, kRecFrames * kRecBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    grove_log_appdata(g_rec_ring ? "dx: rec ring allocated" : "dx: rec ring REFUSED (recorder off)");
     grove_log_appdata("dx: loop started");
     static bool have_frame = false;
     int shown = 0;
@@ -527,6 +596,67 @@ DWORD WINAPI present_loop(LPVOID param) {
                     snprintf(sm, sizeof sm, "dx sonde couture 5s: nouvelles=%llu periode ms min %.2f moy %.2f max %.2f", (unsigned long long)seam_n, seam_n > 1 ? seam_min : 0.0, seam_n > 1 ? seam_sum / double(seam_n - 1) : 0.0, seam_max);
                     grove_log_appdata(sm);
                     seam_t0 = _now; seam_n=0; seam_min=1e9; seam_max=0.0; seam_sum=0.0; seam_last=_now;
+                }
+            }
+            /* 0.8.227.0 RECORDER+DETECTOR: only on genuinely new frames. */
+            if (is_new) {
+                rec_push(buf, w, h);
+                /* detector on 160x90 sample */
+                static unsigned char* det_small = nullptr;
+                if (!det_small) det_small = static_cast<unsigned char*>(VirtualAlloc(nullptr, size_t(160) * 90 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+                if (det_small) {
+                    for (int y = 0; y < 90; ++y) {
+                        const unsigned char* srow = buf + size_t(y * h / 90) * size_t(w) * 4;
+                        unsigned char* drow = det_small + size_t(y) * 160 * 4;
+                        for (int x = 0; x < 160; ++x) {
+                            const unsigned char* sp = srow + size_t(x * w / 160) * 4;
+                            drow[x*4+0]=sp[0]; drow[x*4+1]=sp[1]; drow[x*4+2]=sp[2]; drow[x*4+3]=sp[3];
+                        }
+                    }
+                    static auto det_t0 = std::chrono::steady_clock::now();
+                    static uint64_t det_n = 0; static double det_flat_sum = 0.0, det_flat_max = 0.0, det_diff_sum = 0.0, det_diff_max = 0.0;
+                    static uint64_t seq = 0;
+                    ++seq; ++det_n;
+                    double flat_pct = 0.0;
+                    { int flat = 0, tot = 0;
+                      for (int by = 0; by < 90; by += 32) for (int bx = 0; bx < 160; bx += 32) {
+                        unsigned int mn[3] = {255,255,255}, mx[3] = {0,0,0};
+                        for (int y = by; y < by + 32 && y < 90; ++y) for (int x = bx; x < bx + 32 && x < 160; ++x) {
+                            const unsigned char* p = det_small + (size_t(y) * 160 + x) * 4;
+                            for (int c = 0; c < 3; ++c) { if (p[c] < mn[c]) mn[c] = p[c]; if (p[c] > mx[c]) mx[c] = p[c]; }
+                        }
+                        ++tot;
+                        if (mx[0]-mn[0] <= 2 && mx[1]-mn[1] <= 2 && mx[2]-mn[2] <= 2) ++flat;
+                      }
+                      flat_pct = tot ? 100.0 * flat / tot : 0.0;
+                    }
+                    double diff_mean = 0.0;
+                    if (g_prev_small) {
+                        unsigned long long s = 0;
+                        for (size_t i = 0; i < size_t(160) * 90; ++i) {
+                            for (int c = 0; c < 3; ++c) {
+                                int d = int(det_small[i*4+c]) - int(g_prev_small[i*4+c]);
+                                s += (unsigned long long)(d < 0 ? -d : d);
+                            }
+                        }
+                        diff_mean = double(s) / double(size_t(160) * 90 * 3);
+                    }
+                    if (flat_pct > det_flat_max) det_flat_max = flat_pct;
+                    if (diff_mean > det_diff_max) det_diff_max = diff_mean;
+                    det_flat_sum += flat_pct; det_diff_sum += diff_mean;
+                    if (!g_prev_small) g_prev_small = static_cast<unsigned char*>(VirtualAlloc(nullptr, size_t(160) * 90 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+                    if (g_prev_small) memcpy(g_prev_small, det_small, size_t(160) * 90 * 4);
+                    const auto nowd = std::chrono::steady_clock::now();
+                    if (nowd - det_t0 >= std::chrono::seconds(5)) {
+                        char dm[224];
+                        _snprintf_s(dm, sizeof dm, _TRUNCATE, "dx rec 5s: seq=%llu flat%% moy %.1f max %.1f | diff moy %.2f max %.2f | rec_e-fichiers seq=%llu frames=%llu",
+                            seq, det_n ? det_flat_sum / double(det_n) : 0.0, det_flat_max,
+                            det_n ? det_diff_sum / double(det_n) : 0.0, det_diff_max, g_rec_seq, g_rec_written);
+                        grove_log_appdata(dm);
+                        static auto rec_t0 = std::chrono::steady_clock::now();
+                        if (nowd - rec_t0 >= std::chrono::seconds(60)) { rec_flush(); rec_t0 = nowd; }  /* 0.8.227.0 vidage minute */
+                        det_t0 = nowd; det_n = 0; det_flat_sum = 0.0; det_flat_max = 0.0; det_diff_sum = 0.0; det_diff_max = 0.0;
+                    }
                 }
             }
             /* 0.8.131.0: pas de trame nouvelle = pas de presentation (fin de

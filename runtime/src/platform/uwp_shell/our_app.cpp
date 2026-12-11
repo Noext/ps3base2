@@ -35,6 +35,21 @@ extern "C" void grove_log_appdata(const char* text)
     }
 }
 
+/* 0.8.227.0: dossier ecrivable du package (LocalState) pour l enregistreur
+ * de la coquille. Meme source que grove_log_appdata (ApplicationData),
+ * jamais le cwd du package (en lecture seule en UWP package). */
+extern "C" void grove_writable_dir(wchar_t* out, int cap)
+{
+    out[0] = 0;
+    try {
+        auto path = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+        int i = 0;
+        for (; path.c_str()[i] && i < cap - 1; ++i) out[i] = path.c_str()[i];
+        out[i] = 0;
+    } catch (...) {
+    }
+}
+
 namespace {
 }
 extern "C" void grove_present_runtime_frames(void* read_frame);
