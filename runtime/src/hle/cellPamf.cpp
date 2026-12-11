@@ -86,9 +86,11 @@ HLE_FUNC(cellPamf, cellPamfGetHeaderSize) {
  *        currentStreamIndex 0x20, then header 0x24, sequenceInfo 0x28,
  *        currentGroupingPeriod 0x2C, currentGroup 0x30, currentStream 0x34.
  *   PamfSequenceInfo: start_pts_high 0x06, start_pts_low 0x08,
- *        end_pts_high 0x0C, end_pts_low 0x10, mux_rate_bound 0x14,
- *        total_stream_num 0x1C, grouping_period_num 0x21,
- *        grouping_periods 0x22.
+ *        end_pts_high 0x0C (u16!), end_pts_low 0x0E, mux_rate_bound 0x12,
+ *        total_stream_num 0x1A, grouping_period_num 0x1F,
+ *        grouping_periods 0x20. The end_pts_high field is a u16, not a u32:
+ *        transcribing it as u32 shifted everything after it by two bytes
+ *        (audit/pamf-review.md).
  *   PamfGroupingPeriod: group_num 0x11, groups 0x12.
  *   PamfGroup: stream_num 0x05, streams 0x06 (48 bytes each).
  *   PamfStreamHeader: coding_type 0x00, stream_id 0x04,
@@ -110,8 +112,8 @@ constexpr uint32_t R_PERIOD = 0x2C;
 constexpr uint32_t R_GROUP = 0x30;
 constexpr uint32_t R_STREAM = 0x34;
 
-constexpr uint32_t SEQ_GROUPING_PERIOD_NUM = 0x21;
-constexpr uint32_t SEQ_PERIODS = 0x22;
+constexpr uint32_t SEQ_GROUPING_PERIOD_NUM = 0x1F;
+constexpr uint32_t SEQ_PERIODS = 0x20;
 constexpr uint32_t PERIOD_GROUP_NUM = 0x11;
 constexpr uint32_t PERIOD_GROUPS = 0x12;
 constexpr uint32_t GROUP_STREAM_NUM = 0x05;
@@ -264,7 +266,7 @@ HLE_FUNC(cellPamf, cellPamfReaderGetPresentationEndTime) {
     const uint32_t seq = vm::read32(self + R_SEQ);
     if (!seq || !vm::range_mapped(seq, 0x14)) return ret(ctx, PAMF_INVALID_PAMF);
     vm::write32(ts + 0, vm::read16(seq + 0x0C));
-    vm::write32(ts + 4, vm::read32(seq + 0x10));
+    vm::write32(ts + 4, vm::read32(seq + 0x0E));
     ret(ctx, 0);
 }
 

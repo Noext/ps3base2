@@ -123,14 +123,14 @@ int main() {
         /* A minimal but structurally exact header: seq at 0x50, one period at
          * 0x72, one group at 0x84, one AVC stream at 0x8A. */
         put_header(hdr, "PAMF", "0040", 2, 3);
-        vm::ptr(hdr + 0x50)[0x21] = 1;                 /* grouping_period_num */
-        vm::ptr(hdr + 0x50 + 0x22)[0x11] = 1;          /* period: group_num */
-        vm::ptr(hdr + 0x50 + 0x22 + 0x12)[0x05] = 1;   /* group: stream_num */
-        stream = hdr + 0x50 + 0x22 + 0x12 + 0x06;
+        vm::ptr(hdr + 0x50)[0x1F] = 1;                 /* grouping_period_num */
+        vm::ptr(hdr + 0x50 + 0x20)[0x11] = 1;          /* period: group_num */
+        vm::ptr(hdr + 0x50 + 0x20 + 0x12)[0x05] = 1;   /* group: stream_num */
+        stream = hdr + 0x50 + 0x20 + 0x12 + 0x06;
         vm::ptr(stream)[0x00] = 0x1b;                  /* coding_type AVC */
         vm::ptr(stream)[0x04] = 0xE2;                  /* stream_id: channel 2 */
         vm::write16(hdr + 0x50 + 0x0C, 0);             /* end_pts_high */
-        vm::write32(hdr + 0x50 + 0x10, 0x12345678);    /* end_pts_low */
+        vm::write32(hdr + 0x50 + 0x0E, 0x12345678);    /* end_pts_low */
 
         self = vm::alloc(vm::Region::Stack, 0x100, 0x10);
         std::memset(vm::ptr(self), 0xEE, 0x100);
