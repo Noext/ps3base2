@@ -13,8 +13,8 @@ Chiffres du relevé :
 | fonctions enregistrees (REG_FUNC/REG_FNID) | 3823 |
 | dont stubs chez RPCS3 (UNIMPLEMENTED_FUNC) | 2046 |
 | fonctions cachees (REG_HIDDEN_FUNC, sans NID) | 69 |
-| handlers HLE dans notre runtime | 392 |
-| syscalls lv2 implementes chez nous | 191/451 |
+| handlers HLE dans notre runtime | 561 |
+| syscalls lv2 implementes chez nous | 193/454 |
 
 Les etats `chez nous` comptent les fonctions que les jeux importent
 reellement, pas les exports theoriques : une fonction absente que personne
@@ -27,40 +27,40 @@ n'appelle n'est pas un risque de boot.
 
 | module | RPCS3 | fns | stubs | vars | chez nous | jeux | risque |
 |---|---|---|---|---|---|---|---|
-| `cellSysutil` | stub | 220 | 48 | 1 | 44/48 | 4 | douteux |
+| `cellSysutil` | stub | 220 | 48 | 1 | 48/48 | 4 | cosmétique |
 | `cellGcmSys` | partial | 100 | 37 | 0 | 40/40 | 4 | cosmétique |
 | `sysPrxForUser` | implemented | 129 | 9 | 9 | 40/40 | 4 | cosmétique |
 | `sys_fs` | partial | 82 | 50 | 0 | 25/25 | 4 | cosmétique |
-| `sys_io` | implemented | 52 | 0 | 0 | 14/19 | 4 | douteux |
+| `sys_io` | implemented | 52 | 0 | 0 | 19/19 | 4 | cosmétique |
 | `sceNpTrophy` | implemented | 22 | 7 | 0 | 13/13 | 4 | cosmétique |
 | `cellAudio` | implemented | 23 | 3 | 0 | 12/12 | 4 | cosmétique |
-| `cellGame` | implemented | 15 | 2 | 4 | 10/12 | 4 | douteux |
+| `cellGame` | implemented | 15 | 2 | 4 | 12/12 | 4 | cosmétique |
 | `cellSysmodule` | implemented | 18 | 3 | 1 | 6/6 | 4 | cosmétique |
-| `sceNp` | stub | 239 | 77 | 0 | 30/49 | 3 | douteux |
+| `sceNp` | stub | 239 | 77 | 0 | 49/49 | 3 | cosmétique |
 | `cellSpurs` | partial | 141 | 44 | 0 | 47/47 | 3 | cosmétique |
-| `sys_net` | partial | 95 | 56 | 0 | 2/25 | 3 | douteux |
-| `cellHttp` | stub | 123 | 120 | 0 | 0/20 | 3 | bloquant probable |
+| `sys_net` | partial | 95 | 56 | 0 | 25/25 | 3 | cosmétique |
+| `cellHttp` | stub | 123 | 120 | 0 | 20/20 | 3 | cosmétique |
 | `cellNetCtl` | partial | 27 | 20 | 0 | 8/8 | 3 | cosmétique |
-| `cellRtc` | implemented | 40 | 0 | 0 | 4/8 | 3 | douteux |
-| `cellSsl` | partial | 99 | 96 | 0 | 0/3 | 3 | bloquant probable |
+| `cellRtc` | implemented | 40 | 0 | 0 | 8/8 | 3 | cosmétique |
+| `cellSsl` | partial | 99 | 96 | 0 | 3/3 | 3 | cosmétique |
 | `cellSaveData` | partial | 12 | 8 | 0 | 2/2 | 3 | cosmétique |
-| `sceNpCommerce2` | partial | 52 | 44 | 0 | 26/42 | 2 | douteux |
+| `sceNpCommerce2` | partial | 52 | 44 | 0 | 42/42 | 2 | cosmétique |
 | `cellSysutilAvconfExt` | partial | 21 | 12 | 0 | 2/2 | 2 | cosmétique |
-| `cellSail` | stub | 124 | 82 | 0 | 0/37 | 1 | bloquant probable |
-| `cellVoice` | partial | 35 | 14 | 0 | 13/17 | 1 | cosmétique |
+| `cellSail` | stub | 124 | 82 | 0 | 37/37 | 1 | cosmétique |
+| `cellVoice` | partial | 35 | 14 | 0 | 17/17 | 1 | cosmétique |
 | `cellSync2` | stub | 32 | 28 | 6 | 13/13 | 1 | cosmétique |
-| `cellUsbd` | stub | 29 | 29 | 0 | 2/11 | 1 | cosmétique |
-| `cellSearchUtility` | partial | 21 | 0 | 0 | 0/10 | 1 | bloquant probable |
-| `cellMic` | implemented | 42 | 22 | 0 | 0/9 | 1 | bloquant probable |
-| `cellAdec` | implemented | 10 | 0 | 1 | 0/8 | 1 | bloquant probable |
-| `cellCelpEnc` | stub | 10 | 10 | 0 | 0/8 | 1 | bloquant probable |
+| `cellUsbd` | stub | 29 | 29 | 0 | 11/11 | 1 | cosmétique |
+| `cellSearchUtility` | partial | 21 | 0 | 0 | 10/10 | 1 | cosmétique |
+| `cellMic` | implemented | 42 | 22 | 0 | 9/9 | 1 | cosmétique |
+| `cellAdec` | implemented | 10 | 0 | 1 | 8/8 | 1 | cosmétique |
+| `cellCelpEnc` | stub | 10 | 10 | 0 | 8/8 | 1 | cosmétique |
 | `cellPamf` | implemented | 25 | 0 | 0 | 8/8 | 1 | cosmétique |
-| `cellMusicDecodeUtility` | partial | 20 | 0 | 0 | 0/7 | 1 | bloquant probable |
-| `sceNpTus` | implemented | 62 | 0 | 0 | 0/3 | 1 | bloquant probable |
-| `sceNpClans` | implemented | 39 | 0 | 0 | 0/2 | 1 | bloquant probable |
-| `cellBGDLUtility` | stub | 4 | 4 | 0 | 0/1 | 1 | bloquant probable |
-| `cellHttpUtil` | partial | 20 | 14 | 0 | 0/1 | 1 | bloquant probable |
-| `cellL10n` | partial | 165 | 122 | 0 | 0/1 | 1 | bloquant probable |
+| `cellMusicDecodeUtility` | partial | 20 | 0 | 0 | 7/7 | 1 | cosmétique |
+| `sceNpTus` | implemented | 62 | 0 | 0 | 3/3 | 1 | cosmétique |
+| `sceNpClans` | implemented | 39 | 0 | 0 | 2/2 | 1 | cosmétique |
+| `cellBGDLUtility` | stub | 4 | 4 | 0 | 1/1 | 1 | cosmétique |
+| `cellHttpUtil` | partial | 20 | 14 | 0 | 1/1 | 1 | cosmétique |
+| `cellL10n` | partial | 165 | 122 | 0 | 1/1 | 1 | cosmétique |
 | `cellSync` | implemented | 42 | 6 | 0 | 1/1 | 1 | cosmétique |
 | `RPCS3_HLE_LIBRARY` | implemented | 1 | 0 | 0 | - | 0 | cosmétique |
 | `cellApostSrcMini` | absent | 1 | 0 | 0 | - | 0 | cosmétique |
@@ -225,13 +225,13 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellSysutilUnregisterCallback` | lego,ssx | implemented | implemented |
 | `cellVideoOutConfigure` | gta,lego,rc2,ssx | partial | implemented |
 | `cellVideoOutGetDeviceInfo` | gta,lego,rc2 | partial | implemented |
-| `cellVideoOutGetNumberOfDevice` | gta | implemented | absent |
+| `cellVideoOutGetNumberOfDevice` | gta | implemented | implemented |
 | `cellVideoOutGetResolution` | gta,lego,rc2,ssx | implemented | implemented |
 | `cellVideoOutGetResolutionAvailability` | gta,rc2,ssx | implemented | implemented |
 | `cellVideoOutGetState` | gta,lego,rc2,ssx | implemented | implemented |
-| `cellWebBrowserConfig2` | lego | partial | absent |
-| `cellWebBrowserConfigSetFunction2` | lego | partial | absent |
-| `cellWebBrowserEstimate2` | lego | partial | absent |
+| `cellWebBrowserConfig2` | lego | partial | implemented |
+| `cellWebBrowserConfigSetFunction2` | lego | partial | implemented |
+| `cellWebBrowserEstimate2` | lego | partial | implemented |
 
 ### `cellGcmSys` -- 4 jeu(x) : gta, lego, rc2, ssx
 
@@ -365,11 +365,11 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellKbSetCodeType` | ssx | implemented | implemented |
 | `cellKbSetLEDStatus` | ssx | implemented | implemented |
 | `cellKbSetReadMode` | ssx | implemented | implemented |
-| `cellMouseClearBuf` | ssx | implemented | absent |
-| `cellMouseEnd` | ssx | partial | absent |
-| `cellMouseGetDataList` | ssx | partial | absent |
-| `cellMouseGetInfo` | ssx | implemented | absent |
-| `cellMouseInit` | ssx | implemented | absent |
+| `cellMouseClearBuf` | ssx | implemented | implemented |
+| `cellMouseEnd` | ssx | partial | implemented |
+| `cellMouseGetDataList` | ssx | partial | implemented |
+| `cellMouseGetInfo` | ssx | implemented | implemented |
+| `cellMouseInit` | ssx | implemented | implemented |
 | `cellPadEnd` | lego,rc2,ssx | implemented | implemented |
 | `cellPadGetData` | gta,lego,rc2,ssx | implemented | implemented |
 | `cellPadGetInfo2` | gta,lego,rc2,ssx | implemented | implemented |
@@ -421,8 +421,8 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellGameContentPermit` | gta,lego,rc2,ssx | implemented | implemented |
 | `cellGameCreateGameData` | gta,lego,rc2,ssx | implemented | implemented |
 | `cellGameDataCheck` | gta,lego,rc2,ssx | partial | implemented |
-| `cellGameDeleteGameData` | lego | implemented | absent |
-| `cellGameGetDiscContentInfoUpdatePath` | gta | stub | absent |
+| `cellGameDeleteGameData` | lego | implemented | implemented |
+| `cellGameGetDiscContentInfoUpdatePath` | gta | stub | implemented |
 | `cellGameGetParamInt` | gta,rc2,ssx | partial | implemented |
 | `cellGameGetParamString` | gta,lego,rc2,ssx | partial | implemented |
 | `cellGameGetSizeKB` | gta,rc2,ssx | partial | implemented |
@@ -444,22 +444,22 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `sceNpBasicAddBlockListEntry` | rc2,ssx | implemented | absent |
+| `sceNpBasicAddBlockListEntry` | rc2,ssx | implemented | implemented |
 | `sceNpBasicAddFriend` | rc2,ssx | implemented | implemented |
-| `sceNpBasicGetBlockListEntry` | rc2,ssx | stub | absent |
-| `sceNpBasicGetBlockListEntryCount` | rc2,ssx | partial | absent |
+| `sceNpBasicGetBlockListEntry` | rc2,ssx | stub | implemented |
+| `sceNpBasicGetBlockListEntryCount` | rc2,ssx | partial | implemented |
 | `sceNpBasicGetEvent` | rc2,ssx | implemented | implemented |
-| `sceNpBasicGetFriendListEntry` | rc2,ssx | partial | absent |
-| `sceNpBasicGetFriendListEntryCount` | rc2,ssx | partial | absent |
-| `sceNpBasicGetFriendPresenceByNpId2` | rc2 | partial | absent |
+| `sceNpBasicGetFriendListEntry` | rc2,ssx | partial | implemented |
+| `sceNpBasicGetFriendListEntryCount` | rc2,ssx | partial | implemented |
+| `sceNpBasicGetFriendPresenceByNpId2` | rc2 | partial | implemented |
 | `sceNpBasicRegisterContextSensitiveHandler` | rc2 | implemented | implemented |
 | `sceNpBasicRegisterHandler` | ssx | implemented | implemented |
 | `sceNpBasicSetPresenceDetails2` | rc2 | implemented | implemented |
 | `sceNpBasicUnregisterHandler` | rc2,ssx | implemented | implemented |
 | `sceNpDrmIsAvailable` | lego,ssx | implemented | implemented |
-| `sceNpDrmIsAvailable2` | rc2 | partial | absent |
+| `sceNpDrmIsAvailable2` | rc2 | partial | implemented |
 | `sceNpInit` | lego,rc2,ssx | implemented | implemented |
-| `sceNpLookupAbortTransaction` | ssx | implemented | absent |
+| `sceNpLookupAbortTransaction` | ssx | implemented | implemented |
 | `sceNpLookupCreateTitleCtx` | lego,rc2,ssx | implemented | implemented |
 | `sceNpLookupCreateTransactionCtx` | lego,rc2,ssx | implemented | implemented |
 | `sceNpLookupDestroyTitleCtx` | ssx | implemented | implemented |
@@ -468,29 +468,29 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `sceNpLookupNpIdAsync` | rc2,ssx | partial | implemented |
 | `sceNpLookupPollAsync` | rc2,ssx | implemented | implemented |
 | `sceNpLookupTerm` | lego,rc2,ssx | implemented | implemented |
-| `sceNpLookupTitleSmallStorage` | lego | implemented | absent |
-| `sceNpLookupUserProfileWithAvatarSizeAsync` | ssx | implemented | absent |
+| `sceNpLookupTitleSmallStorage` | lego | implemented | implemented |
+| `sceNpLookupUserProfileWithAvatarSizeAsync` | ssx | implemented | implemented |
 | `sceNpManagerGetAccountRegion` | rc2,ssx | implemented | implemented |
 | `sceNpManagerGetChatRestrictionFlag` | rc2,ssx | partial | implemented |
 | `sceNpManagerGetContentRatingFlag` | lego,rc2,ssx | partial | implemented |
-| `sceNpManagerGetEntitlementById` | ssx | stub | absent |
-| `sceNpManagerGetEntitlementIdList` | ssx | stub | absent |
+| `sceNpManagerGetEntitlementById` | ssx | stub | implemented |
+| `sceNpManagerGetEntitlementIdList` | ssx | stub | implemented |
 | `sceNpManagerGetNetworkTime` | ssx | implemented | implemented |
 | `sceNpManagerGetNpId` | lego,rc2,ssx | implemented | implemented |
 | `sceNpManagerGetOnlineId` | ssx | implemented | implemented |
-| `sceNpManagerGetSigninId` | ssx | stub | absent |
+| `sceNpManagerGetSigninId` | ssx | stub | implemented |
 | `sceNpManagerGetStatus` | lego,rc2,ssx | implemented | implemented |
 | `sceNpManagerGetTicket` | rc2,ssx | implemented | implemented |
 | `sceNpManagerGetTicketParam` | ssx | implemented | implemented |
 | `sceNpManagerRegisterCallback` | lego,rc2,ssx | implemented | implemented |
-| `sceNpManagerRequestTicket2` | rc2,ssx | implemented | absent |
-| `sceNpManagerSubSignin` | ssx | stub | absent |
-| `sceNpManagerSubSignout` | ssx | stub | absent |
+| `sceNpManagerRequestTicket2` | rc2,ssx | implemented | implemented |
+| `sceNpManagerSubSignin` | ssx | stub | implemented |
+| `sceNpManagerSubSignout` | ssx | stub | implemented |
 | `sceNpManagerUnregisterCallback` | lego,rc2,ssx | implemented | implemented |
-| `sceNpProfileCallGui` | ssx | stub | absent |
-| `sceNpScoreCreateTitleCtx` | rc2 | implemented | absent |
+| `sceNpProfileCallGui` | ssx | stub | implemented |
+| `sceNpScoreCreateTitleCtx` | rc2 | implemented | implemented |
 | `sceNpScoreInit` | rc2 | implemented | implemented |
-| `sceNpScoreTerm` | rc2 | implemented | absent |
+| `sceNpScoreTerm` | rc2 | implemented | implemented |
 | `sceNpTerm` | lego,ssx | partial | implemented |
 | `sceNpUtilCmpNpId` | ssx | implemented | implemented |
 
@@ -550,56 +550,56 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `_sys_net_errno_loc` | lego,rc2,ssx | implemented | absent |
-| `accept` | lego,rc2,ssx | absent | absent |
-| `bind` | lego,rc2,ssx | absent | absent |
-| `connect` | lego,rc2,ssx | absent | absent |
-| `gethostbyname` | lego,rc2,ssx | absent | absent |
-| `getpeername` | lego,ssx | absent | absent |
-| `getsockname` | rc2,ssx | absent | absent |
-| `getsockopt` | rc2,ssx | absent | absent |
-| `inet_addr` | lego | absent | absent |
-| `inet_aton` | rc2 | absent | absent |
-| `listen` | lego,rc2,ssx | absent | absent |
-| `recv` | lego,rc2,ssx | absent | absent |
-| `recvfrom` | lego,rc2,ssx | absent | absent |
-| `send` | lego,rc2,ssx | absent | absent |
-| `sendto` | lego,rc2,ssx | absent | absent |
-| `setsockopt` | lego,rc2,ssx | absent | absent |
-| `shutdown` | lego,rc2,ssx | absent | absent |
-| `socket` | lego,rc2,ssx | absent | absent |
-| `socketclose` | lego,rc2,ssx | absent | absent |
-| `socketpoll` | rc2,ssx | absent | absent |
-| `socketselect` | rc2 | absent | absent |
-| `sys_net_abort_resolver` | ssx | stub | absent |
-| `sys_net_finalize_network` | rc2,ssx | partial | implemented |
-| `sys_net_free_thread_context` | rc2,ssx | partial | absent |
-| `sys_net_initialize_network_ex` | lego,rc2,ssx | partial | implemented |
+| `_sys_net_errno_loc` | lego,rc2,ssx | implemented | LLE |
+| `accept` | lego,rc2,ssx | absent | LLE |
+| `bind` | lego,rc2,ssx | absent | LLE |
+| `connect` | lego,rc2,ssx | absent | LLE |
+| `gethostbyname` | lego,rc2,ssx | absent | LLE |
+| `getpeername` | lego,ssx | absent | LLE |
+| `getsockname` | rc2,ssx | absent | LLE |
+| `getsockopt` | rc2,ssx | absent | LLE |
+| `inet_addr` | lego | absent | LLE |
+| `inet_aton` | rc2 | absent | LLE |
+| `listen` | lego,rc2,ssx | absent | LLE |
+| `recv` | lego,rc2,ssx | absent | LLE |
+| `recvfrom` | lego,rc2,ssx | absent | LLE |
+| `send` | lego,rc2,ssx | absent | LLE |
+| `sendto` | lego,rc2,ssx | absent | LLE |
+| `setsockopt` | lego,rc2,ssx | absent | LLE |
+| `shutdown` | lego,rc2,ssx | absent | LLE |
+| `socket` | lego,rc2,ssx | absent | LLE |
+| `socketclose` | lego,rc2,ssx | absent | LLE |
+| `socketpoll` | rc2,ssx | absent | LLE |
+| `socketselect` | rc2 | absent | LLE |
+| `sys_net_abort_resolver` | ssx | stub | LLE |
+| `sys_net_finalize_network` | rc2,ssx | partial | LLE |
+| `sys_net_free_thread_context` | rc2,ssx | partial | LLE |
+| `sys_net_initialize_network_ex` | lego,rc2,ssx | partial | LLE |
 
 ### `cellHttp` -- 3 jeu(x) : lego, rc2, ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellHttpClientSetAutoRedirect` | lego | stub | absent |
-| `cellHttpClientSetSslCallback` | lego | stub | absent |
-| `cellHttpClientSetVersion` | lego | stub | absent |
-| `cellHttpCreateClient` | lego | stub | absent |
-| `cellHttpCreateTransaction` | lego | stub | absent |
-| `cellHttpDestroyClient` | lego | stub | absent |
-| `cellHttpDestroyTransaction` | lego | stub | absent |
-| `cellHttpEnd` | lego,ssx | implemented | absent |
-| `cellHttpEndCookie` | lego,ssx | stub | absent |
-| `cellHttpInit` | lego,rc2,ssx | implemented | absent |
-| `cellHttpInitCookie` | lego,ssx | stub | absent |
-| `cellHttpRecvResponse` | lego | stub | absent |
-| `cellHttpRequestAddHeader` | lego | stub | absent |
-| `cellHttpRequestSetContentLength` | lego | stub | absent |
-| `cellHttpResponseGetContentLength` | lego | stub | absent |
-| `cellHttpResponseGetHeader` | lego | stub | absent |
-| `cellHttpResponseGetStatusCode` | lego | stub | absent |
-| `cellHttpSendRequest` | lego | stub | absent |
-| `cellHttpsEnd` | lego,ssx | stub | absent |
-| `cellHttpsInit` | lego,rc2,ssx | partial | absent |
+| `cellHttpClientSetAutoRedirect` | lego | stub | LLE |
+| `cellHttpClientSetSslCallback` | lego | stub | LLE |
+| `cellHttpClientSetVersion` | lego | stub | LLE |
+| `cellHttpCreateClient` | lego | stub | LLE |
+| `cellHttpCreateTransaction` | lego | stub | LLE |
+| `cellHttpDestroyClient` | lego | stub | LLE |
+| `cellHttpDestroyTransaction` | lego | stub | LLE |
+| `cellHttpEnd` | lego,ssx | implemented | LLE |
+| `cellHttpEndCookie` | lego,ssx | stub | LLE |
+| `cellHttpInit` | lego,rc2,ssx | implemented | LLE |
+| `cellHttpInitCookie` | lego,ssx | stub | LLE |
+| `cellHttpRecvResponse` | lego | stub | LLE |
+| `cellHttpRequestAddHeader` | lego | stub | LLE |
+| `cellHttpRequestSetContentLength` | lego | stub | LLE |
+| `cellHttpResponseGetContentLength` | lego | stub | LLE |
+| `cellHttpResponseGetHeader` | lego | stub | LLE |
+| `cellHttpResponseGetStatusCode` | lego | stub | LLE |
+| `cellHttpSendRequest` | lego | stub | LLE |
+| `cellHttpsEnd` | lego,ssx | stub | LLE |
+| `cellHttpsInit` | lego,rc2,ssx | partial | LLE |
 
 ### `cellNetCtl` -- 3 jeu(x) : lego, rc2, ssx
 
@@ -618,22 +618,22 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellRtcConvertUtcToLocalTime` | ssx | implemented | absent |
-| `cellRtcGetCurrentClock` | lego,ssx | implemented | implemented |
-| `cellRtcGetCurrentClockLocalTime` | lego,rc2,ssx | implemented | implemented |
-| `cellRtcGetCurrentTick` | ssx | implemented | implemented |
-| `cellRtcGetTick` | ssx | implemented | absent |
-| `cellRtcGetTime_t` | ssx | implemented | absent |
-| `cellRtcSetTick` | ssx | implemented | implemented |
-| `cellRtcSetTime_t` | ssx | implemented | absent |
+| `cellRtcConvertUtcToLocalTime` | ssx | implemented | LLE |
+| `cellRtcGetCurrentClock` | lego,ssx | implemented | LLE |
+| `cellRtcGetCurrentClockLocalTime` | lego,rc2,ssx | implemented | LLE |
+| `cellRtcGetCurrentTick` | ssx | implemented | LLE |
+| `cellRtcGetTick` | ssx | implemented | LLE |
+| `cellRtcGetTime_t` | ssx | implemented | LLE |
+| `cellRtcSetTick` | ssx | implemented | LLE |
+| `cellRtcSetTime_t` | ssx | implemented | LLE |
 
 ### `cellSsl` -- 3 jeu(x) : lego, rc2, ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellSslCertificateLoader` | lego,rc2,ssx | implemented | absent |
-| `cellSslEnd` | lego,rc2,ssx | partial | absent |
-| `cellSslInit` | lego,rc2,ssx | partial | absent |
+| `cellSslCertificateLoader` | lego,rc2,ssx | implemented | LLE |
+| `cellSslEnd` | lego,rc2,ssx | partial | LLE |
+| `cellSslInit` | lego,rc2,ssx | partial | LLE |
 
 ### `cellSaveData` -- 3 jeu(x) : gta, lego, ssx
 
@@ -653,19 +653,19 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `sceNpCommerce2CreateSessionStart` | ssx | implemented | implemented |
 | `sceNpCommerce2DestroyCtx` | lego,ssx | implemented | implemented |
 | `sceNpCommerce2DestroyGetCategoryContentsResult` | ssx | stub | implemented |
-| `sceNpCommerce2DestroyGetProductInfoListResult` | ssx | stub | absent |
+| `sceNpCommerce2DestroyGetProductInfoListResult` | ssx | stub | implemented |
 | `sceNpCommerce2DestroyGetProductInfoResult` | ssx | stub | implemented |
 | `sceNpCommerce2DestroyReq` | ssx | stub | implemented |
-| `sceNpCommerce2DoCheckoutFinishAsync` | ssx | stub | absent |
-| `sceNpCommerce2DoCheckoutStartAsync` | ssx | stub | absent |
-| `sceNpCommerce2DoDlListFinishAsync` | ssx | stub | absent |
-| `sceNpCommerce2DoDlListStartAsync` | ssx | stub | absent |
-| `sceNpCommerce2DoProductBrowseFinishAsync` | lego,ssx | stub | absent |
-| `sceNpCommerce2DoProductBrowseStartAsync` | lego,ssx | stub | absent |
-| `sceNpCommerce2DoProductCodeFinishAsync` | ssx | stub | absent |
-| `sceNpCommerce2DoProductCodeStartAsync` | ssx | stub | absent |
+| `sceNpCommerce2DoCheckoutFinishAsync` | ssx | stub | implemented |
+| `sceNpCommerce2DoCheckoutStartAsync` | ssx | stub | implemented |
+| `sceNpCommerce2DoDlListFinishAsync` | ssx | stub | implemented |
+| `sceNpCommerce2DoDlListStartAsync` | ssx | stub | implemented |
+| `sceNpCommerce2DoProductBrowseFinishAsync` | lego,ssx | stub | implemented |
+| `sceNpCommerce2DoProductBrowseStartAsync` | lego,ssx | stub | implemented |
+| `sceNpCommerce2DoProductCodeFinishAsync` | ssx | stub | implemented |
+| `sceNpCommerce2DoProductCodeStartAsync` | ssx | stub | implemented |
 | `sceNpCommerce2ExecuteStoreBrowse` | lego | stub | implemented |
-| `sceNpCommerce2GetBGDLAvailability` | ssx | stub | absent |
+| `sceNpCommerce2GetBGDLAvailability` | ssx | stub | implemented |
 | `sceNpCommerce2GetCategoryContentsCreateReq` | ssx | stub | implemented |
 | `sceNpCommerce2GetCategoryContentsGetResult` | ssx | stub | implemented |
 | `sceNpCommerce2GetCategoryContentsStart` | ssx | stub | implemented |
@@ -674,19 +674,19 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `sceNpCommerce2GetContentInfo` | ssx | stub | implemented |
 | `sceNpCommerce2GetGameProductInfo` | ssx | stub | implemented |
 | `sceNpCommerce2GetGameProductInfoFromContentInfo` | ssx | stub | implemented |
-| `sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult` | ssx | stub | absent |
+| `sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult` | ssx | stub | implemented |
 | `sceNpCommerce2GetGameSkuInfoFromGameProductInfo` | ssx | stub | implemented |
 | `sceNpCommerce2GetProductInfoCreateReq` | ssx | stub | implemented |
 | `sceNpCommerce2GetProductInfoGetResult` | ssx | stub | implemented |
-| `sceNpCommerce2GetProductInfoListCreateReq` | ssx | stub | absent |
-| `sceNpCommerce2GetProductInfoListGetResult` | ssx | stub | absent |
-| `sceNpCommerce2GetProductInfoListStart` | ssx | stub | absent |
+| `sceNpCommerce2GetProductInfoListCreateReq` | ssx | stub | implemented |
+| `sceNpCommerce2GetProductInfoListGetResult` | ssx | stub | implemented |
+| `sceNpCommerce2GetProductInfoListStart` | ssx | stub | implemented |
 | `sceNpCommerce2GetProductInfoStart` | ssx | stub | implemented |
 | `sceNpCommerce2Init` | lego,ssx | implemented | implemented |
 | `sceNpCommerce2InitGetCategoryContentsResult` | ssx | stub | implemented |
-| `sceNpCommerce2InitGetProductInfoListResult` | ssx | stub | absent |
+| `sceNpCommerce2InitGetProductInfoListResult` | ssx | stub | implemented |
 | `sceNpCommerce2InitGetProductInfoResult` | ssx | stub | implemented |
-| `sceNpCommerce2SetBGDLAvailability` | ssx | stub | absent |
+| `sceNpCommerce2SetBGDLAvailability` | ssx | stub | implemented |
 | `sceNpCommerce2Term` | ssx | implemented | implemented |
 
 ### `cellSysutilAvconfExt` -- 2 jeu(x) : gta, rc2
@@ -700,43 +700,43 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellSailDescriptorClose` | lego | stub | absent |
-| `cellSailDescriptorOpen` | lego | stub | absent |
-| `cellSailDescriptorSetAutoSelection` | lego | implemented | absent |
-| `cellSailDescriptorSetEs` | lego | stub | absent |
-| `cellSailGraphicsAdapterFinalize` | lego | partial | absent |
-| `cellSailGraphicsAdapterGetFormat` | lego | implemented | absent |
-| `cellSailGraphicsAdapterGetFrame` | lego | partial | absent |
-| `cellSailGraphicsAdapterInitialize` | lego | implemented | absent |
-| `cellSailGraphicsAdapterPtsToTimePosition` | lego | stub | absent |
-| `cellSailGraphicsAdapterSetPreferredFormat` | lego | implemented | absent |
-| `cellSailGraphicsAdapterUpdateAvSync` | lego | stub | absent |
-| `cellSailMemAllocatorInitialize` | lego | implemented | absent |
-| `cellSailPlayerAddDescriptor` | lego | implemented | absent |
-| `cellSailPlayerBoot` | lego | partial | absent |
-| `cellSailPlayerCloseStream` | lego | stub | absent |
-| `cellSailPlayerCreateDescriptor` | lego | partial | absent |
-| `cellSailPlayerDestroyDescriptor` | lego | partial | absent |
-| `cellSailPlayerFinalize` | lego | partial | absent |
-| `cellSailPlayerInitialize` | lego | stub | absent |
-| `cellSailPlayerOpenStream` | lego | stub | absent |
-| `cellSailPlayerRegisterSource` | lego | stub | absent |
-| `cellSailPlayerSetGraphicsAdapter` | lego | implemented | absent |
-| `cellSailPlayerSetRepeatMode` | lego | implemented | absent |
-| `cellSailPlayerSetSoundAdapter` | lego | implemented | absent |
-| `cellSailPlayerStart` | lego | stub | absent |
-| `cellSailPlayerStop` | lego | stub | absent |
-| `cellSailSoundAdapterFinalize` | lego | implemented | absent |
-| `cellSailSoundAdapterGetFormat` | lego | implemented | absent |
-| `cellSailSoundAdapterGetFrame` | lego | partial | absent |
-| `cellSailSoundAdapterInitialize` | lego | implemented | absent |
-| `cellSailSoundAdapterSetPreferredFormat` | lego | implemented | absent |
-| `cellSailSoundAdapterUpdateAvSync` | lego | stub | absent |
-| `cellSailSourceFinalize` | lego | stub | absent |
-| `cellSailSourceInitialize` | lego | stub | absent |
-| `cellSailSourceNotifyCallCompleted` | lego | stub | absent |
-| `cellSailSourceNotifyInputEos` | lego | stub | absent |
-| `cellSailSourceNotifyStreamOut` | lego | stub | absent |
+| `cellSailDescriptorClose` | lego | stub | LLE |
+| `cellSailDescriptorOpen` | lego | stub | LLE |
+| `cellSailDescriptorSetAutoSelection` | lego | implemented | LLE |
+| `cellSailDescriptorSetEs` | lego | stub | LLE |
+| `cellSailGraphicsAdapterFinalize` | lego | partial | LLE |
+| `cellSailGraphicsAdapterGetFormat` | lego | implemented | LLE |
+| `cellSailGraphicsAdapterGetFrame` | lego | partial | LLE |
+| `cellSailGraphicsAdapterInitialize` | lego | implemented | LLE |
+| `cellSailGraphicsAdapterPtsToTimePosition` | lego | stub | LLE |
+| `cellSailGraphicsAdapterSetPreferredFormat` | lego | implemented | LLE |
+| `cellSailGraphicsAdapterUpdateAvSync` | lego | stub | LLE |
+| `cellSailMemAllocatorInitialize` | lego | implemented | LLE |
+| `cellSailPlayerAddDescriptor` | lego | implemented | LLE |
+| `cellSailPlayerBoot` | lego | partial | LLE |
+| `cellSailPlayerCloseStream` | lego | stub | LLE |
+| `cellSailPlayerCreateDescriptor` | lego | partial | LLE |
+| `cellSailPlayerDestroyDescriptor` | lego | partial | LLE |
+| `cellSailPlayerFinalize` | lego | partial | LLE |
+| `cellSailPlayerInitialize` | lego | stub | LLE |
+| `cellSailPlayerOpenStream` | lego | stub | LLE |
+| `cellSailPlayerRegisterSource` | lego | stub | LLE |
+| `cellSailPlayerSetGraphicsAdapter` | lego | implemented | LLE |
+| `cellSailPlayerSetRepeatMode` | lego | implemented | LLE |
+| `cellSailPlayerSetSoundAdapter` | lego | implemented | LLE |
+| `cellSailPlayerStart` | lego | stub | LLE |
+| `cellSailPlayerStop` | lego | stub | LLE |
+| `cellSailSoundAdapterFinalize` | lego | implemented | LLE |
+| `cellSailSoundAdapterGetFormat` | lego | implemented | LLE |
+| `cellSailSoundAdapterGetFrame` | lego | partial | LLE |
+| `cellSailSoundAdapterInitialize` | lego | implemented | LLE |
+| `cellSailSoundAdapterSetPreferredFormat` | lego | implemented | LLE |
+| `cellSailSoundAdapterUpdateAvSync` | lego | stub | LLE |
+| `cellSailSourceFinalize` | lego | stub | LLE |
+| `cellSailSourceInitialize` | lego | stub | LLE |
+| `cellSailSourceNotifyCallCompleted` | lego | stub | LLE |
+| `cellSailSourceNotifyInputEos` | lego | stub | LLE |
+| `cellSailSourceNotifyStreamOut` | lego | stub | LLE |
 
 ### `cellVoice` -- 1 jeu(x) : rc2
 
@@ -748,13 +748,13 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 | `cellVoiceDeletePort` | rc2 | implemented | implemented |
 | `cellVoiceDisconnectIPortFromOPort` | rc2 | partial | implemented |
 | `cellVoiceEnd` | rc2 | implemented | implemented |
-| `cellVoiceGetMuteFlag` | rc2 | implemented | absent |
+| `cellVoiceGetMuteFlag` | rc2 | implemented | implemented |
 | `cellVoiceGetPortInfo` | rc2 | stub | implemented |
 | `cellVoiceInit` | rc2 | partial | implemented |
 | `cellVoiceReadFromOPort` | rc2 | stub | implemented |
-| `cellVoiceResetPort` | rc2 | stub | absent |
-| `cellVoiceSetMuteFlag` | rc2 | implemented | absent |
-| `cellVoiceSetNotifyEventQueue` | rc2 | implemented | absent |
+| `cellVoiceResetPort` | rc2 | stub | implemented |
+| `cellVoiceSetMuteFlag` | rc2 | implemented | implemented |
+| `cellVoiceSetNotifyEventQueue` | rc2 | implemented | implemented |
 | `cellVoiceSetPortAttr` | rc2 | stub | implemented |
 | `cellVoiceStart` | rc2 | implemented | implemented |
 | `cellVoiceStop` | rc2 | implemented | implemented |
@@ -782,72 +782,72 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellUsbdClosePipe` | lego | stub | absent |
-| `cellUsbdControlTransfer` | lego | stub | absent |
+| `cellUsbdClosePipe` | lego | stub | implemented |
+| `cellUsbdControlTransfer` | lego | stub | implemented |
 | `cellUsbdEnd` | lego | stub | implemented |
 | `cellUsbdInit` | lego | stub | implemented |
-| `cellUsbdInterruptTransfer` | lego | stub | absent |
-| `cellUsbdOpenPipe` | lego | stub | absent |
-| `cellUsbdRegisterExtraLdd` | lego | stub | absent |
-| `cellUsbdScanStaticDescriptor` | lego | stub | absent |
-| `cellUsbdSetPrivateData` | lego | stub | absent |
-| `cellUsbdSetThreadPriority2` | lego | stub | absent |
-| `cellUsbdUnregisterExtraLdd` | lego | stub | absent |
+| `cellUsbdInterruptTransfer` | lego | stub | implemented |
+| `cellUsbdOpenPipe` | lego | stub | implemented |
+| `cellUsbdRegisterExtraLdd` | lego | stub | implemented |
+| `cellUsbdScanStaticDescriptor` | lego | stub | implemented |
+| `cellUsbdSetPrivateData` | lego | stub | implemented |
+| `cellUsbdSetThreadPriority2` | lego | stub | implemented |
+| `cellUsbdUnregisterExtraLdd` | lego | stub | implemented |
 
 ### `cellSearchUtility` -- 1 jeu(x) : ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellSearchEnd` | ssx | partial | absent |
-| `cellSearchFinalize` | ssx | partial | absent |
-| `cellSearchGetContentInfoByContentId` | ssx | implemented | absent |
-| `cellSearchGetContentInfoByOffset` | ssx | implemented | absent |
-| `cellSearchGetMusicSelectionContext` | ssx | partial | absent |
-| `cellSearchGetOffsetByContentId` | ssx | implemented | absent |
-| `cellSearchInitialize` | ssx | implemented | absent |
-| `cellSearchStartContentSearch` | ssx | partial | absent |
-| `cellSearchStartContentSearchInList` | ssx | partial | absent |
-| `cellSearchStartListSearch` | ssx | partial | absent |
+| `cellSearchEnd` | ssx | partial | implemented |
+| `cellSearchFinalize` | ssx | partial | implemented |
+| `cellSearchGetContentInfoByContentId` | ssx | implemented | implemented |
+| `cellSearchGetContentInfoByOffset` | ssx | implemented | implemented |
+| `cellSearchGetMusicSelectionContext` | ssx | partial | implemented |
+| `cellSearchGetOffsetByContentId` | ssx | implemented | implemented |
+| `cellSearchInitialize` | ssx | implemented | implemented |
+| `cellSearchStartContentSearch` | ssx | partial | implemented |
+| `cellSearchStartContentSearchInList` | ssx | partial | implemented |
+| `cellSearchStartListSearch` | ssx | partial | implemented |
 
 ### `cellMic` -- 1 jeu(x) : ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellMicClose` | ssx | implemented | absent |
-| `cellMicEnd` | ssx | partial | absent |
-| `cellMicGetSignalState` | ssx | partial | absent |
-| `cellMicInit` | ssx | implemented | absent |
-| `cellMicIsAttached` | ssx | partial | absent |
-| `cellMicOpen` | ssx | implemented | absent |
-| `cellMicRead` | ssx | implemented | absent |
-| `cellMicSetSignalAttr` | ssx | stub | absent |
-| `cellMicStart` | ssx | implemented | absent |
+| `cellMicClose` | ssx | implemented | implemented |
+| `cellMicEnd` | ssx | partial | implemented |
+| `cellMicGetSignalState` | ssx | partial | implemented |
+| `cellMicInit` | ssx | implemented | implemented |
+| `cellMicIsAttached` | ssx | partial | implemented |
+| `cellMicOpen` | ssx | implemented | implemented |
+| `cellMicRead` | ssx | implemented | implemented |
+| `cellMicSetSignalAttr` | ssx | stub | implemented |
+| `cellMicStart` | ssx | implemented | implemented |
 
 ### `cellAdec` -- 1 jeu(x) : ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellAdecClose` | ssx | implemented | absent |
-| `cellAdecDecodeAu` | ssx | implemented | absent |
-| `cellAdecEndSeq` | ssx | implemented | absent |
-| `cellAdecGetPcm` | ssx | implemented | absent |
-| `cellAdecGetPcmItem` | ssx | implemented | absent |
-| `cellAdecOpen` | ssx | implemented | absent |
-| `cellAdecQueryAttr` | ssx | implemented | absent |
-| `cellAdecStartSeq` | ssx | implemented | absent |
+| `cellAdecClose` | ssx | implemented | refused |
+| `cellAdecDecodeAu` | ssx | implemented | refused |
+| `cellAdecEndSeq` | ssx | implemented | refused |
+| `cellAdecGetPcm` | ssx | implemented | refused |
+| `cellAdecGetPcmItem` | ssx | implemented | refused |
+| `cellAdecOpen` | ssx | implemented | refused |
+| `cellAdecQueryAttr` | ssx | implemented | refused |
+| `cellAdecStartSeq` | ssx | implemented | refused |
 
 ### `cellCelpEnc` -- 1 jeu(x) : ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellCelpEncClose` | ssx | stub | absent |
-| `cellCelpEncEncodeFrame` | ssx | stub | absent |
-| `cellCelpEncEnd` | ssx | stub | absent |
-| `cellCelpEncGetAu` | ssx | stub | absent |
-| `cellCelpEncOpen` | ssx | stub | absent |
-| `cellCelpEncQueryAttr` | ssx | stub | absent |
-| `cellCelpEncStart` | ssx | stub | absent |
-| `cellCelpEncWaitForOutput` | ssx | stub | absent |
+| `cellCelpEncClose` | ssx | stub | refused |
+| `cellCelpEncEncodeFrame` | ssx | stub | refused |
+| `cellCelpEncEnd` | ssx | stub | refused |
+| `cellCelpEncGetAu` | ssx | stub | refused |
+| `cellCelpEncOpen` | ssx | stub | refused |
+| `cellCelpEncQueryAttr` | ssx | stub | refused |
+| `cellCelpEncStart` | ssx | stub | refused |
+| `cellCelpEncWaitForOutput` | ssx | stub | refused |
 
 ### `cellPamf` -- 1 jeu(x) : lego
 
@@ -866,46 +866,46 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellMusicDecodeFinalize2` | ssx | partial | absent |
-| `cellMusicDecodeGetContentsId2` | ssx | partial | absent |
-| `cellMusicDecodeGetDecodeStatus2` | ssx | partial | absent |
-| `cellMusicDecodeInitialize2` | ssx | implemented | absent |
-| `cellMusicDecodeRead2` | ssx | implemented | absent |
-| `cellMusicDecodeSetDecodeCommand2` | ssx | implemented | absent |
-| `cellMusicDecodeSetSelectionContext2` | ssx | partial | absent |
+| `cellMusicDecodeFinalize2` | ssx | partial | implemented |
+| `cellMusicDecodeGetContentsId2` | ssx | partial | implemented |
+| `cellMusicDecodeGetDecodeStatus2` | ssx | partial | implemented |
+| `cellMusicDecodeInitialize2` | ssx | implemented | implemented |
+| `cellMusicDecodeRead2` | ssx | implemented | implemented |
+| `cellMusicDecodeSetDecodeCommand2` | ssx | implemented | implemented |
+| `cellMusicDecodeSetSelectionContext2` | ssx | partial | implemented |
 
 ### `sceNpTus` -- 1 jeu(x) : rc2
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `sceNpTusCreateTitleCtx` | rc2 | implemented | absent |
-| `sceNpTusInit` | rc2 | implemented | absent |
-| `sceNpTusTerm` | rc2 | implemented | absent |
+| `sceNpTusCreateTitleCtx` | rc2 | implemented | implemented |
+| `sceNpTusInit` | rc2 | implemented | implemented |
+| `sceNpTusTerm` | rc2 | implemented | implemented |
 
 ### `sceNpClans` -- 1 jeu(x) : rc2
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `sceNpClansInit` | rc2 | implemented | absent |
-| `sceNpClansTerm` | rc2 | implemented | absent |
+| `sceNpClansInit` | rc2 | implemented | implemented |
+| `sceNpClansTerm` | rc2 | implemented | implemented |
 
 ### `cellBGDLUtility` -- 1 jeu(x) : ssx
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellBGDLGetInfo2` | ssx | stub | absent |
+| `cellBGDLGetInfo2` | ssx | stub | implemented |
 
 ### `cellHttpUtil` -- 1 jeu(x) : lego
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `cellHttpUtilParseUri` | lego | implemented | absent |
+| `cellHttpUtilParseUri` | lego | implemented | LLE |
 
 ### `cellL10n` -- 1 jeu(x) : rc2
 
 | fonction | jeux | RPCS3 | chez nous |
 |---|---|---|---|
-| `L10nConvertStr` | rc2 | implemented | absent |
+| `L10nConvertStr` | rc2 | implemented | implemented |
 
 ### `cellSync` -- 1 jeu(x) : ssx
 
@@ -1001,16 +1001,16 @@ ou rien.
 | `cellGcmSys` | `cellGcmSetDefaultFifoSize` | 3 | stub | LLE |
 | `cellGcmSys` | `cellGcmSetTileInfo` | 3 | implemented | LLE |
 | `cellGcmSys` | `cellGcmUnbindTile` | 3 | implemented | LLE |
-| `cellHttp` | `cellHttpInit` | 3 | implemented | absent |
-| `cellHttp` | `cellHttpsInit` | 3 | partial | absent |
+| `cellHttp` | `cellHttpInit` | 3 | implemented | LLE |
+| `cellHttp` | `cellHttpsInit` | 3 | partial | LLE |
 | `cellNetCtl` | `cellNetCtlGetInfo` | 3 | stub | implemented |
 | `cellNetCtl` | `cellNetCtlInit` | 3 | implemented | implemented |
 | `cellNetCtl` | `cellNetCtlNetStartDialogLoadAsync` | 3 | implemented | implemented |
 | `cellNetCtl` | `cellNetCtlNetStartDialogUnloadAsync` | 3 | implemented | implemented |
-| `cellRtc` | `cellRtcGetCurrentClockLocalTime` | 3 | implemented | implemented |
-| `cellSsl` | `cellSslCertificateLoader` | 3 | implemented | absent |
-| `cellSsl` | `cellSslEnd` | 3 | partial | absent |
-| `cellSsl` | `cellSslInit` | 3 | partial | absent |
+| `cellRtc` | `cellRtcGetCurrentClockLocalTime` | 3 | implemented | LLE |
+| `cellSsl` | `cellSslCertificateLoader` | 3 | implemented | LLE |
+| `cellSsl` | `cellSslEnd` | 3 | partial | LLE |
+| `cellSsl` | `cellSslInit` | 3 | partial | LLE |
 | `cellSysmodule` | `cellSysmoduleUnloadModule` | 3 | implemented | LLE |
 | `cellSysutil` | `cellAudioOutGetSoundAvailability` | 3 | partial | implemented |
 | `cellSysutil` | `cellSaveDataAutoLoad2` | 3 | implemented | implemented |
@@ -1040,21 +1040,21 @@ ou rien.
 | `sys_fs` | `cellFsRename` | 3 | partial | LLE |
 | `sys_fs` | `cellFsRmdir` | 3 | partial | LLE |
 | `sys_io` | `cellPadEnd` | 3 | implemented | implemented |
-| `sys_net` | `_sys_net_errno_loc` | 3 | implemented | absent |
-| `sys_net` | `accept` | 3 | - | absent |
-| `sys_net` | `bind` | 3 | - | absent |
-| `sys_net` | `connect` | 3 | - | absent |
-| `sys_net` | `gethostbyname` | 3 | - | absent |
-| `sys_net` | `listen` | 3 | - | absent |
-| `sys_net` | `recv` | 3 | - | absent |
-| `sys_net` | `recvfrom` | 3 | - | absent |
-| `sys_net` | `send` | 3 | - | absent |
-| `sys_net` | `sendto` | 3 | - | absent |
-| `sys_net` | `setsockopt` | 3 | - | absent |
-| `sys_net` | `shutdown` | 3 | - | absent |
-| `sys_net` | `socket` | 3 | - | absent |
-| `sys_net` | `socketclose` | 3 | - | absent |
-| `sys_net` | `sys_net_initialize_network_ex` | 3 | partial | implemented |
+| `sys_net` | `_sys_net_errno_loc` | 3 | implemented | LLE |
+| `sys_net` | `accept` | 3 | - | LLE |
+| `sys_net` | `bind` | 3 | - | LLE |
+| `sys_net` | `connect` | 3 | - | LLE |
+| `sys_net` | `gethostbyname` | 3 | - | LLE |
+| `sys_net` | `listen` | 3 | - | LLE |
+| `sys_net` | `recv` | 3 | - | LLE |
+| `sys_net` | `recvfrom` | 3 | - | LLE |
+| `sys_net` | `send` | 3 | - | LLE |
+| `sys_net` | `sendto` | 3 | - | LLE |
+| `sys_net` | `setsockopt` | 3 | - | LLE |
+| `sys_net` | `shutdown` | 3 | - | LLE |
+| `sys_net` | `socket` | 3 | - | LLE |
+| `sys_net` | `socketclose` | 3 | - | LLE |
+| `sys_net` | `sys_net_initialize_network_ex` | 3 | partial | LLE |
 
 ## 3. Syscalls lv2
 
@@ -1300,21 +1300,7 @@ qu'un prochain portage ne decouvre pas le manque en pleine session.
 
 ### 7.1 Modules importes par nos jeux et entierement non servis
 
-| rang | module | jeux | fns importees | lesquels |
-|---|---|---|---|---|
-| 1 | `cellHttp` | 3 | 20 | lego, rc2, ssx |
-| 2 | `cellSsl` | 3 | 3 | lego, rc2, ssx |
-| 3 | `cellSail` | 1 | 37 | lego |
-| 4 | `cellSearchUtility` | 1 | 10 | ssx |
-| 5 | `cellMic` | 1 | 9 | ssx |
-| 6 | `cellAdec` | 1 | 8 | ssx |
-| 7 | `cellCelpEnc` | 1 | 8 | ssx |
-| 8 | `cellMusicDecodeUtility` | 1 | 7 | ssx |
-| 9 | `sceNpTus` | 1 | 3 | rc2 |
-| 10 | `sceNpClans` | 1 | 2 | rc2 |
-| 11 | `cellBGDLUtility` | 1 | 1 | ssx |
-| 12 | `cellHttpUtil` | 1 | 1 | lego |
-| 13 | `cellL10n` | 1 | 1 | rc2 |
+_Aucun module importe n'est entierement absent._
 
 ### 7.2 Estimation : ce qu'un titre PS3 typique appelle
 
@@ -1325,35 +1311,35 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | rang | module | fns RPCS3 | stubs RPCS3 | nous | jeux | pourquoi |
 |---|---|---|---|---|---|---|
 | 1 | `sys_fs` | 82 | 50 | 0 | 4 | toute lecture de fichier passe par lui ; nos jeux l'importent deja |
-| 2 | `cellSysutil` | 220 | 48 | 59 | 4 | file de callbacks, cxml (31 symboles), resolution video |
-| 3 | `cellGcmSys` | 100 | 37 | 8 | 4 | initialisation graphique ; deja importe par les quatre |
+| 2 | `cellSysutil` | 220 | 48 | 64 | 4 | file de callbacks, cxml (31 symboles), resolution video |
+| 3 | `cellGcmSys` | 100 | 37 | 10 | 4 | initialisation graphique ; deja importe par les quatre |
 | 4 | `cellSaveData` | 12 | 8 | 2 | 3 | sauvegarde : premier ecran de presque tout titre |
-| 5 | `cellGame` | 15 | 2 | 10 | 4 | PARAM.SFO, game data, disque |
-| 6 | `sys_io` | 52 | 0 | 32 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
+| 5 | `cellGame` | 15 | 2 | 12 | 4 | PARAM.SFO, game data, disque |
+| 6 | `sys_io` | 52 | 0 | 37 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
 | 8 | `cellSpurs` | 141 | 44 | 15 | 3 | job system ; deja importe par trois ports |
 | 9 | `cellFont` | 85 | 69 | 0 | 0 | texte a l'ecran hors GCM |
-| 10 | `cellSearchUtility` | 21 | 0 | 0 | 1 | cellSearch : recherche de contenu / scenes |
+| 10 | `cellSearchUtility` | 21 | 0 | 10 | 1 | cellSearch : recherche de contenu / scenes |
 | 11 | `cellMusicUtility` | 22 | 0 | 0 | 0 | lecteur de musique du menu |
 | 12 | `sceNpTrophy` | 22 | 7 | 14 | 4 | trophees ; importe par trois ports |
 | 13 | `cellHttp` | 123 | 120 | 0 | 3 | multijoueur, DLC, telemetrie |
 | 14 | `cellSsl` | 99 | 96 | 0 | 3 | TLS au-dessus de cellHttp |
 | 15 | `libvdec` | 20 | 5 | 11 | 0 | cellVdec : videos d'intro |
-| 16 | `cellPamf` | 25 | 0 | 8 | 1 | demux des videos |
-| 17 | `cellAdec` | 10 | 0 | 0 | 1 | audio des videos |
-| 18 | `cellMic` | 42 | 22 | 0 | 1 | micro ; jeux de chant |
+| 16 | `cellPamf` | 25 | 0 | 25 | 1 | demux des videos |
+| 17 | `cellAdec` | 10 | 0 | 10 | 1 | audio des videos |
+| 18 | `cellMic` | 42 | 22 | 9 | 1 | micro ; jeux de chant |
 | 19 | `cellCamera` | 43 | 18 | 0 | 0 | camera ; jeux de danse |
 | 20 | `libgem` | 38 | 0 | 0 | 0 | cellGem : PS Move |
-| 21 | `cellL10n` | 165 | 122 | 4 | 1 | conversion de codepages japonais/chinois |
-| 22 | `cellUsbd` | 29 | 29 | 2 | 1 | peripheriques USB |
+| 21 | `cellL10n` | 165 | 122 | 5 | 1 | conversion de codepages japonais/chinois |
+| 22 | `cellUsbd` | 29 | 29 | 11 | 1 | peripheriques USB |
 | 23 | `cellDaisy` | 52 | 0 | 0 | 0 | cellFs asynchrone |
-| 24 | `cellFiber` | 47 | 43 | 28 | 0 | fibres ; utilise par cellSpurs et les jeux Naughty Dog |
+| 24 | `cellFiber` | 47 | 43 | 48 | 0 | fibres ; utilise par cellSpurs et les jeux Naughty Dog |
 | 25 | `cellSync2` | 32 | 28 | 14 | 1 | synchronisation SPU/PPU de seconde generation |
 | 26 | `cellSheap` | 18 | 18 | 0 | 0 | tas SPU |
-| 27 | `cellVoice` | 35 | 14 | 21 | 1 | voix temps reel |
+| 27 | `cellVoice` | 35 | 14 | 25 | 1 | voix temps reel |
 | 28 | `libsnd3` | 50 | 50 | 0 | 0 | synthese audio |
 | 29 | `libsynth2` | 17 | 17 | 0 | 0 | synthese audio |
 | 31 | `cellPrintUtility` | 14 | 14 | 0 | 0 | impression / captures |
-| 32 | `cellBGDLUtility` | 4 | 4 | 0 | 1 | cellBgdl : telechargement en arriere-plan |
+| 32 | `cellBGDLUtility` | 4 | 4 | 1 | 1 | cellBgdl : telechargement en arriere-plan |
 | 33 | `cellSubDisplay` | 11 | 8 | 0 | 0 | PSP/Vita comme second ecran |
 | 34 | `cellCrossController` | 1 | 1 | 0 | 0 | Cross-Controller |
 | 35 | `cellRtcAlarm` | 5 | 5 | 0 | 0 | reveils programmes |
