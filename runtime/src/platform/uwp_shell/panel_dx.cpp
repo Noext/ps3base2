@@ -400,7 +400,13 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
     /* 0.8.272.0: le chemin GPU n'est pris que si TOUT le quad est pret;
      * sinon on laisse tomber sur le scaler CPU plus bas (avant, le bloc
      * presentait un buffer vide en pretendant avoir reussi). */
-    const bool quad_ok = g_src_tex && g_fs_ready && g_src_srv && g_fs_vb && g_fs_layout && g_fs_rs && g_fs_blend && g_fs_samp &&
+    /* 0.8.275.0: le quad plein ecran dessine mais ne se voit pas a l ecran
+     * (capture uniformement noire, Present OK). On repasse par le scaler
+     * bilineaire CPU, deja utilise en 0.8.151/0.8.222 et qui remplissait
+     * l ecran, pour livrer le plein ecran MAINTENANT. GOWA_QUAD=1 rallume le
+     * quad (diagnostic). */
+    static const bool use_quad = std::getenv("GOWA_QUAD") != nullptr;
+    const bool quad_ok = use_quad && g_src_tex && g_fs_ready && g_src_srv && g_fs_vb && g_fs_layout && g_fs_rs && g_fs_blend && g_fs_samp &&
                          src_w == 1280 && src_h == 720;
     if (quad_ok) {
         const auto t0 = std::chrono::steady_clock::now();
