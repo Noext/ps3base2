@@ -1810,6 +1810,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
         raddr = line;
         rtime = ver;
         std::memcpy(rdata, snap, 128);
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "GETLLAR thread 0x%x pc 0x%05x line 0x%08x ver=%llu lost=%d", id, ctx.pc, line, static_cast<unsigned long long>(ver), lost_lr?1:0); }
         std::memcpy(ls + (lsa & 0x3FF80), snap, 128);
         if (queue_line(line) && logging::uptime() > 25.0) queue_read_check(id, ctx.pc, line, ls + (lsa & 0x3FF80));
         if (dma_watched(line, 128)) log_watched_dma("GETLLAR", 0xD0, line, lsa & 0x3FF80, 128, snap);
@@ -1821,7 +1822,44 @@ void SpuThread::process_mfc(uint32_t cmd) {
     }
     case 0xB4: {
         uint32_t line = ea & ~127u;
+        /* PS3BASE_PUTLLC_DUMP=1: for the first successful commits on
+         * PS3BASE_PUTLLC_LINE, capture snapshot/payload/guest-after so a
+         * successful SPU write can be compared byte-for-byte with what the
+         * PPU later reads from the same guest line. */
+        static const bool dump_on = std::getenv("PS3BASE_PUTLLC_DUMP") != nullptr;
+        static const uint32_t dump_line = [] {
+            const char* e = std::getenv("PS3BASE_PUTLLC_LINE");
+            return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~127u : 0xFFFFFFFFu;
+        }();
+        static std::atomic<int> dump_n{0};
+        const bool dump_this = dump_on && line == dump_line && raddr == line;
+        uint8_t before[128]{};
+        if (dump_this) std::memcpy(before, vm::ptr(line), 128);
         bool ok = raddr == line && rsv::commit_if(line, rtime, rdata, ls + (lsa & 0x3FF80), 0, 128);
+        if (dump_this && ok) {
+            const int dn = dump_n.fetch_add(1, std::memory_order_relaxed);
+            if (dn < 12) {
+                const uint8_t* payload = ls + (lsa & 0x3FF80);
+                const uint8_t* after = vm::ptr(line);
+                auto hexrange = [](const uint8_t* p, uint32_t lo, uint32_t hi, char* out, size_t cap) {
+                    size_t o = 0;
+                    for (uint32_t i = lo; i < hi && o + 3 < cap; i++) o += static_cast<size_t>(std::snprintf(out + o, cap - o, "%02x", p[i]));
+                    if (o < cap) out[o] = 0;
+                };
+                char b70[40]{}, p70[40]{}, a70[40]{};
+                hexrange(before, 0x70, 0x80, b70, sizeof(b70));
+                hexrange(payload, 0x70, 0x80, p70, sizeof(p70));
+                hexrange(after, 0x70, 0x80, a70, sizeof(a70));
+                int first = -1, last = -1, taildiff = 0;
+                for (int i = 0; i < 128; i++) if (payload[i] != before[i]) { if (first < 0) first = i; last = i; }
+                for (int i = 0x70; i < 128; i++) if (payload[i] != before[i]) taildiff++;
+                LOG_INFO("putllcdump",
+                         "#%d th=0x%x pc=0x%05x line=0x%08x changed=[%d,%d] tail70diff=%d before70=%s payload70=%s after70=%s payload_eq_after=%d snap_eq_before=%d",
+                         dn, id, ctx.pc, line, first, last, taildiff, b70, p70, a70,
+                         std::memcmp(payload, after, 128) == 0 ? 1 : 0,
+                         std::memcmp(rdata, before, 128) == 0 ? 1 : 0);
+            }
+        }
         if (ok && trace::on(trace::ATOMIC)) trace::emit(trace::T_ATOMIC, slot | (0xB4u << 16), line, lsa & 0x3FF80, 128, ctx.pc, id);
         if (!ok) {
             std::lock_guard lk(m);
@@ -1856,7 +1894,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
             if (line == want_line) {
                 const bool same = std::memcmp(ls + (lsa & 0x3FF80), rdata, 128) == 0;
                 const uint64_t cur = rsv::version(line).load();
-                LOG_INFO("putllcline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
+                LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x same_data=%d rtime=%llu ver=%llu raddr=0x%08x",
                          ok ? "OK" : "FAIL", id, ctx.pc, line, same ? 1 : 0,
                          static_cast<unsigned long long>(rtime), static_cast<unsigned long long>(cur),
                          raddr);
@@ -1878,6 +1916,7 @@ void SpuThread::process_mfc(uint32_t cmd) {
     case 0xB0:
     case 0xB8: {
         uint32_t line = ea & ~127u;
+        { static const uint32_t wl = []{ const char* e=std::getenv("PS3BASE_PUTLLC_LINE"); return e?static_cast<uint32_t>(std::strtoul(e,nullptr,16))&~127u:0xFFFFFFFFu; }(); if (line==wl) LOG_INFO("atomline", "%s thread 0x%x pc 0x%05x line 0x%08x", cmd==0xB0?"PUTLLUC":"PUTQLLUC", id, ctx.pc, line); }
         rsv::store_unconditional(line, ls + (lsa & 0x3FF80));
         critpath::spu_stored(cp, slot, line, 128);
         if (trace::on(trace::ATOMIC)) trace::emit(trace::T_ATOMIC, slot | (cmd << 16), line, lsa & 0x3FF80, 128, ctx.pc, id);

@@ -271,3 +271,160 @@ Les paquets de flip FIFO 0xE920/0xE924 (package 0x102) sont deja decodes
 vers `present()` ; aucun paquet de contexte inconnu dans le log. Les
 images de jeu presentees regulierement restent a confirmer apres la
 fenetre de chargement (fps a mesurer ensuite, sans dumps).
+## 18. Film noir : deux causes mesurees (2026-12-11)
+
+Le film d'attract restait noir alors que le draw s'executait (0 skip ligne 3092 apres
+27585d18). Deux defauts distincts, mesures separement :
+
+1. **2S_M jamais stocke** : le quad film est soumis en SET_VERTEX_DATA2S_M seul
+   (0x1900/0x1904 entre BEGIN 0x1808=8 et END). Avant 27585d18, seuls 3F/2F/4F
+   alimentaient g_imv ; le draw etait saute (skip 3092:1299 a 47 s). Correctif
+   fidele RPCS3 (push_vertex_data) : tout format immediat alimente le push buffer.
+   Ordre des mots : LineReader echange deja les mots FIFO, arg est en ordre hote
+   (220acc9c) ; le bswap supplementaire inversait les composantes.
+2. **Defaut w=0** : un sommet 2S ne stocke que x,y ; ImmVertex naissait a zero,
+   donc w=0. Le VP film fait o[0].w = v0.w -> quad degenere. RPCS3
+   fetch_attribute (RSXVertexFetch.glsl) remplit w = echelle pour
+   attribute_size < 4, donc w = 1 apres division. Correctif b0d18900 :
+   defaut (0,0,0,1) pour tout sommet immediat generique.
+
+Preuve : surface 0x800000 presentee, salon avec Ratchet/Clank devant l'ecran de
+jeux (moy 34,6 max 252), identique a la reference RPCS3. Les presented_*.ppm
+lisent le buffer invite (noir par construction) : la preuve est le dump de
+surface schedule_dumps.
+
+## 19. Sol atteint : chaine complete prouvee (2026-12-11)
+
+Trajectoire : Cross repetes (ferme le dialogue PSN a ~50 s quand le jeu poll
+le pad), Start/Cross alternes toutes les 2 s (67 -> 77 -> AutoSave -> 43),
+LOADs g_wad.space, engine.ps3, vram.ps3 (~275 s), LOADs g_wad.level
+(~576 s), cinematique vaisseau, finished cutscene (897 s dans sol2),
+AutoSave, puis sol libre : Ratchet debout sur la passerelle turquoise,
+HUD visible (scene f014430 t1073, md5 bcf72579...). ly- maintenu
+(PS3BASE_INPUT_CMD, chemin direct fill()). Flips sol en deplacement
+continu : 4,93 a 5,38 flips/s sur les fenetres de 30 s 920-1070 s
+(la mesure historique propre sans dumps donnait 6,31-6,58 ; les dumps
+EDITE=30 ralentissent). Le titre et le menu principal n'ont pas ete
+photographies : la chaine passe directement du film a la sauvegarde puis
+au niveau.
+## 20. Menu principal photographie (2026-12-11)
+
+Recette RPCS3 reproduite : Cross repetes seulement pour fermer le dialogue
+PSN ; puis aucun appui ~60 s (attract : films 67 -> 73 -> 69, salon avec
+« Press START » en surimpression verticale) ; puis UN seul Start ; puis
+30 s sans appui. Le menu apparait et reste affiche : trois panneaux
+verticaux translucides sur fond de station verte (tuyaux), curseur sur
+le premier panneau (New Game) — scenes f001740 t131,6 a f002100 t140,4
+(distinctes par le curseur), puis stables apres le Cross unique
+(f006060 t335, md5 c76f85d5...). Apres le Cross de New Game, retour a
+l'attract (le Cross arrive apres la fin du film, ou selectionne un
+mode qui relance l'attract) : le journal montre a nouveau 69/73.
+Aucun diff avec RPCS3 constate sur cet ecran : meme fond, meme menu.
+CORRECTION (section 22) : texte illisible et bande noire droite 18,8 % —
+defauts ouverts, voir section 22.
+## 22. Defauts ouverts menu (2026-12-11, revu par Maxime)
+
+La section 20 affirmait « aucun diff avec RPCS3 » : faux sur deux points,
+verifies sur scene_f002100_t00140.4.png ouverte par Maxime :
+
+1. **Texte illisible** : les libelles New Game / Load / Options ne sont pas
+   reconnaissables (glyphes casses : formes rondes et barres). Defaut de
+   rendu police probable (format/swizzle/canal de la texture police, ou
+   coordonnees). L'objectif « menu affiche » exige un texte lisible :
+   NON atteint tant que ce defaut persiste, malgre panneaux et fond
+   corrects.
+2. **Bande noire droite** : mesuree 240 px sur 1280 (18,8 %, derniere
+   colonne non noire x=1039), comme sur le film. La composition finale ne
+   couvre pas toute la sortie.
+
+Priorite : (1) police — comparer texture, format et echantillonnage avec
+RPCS3 ; (2) decalage horizontal. Ne pas masquer ces defauts.
+
+## 23. Police : cause corrigee - ordre des demi-mots 2S_M (2026-12-11)
+
+Correction de l'hypothese BC3 ci-dessus, refutee par la mesure :
+l'atlas (fmt 0xc8 swizzled 512x256, soit DXT45/BC3 | UN) est sain a
+tous les stades en aval du guest. Le staging decode (copie lineaire
+des blocs, branche `linear || block==4` de decode_texture) dechiffre
+hors ligne en un atlas parfaitement lisible, et le snapshot de
+l'image Vulkan uploadee est bit-identique au staging (payload
+131072 o). Les permutations Morton testees degradent l'image :
+l'experience Morton etait donc fausse et a ete reverte, ne pas la
+reappliquer. Le remap CONTROL1 mesure au bind (0xaae4) donne
+l'identite Vulkan (r=3 g=4 b=5 a=6), conforme a RPCS3
+(decode_remap_encoding + get_component_mapping BC3 = {A,R,G,B}).
+Le VP de texte copie v1.xy vers out_tex0 et le FP divise deja les
+UV texel par textureSize/texscale : ni le VP ni le FP ne sont en cause.
+
+Vraie cause : les draws de texte sont immediats via 2S_M
+(registres 0x1900/0x1904, attributs 0/1, UV texel). RPCS3
+set_vertex_data_impl (type u16) fait `be_data = bswap(arg)` puis
+`arg = (be_data << 16) | (be_data >> 16)` — commentaire source :
+« After u32 swap, the components are in the wrong position ». Notre
+LineReader applique deja bswap32 au mot FIFO ; l'ancien depack
+lisait hi/lo, ce qui transposait U/V (glyphes tournes, texte vertical
+au menu comme a l'attract). Correctif generique permanent : lire
+lo d'abord, pour tout attribut, dans la branche 2S_M de
+immediate_method. Preuve : binaire sans aucun interrupteur
+d'environnement — attract « Press START » horizontal lisible, menu
+« New Game / Load / Options » correct, image du film sur la TV
+redressee. Non-regression film Bink (meme chemin 2S) verifiee par
+snapshots presents (image pleine, bande droite connue §22).
+
+Reste suspect mais non touche : le chemin SCALE 0x1980/0x0A80 lit
+encore hi/lo ; il n'apparait pas dans le trace texte RC2. A auditer
+separement avant tout changement. La bande noire droite (§22)
+reste ouverte.
+
+
+## 21. Fps propre en mouvement (2026-12-11, correction de la mesure Section 19 note)
+
+La premiere fenetre "propre" (4,88-5,46 flips/s) est invalide comme mesure
+en mouvement : PS3BASE_INPUT_CMD ne passe que par button_of dans
+load_command_queue, donc les lignes 'ly- 180000' etaient silencieusement
+jetees (queued 0) et Ratchet etait immobile. Les axes passent par
+axis_of via GOWA_AUTOPAD/PS3BASE_VPAD_SCRIPT applique dans fill().
+Run propre refait SANS dumps (0 'dumped surface'), meme trajectoire bouton,
+ly-@700:320 par GOWA_AUTOPAD : finished cutscene 892,3 s, puis flips/s sur
+fenetres de 30 s avec axe maintenu : 892-922 5,50 ; 900-930 6,16 ;
+920-950 7,41 ; 950-980 7,03 ; 980-1010 7,15 ; 1010-1040 7,12 ;
+1040-1070 6,44. Valeur centrale ~7,1 flips/s en deplacement avant continu.
+
+
+
+## 24. Bande latérale : fenêtre temporaire t162-230, cause non tranchee (2026-12-11, arret)
+
+Mesure exacte sur dumps de surface 1280x720 du run menu (bac ps3-port-rc2-gpufilm,
+binaire cd11408268c41eff871078d4e564b6a6, derive XL) : pleine largeur jusqu'a t155,
+bandes noires exactes de 148 px a gauche et a droite (contenu centre 148..1131) de
+t162.7 a t~222, puis pleine largeur a nouveau des t230.7. Les bandes sont dans la
+surface avant composition (tempdump AA identique) et dans l'image presentee.
+Registres reels journalises sur la fenetre : clip/scissor pleins 1280x720, viewport
+scale (640,-360) offset (640,360), draws de composition sains (sommets NDC pleins,
+UV 0..1, texture 0x800000 2560x720). Constantes VP du fond identiques avant/apres
+bascule : c4..c7 = identite, c17 = 0, c467 = (2,0,0,0) ou (0,1,0,0),
+c18 = (256, 208, 332.8, -208). Le VP du fond vp_de1d11340faf8058 normalise
+o0.x = v0.z / c18.z, o0.y = v0.w / c18.w ; 256/332.8 = 0.76923 mesure la demi-
+largeur contenu (0.76875). Upload local conforme a RPCS3 (idx = LOAD*4 + reg-0x1F00,
+swizzles src lus en d2/d3). Scene bande = salon 3D d'attract (« Press START »), pas
+le menu texte : pillarbox 4:3 volontaire possible, non tranche.
+
+Reference RPCS3 du meme moment (fenetre XCB, recette menu : Cross dialogue,
+60 s sans input, Start unique) lancee mais capture non obtenue a l'arret :
+script /workspace/port/run_rpcs3band.sh sur le bac gpufilm, logs
+/tmp/rpcs3-menu.log et /tmp/rpcs3-phases.log ; piege connu : --config pointe
+un repertoire au lieu du fichier de config. Reference existante :
+/tmp/rpcs3-attract.png (1280x688, attract plein cadre, « Press START » horizontal).
+
+Prochaine etape precise : (1) relancer la capture RPCS3 XCB du menu bandé (corriger
+--config = fichier, meme timing que run_band.sh) et comparer a moment egal : si
+RPCS3 montre aussi les bandes 148 px entre t162 et t230, les classer volontaires
+(pillarbox attract) et fermer ; sinon, journaliser les sommets v0 reels des draws
+de fond (gates imv deja elargies sur le bac XL, source en /workspace/rc2build) et
+trancher entre sommets jeu en zone centree et finale VP. (2) Rebuild propre depuis
+47c16476 (source committee) sur XL, reinstallation gpufilm (md5+taille), re-preuve
+menu lisible + etat des bandes, non-regression film, puis fps propre 30 s si le
+binaire de rendu change. Correctifs generiques en attente hors branche : snapshot
+BC (taille blocs) dans schedule_image_snapshot, audit du chemin SCALE 0x1980/0x0A80,
+bit UN du format dans fp_key (neutre sur RC2, non porte).
+

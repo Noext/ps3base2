@@ -485,8 +485,13 @@ std::vector<uint32_t> g_elements;
  * hardware uses. Measured: prim 8 with 4 vertices of SET_VERTEX_DATA3F_M +
  * SET_VERTEX_DATA2F_M and no DRAW_ARRAYS, which drew nothing at all. */
 struct ImmVertex {
-    float attr[16][4];
-    bool have[16];
+    /* Unwritten components default to (0,0,0,1), as in RPCS3 fetch_attribute:
+     * attribute_size < 4 fills w with the type scale, hence w = 1 after the
+     * division. A 2S position therefore reads w = 1 in the vertex program
+     * (R&C2's movie VP does o[0].w = v0.w); zero made the quad degenerate. */
+    float attr[16][4] = {};
+    bool have[16] = {};
+    ImmVertex() { for (auto& a : attr) a[3] = 1.0f; }
 };
 std::vector<ImmVertex> g_imv;
 uint32_t g_imv_count[16];
@@ -2586,8 +2591,8 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         static const bool snap = std::getenv("PS3BASE_TEXIMG") != nullptr;
         static std::atomic<uint32_t> sn{0};
         const uint32_t code = (t.format >> 8) & 0xFF;
-        /* Only the mono-channel glyph atlas: 0x81 is what the text draws bind. */
-        if (snap && code == 0x81 && sn.fetch_add(1) < 2) {
+        /* Glyph atlases: mono B8 (0x81) and BC3 font shapes (0xc8/0x88). */
+        if (snap && (code == 0x81 || code == 0xC8 || code == 0x88) && sn.fetch_add(1) < 6) {
             char nm[128];
             std::snprintf(nm, sizeof nm, "teximg_f%02x_%ux%u_%llx_off%x.ppm",
                           code, tex->layout.width, tex->layout.height,
@@ -3733,7 +3738,13 @@ bool draw() {
         if (inline_draw) inline_offset += host;
         if (!(vp->inputs & (1u << i))) continue;
         RingAlloc a;
-        bool constant = !size;
+        /* Immediate-mode draws ignore the array format entirely (RPCS3
+         * RSXDrawCommands: in immediate rendering all vertex setup is
+         * ignored, and a push buffer with >1 vertex wins over the array).
+         * A size-0 (disabled) array format therefore must not collapse an
+         * imv_draw attribute to its single last immediate value: the
+         * per-vertex values in g_imv are the vertices. */
+        bool constant = !size && !imv_draw;
         uint32_t base = 0;
         if (!constant && !inline_draw) {
             uint32_t off = R(VERTEX_ARRAY_OFFSET + i * 4);
@@ -5199,32 +5210,54 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
         imm_attr_store(a, c, f);
         return true;
     }
+    /* RPCS3 nv4097 set_vertex_data*_m -> util::push_vertex_data: EVERY immediate
+     * format feeds BOTH the per-attribute register (constant path) AND the push
+     * buffer when in_begin_end, where a write of component 0 opens a new vertex.
+     * Conversions match decode_attribute (vertex arrays): 2S/4S are big-endian
+     * int16 pairs, SCALED4S_M is normalised s16, 4UB is bytes/255. The film quad
+     * (R&C2) is submitted as 2S_M vertices only, so the 2S path must store into
+     * g_imv like 3F/2F/4F already do, or the draw is skipped with 0 vertices. */
     if (reg >= 0x1E40 && reg < 0x1E80) {
+        uint32_t a = (reg - 0x1E40) / 4;
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, f); }
         float v[1] = {f};
-        set_immediate((reg - 0x1E40) / 4, v, 1);
+        set_immediate(a, v, 1);
         return true;
     }
     if (reg >= 0x1940 && reg < 0x1980) {
+        uint32_t a = (reg - 0x1940) / 4;
         float v[4] = {(arg & 0xFF) / 255.0f, ((arg >> 8) & 0xFF) / 255.0f, ((arg >> 16) & 0xFF) / 255.0f, (arg >> 24) / 255.0f};
-        set_immediate((reg - 0x1940) / 4, v, 4);
+        if (a < 16) { imm_attr_begin(a); for (uint32_t c = 0; c < 4; c++) imm_attr_store(a, c, v[c]); }
+        set_immediate(a, v, 4);
         return true;
     }
     if (reg >= 0x1900 && reg < 0x1940) {
+        uint32_t a = (reg - 0x1900) / 4;
+        /* arg is already host-order (LineReader byte-swaps FIFO words). RPCS3
+         * set_vertex_data_impl applies the LE->BE conversion and then swaps
+         * the two 16-bit halves back ((be << 16) | (be >> 16)), so relative to
+         * the LineReader word the components arrive low half first: reading
+         * hi/lo here transposes UVs (glyphs were rotated 90 degrees in the
+         * RC2 menu/attract). Store lo first, for every attribute. */
         float v[2] = {float(int16_t(arg & 0xFFFF)), float(int16_t(arg >> 16))};
-        set_immediate((reg - 0x1900) / 4, v, 2);
+        if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, v[0]); imm_attr_store(a, 1, v[1]); }
+        set_immediate(a, v, 2);
         return true;
     }
     if ((reg >= 0x1980 && reg < 0x1A00) || (reg >= 0x0A80 && reg < 0x0B00)) {
         bool scaled = reg < 0x1000;
         uint32_t b = scaled ? 0x0A80 : 0x1980;
         uint32_t a = (reg - b) / 8, c = ((reg - b) / 4) & 1;
-        float x = float(int16_t(arg & 0xFFFF)), y = float(int16_t(arg >> 16));
+        float x = float(int16_t(arg >> 16)), y = float(int16_t(arg & 0xFFFF));
         if (scaled) {
             x = (x + 0.5f) / 32767.5f;
             y = (y + 0.5f) / 32767.5f;
         }
+        if (c == 0 && a < 16) imm_attr_begin(a);
+        if (a < 16) { imm_attr_store(a, c * 2, x); imm_attr_store(a, c * 2 + 1, y); }
         g_imm[a][c * 2] = x;
         g_imm[a][c * 2 + 1] = y;
+        g_imm_set[a] = true;
         return true;
     }
     return false;

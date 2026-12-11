@@ -2374,6 +2374,75 @@ static uint32_t usleep_ea() {
     return ea;
 }
 
+/* PS3BASE_WAITLOOP_PROBE=1: what does the main thread's f_010c9190 loop
+ * actually read? f_010c9190 saves gpr3, reads the halfword at [gpr3+42]
+ * into gpr31 (the target), then loops f_010c5cf8: word=[gpr3],
+ * table = ((3<<4)&~15) + word + 64, seven halfwords at table+2..14 must
+ * climb to the target for the loop to exit. Log the REAL registers at loop
+ * entry so the waited addresses are measured, not derived from constants. */
+static bool waitloop_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_WAITLOOP_PROBE") != nullptr;
+    if (!on) return false;
+    static std::atomic<int> n{0};
+    static std::atomic<int> logged{0};
+    static std::atomic<double> next_due{0.0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    /* Sample by uptime, not call count: the loop runs per frame, so a call
+     * cap is spent in the first seconds. Keep the first few boot samples,
+     * then one sample every ~20 s of uptime across the whole run. */
+    const double now = logging::uptime();
+    if (logged.load(std::memory_order_relaxed) >= 6) {
+        double due = next_due.load(std::memory_order_relaxed);
+        if (now < due) return false;
+        if (!next_due.compare_exchange_weak(due, now + 20.0, std::memory_order_relaxed)) return false;
+    }
+    logged.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t w0 = (g3 && vm::range_mapped(g3, 4)) ? vm::read32(g3) : 0xDEADBEEFu;
+    const uint32_t derived = ((3u << 4) & 0xFFFFFFF0u) + w0 + 64u;
+    const uint32_t tgt = (g3 && vm::range_mapped(g3 + 42, 2)) ? (vm::ptr(g3 + 42)[0] << 8) | vm::ptr(g3 + 43)[0] : 0xFFFFu;
+    uint16_t h[7] = {0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu};
+    if (derived && vm::range_mapped(derived + 2, 14)) {
+        const uint8_t* p = vm::ptr(derived + 2);
+        for (int i = 0; i < 7; i++) h[i] = static_cast<uint16_t>((p[2 * i] << 8) | p[2 * i + 1]);
+    }
+    const guest::Thread* t = guest::current();
+    LOG_INFO("waitloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x word=0x%08x derived=0x%08x target[-42]=%u h=%u,%u,%u,%u,%u,%u,%u",
+             k, logging::uptime(), t ? t->id : 0u, t ? t->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), g3, w0, derived, tgt,
+             unsigned(h[0]), unsigned(h[1]), unsigned(h[2]), unsigned(h[3]),
+             unsigned(h[4]), unsigned(h[5]), unsigned(h[6]));
+    return false;
+}
+
+/* PS3BASE_AFTERLOOP_PROBE=1: what happens right after f_010c9190 exits?
+ * f_010c6988 loops while word [gpr3+4] == 0 (bc_cond 12,30 at L_10c69a8),
+ * then calls import 153 twice. Sample entries sparsely by uptime with the
+ * header words it waits on, so the post-loop wait is measured. */
+static bool afterloop_probe(ppu::Context& ctx) {
+    static const bool on = std::getenv("PS3BASE_AFTERLOOP_PROBE") != nullptr;
+    if (!on) return false;
+    static std::atomic<int> n{0};
+    static std::atomic<int> logged{0};
+    static std::atomic<double> next_due{0.0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    const double now = logging::uptime();
+    if (logged.load(std::memory_order_relaxed) >= 6) {
+        double due = next_due.load(std::memory_order_relaxed);
+        if (now < due) return false;
+        if (!next_due.compare_exchange_weak(due, now + 20.0, std::memory_order_relaxed)) return false;
+    }
+    logged.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t g3 = static_cast<uint32_t>(ctx.gpr[3]);
+    const uint32_t w4 = (g3 && vm::range_mapped(g3 + 4, 4)) ? vm::read32(g3 + 4) : 0xDEADBEEFu;
+    const uint32_t w8 = (g3 && vm::range_mapped(g3 + 8, 4)) ? vm::read32(g3 + 8) : 0xDEADBEEFu;
+    const guest::Thread* t = guest::current();
+    LOG_INFO("afterloop", "#%d t=%.3f th=0x%x '%s' lr=0x%08x gpr3=0x%08x w4=0x%08x w8=0x%08x calls=%d",
+             k, now, t ? t->id : 0u, t ? t->name.c_str() : "?",
+             static_cast<uint32_t>(ctx.lr), g3, w4, w8, k);
+    return false;
+}
+
 static bool usleep_probe(ppu::Context& ctx) {
     static const bool on = std::getenv("PS3BASE_USLEEP_PROBE") != nullptr;
     if (!on) return false;
@@ -2829,6 +2898,22 @@ void init() {
         set_hook_flag(0x1a734);
         LOG_INFO("flagprobe", "probe armed on f_0001a734, flag=%u",
                  unsigned(ppu::hook_flag_for(0x1a734) ? *ppu::hook_flag_for(0x1a734) : 0));
+    }
+    if (std::getenv("PS3BASE_WAITLOOP_PROBE")) {
+        add_guard(0x10c9190, waitloop_probe);
+        if (!ppu::hook_impl) ppu::hook_impl = impl;
+        set_hook_flag(0x10c9190);
+        LOG_INFO("waitloop", "guard installed on f_010c9190: hook_impl=%s flag=%u",
+                 ppu::hook_impl ? "set" : "NULL",
+                 unsigned(ppu::hook_flag_for(0x10c9190) ? *ppu::hook_flag_for(0x10c9190) : 0));
+    }
+    if (std::getenv("PS3BASE_AFTERLOOP_PROBE")) {
+        add_guard(0x10c6988, afterloop_probe);
+        if (!ppu::hook_impl) ppu::hook_impl = impl;
+        set_hook_flag(0x10c6988);
+        LOG_INFO("afterloop", "guard installed on f_010c6988: hook_impl=%s flag=%u",
+                 ppu::hook_impl ? "set" : "NULL",
+                 unsigned(ppu::hook_flag_for(0x10c6988) ? *ppu::hook_flag_for(0x10c6988) : 0));
     }
     if (std::getenv("PS3BASE_USLEEP_PROBE")) {
         /* 0x2a9168 is the title's own usleep(ms) wrapper: it multiplies r3 by

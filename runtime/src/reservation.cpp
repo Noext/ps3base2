@@ -23,8 +23,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#endif
+/* Windows-only: inside the guard, because an LTO link reads this directive
+ * from the bitcode on Linux too and fails on a library that does not exist
+ * there (measured with ld.lld: "unable to find library ... Synchronization.lib"). */
 #pragma comment(lib, "Synchronization.lib")
+#endif
 
 namespace rsv {
 
@@ -321,8 +324,22 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
         lock_group(gr);
         const uint64_t saved = mark_line(e);
         if (g_logged) log_change(addr & ~127u, addr & 127u, data, size, "store");
+        /* RPCS3 compares contents before invalidating a reservation (cmp_rdata in
+         * do_putllc): a store that rewrites identical bytes must not advance the
+         * version, or an armed PUTLLC carrying matching data fails forever. This is
+         * 945efc1a's rule, applied to the hot path as well -- without it the same
+         * store invalidates here and not in the general path below. */
+        const uint8_t* cur = vm::ptr(addr);
+        bool diff;
+        switch (size) {
+        case 1: diff = *cur != *data; break;
+        case 2: { uint16_t a, b; __builtin_memcpy(&a, cur, 2); __builtin_memcpy(&b, data, 2); diff = a != b; } break;
+        case 4: { uint32_t a, b; __builtin_memcpy(&a, cur, 4); __builtin_memcpy(&b, data, 4); diff = a != b; } break;
+        case 8: { uint64_t a, b; __builtin_memcpy(&a, cur, 8); __builtin_memcpy(&b, data, 8); diff = a != b; } break;
+        default: diff = std::memcmp(cur, data, size) != 0; break;
+        }
         std::memcpy(vm::ptr(addr), data, size);
-        e.ver.store(saved + 128, std::memory_order_release);
+        e.ver.store(diff ? saved + 128 : saved, std::memory_order_release);
         unlock_group(gr);
         if (sleepers()) e.ver.notify_all();
         return;
@@ -360,9 +377,28 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
             done += chunk;
         }
     }
+    /* RPCS3 compares contents before invalidating a reservation
+     * (cmp_rdata in do_putllc): a store rewriting identical bytes does not
+     * break a reservation, and unchanged-data PUTLLC succeeds despite drift.
+     * Here every store_range bumped the line version by 128 unconditionally,
+     * so any PPU store touching a reserved line -- even with the same values
+     * -- failed the SPU completion PUTLLC forever. Compare each touched line
+     * segment with memcmp before writing; advance the version only where
+     * bytes really change, otherwise restore the pre-mark version. */
+    uint64_t changed[256];
+    {
+        uint32_t done = 0;
+        for (uint32_t k = 0; k < n; k++) {
+            const uint32_t a = addr + done;
+            const uint32_t chunk = (std::min)(size - done, 128 - (a & 127u));
+            const bool diff = std::memcmp(vm::ptr(a), data + done, chunk) != 0;
+            changed[k] = diff ? saved[k] + 128 : saved[k];
+            done += chunk;
+        }
+    }
     std::memcpy(vm::ptr(addr), data, size);
     Cursor u(addr);
-    for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(saved[k] + 128, std::memory_order_release);
+    for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(changed[k], std::memory_order_release);
     for (uint32_t k = 0; k < ng - split; k++) unlock_group(g_groups[k]);
     for (uint32_t k = 0; k < split; k++) unlock_group(g_groups[gi0 + k]);
     if (sleepers())
