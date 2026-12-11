@@ -1069,7 +1069,7 @@ add_test(NAME host_write_invalidation COMMAND host_write_invalidation)
 
 # Concurrent reservation race: a fast rsv::store_range must not let a PUTLLC
 # lose an update. See tests/reservation_race.cpp for the three invariants.
-add_executable(reservation_race tests/reservation_race.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(reservation_race tests/reservation_race.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(reservation_race PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(reservation_race PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_race PRIVATE ${CMAKE_DL_LIBS} pthread)
