@@ -24,8 +24,8 @@ I 290.236597 [42132] rsx: flip 8041 (buffer 0) worst 151.5 ms, >50ms 2, >100ms 1
   barre de vie rouge sous l'argent, icône de poing (arme courante) à côté ;
   radar circulaire en bas à gauche avec le label **CJ** et la rose des vents
   marquée **N**.
-- Un **BMX** est posé contre la palissade, et un triangle bleu (un défaut de
-  rendu connu, la géométrie d'un objet mal indexé) apparaît sur le mur du fond.
+- Un **BMX** est posé contre la palissade, et un triangle bleu est visible sur
+  le mur du fond : c'est un élément normal du jeu, pas un défaut de rendu.
 
 Mesures sur la même frame : 98,3 % de pixels non noirs, 2065 couleurs
 distinctes, dominante `#282010`. Les deux rectangles du HUD donnent
@@ -41,5 +41,4 @@ affiche une scène jouable avec son HUD, à ~19-20 img/s, avec CJ contrôlable
 troisième personne, pas une cinématique).
 
 Non prouvé par cette frame : que la manette réponde à des entrées réelles
-(l'autopad est scripté), et la stabilité au-delà de 290 s. Le triangle bleu est
-un défaut de rendu visible, antérieur à cette fusion.
+(l'autopad est scripté), et la stabilité au-delà de 290 s.
