@@ -768,6 +768,14 @@ LV2_SYSCALL(840, sys_fs_disk_free) {
     uint64_t avail = is_ro(guest) ? 0 : (40ull << 30) - 512;
     if (uint32_t t = u32arg(ctx, 1)) vm::write64(t, avail);
     if (uint32_t a = u32arg(ctx, 2)) vm::write64(a, avail);
+    /* The free-space answer is the one a title turns into "not enough space"
+     * and a termination dialog, so the value and the mount it was asked for
+     * are logged where they are produced. Capped: a boot can ask in a loop. */
+    static int shown = 0;
+    if (shown++ < 8)
+        LOG_INFO("fs", "sys_fs_disk_free('%s') -> avail %llu KiB%s (lr 0x%08x)", guest.c_str(),
+                 (unsigned long long)(avail >> 10), is_ro(guest) ? " read-only" : "",
+                 static_cast<uint32_t>(ctx.lr));
     return CELL_OK;
 }
 
@@ -814,11 +822,22 @@ LV2_SYSCALL(817, sys_fs_fcntl) {
         vm::write64(arg + 0x30, done);
         return CELL_OK;
     }
-    case 0xC0000002:
+    case 0xC0000002: {
+        /* refs/.../lv2/sys_fs.cpp:2646-2655 answers from the /dev_hdd0 mount,
+         * whose block_size is 4096 (sys_fs.h:150-157, g_mp_sys_dev_hdd0 at
+         * sys_fs.cpp:27), with (40 GiB - 1) / block_size blocks. cellFsGetFreeSize
+         * multiplies the two, so the product is what a title calls free space. */
+        const uint64_t blocks = ((40ull << 30) - 1) / 4096;
         vm::write32(arg + 0x18, 0);
         vm::write32(arg + 0x1C, 4096);
-        vm::write64(arg + 0x20, ((40ull << 30) - 1) / 4096);
+        vm::write64(arg + 0x20, blocks);
+        static int shown = 0;
+        if (shown++ < 8)
+            LOG_INFO("fs", "sys_fs_fcntl(0xC0000002 free size) -> block 4096 x %llu = %llu KiB (lr 0x%08x)",
+                     (unsigned long long)blocks, (unsigned long long)((blocks * 4096) >> 10),
+                     static_cast<uint32_t>(ctx.lr));
         return CELL_OK;
+    }
     /* cellFsArcadeHddSerialNumber, despite the struct comment in RPCS3 calling it
      * "Unknown". refs/.../lv2/sys_fs.cpp:2667 is the authority and its body is
      * unambiguous: validate the lv2_file_c0000006 header (size 0x20, _x4 0x10,

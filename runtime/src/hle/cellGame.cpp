@@ -603,7 +603,8 @@ HLE_FUNC(cellGame, cellGameContentErrorDialog) {
                  "cellGameContentErrorDialog type %u asks for termination; this runtime does not terminate "
                  "a guest, showing the dialog instead",
                  type);
-    LOG_WARN("cellGame", "cellGameContentErrorDialog(%u, %d, '%s')", type, need_kb, name.c_str());
+    LOG_WARN("cellGame", "cellGameContentErrorDialog(%u, %d, '%s') from lr 0x%08x", type, need_kb,
+             name.c_str(), static_cast<uint32_t>(ctx.lr));
     /* BUTTON_TYPE_OK, as the firmware content-error dialog
      * (refs/.../cellMsgDialog.h:26-52). */
     ret(ctx, msgdialog::open(2u << 4, text.c_str(), 0, 0));
