@@ -40,8 +40,17 @@ RECORDS=${PACK_RECORDS:-/workspace/builds}
 CERT=${PACK_CERT:-/workspace/gta.cer}
 KEY=${PACK_KEY:-/workspace/gta.key}
 MSIX_BIN=${MSIX_BIN:-/workspace/pymsix-venv/lib/python3.13/site-packages/msix/bin}
-EBOOT_MD5=${EBOOT_MD5:-a663f66734d8aa38781213b9ec5a6afa}
-EBOOT_SIZE=${EBOOT_SIZE:-8111224}
+# The game this package is for. The defaults are the first package; a second
+# game sets these in its port's xbox.env, so one script packages both without
+# a second copy to drift.
+PROFILE=${PACK_PROFILE:-gta}
+TITLE_ID=${PACK_TITLE_ID:-BLES02219}
+EBOOT_MD5=${PACK_EBOOT_MD5:-${EBOOT_MD5:-a663f66734d8aa38781213b9ec5a6afa}}
+EBOOT_SIZE=${PACK_EBOOT_SIZE:-${EBOOT_SIZE:-8111224}}
+OUT_PREFIX=${PACK_OUT_PREFIX:-grove}
+WGPU_DIR=${PACK_WGPU_DIR:-${WGPU_DIR:-/workspace/wgpu-hdr}}
+CONFIGURE=${PACK_CONFIGURE:-0}
+BUILD_DIR=${PACK_BUILD_DIR:-build-win}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -110,16 +119,17 @@ if [ "$VERIFY" = "1" ]; then
         grep -q "shell build $want_shell" "$tmp/grove.log" || die "SHELL IDENTITY MISMATCH: expected $want_shell"
         echo "shell identity: ok"
     fi
-    # Game data check (added after the bin\gta incident of 2026-12-11): the
-    # runtime loader needs LocalState\bin\gta\EBOOT.elf, and its md5 must be the
-    # reference one from the manifest. A test with a missing/foreign EBOOT is
-    # invalid exactly like a wrong DLL identity.
+    # Game data check: the runtime loader reads the ELF at the path the lift
+    # named. GTA keeps it in bin\<profile>; a port whose lift names Game/ sets
+    # PACK_EBOOT_URL_DIR=%5CLocalState%5CGame. A test with a missing or foreign
+    # EBOOT is invalid exactly like a wrong DLL identity.
     want_eboot=$(sed -n 's/^eboot_md5=//p' "$MANIFEST")
-    got_eboot=$(curl -sS -k -m 120 "$base/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&filename=EBOOT.elf&path=%5CLocalState%5Cbin%5Cgta" | md5sum | cut -d' ' -f1)
+    eboot_url_dir=${PACK_EBOOT_URL_DIR:-%5CLocalState%5Cbin%5C$PROFILE}
+    got_eboot=$(curl -sS -k -m 120 "$base/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&filename=EBOOT.elf&path=$eboot_url_dir" | md5sum | cut -d' ' -f1)
     if [ -z "$want_eboot" ] || [ "$got_eboot" != "$want_eboot" ]; then
-        die "EBOOT.elf missing or wrong in bin/gta (got $got_eboot, want $want_eboot): test INVALID"
+        die "EBOOT.elf missing or wrong in ${PACK_EBOOT_URL_DIR:-bin/$PROFILE} (got $got_eboot, want $want_eboot): test INVALID"
     fi
-    echo "bin/gta/EBOOT.elf: ok ($got_eboot)"
+    echo "EBOOT.elf at ${PACK_EBOOT_URL_DIR:-bin/$PROFILE}: ok ($got_eboot)"
     # Total LocalState, subdirectories included: the quota is on the whole
     # folder, and a root-only sum hid the second copy of the game data.
     lstate=$(python3 - "$base" "$PACKAGE_FULL" <<'PY'
@@ -196,8 +206,24 @@ cat > "$SRC/runtime/include/runtime/build_id.h" <<EOF
 #pragma once
 #define PS3BASE_BUILD_ID "$DLL_COMMIT-$DATE"
 EOF
-( cd "$SRC" && cmake --build build-win -j${PACK_JOBS:-12} --target ps3base_uwp ) || die "DLL build failed"
-DLL="$SRC/build-win/ps3base_uwp.dll"
+# Configure only when asked, or when the build directory has never been made.
+# The generated lift must already be at $SRC/out-<profile>/ (ppu/, spu/), which
+# is the same layout the console package reads at runtime.
+if [ "$CONFIGURE" = 1 ] || [ ! -f "$SRC/$BUILD_DIR/CMakeCache.txt" ]; then
+    echo "== configure $BUILD_DIR: profile $PROFILE, title $TITLE_ID"
+    cmake -S "$SRC" -B "$SRC/$BUILD_DIR" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$SRC/cmake/toolchain-mingw64.cmake" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DPS3BASE_BUILD_UWP_DLL=ON \
+        -DPS3BASE_GENERATED_DIR="$SRC/out-$PROFILE/ppu" \
+        -DGOWA_SPU_GENERATED_DIR="$SRC/out-$PROFILE/spu" \
+        -DPS3BASE_SPU_NATIVE_GEN_DIR="$SRC/out-$PROFILE/spu" \
+        -DWGPU_DIR="$WGPU_DIR" \
+        -DPS3BASE_UWP_PROFILE="$PROFILE" \
+        -DPS3BASE_UWP_TITLE_ID="$TITLE_ID" || die "configure failed"
+fi
+( cd "$SRC" && cmake --build "$BUILD_DIR" -j${PACK_JOBS:-12} --target ps3base_uwp ) || die "DLL build failed"
+DLL="$SRC/$BUILD_DIR/ps3base_uwp.dll"
 DLL_MD5=$(md5sum "$DLL" | cut -d' ' -f1)
 mkdir -p "$RECORDS"
 for rec in "$RECORDS"/*.dll.md5; do
@@ -260,19 +286,21 @@ shell_commit=$SHELL_COMMIT
 date=$DATE
 dll_md5=$DLL_MD5
 shell_md5=$SHELL_MD5
+profile=$PROFILE
+title_id=$TITLE_ID
 eboot_md5=$EBOOT_MD5
 eboot_size=$EBOOT_SIZE
 EOF
 
 cp "$STAGE/MANIFEST.txt" "$OUT/MANIFEST.txt"
 
-MSIX="$OUT/grove-$VERSION-$DLL_COMMIT.msix"
+MSIX="$OUT/$OUT_PREFIX-$VERSION-$DLL_COMMIT.msix"
 LD_LIBRARY_PATH="$MSIX_BIN" "$MSIX_BIN/makemsix" pack -d "$STAGE" -p "$MSIX" >/dev/null || die "makemsix failed"
-osslsigncode sign -certs "$CERT" -key "$KEY" -h sha256 -in "$MSIX" -out "$OUT/grove-$VERSION-signed.msix" >/dev/null 2>&1 || die "signing failed"
-chk=$(mktemp -d); (cd "$chk" && unzip -oq "$OUT/grove-$VERSION-signed.msix")
+osslsigncode sign -certs "$CERT" -key "$KEY" -h sha256 -in "$MSIX" -out "$OUT/$OUT_PREFIX-$VERSION-signed.msix" >/dev/null 2>&1 || die "signing failed"
+chk=$(mktemp -d); (cd "$chk" && unzip -oq "$OUT/$OUT_PREFIX-$VERSION-signed.msix")
 [ "$(md5sum "$chk/ps3base_uwp.dll" | cut -d' ' -f1)" = "$DLL_MD5" ] || die "DLL inside package differs"
 [ "$(md5sum "$chk/Grove.exe" | cut -d' ' -f1)" = "$SHELL_MD5" ] || die "shell inside package differs"
 grep -q "dll_commit=$DLL_COMMIT" "$chk/MANIFEST.txt" || die "MANIFEST.txt missing from package"
 rm -rf "$chk" "$tmpd" "$STAGE"
-echo "package: $OUT/grove-$VERSION-signed.msix"
-echo "manifest: version=$VERSION dll=$DLL_COMMIT shell=$SHELL_COMMIT dll_md5=$DLL_MD5 shell_md5=$SHELL_MD5"
+echo "package: $OUT/$OUT_PREFIX-$VERSION-signed.msix"
+echo "manifest: version=$VERSION dll=$DLL_COMMIT shell=$SHELL_COMMIT profile=$PROFILE title=$TITLE_ID dll_md5=$DLL_MD5 shell_md5=$SHELL_MD5"
