@@ -1360,6 +1360,15 @@ target_include_directories(mic_handlers PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(mic_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(mic_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME mic_handlers COMMAND mic_handlers)
+# l10n_convert: cellL10n::L10nConvertStr (NID 931FF25A), the converter rc2
+# imports -- the module used to register only l10n_convert_str, so the handler was
+# dead code for that title. Pins the BYTE-count meaning of *dst_len in and out,
+# the four conversion codes, both UTF-16<->UTF-8 directions, and the size query.
+add_executable(l10n_convert tests/l10n_convert.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(l10n_convert PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(l10n_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(l10n_convert PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME l10n_convert COMMAND l10n_convert)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
