@@ -1,7 +1,6 @@
 #include "runtime/reservation.h"
 #include "runtime/codewatch.h"
 #include "runtime/host.h"
-#include "runtime/cycles.h"
 #include "runtime/memory.h"
 
 #include "runtime/log.h"
@@ -123,41 +122,6 @@ void unlock_line(Entry& e, uint64_t v, bool wrote) {
     e.ver.store(wrote ? v + 128 : v, std::memory_order_release);
     unlock_group(group_of(e));
 }
-
-/* GOWA_RSV_PROF=1: per-stage rdtsc decomposition of store_range().
- * Disabled by default: one predictable branch on a cached bool (g_rsv_prof)
- * guards every probe, so with the env var absent the probes cost one load +
- * one test and __rdtsc is never executed. When enabled, stages are timed
- * with host::cycles() (__rdtsc on x86, monotonic clock elsewhere) and
- * accumulated per thread; a log line is emitted every 2 s. The probes never
- * write to guest memory and never move an existing write: they only read
- * the cycle counter around the untouched statements. */
-const bool g_rsv_prof = std::getenv("GOWA_RSV_PROF") != nullptr;
-
-struct RsvProf {
-    uint64_t calls = 0, bytes = 0, lines = 0, groups = 0;
-    uint64_t t_lock = 0, t_mark = 0, t_memcmp = 0, t_memcpy = 0, t_ver = 0, t_unlock = 0, t_note = 0, t_cw = 0, t_log = 0, t_total = 0;
-    uint64_t last_log = 0, t0 = 0;
-};
-
-thread_local RsvProf t_rsv_prof;
-
-void rsv_prof_log(RsvProf& p) {
-    if (!p.calls) return;
-    const double hz = static_cast<double>(host::qpf()); /* qpf is ns/s on Linux host */
-    (void)hz;
-    LOG_INFO("rsvprof", "calls=%llu bytes=%llu lines=%llu groups=%llu total=%llu lock=%llu mark=%llu memcmp=%llu memcpy=%llu ver=%llu unlock=%llu notify=%llu cw=%llu log=%llu (cycles)",
-             static_cast<unsigned long long>(p.calls), static_cast<unsigned long long>(p.bytes),
-             static_cast<unsigned long long>(p.lines), static_cast<unsigned long long>(p.groups),
-             static_cast<unsigned long long>(p.t_total), static_cast<unsigned long long>(p.t_lock),
-             static_cast<unsigned long long>(p.t_mark), static_cast<unsigned long long>(p.t_memcmp),
-             static_cast<unsigned long long>(p.t_memcpy), static_cast<unsigned long long>(p.t_ver),
-             static_cast<unsigned long long>(p.t_unlock), static_cast<unsigned long long>(p.t_note),
-             static_cast<unsigned long long>(p.t_cw), static_cast<unsigned long long>(p.t_log));
-    p = RsvProf{};
-}
-
-inline uint64_t rsv_now() { return g_rsv_prof ? host::cycles() : 0; }
 
 const bool g_logged = std::getenv("GOWA_RSV_LOG") != nullptr;
 
@@ -310,12 +274,9 @@ void store_locked(uint32_t addr, const void* data, uint32_t size) {
 
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     if (!size) return;
-    const uint64_t _t_total = rsv_now();
-    const uint64_t _t_cw = rsv_now();
     cw::block_store(addr, size, data, "rsv::store_range");
     cw::check_store(addr, size, data, "rsv::store_range");
     cw::note_hit(addr, size, "rsv::store_range", size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
-    if (g_rsv_prof) t_rsv_prof.t_cw += rsv_now() - _t_cw;
     const uint32_t first = addr >> 7;
     const uint32_t n = ((addr + size - 1) >> 7) - first + 1;
     if (n > 256) {
@@ -331,16 +292,11 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     const uint32_t ng = (first + n - 1) / PER_GROUP - g0 + 1;
     const uint32_t gi0 = g0 & GROUP_MASK;
     const uint32_t split = gi0 + ng > GROUPS ? GROUPS - gi0 : ng;
-    const uint64_t _t_lock = rsv_now();
     for (uint32_t k = 0; k < ng - split; k++) lock_group(g_groups[k]);
     for (uint32_t k = 0; k < split; k++) lock_group(g_groups[gi0 + k]);
-    if (g_rsv_prof) t_rsv_prof.t_lock += rsv_now() - _t_lock;
     uint64_t saved[256];
     Cursor c(addr);
-    const uint64_t _t_mark = rsv_now();
     for (uint32_t k = 0; k < n; k++, c.next()) saved[k] = mark_line(*c);
-    if (g_rsv_prof) t_rsv_prof.t_mark += rsv_now() - _t_mark;
-    const uint64_t _t_log = rsv_now();
     if (g_logged) {
         uint32_t done = 0;
         while (done < size) {
@@ -350,7 +306,6 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
             done += chunk;
         }
     }
-    if (g_rsv_prof) t_rsv_prof.t_log += rsv_now() - _t_log;
     /* RPCS3 compares contents before invalidating a reservation
      * (cmp_rdata in do_putllc): a store rewriting identical bytes does not
      * break a reservation, and unchanged-data PUTLLC succeeds despite drift.
@@ -360,7 +315,6 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
      * segment with memcmp before writing; advance the version only where
      * bytes really change, otherwise restore the pre-mark version. */
     uint64_t changed[256];
-    const uint64_t _t_memcmp = rsv_now();
     {
         uint32_t done = 0;
         for (uint32_t k = 0; k < n; k++) {
@@ -371,38 +325,13 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
             done += chunk;
         }
     }
-    if (g_rsv_prof) t_rsv_prof.t_memcmp += rsv_now() - _t_memcmp;
-    const uint64_t _t_memcpy = rsv_now();
     std::memcpy(vm::ptr(addr), data, size);
-    if (g_rsv_prof) t_rsv_prof.t_memcpy += rsv_now() - _t_memcpy;
     Cursor u(addr);
-    const uint64_t _t_ver = rsv_now();
     for (uint32_t k = 0; k < n; k++, u.next()) (*u).ver.store(changed[k], std::memory_order_release);
-    if (g_rsv_prof) t_rsv_prof.t_ver += rsv_now() - _t_ver;
-    const uint64_t _t_unlock = rsv_now();
     for (uint32_t k = 0; k < ng - split; k++) unlock_group(g_groups[k]);
     for (uint32_t k = 0; k < split; k++) unlock_group(g_groups[gi0 + k]);
-    if (g_rsv_prof) t_rsv_prof.t_unlock += rsv_now() - _t_unlock;
-    const uint64_t _t_notify = rsv_now();
     if (sleepers())
         for (uint32_t k = 0; k < n; k++) entry(addr + (k << 7)).ver.notify_all();
-    if (g_rsv_prof) {
-        RsvProf& p = t_rsv_prof;
-        p.t_note += rsv_now() - _t_notify;
-        p.calls++;
-        p.bytes += size;
-        p.lines += n;
-        p.groups += ng;
-        p.t_total += rsv_now() - _t_total;
-        if (!p.t0) p.t0 = host::qpc();
-        if (!p.last_log) p.last_log = p.t0;
-        const uint64_t now_q = host::qpc();
-        if (now_q - p.last_log >= 2ull * host::qpf()) {
-            rsv_prof_log(p);
-            p.last_log = now_q;
-            p.t0 = now_q;
-        }
-    }
 }
 
 void merge_bits(uint32_t addr, const uint8_t* data, const uint8_t* base, uint32_t size) {
