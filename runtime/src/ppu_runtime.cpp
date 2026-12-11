@@ -1240,12 +1240,18 @@ void syscall(Context& ctx, uint8_t* base) {
             /* Timed only when the diagnostic overlay asks for it: at level 3 the
              * number answers "which syscall ate the frame". At any lower level
              * the two clock reads are not taken at all. */
+            static const uint64_t slow_syscall_us = [] {
+                const char* e = std::getenv("PS3BASE_SLOW_SYSCALL_US");
+                return e ? uint64_t(std::strtoull(e, nullptr, 0)) : 2000ull;
+            }();
             if (gpu::overlay::level() >= 3) {
                 const auto s0 = std::chrono::steady_clock::now();
                 ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
                 const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() - s0).count());
-                gpu::overlay::stats::syscall_slow(n, us);
+                /* 2 ms is an eighth of a frame: below that, "slow" would be a
+                 * label rather than a diagnosis. */
+                if (us >= slow_syscall_us) gpu::overlay::stats::syscall_slow(n, us);
             } else {
                 ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
             }

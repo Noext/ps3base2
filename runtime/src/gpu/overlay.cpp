@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,7 +55,7 @@ std::atomic<int> g_level{-1};
  * so the hot feeders do not have to compare a range. */
 std::atomic<int> g_collect{0};
 
-int seed() {
+__attribute__((noinline)) int seed() {
     const char* e = std::getenv("PS3BASE_FPS_OVERLAY");
     if (!e) return 0;
     /* Compatibility: a file that exists but carries nothing means level 1, and
@@ -80,12 +81,18 @@ int current() {
 
 std::atomic<uint64_t> c_draws{0}, c_pipes{0}, c_shaders{0}, c_shader_words{0};
 std::atomic<uint64_t> c_texb{0}, c_bufb{0}, c_files{0}, c_fileb{0}, c_slowsc{0};
+std::atomic<uint64_t> c_texn{0}, c_bufn{0}, t_texn{0}, t_bufn{0};
+std::atomic<uint32_t> c_slow_n{0};
+std::atomic<uint64_t> c_slow_us{0};
 std::atomic<uint64_t> t_draws{0}, t_pipes{0}, t_shaders{0}, t_texb{0}, t_bufb{0},
     t_files{0}, t_fileb{0}, t_slowsc{0};
 
 struct Delta {
     uint64_t draws = 0, pipes = 0, shaders = 0, texb = 0, bufb = 0, files = 0,
              fileb = 0, slowsc = 0;
+    uint64_t texn = 0, bufn = 0;
+    uint32_t slow_n = 0;
+    uint64_t slow_us = 0;
 };
 
 uint64_t take(std::atomic<uint64_t>& c) { return c.exchange(0, std::memory_order_relaxed); }
@@ -100,6 +107,10 @@ Delta take_delta() {
     d.files = take(c_files);
     d.fileb = take(c_fileb);
     d.slowsc = take(c_slowsc);
+    d.texn = take(c_texn);
+    d.bufn = take(c_bufn);
+    d.slow_n = uint32_t(take(c_slow_n));
+    d.slow_us = take(c_slow_us);
     return d;
 }
 
@@ -111,11 +122,19 @@ int level() { return current(); }
 
 void set_level(int lvl) {
     const int l = std::max(0, std::min(3, lvl));
+    static std::atomic<int> cleared{0};
+    if (l >= 3 && cleared.exchange(1) == 0) {
+        /* The totals count only while level 3 collects, so they are totals
+         * SINCE LEVEL 3 and must start at zero the first time it is entered --
+         * otherwise the first run shows a snapshot of nothing. */
+        t_draws = t_pipes = t_shaders = t_texb = t_bufb = 0;
+        t_files = t_fileb = t_slowsc = t_texn = t_bufn = 0;
+    }
     g_level.store(l, std::memory_order_relaxed);
     g_collect.store(l >= 3 ? 1 : 0, std::memory_order_relaxed);
 }
 
-void cycle_level() { set_level(current() + 1); }
+void cycle_level() { set_level((current() + 1) & 3); }
 
 bool enabled() { return current() > 0; }
 
@@ -127,8 +146,10 @@ bool persist() {
     path += "fps_overlay";
     const int l = current();
     if (l <= 0) {
-        if (std::remove(path.c_str()) == 0) return true;
-        return false;   /* a read-only directory: the caller says NOT saved */
+        /* Absence IS the off state: removing a file that is not there reached
+         * the requested state, and reporting NOT saved would be a false alarm. */
+        const int rc = std::remove(path.c_str());
+        return rc == 0 || errno == ENOENT;
     }
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -171,12 +192,16 @@ void tex_upload(uint64_t bytes) {
     if (!g_collect.load(std::memory_order_relaxed)) return;
     c_texb.fetch_add(bytes, std::memory_order_relaxed);
     t_texb.fetch_add(bytes, std::memory_order_relaxed);
+    c_texn.fetch_add(1, std::memory_order_relaxed);
+    t_texn.fetch_add(1, std::memory_order_relaxed);
 }
 
 void buf_upload(uint64_t bytes) {
     if (!g_collect.load(std::memory_order_relaxed)) return;
     c_bufb.fetch_add(bytes, std::memory_order_relaxed);
     t_bufb.fetch_add(bytes, std::memory_order_relaxed);
+    c_bufn.fetch_add(1, std::memory_order_relaxed);
+    t_bufn.fetch_add(1, std::memory_order_relaxed);
 }
 
 void file_read(uint64_t bytes, double ms) {
@@ -185,16 +210,20 @@ void file_read(uint64_t bytes, double ms) {
     c_fileb.fetch_add(bytes, std::memory_order_relaxed);
     t_files.fetch_add(1, std::memory_order_relaxed);
     t_fileb.fetch_add(bytes, std::memory_order_relaxed);
-    if (ms >= 8.0) {
-        c_slowsc.fetch_add(1, std::memory_order_relaxed);
-        t_slowsc.fetch_add(1, std::memory_order_relaxed);
-    }
+    (void)ms;   /* the dispatcher times the syscall itself; counting the read
+                 * here too would report one slow operation twice */
 }
 
-void syscall_slow(uint32_t, uint64_t) {
+void syscall_slow(uint32_t number, uint64_t us) {
     if (!g_collect.load(std::memory_order_relaxed)) return;
     c_slowsc.fetch_add(1, std::memory_order_relaxed);
     t_slowsc.fetch_add(1, std::memory_order_relaxed);
+    /* Name the worst call of the frame: "a syscall was slow" is not actionable,
+     * "sys_fs_read took 41 ms" is. */
+    if (us > c_slow_us.load(std::memory_order_relaxed)) {
+        c_slow_us.store(us, std::memory_order_relaxed);
+        c_slow_n.store(number, std::memory_order_relaxed);
+    }
 }
 
 }  // namespace stats
@@ -409,18 +438,20 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
     }
     if (!first && frame_ms > 100000.0) frame_ms = 100000.0;   /* nonsense guard */
 
-    /* One drain per presented frame, used by level 3 for the deltas and by the
-     * spike line for its cause. */
-    Delta d;
-    if (lvl >= 3) d = take_delta();
-    if (lvl >= 3 && frame_ms > 50.0) {
-        char buf[128];
-        std::snprintf(buf, sizeof buf, "LVL %d SPIKE %.0fMS: PIPE %llu SHAD %llu TEX %lluMB READ %llu/%lluMB DRAW %llu SC %llu",
+    /* One drain per COMPLETED guest frame. Draining on every host poll would
+     * overwrite the cause with the empty delta of the poll that follows the
+     * stall -- the read_frame path is polled faster than the guest flips. */
+    static Delta d;
+    if (lvl >= 3 && new_flips) d = take_delta();
+    if (lvl >= 3 && new_flips && frame_ms > 50.0) {
+        char buf[192];
+        std::snprintf(buf, sizeof buf,
+                      "LVL %d SPIKE %.0fMS PIPE %llu SHAD %llu TEX %lluMB READ %llu/%lluMB DRAW %llu SC %llu #%u %lluUS",
                       lvl, frame_ms,
                       (unsigned long long)d.pipes, (unsigned long long)d.shaders,
                       (unsigned long long)(d.texb >> 20), (unsigned long long)d.files,
                       (unsigned long long)(d.fileb >> 20), (unsigned long long)d.draws,
-                      (unsigned long long)d.slowsc);
+                      (unsigned long long)d.slowsc, d.slow_n, (unsigned long long)d.slow_us);
         g_spike = buf;
         g_spike_ms = frame_ms;
     }
@@ -450,17 +481,23 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
         std::snprintf(lines[n++], sizeof lines[0], "PIPE %llu/%llu SHAD %llu/%llu",
                       (unsigned long long)d.pipes, (unsigned long long)t_pipes.load(),
                       (unsigned long long)d.shaders, (unsigned long long)t_shaders.load());
-        std::snprintf(lines[n++], sizeof lines[0], "TEX %llu/%lluMB BUF %llu/%lluMB",
+        std::snprintf(lines[n++], sizeof lines[0], "TEX %llun %llu/%lluMB BUF %llun %llu/%lluMB",
+                      (unsigned long long)d.texn,
                       (unsigned long long)(d.texb >> 20),
                       (unsigned long long)(t_texb.load() >> 20),
+                      (unsigned long long)d.bufn,
                       (unsigned long long)(d.bufb >> 20),
                       (unsigned long long)(t_bufb.load() >> 20));
-        std::snprintf(lines[n++], sizeof lines[0], "READ %lluF %lluMB TOT %lluF SLOW %llu",
+        std::snprintf(lines[n++], sizeof lines[0], "READ %lluF %lluMB TOT %lluF SINCE L3",
                       (unsigned long long)d.files, (unsigned long long)(d.fileb >> 20),
-                      (unsigned long long)t_files.load(), (unsigned long long)d.slowsc);
+                      (unsigned long long)t_files.load());
+        std::snprintf(lines[n++], sizeof lines[0], "SLOWSC %llu WORST #%u %lluUS",
+                      (unsigned long long)d.slowsc, d.slow_n, (unsigned long long)d.slow_us);
         std::snprintf(lines[n++], sizeof lines[0], "SPUGRP %llu",
                       (unsigned long long)lv2::live_spu_groups());
-        std::snprintf(lines[n++], sizeof lines[0], "%.120s",
+        const int fit = std::max(16, (int(w) - 2 * pad) / kAdvance);
+        std::snprintf(lines[n++], sizeof lines[0], "%.*s",
+                      std::min(120, fit),
                       g_spike.empty() ? "SPIKE: NONE YET" : g_spike.c_str());
     }
 

@@ -424,7 +424,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             swprintf(wl, 8, L"%d", lvl);
             SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", wl);
             char al[8];
-            swprintf(al, 8, L"%d", lvl);
+            snprintf(al, sizeof al, "%d", lvl);
             _putenv_s("PS3BASE_FPS_OVERLAY", al);
             if (lvl) {
                 char msg[96];
@@ -435,6 +435,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             }
         }
     }
+    /* Seed the overlay now, so the level is known before the renderer creates
+     * its first pipeline or shader: otherwise the level-3 totals would start
+     * after every object the boot needed. */
+    (void)gpu::overlay::level();
     /* Same mechanism for the GPU probe: a packaged app cannot be given an
      * environment variable, so PS3BASE_PROBE_GPU is armed by a sentinel file.
      * The probes in wgpu_backend.cpp read getenv per call and cap at 24, and

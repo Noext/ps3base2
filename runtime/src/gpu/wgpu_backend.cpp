@@ -462,10 +462,13 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
      * by another thread, and this probe must only say whether the call returns. */
     if (loud) { std::fprintf(stderr, "PROBE shader_module begin %zu words\n", count); std::fflush(stderr); }
     const auto t_create = std::chrono::steady_clock::now();
+    const int errs_before = g.errors;
     WGPUShaderModule m = wgpuDeviceCreateShaderModule(g.device, &d);
     const double create_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_create).count();
-    gpu::overlay::stats::shader_created(count);
+    /* A module that failed is not a creation: counting it would turn a title
+     * that recompiles one bad shader every draw into "900000 shaders created". */
+    if (m && g.errors == errs_before) gpu::overlay::stats::shader_created(count);
     if (create_ms > slow_create_ms()) {
         static std::atomic<uint32_t> slow_n{0};
         if (slow_n.fetch_add(1, std::memory_order_relaxed) < 16)
