@@ -38,3 +38,39 @@ compteurs `getllar`/`putllc fail` sous `GOWA_SPU_JOBS=1`.
 
 Le mur restant est le code généré lui-même (PPU ~49 ms/frame et 4 SPU ~51 ms/frame,
 soit ~1,5× la console sur les deux étages), pas la comptabilité de réservation.
+
+## Mesure de la sonde `GOWA_RSV_PROF` (2026-12-11, thread principal en jeu)
+
+Sonde du commit `4f23499f` (corrigée `673f94c8` : `__rdtsc` direct pour que les
+tests lient), run sur le niveau, fenêtre 240–330 s, thread `main_thread`
+(tid 19413) : store moyen **6,13 octets**, 1,00 ligne, 1 groupe.
+
+Chaque étage est encadré par une paire de `__rdtsc` ; la sonde coûte ~18 paires
+par appel (~25 cycles chacune), donc un plancher d'environ 25 cy s'ajoute à
+chaque étage et ~450 cy au total. Brut → corrigé (soustraction de 25) :
+
+| étage | brut cy/appel | corrigé | lecture |
+|---|---|---|---|
+| lock | 60,0 | ~35 | verrou de groupe, le plus gros poste |
+| memcmp | 43,3 | ~18 | comparaison par ligne |
+| mark | 26,9 | ~2 | bump de version |
+| ver | 31,0 | ~6 | store de version |
+| memcpy | 26,9 | ~2 | copie réelle (6 o) |
+| unlock | 26,2 | ~1 | |
+| notify | 26,3 | ~1 | `sleepers()` faux |
+| cw | 24,4 | ~0 | correctif inline déjà en place |
+| **total** | **547,9** | **~97** | dont ~35 lock + ~18 memcmp |
+
+Le chemin rapide (aucune réservation armée sur la page) supprimerait lock, mark,
+ver et memcmp : **~60 % du coût réel de `store_range`**. Avec `store_range` à
+~15,5 % des échantillons du thread principal, le plafond est ~+10 % de fps ;
+si l'on compte aussi la libc appelée depuis lui (~11 %, dont memcpy incompressible),
+le plafond reste ~+10–15 %. Ce n'est pas 30 img/s, mais c'est le plus gros poste
+isolé mesuré jusqu'ici.
+
+Réserve : la sonde ne dit pas quelle fraction des stores trouve sa page sans
+réservation. Les noyaux SPURS gardent des réservations armées sur leurs lignes de
+travail ; si ces lignes partagent une page 64 Kio avec les données écrites par le
+PPU, le chemin rapide ne s'appliquera presque jamais. Il faut donc mesurer ce
+taux avant d'implémenter, et fermer la course « commit pendant le memcpy »
+identifiée par l'étude RPCS3 (marqueur de store en vol vérifié dans `commit_if`).
