@@ -733,6 +733,12 @@ WGPURenderPipeline g_cur_pipeline = nullptr;
  * GOWA_PASS_TRACE. */
 bool pass_trace_on() { static const bool on = std::getenv("GOWA_PASS_TRACE") != nullptr; return on; }
 std::atomic<uint32_t> g_passtrace_n{0};
+/* 0.8.277.0: dernier clear qui a efface la profondeur (mask & 1), pour dire si
+ * un draw d'ombre arrive APRES un depth reset (loadOp Clear) dans la meme
+ * trame -- le suspect n°1 du superviseur. */
+std::atomic<uint64_t> g_last_depth_clear_draws{0};
+std::atomic<uint32_t> g_last_depth_clear_tgt{0};
+std::atomic<uint32_t> g_depth_clears{0};
 /* 0.8.262.0: etat dynamique deja pose dans la passe courante. WebGPU repond
  * a chaque SetPipeline/SetBlendConstant par une validation + un appel FFI;
  * les draws consecutifs partagent tres souvent le meme programme et la meme
@@ -919,7 +925,8 @@ void begin_pass() {
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
     g.pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
-    if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300) {
+    if (pass_trace_on() && g.width == 1280 && g.height == 720 &&
+        g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 4000) {
         static WGPUTexture last_depth = nullptr;
         const bool newd = (g.depth != last_depth);
         last_depth = g.depth;
@@ -4064,12 +4071,15 @@ void draw(const DrawInputs& in) {
     const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     begin_pass();
     if (!g.pass) return;
-    if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300 &&
-        in.blend_enable && !in.depth_write && in.index_count > 6 && in.depth_compare != 8u) {
-        LOG_INFO("passtrace", "SHADOW draw %llu pass %p depth %p tgt 0x%x df %u cmp %u idx %u",
+    if (pass_trace_on() && in.blend_enable && !in.depth_write && in.index_count > 6 &&
+        in.depth_compare != 8u && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 400) {
+        const uint64_t lc = g_last_depth_clear_draws.load(std::memory_order_relaxed);
+        LOG_INFO("passtrace", "SHADOW draw %llu pass %p depth %p tgt 0x%x df %u cmp %u idx %u | lastdepthclear %llu (tgt 0x%x) since %lld",
                  (unsigned long long)s.draws, (void*)g.pass, (void*)g.depth,
                  unsigned(in.target_offset), unsigned(in.depth_format),
-                 unsigned(in.depth_compare), unsigned(in.index_count));
+                 unsigned(in.depth_compare), unsigned(in.index_count),
+                 (unsigned long long)lc, unsigned(g_last_depth_clear_tgt.load(std::memory_order_relaxed)),
+                 (long long)(int64_t(s.draws) - int64_t(lc)));
     }
     if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
         wgpuRenderPassEncoderSetPipeline(g.pass, p);
@@ -4474,6 +4484,13 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
     /* GAME CLEAR PROBE (log only, gowa.log). The stderr line above stops at 4
      * clears (boot), so a magenta game clear in play was never visible. Gate on
      * this function's own counter, past the boot clears, sampled. */
+    if (pass_trace_on() && (mask & 1u) && g_depth_clears.fetch_add(1, std::memory_order_relaxed) < 500) {
+        g_last_depth_clear_draws.store(s.draws, std::memory_order_relaxed);
+        g_last_depth_clear_tgt.store(target_offset, std::memory_order_relaxed);
+        LOG_INFO("passtrace", "DEPTHCLEAR draw %llu tgt 0x%x mask 0x%x depth %.3f %ux%u",
+                 (unsigned long long)s.draws, unsigned(target_offset), unsigned(mask),
+                 double(depth), unsigned(width), unsigned(height));
+    }
     static std::atomic<uint32_t> shadow_clears{0};
     if (nclears >= 100 && ((nclears % 100) == 0 ||
         (g_shadow_live.load(std::memory_order_relaxed) && shadow_clears.fetch_add(1) < 200))) {
