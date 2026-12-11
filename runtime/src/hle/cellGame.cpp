@@ -518,9 +518,14 @@ HLE_FUNC(cellGame, cellGameSetParamString) {
 /* cellGameDeleteGameData(dirName) -- cellGame.cpp:1336+. lego imports it and it
  * had NO handler: the export fell through to the unresolved branch, which answers
  * r3 = 0 (CELL_OK) without deleting anything -- a title told the game data was
- * gone when every byte was still on disk. A refusal is the honest answer until
- * the validator (PARAM.SFO CATEGORY, the boot-patch exclusion and the permission
- * lock, cellGame.cpp:1340-1410) exists here. */
+ * gone when every byte was still on disk.
+ *
+ * scan/game-delete-impl.md lists what implementing it honestly needs, and two of
+ * the five are not small: X1 the boot category (our from_patch_dir would refuse a
+ * HDD game), X5 Psf::load reads its entry lengths without bounds and would fault
+ * on the very entry it has to classify. Until those exist, CELL_ENOSYS. Note that
+ * the function never returns BUSY, and NOTFOUND means "the SFO cannot be opened",
+ * not "the directory is absent" -- both worth knowing before someone writes it. */
 HLE_FUNC(cellGame, cellGameDeleteGameData) {
     LOG_WARN("cellGame", "DeleteGameData(\"%s\"): not implemented -> CELL_ENOSYS",
              gstr(a32(ctx, 0)).c_str());
