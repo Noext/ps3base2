@@ -8,13 +8,18 @@
 #include "runtime/hostsleep.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
 #ifdef _WIN32
 #include <io.h>
+#include <sys/utime.h>
+#else
+#include <utime.h>
 #endif
 #include "runtime/compat.h"
 #include <sys/stat.h>
@@ -76,6 +81,16 @@ uint32_t block_size(const std::string& guest) {
     if (guest.rfind("/dev_bdvd", 0) == 0) return 2048;
     if (guest.rfind("/dev_flash", 0) == 0) return 8192;
     if (guest.rfind("/dev_usb", 0) == 0) return 4096;
+    return 512;
+}
+
+/* The mount table's sector size. refs/.../lv2/sys_fs.cpp:20-33: the two disc
+ * mounts are 2048, every other mount point is 512. sys_fs_get_block_size and
+ * sys_fs_fget_block_size report this field, and cellFsGetFreeSize asks for the
+ * block size before it asks for the space. */
+uint64_t sector_size(const std::string& guest) {
+    if (guest.rfind("/dev_bdvd", 0) == 0) return 2048;
+    if (guest.rfind("/dev_ps2disc", 0) == 0) return 2048;
     return 512;
 }
 
@@ -447,26 +462,33 @@ LV2_SYSCALL(808, sys_fs_stat) {
     return CELL_OK;
 }
 
-/* cellFsChmod / sys_fs_chmod (834). refs/.../sys_fs.cpp:3420 makes this a
- * todo() that reports success without touching the file -- the "never a fake
- * success" case AGENTS.md forbids: a title told its file has the mode it asked
- * for then writes where the host refuses.
+/* cellFsChmod / sys_fs_chmod (834). refs/.../sys_fs.cpp:3420-3478 is the
+ * contract, and it does NOT call chmod: the guest mode is not the host's mode,
+ * the console accepts any value and returns CELL_OK after checking the path,
+ * the mount, a read-only mount (EROFS) and the target's existence
+ * (ENOTDIR/ENOENT). That is not a fake success -- it is what the console
+ * answers, which is exactly the case AGENTS.md names.
+ *
+ * This handler used to call std::filesystem::permissions() and report EACCES
+ * when the host refused a mode it does not like. That refusal is not the
+ * console's, and it is the same shape of bug that made libnet fail after
+ * sys_fs_chmod and sys_fs_utime answered against the host instead of the
+ * console.
  *
  * Red Dead Redemption calls it through libfs at 0x34004964 right after creating
  * its install file; the ENOSYS return there stopped the installation with no
- * error and no progress. The progress dialog sat at zero and the title never
- * reached its renderer.
+ * error and no progress. */
+/* cellFsUtime / sys_fs_utime (815), refs/.../sys_fs.cpp:3568-3630. The two
+ * CellFsUtimbuf fields are 64-bit seconds (actime, modtime) and BOTH are
+ * applied, the way fs::utime(local_path, actime, modtime) does
+ * (Utilities/File.cpp:1886-1893): utimbuf is handed to utime(2) whole.
  *
- * The guest mode is a 32-bit CellFsMode whose low 12 bits are permission bits.
- * A host that refuses is reported as CELL_EACCES, not swallowed. */
-/* cellFsUtime / sys_fs_utime (815), refs/.../sys_fs.cpp. RPCS3 logs and returns
- * CELL_OK without setting anything; this runtime sets the real timestamps,
- * because an installer that reads back the mtime it just wrote and finds the old
- * one decides its copy never happened.
+ * Setting only the mtime with last_write_time() left the atime at whatever the
+ * host had, so a title that read back the atime it had just written read the
+ * old one.
  *
  * Reached in Red Dead Redemption from libfs at 0x34005db0, immediately after
- * sys_fs_chmod: fixing one took the title straight to the next missing syscall.
- * The two CellFsUtimbuf fields are 64-bit seconds (actime, modtime). */
+ * sys_fs_chmod: fixing one took the title straight to the next missing syscall. */
 LV2_SYSCALL(815, sys_fs_utime) {
     std::string guest, host;
     if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
@@ -477,16 +499,23 @@ LV2_SYSCALL(815, sys_fs_utime) {
     const int64_t modtime = static_cast<int64_t>(vm::read64(buf + 8));
     std::error_code ec;
     if (!std::filesystem::exists(host, ec)) return CELL_ENOENT;
-    using namespace std::chrono;
-    const auto sys_tp = system_clock::time_point(seconds(modtime));
-    const auto file_tp = std::filesystem::file_time_type::clock::from_sys(sys_tp);
-    std::filesystem::last_write_time(host, file_tp, ec);
-    if (ec) {
-        LOG_WARN("fs", "utime %s refused: %s", guest.c_str(), ec.message().c_str());
+#ifdef _WIN32
+    struct _utimbuf tb;
+    tb.actime = static_cast<time_t>(actime);
+    tb.modtime = static_cast<time_t>(modtime);
+    const int utime_rc = ::_utime(host.c_str(), &tb);
+#else
+    struct utimbuf tb;
+    tb.actime = static_cast<time_t>(actime);
+    tb.modtime = static_cast<time_t>(modtime);
+    const int utime_rc = ::utime(host.c_str(), &tb);
+#endif
+    if (utime_rc != 0) {
+        LOG_WARN("fs", "utime %s refused: %s", guest.c_str(), std::strerror(errno));
         return CELL_EIO;
     }
-    (void)actime;
-    LOG_DEBUG("fs", "utime %s -> %lld", guest.c_str(), static_cast<long long>(modtime));
+    LOG_DEBUG("fs", "utime %s -> atime %lld, mtime %lld", guest.c_str(),
+              static_cast<long long>(actime), static_cast<long long>(modtime));
     return CELL_OK;
 }
 
@@ -494,16 +523,15 @@ LV2_SYSCALL(834, sys_fs_chmod) {
     std::string guest, host;
     if (int64_t e = resolve(u32arg(ctx, 0), guest, host)) return e;
     const uint32_t mode = u32arg(ctx, 1);
+    /* The mount's read-only flag (sys_fs.cpp:3439). /dev_bdvd is the mount this
+     * tree also flags read-only. The patch directory is_ro() refuses is our own
+     * write policy, not a console mount flag, so it is deliberately not
+     * consulted: Red Dead Redemption chmods a file in it right after creating
+     * it, and the console answers CELL_OK. */
+    if (guest.rfind("/dev_bdvd", 0) == 0 || guest.rfind("/dev_ps2disc", 0) == 0) return CELL_EROFS;
     std::error_code ec;
     if (!std::filesystem::exists(host, ec)) return CELL_ENOENT;
-    std::filesystem::permissions(host,
-        static_cast<std::filesystem::perms>(mode & 0777),
-        std::filesystem::perm_options::replace, ec);
-    if (ec) {
-        LOG_WARN("fs", "chmod %s mode 0%o refused: %s", guest.c_str(), mode & 0777, ec.message().c_str());
-        return CELL_EACCES;
-    }
-    LOG_DEBUG("fs", "chmod %s -> 0%o", guest.c_str(), mode & 0777);
+    LOG_DEBUG("fs", "chmod %s 0%o -> ok (the mode is not applied on the host)", guest.c_str(), mode & 0777);
     return CELL_OK;
 }
 
@@ -613,17 +641,87 @@ LV2_SYSCALL(818, sys_fs_lseek) {
     return CELL_OK;
 }
 
-LV2_SYSCALL(819, sys_fs_fdatasync) {
-    auto fd = get_fd(u32arg(ctx, 0));
+/* sys_fs_fsync / sys_fs_fdatasync (819/820). refs/.../sys_fs.cpp:3176-3220 is
+ * the contract: EBADF when the fd does not exist or was not opened for writing
+ * (`!(flags & CELL_FS_O_ACCMODE)`), then file.sync() -- fsync(2) on the host,
+ * Utilities/File.cpp:766-769 -- and CELL_OK.
+ *
+ * This used to fflush() and return CELL_OK without looking at the result. A
+ * failed flush is exactly the case a title's "my bytes are on the medium" is
+ * built on, and a read-only fd was told it had synced where the console says
+ * EBADF. */
+static int64_t fs_sync(const char* what, uint32_t fdn) {
+    auto fd = get_fd(fdn);
     if (!fd) return CELL_EBADF;
-    if (fd->f) std::fflush(fd->f);
+    if ((fd->flags & O_ACCMODE) == 0 || !fd->f) return CELL_EBADF;
+    std::lock_guard io(fd->io);
+    if (std::fflush(fd->f) != 0) {
+        LOG_WARN("fs", "%s fd %u '%s': flush failed: %s", what, fdn, fd->guest.c_str(), std::strerror(errno));
+        return CELL_EIO;
+    }
+#ifdef _WIN32
+    const int rc = _commit(_fileno(fd->f));
+#else
+    const int rc = ::fsync(_fileno(fd->f));
+#endif
+    if (rc != 0) {
+        LOG_WARN("fs", "%s fd %u '%s': sync failed: %s", what, fdn, fd->guest.c_str(), std::strerror(errno));
+        return CELL_EIO;
+    }
     return CELL_OK;
 }
 
+LV2_SYSCALL(819, sys_fs_fdatasync) {
+    return fs_sync("fdatasync", u32arg(ctx, 0));
+}
+
 LV2_SYSCALL(820, sys_fs_fsync) {
+    return fs_sync("fsync", u32arg(ctx, 0));
+}
+
+/* sys_fs_fget_block_size (821) / sys_fs_get_block_size (822).
+ * refs/.../lv2/sys_fs.cpp:3222-3250 and 3246-3301: both answer from the mount
+ * table, not from the file. sector_size and arg4 receive the mount's sector
+ * size, block_size the mount's block size, and the fd form also writes the
+ * open flags to out_flags.
+ *
+ * Both numbers were absent, so the dispatcher answered ENOSYS. cellFsGetFreeSize
+ * asks for the block size before it asks for the space, so the refusal landed
+ * where the console answers. */
+LV2_SYSCALL(821, sys_fs_fget_block_size) {
     auto fd = get_fd(u32arg(ctx, 0));
     if (!fd) return CELL_EBADF;
-    if (fd->f) std::fflush(fd->f);
+    const uint64_t sector = sector_size(fd->guest);
+    vm::write64(u32arg(ctx, 1), sector);
+    vm::write64(u32arg(ctx, 2), block_size(fd->guest));
+    vm::write64(u32arg(ctx, 3), sector);
+    vm::write32(u32arg(ctx, 4), static_cast<uint32_t>(fd->flags));
+    return CELL_OK;
+}
+
+LV2_SYSCALL(822, sys_fs_get_block_size) {
+    /* sys_fs.cpp:3259: the path is translated first, then a path made only of
+     * slashes is the root of the tree and answers EISDIR -- before the mount
+     * lookup, which is why it must not be folded into resolve(). */
+    std::string guest;
+    if (int64_t e = read_path(u32arg(ctx, 0), guest)) return e;
+    if (guest.find_first_not_of('/') == std::string::npos) return CELL_EISDIR;
+    const std::string host = vfs::host_path(guest);
+    if (host.empty()) return CELL_ENOTMOUNTED;
+    /* sys_fs.cpp:3274: /dev_hdd0 is exempt from the existence check. */
+    const bool hdd0 = guest.compare(0, 9, "/dev_hdd0") == 0 && (guest.size() == 9 || guest[9] == '/');
+    if (!hdd0) {
+        std::error_code ec;
+        if (!std::filesystem::exists(host, ec)) return CELL_ENOENT;
+        /* The console only asks "is it a file?" on the strict mounts (/,
+         * /app_home, /host_root); this tree does not carry that per-mount flag,
+         * so a directory is reported as EISDIR here in every case. */
+        if (std::filesystem::is_directory(host, ec)) return CELL_EISDIR;
+    }
+    const uint64_t sector = sector_size(guest);
+    vm::write64(u32arg(ctx, 1), sector);
+    vm::write64(u32arg(ctx, 2), block_size(guest));
+    vm::write64(u32arg(ctx, 3), sector);
     return CELL_OK;
 }
 

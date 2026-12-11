@@ -1425,6 +1425,15 @@ target_compile_definitions(osk2_handlers PRIVATE OSK2_MODULE="${CMAKE_SOURCE_DIR
 target_compile_options(osk2_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(osk2_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME osk2_handlers COMMAND osk2_handlers)
+# fs4_handlers: four sys_fs contracts that were wrong, exercised through the
+# handlers themselves (the test includes lv2/fs.cpp): utime applies BOTH fields,
+# chmod answers CELL_OK like the console (it does not chmod), fsync is a real
+# fsync with EBADF for a read-only fd, and 821/822 report the mount's block size.
+add_executable(fs4_handlers tests/fs4_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp runtime/src/trace.cpp runtime/src/hostsleep.cpp)
+target_include_directories(fs4_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(fs4_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(fs4_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME fs4_handlers COMMAND fs4_handlers)
 # clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
 # reference validates a flag, then the two pointers, then flags != 0, and needs no
 # sceNpInit: conditioning it on our NP state would invent a failure.

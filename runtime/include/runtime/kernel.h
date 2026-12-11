@@ -33,8 +33,10 @@ enum : int64_t {
     CELL_ENOTCONN = static_cast<int32_t>(0x80010016),
     CELL_EBADF = static_cast<int32_t>(0x8001002A),
     CELL_EIO = static_cast<int32_t>(0x8001002B),
-    /* refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:144. Used by sys_fs_chmod when the
-     * host refuses the mode. */
+    /* refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:144. Used by sys_fs_read when a
+     * save file is console-encrypted and this port cannot decrypt it.
+     * sys_fs_chmod does NOT use it: the console never chmods and answers
+     * CELL_OK (refs/.../lv2/sys_fs.cpp:3420-3478). */
     CELL_EACCES = static_cast<int32_t>(0x80010029),
     CELL_EMFILE = static_cast<int32_t>(0x8001002C),
     CELL_ENOTDIR = static_cast<int32_t>(0x8001002F),
