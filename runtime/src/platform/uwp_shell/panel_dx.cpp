@@ -39,7 +39,7 @@ namespace {
 constexpr int kRecW = 640, kRecH = 360;
 constexpr size_t kRecFrames = 300;  /* 0.8.227.0 anneau ~276 Mio (300 x 640x360x4) */
 constexpr size_t kRecBytes = size_t(kRecW) * kRecH * 4;
-constexpr int kRecEveryMs = 250;    /* 0.8.267.0: capture longue 4 i/s (~2,1 Gio/10 min) */
+constexpr int kRecEveryMs = 1000;   /* 0.8.268.0: capture longue 1 i/s (~553 Mio/10 min, transfert portal raisonnable) */
 unsigned char* g_rec_ring = nullptr;
 size_t g_rec_head = 0;
 HANDLE g_rec_file = nullptr;
