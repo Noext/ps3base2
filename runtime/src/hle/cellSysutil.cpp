@@ -104,6 +104,10 @@ HLE_FUNC(cellSysutil, cellSysutilUnregisterCallback) {
  * The queue and the delivery are the same ones cellMsgDialog and cellOskDialog
  * use (runtime/src/hle/msgdialog.cpp, cellOskDialog.cpp). */
 HLE_FUNC(cellSysutil, cellSysutilCheckCallback) {
+    /* A dialog with no interface answers itself on a deadline; this is the one
+     * call every title makes once per frame, so the answer does not depend on
+     * the title polling the pad (audit/msgdialog-review.md). */
+    msgdialog::tick();
     for (;;) {
         std::function<void(ppu::Context&)> fn;
         {

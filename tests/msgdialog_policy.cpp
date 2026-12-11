@@ -70,13 +70,20 @@ namespace {
  * with the host clock, so the tick is called after the deadline is set; the
  * loop below advances the clock by doing nothing but is bounded, which keeps the
  * test from hanging if the policy ever stops scheduling a close. */
+/* The frame call every title makes: no pad poll, so this also proves the answer
+ * does not depend on the title reading the pad. */
 void drain(ppu::Context& ctx) {
-    uint16_t buttons[8] = {0};
-    /* Two ticks past the 33 ms deadline, then one pad poll. */
     g_ticks += 40 * 80000ull;
-    hle::msgdialog::on_pad(buttons);
+    hle::msgdialog::tick();
     (void)ctx;
 }
+
+/* Buttons, from cellMsgDialog.h:13-48. */
+constexpr uint32_t TYPE_BUTTON_OK = 2u << 4;      /* 0x20 */
+constexpr uint32_t TYPE_BUTTON_YESNO = 1u << 4;   /* 0x10 */
+constexpr uint32_t TYPE_BUTTON_NONE = 0u << 4;    /* 0x00 */
+constexpr uint32_t TYPE_PROGRESSBAR_SINGLE = 1u << 12;
+constexpr uint32_t TYPE_DISABLE_CANCEL_ON = 1u << 7;
 }  // namespace
 
 int main() {
@@ -90,7 +97,7 @@ int main() {
     unsetenv("PS3BASE_UI");
     g_delivered.clear();
     const uint32_t ud = 0x1234;
-    CHECK(hle::msgdialog::open(0x00000002u /* OK */, "hello", 0x1000, ud) == 0,
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "hello", 0x1000, ud) == 0,
           "open2 with no interface -> CELL_OK (the dialog exists, it just is not drawn)");
     CHECK(hle::msgdialog::is_open(), "and it is open right after the call");
     drain(ctx);
@@ -105,7 +112,7 @@ int main() {
     setenv("PS3BASE_UI", "cancel", 1);
     g_delivered.clear();
     /* A YES/NO dialog: cancel is NO (2). */
-    CHECK(hle::msgdialog::open(0x00000012u /* YESNO */, "sure?", 0x1000, ud) == 0,
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_YESNO, "sure?", 0x1000, ud) == 0,
           "open2 under PS3BASE_UI=cancel -> CELL_OK");
     drain(ctx);
     CHECK(g_delivered.size() == 1 && g_delivered[0].button == 2,
@@ -113,7 +120,7 @@ int main() {
 
     /* A cancel-only dialog: cancel is ESCAPE (3). */
     g_delivered.clear();
-    CHECK(hle::msgdialog::open(0x00000002u /* NONE */, "press o", 0x1000, ud) == 0,
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_NONE, "press o", 0x1000, ud) == 0,
           "open2 for a cancel-only dialog -> CELL_OK");
     drain(ctx);
     CHECK(g_delivered.size() == 1 && g_delivered[0].button == 3,
@@ -122,7 +129,7 @@ int main() {
     /* --- wait: it stays open ------------------------------------------- */
     setenv("PS3BASE_UI", "wait", 1);
     g_delivered.clear();
-    CHECK(hle::msgdialog::open(0x00000002u, "stays", 0x1000, ud) == 0,
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "stays", 0x1000, ud) == 0,
           "open2 under PS3BASE_UI=wait -> CELL_OK");
     drain(ctx);
     CHECK(hle::msgdialog::is_open(), "PS3BASE_UI=wait leaves it open, as before the policy");
@@ -132,11 +139,65 @@ int main() {
     CHECK(g_delivered.size() == 1 && g_delivered[0].button == 1,
           "Close() delivers the confirm button");
 
+    /* --- the dialog type decides which button the policy may press ----- */
+    unsetenv("PS3BASE_UI");
+    /* A cancel-only dialog has no OK: the only press it takes is ESCAPE. */
+    g_delivered.clear();
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_NONE, "only cancel", 0x1000, ud) == 0,
+          "a cancel-only dialog opens");
+    drain(ctx);
+    CHECK(g_delivered.size() == 1 && g_delivered[0].button == 3,
+          "the default policy presses ESCAPE (3) on a cancel-only dialog, never OK");
+
+    /* With cancelling disabled there is no button at all: leave it open. */
+    g_delivered.clear();
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_NONE | TYPE_DISABLE_CANCEL_ON, "no button", 0x1000,
+                               ud) == 0,
+          "a dialog with cancelling disabled opens");
+    drain(ctx);
+    CHECK(hle::msgdialog::is_open() && g_delivered.empty(),
+          "and stays OPEN: pressing a button it does not accept would be invented");
+    hle::msgdialog::abort();
+
+    /* A progress bar is not waiting for a button: the title drives it. */
+    g_delivered.clear();
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK | TYPE_PROGRESSBAR_SINGLE, "loading", 0x1000, ud) == 0,
+          "a progress dialog opens");
+    drain(ctx);
+    CHECK(hle::msgdialog::is_open() && g_delivered.empty(),
+          "a progress dialog is NOT auto-answered: the title closes it");
+    CHECK(hle::msgdialog::progress_bar_value(0) == 0.0f,
+          "and its bar is still usable");
+    hle::msgdialog::abort();
+
+    /* The answer is not early: before the deadline it is still open. */
+    g_delivered.clear();
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "not yet", 0x1000, ud) == 0, "a dialog opens");
+    g_ticks += 1;   /* one tick: far short of 33 ms */
+    hle::msgdialog::tick();
+    CHECK(hle::msgdialog::is_open(), "a tick before the deadline leaves it open");
+    drain(ctx);
+    CHECK(g_delivered.size() == 1, "and the deadline then answers it");
+
+    /* The pad path still works: one press resolves it, no double callback. */
+    g_delivered.clear();
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "press", 0x1000, ud) == 0, "a dialog opens");
+    {
+        uint16_t buttons[8] = {0};
+        buttons[3] = 0x40;   /* Cross */
+        hle::msgdialog::on_pad(buttons);
+        buttons[3] = 0;
+        hle::msgdialog::on_pad(buttons);
+        g_ticks += 40 * 80000ull;
+        hle::msgdialog::tick();
+    }
+    CHECK(g_delivered.size() == 1, "a pad press answers it once; the later tick does not repeat it");
+
     /* --- one dialog at a time ------------------------------------------ */
     unsetenv("PS3BASE_UI");
     setenv("PS3BASE_UI", "wait", 1);
-    CHECK(hle::msgdialog::open(0x00000002u, "a", 0, 0) == 0, "first dialog opens");
-    CHECK(hle::msgdialog::open(0x00000002u, "b", 0, 0) == 0x8002b105u,
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "a", 0, 0) == 0, "first dialog opens");
+    CHECK(hle::msgdialog::open(TYPE_BUTTON_OK, "b", 0, 0) == 0x8002b105u,
           "a second open while one is up -> BUSY (0x8002b105)");
     hle::msgdialog::abort();
 

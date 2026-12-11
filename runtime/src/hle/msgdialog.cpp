@@ -23,6 +23,10 @@ constexpr uint32_t BUTTON_TYPE_NONE = 0u << 4;
 constexpr uint32_t BUTTON_TYPE_YESNO = 1u << 4;
 constexpr uint32_t BUTTON_TYPE_OK = 2u << 4;
 constexpr uint32_t DISABLE_CANCEL_ON = 1u << 7;
+/* Progress bars are not waiting for a button: the TITLE drives them and closes
+ * them. Auto-answering one closed it under the caller, after which every
+ * cellMsgDialogProgressBarInc answered NOT_OPENED instead of CELL_OK. */
+constexpr uint32_t PROGRESSBAR_MASK = 3u << 12;
 
 constexpr int32_t BUTTON_NONE = -1;
 constexpr int32_t BUTTON_OK = 1;      /* == BUTTON_YES */
@@ -125,13 +129,29 @@ UiPolicy ui_policy() {
     return UiPolicy::AutoConfirm;   /* an unknown value falls back, and logs below */
 }
 
+/* The button the policy presses, chosen from what button_for() would ACCEPT:
+ * returning OK on a cancel-only dialog was a button the overlay cannot produce
+ * (audit/msgdialog-review.md), and it ignored DISABLE_CANCEL_ON besides. */
 int32_t policy_button(const Dialog& d, UiPolicy p) {
     const uint32_t btn = d.type & 0x70u;
-    if (p == UiPolicy::AutoConfirm) return BUTTON_OK;
-    /* AutoCancel: the negative button, or the only one a cancel-only dialog has. */
-    if (btn == BUTTON_TYPE_YESNO) return BUTTON_NO;
-    if (btn == BUTTON_TYPE_NONE) return BUTTON_ESCAPE;
-    return BUTTON_OK;
+    if (btn == BUTTON_TYPE_OK) return BUTTON_OK;          /* the only button */
+    if (btn == BUTTON_TYPE_YESNO) return p == UiPolicy::AutoCancel ? BUTTON_NO : BUTTON_OK;
+    /* Cancel-only: ESCAPE is the only press it takes, and a dialog that disables
+     * cancelling takes none at all. */
+    if (d.type & DISABLE_CANCEL_ON) return BUTTON_NONE;
+    return BUTTON_ESCAPE;
+}
+
+/* The deadline check, in one place: the pad poll and tick() both use it, so a
+ * title that never polls the pad still gets its answer. */
+bool resolve_if_due_locked(int32_t* fire, uint32_t* cb, uint32_t* ud) {
+    if (g_dlg.state != State::Closing) return false;
+    if (ppu::timebase() < g_dlg.close_at) return false;
+    *fire = g_dlg.pending_button;
+    *cb = g_dlg.callback;
+    *ud = g_dlg.userdata;
+    g_dlg = Dialog{};
+    return true;
 }
 
 void deliver(uint32_t callback, uint32_t userdata, int32_t button) {
@@ -186,7 +206,16 @@ int32_t open(uint32_t type, const char* message, uint32_t callback, uint32_t use
         LOG_INFO("msgdialog", "PS3BASE_UI=wait: the dialog stays OPEN until Close/Abort or a pad press");
         return 0;
     }
+    if (type & PROGRESSBAR_MASK) {
+        LOG_INFO("msgdialog", "progress dialog: kept OPEN, the title drives it (no auto-answer)");
+        return 0;
+    }
     const int32_t answer = policy_button(g_dlg, pol);
+    if (answer == BUTTON_NONE) {
+        LOG_INFO("msgdialog", "no interface, and no button a user could press (cancel disabled) "
+                 "-> kept OPEN");
+        return 0;
+    }
     g_dlg.state = State::Closing;
     g_dlg.pending_button = answer;
     g_dlg.has_pending_button = true;
@@ -271,6 +300,18 @@ void progress_bar_reset(uint32_t index) {
 
 float progress_bar_value(uint32_t index) { return index < 2 ? g_bar_value[index] : 0.0f; }
 
+/* cellSysutilCheckCallback calls this once per frame, so a title that never
+ * reads the pad still gets its dialog answered. on_pad calls the same helper. */
+void tick() {
+    int32_t fire = BUTTON_NONE;
+    uint32_t cb = 0, ud = 0;
+    {
+        std::lock_guard lk(g_lock);
+        if (!resolve_if_due_locked(&fire, &cb, &ud)) return;
+    }
+    deliver(cb, ud, fire);
+}
+
 uint32_t opens_seen() { return g_opens.load(); }
 uint32_t resolves_seen() { return g_resolves.load(); }
 uint32_t last_button_value() { return static_cast<uint32_t>(g_last_button.load()); }
@@ -302,15 +343,9 @@ void on_pad(const uint16_t* b) {
 
         /* Time-based close first: a close() with a delay must not be starved by
          * a title that stops calling cellPadGetData for a moment. */
-        if (g_dlg.state == State::Closing) {
-            if (ppu::timebase() >= g_dlg.close_at) {
-                fire = g_dlg.pending_button;
-                have_fire = true;
-                cb = g_dlg.callback;
-                ud = g_dlg.userdata;
-                g_dlg = Dialog{};
-            }
-        } else if (pressed) {
+        if (resolve_if_due_locked(&fire, &cb, &ud)) {
+            have_fire = true;
+        } else if (g_dlg.state == State::Open && pressed) {
             const int32_t button = button_for(g_dlg, pressed);
             if (button != BUTTON_NONE) {
                 fire = button;
