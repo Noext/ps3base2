@@ -1159,3 +1159,20 @@ dependance absente (wgpu, refs/, out/ppu). 17 verificateurs du depot lances,
 Laisses hors perimetre, mesures : cxml (0 import sur 4 jeux, 35 symboles) et
 cellFont/cellFontFT/cell_FreeType2 (0 import, 283 fonctions ; lift possible et
 total si un titre les importe).
+
+## conformite hle : 27 imports de libsail fermes, 17 tests mordent
+
+**Media.** Les 5 modules importes par libsail sans fournisseur sont liftes --
+libpamf (16), libapostsrc_mini (5), libvpost (4), libmp4 (1), libsail_avi (1) --
+ajoutes a `files.firmware` et a la table lego, bases 0x3f000000 a 0x43000000.
+Imports morts de libsail : **48 -> 21** (`check_export_coverage.py <lego>
+--imports` -> `libsail 139 139 0 0 0 0 21`).
+
+**Tests.** Revue par mutation des 17 suites recentes : 17 mordent sur la
+mutation principale. Un second tour a trouve 3 trous, **2 fermes** --
+`vdec_codec` (attribut compare a `write_attr`, 79 -> **82**), `spu91_test`
+(`BUDGET` compare a lui-meme, 75 -> **76**). Reste ouvert : `celp_handlers`,
+le journal de refus n'est jamais lu.
+
+**Docs.** **33 fiches** portent une note datee quand le code les a contredites ;
+table dans `docs/conformite/audit/docs-perimes.md`.
