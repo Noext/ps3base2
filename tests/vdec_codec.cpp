@@ -294,21 +294,19 @@ int main() {
     }
 
     /* --- O3: libsmvd2 is not forced to HLE, and there is no libsmvd2 HLE to justify it.
-     * HEAD (ae9eb09d) neutralised the override instead of deleting it: the key is still
-     * registered and its predicate answers false. What O3 forbids is a predicate that
-     * ENABLES HLE, and `!module_overridden()` alone does not detect that here --
-     * hle_enabled() also answers false in this process, because there is no native
-     * MPEG-2 decoder to enable (measured: with the old `hle_enabled` predicate the
-     * behaviour-only check still said 79/79). The discriminating property is identity:
-     * libvdec's entry is exactly that hle_enabled(), so libsmvd2's entry must be a
-     * different function AND answer false. */
+     * The override was neutralised once (d59122e4's predecessor) and is now DELETED:
+     * an object whose predicate always answers false is dead code. The property this
+     * check pins is therefore the absence of the key, which is stronger than the
+     * identity test that was needed while the object existed. */
     const auto& ovs = test_overrides();
     const auto smvd2 = ovs.find("libsmvd2.sprx");
     check(ovs.count("libvdec.sprx") == 1,
           "libvdec.sprx still is forced to HLE: this file does implement it");
-    check(smvd2 != ovs.end() && ovs.count("libvdec.sprx") == 1 &&
-              smvd2->second != ovs.at("libvdec.sprx") && !hle::module_overridden("libsmvd2.sprx"),
-          "libsmvd2.sprx is registered with its own false predicate, not libvdec's hle_enabled");
+    /* The object is gone entirely (NOT neutralised): an override whose predicate is
+     * always false is dead code, so the key must be ABSENT. That is a stronger
+     * property than the identity check the previous commit needed. */
+    check(smvd2 == ovs.end() && !hle::module_overridden("libsmvd2.sprx"),
+          "libsmvd2.sprx has no override at all: the lifted PRX serves it");
     {
         int smvd2_hle = 0;
         for (const auto& kv : test_registry())
