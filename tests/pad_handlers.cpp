@@ -126,6 +126,19 @@ int main() {
               "the ordinary button block is filled, so the read really happened");
     }
 
+    /* ---- 2c. PeriphGetInfo: 180 bytes, six arrays, pclass zero ----------- */
+    {
+        const uint32_t pi = vm::alloc(vm::Region::Stack, 0x200, 0x10);
+        std::memset(vm::ptr(pi), 0xEE, 0x200);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadPeriphGetInfo, pi)) == 0,
+              "PeriphGetInfo -> CELL_OK");
+        CHECK(vm::read32(pi + 0) == 2, "max_connect is the RAW value (2)");
+        CHECK(vm::read32(pi + 4) == 1, "now_connect counts the reported pad");
+        CHECK(vm::read32(pi + hle::sysio::PAD_PERIPH_PCLASS_TYPE) == 0,
+              "pclass_type is zero for a standard pad, not the caller's garbage");
+        CHECK(vm::read32(pi + 179 - 3) == 0, "the tail of the 180 bytes is zeroed");
+    }
+
     /* ---- 3. InfoPressMode / InfoSensorMode answer 1 for a standard pad -- */
     CHECK(low32(call(ctx, hle::hle_sys_io_cellPadInfoPressMode, 0)) == 1,
           "InfoPressMode(port 0) -> 1");

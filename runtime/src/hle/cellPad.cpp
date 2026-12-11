@@ -470,6 +470,32 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
     ret(ctx, 0);
 }
 
+/* cellPadPeriphGetInfo( CellPadPeriphInfo* info ), refs/.../cellPad.cpp:729.
+ *
+ * Same header as GetInfo (raw max_connect, system_info) plus six per-port arrays
+ * instead of four: pclass_type and pclass_profile describe a specialty
+ * peripheral, and a standard pad keeps them zero. 180 bytes measured from
+ * pad.h:76-87 (3 u32 + six 7-word arrays), not from a comment.
+ * Order of tests: UNINITIALIZED before the null check, as the reference does. */
+HLE_FUNC(sys_io, cellPadPeriphGetInfo) {
+    const uint32_t out = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (!out || !vm::range_mapped(out, sysio::PAD_PERIPH_INFO_SIZE))
+        return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    pgw::fill(out, 0, sysio::PAD_PERIPH_INFO_SIZE);
+    vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.max_connect);
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
+    vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
+    for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
+        vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
+        vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_CAPABILITY + i * 4, g_pad.capability(i));
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_TYPE + i * 4, g_pad.device_type(i));
+        /* pclass arrays stay zero for a standard pad (the memset wrote them) */
+    }
+    ret(ctx, 0);
+}
+
 /* cellPadGetDataExtra( u32 port_no, u32* device_type, CellPadData* data ),
  * refs/.../cellPad.cpp:843-864.
  *

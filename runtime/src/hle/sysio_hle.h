@@ -320,6 +320,11 @@ constexpr uint32_t PAD_INFO_SIZE = 648;
  * CELL_PAD_MAX_CAPABILITY_INFO = 32), so 128 bytes. RPCS3 zeroes all 32 words
  * and puts the port's capability mask in info[0] only. */
 constexpr uint32_t PAD_CAPABILITY_INFO_SIZE = 128;
+/* CellPadPeriphInfo: 3 u32 + six arrays of 7 (pad.h:76-87) = 12 + 168 = 180. */
+constexpr uint32_t PAD_PERIPH_INFO_SIZE = 180;
+constexpr uint32_t PAD_PERIPH_PCLASS_TYPE = 132;     /* 12 + 5*7*4 */
+constexpr uint32_t PAD_PERIPH_PCLASS_PROFILE = 160;  /* 12 + 6*7*4 - 28 */
+constexpr uint32_t PAD_PERIPH_DATA_SIZE = 140;       /* 2 u32 + CellPadData 132 */
 constexpr uint32_t PAD_INFO_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_NOW_CONNECT = 4;
