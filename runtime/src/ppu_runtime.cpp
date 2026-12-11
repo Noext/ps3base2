@@ -85,7 +85,22 @@ std::map<std::string, Fn>& registry() {
 }
 
 Reg::Reg(const char* module, const char* name, Fn fn) {
-    registry()[std::string(module) + "::" + name] = fn;
+    const std::string key = std::string(module) + "::" + name;
+    auto it = registry().find(key);
+    if (it != registry().end() && it->second != fn) {
+        /* Two translation units registered the same export. The assignment
+         * below silently keeps the LAST one, so which handler a title gets
+         * depends on link order: sceNpTrophyGetRequiredDiskSpace is registered
+         * by sceNpTrophy.cpp (faithful) and by np.cpp (stub, writes 0), and the
+         * winner decided whether GTA saw a missing TROPHY.TRP and declared the
+         * disk full. Logged, not refused: refusing the second would flip the
+         * winner for every existing title, which is a behaviour change that
+         * needs its own measurement. */
+        std::fprintf(stderr, "hle: duplicate handler for %s (%p then %p), the last one wins\n",
+                     key.c_str(), (void*)it->second, (void*)fn);
+        std::fflush(stderr);
+    }
+    registry()[key] = fn;
 }
 
 Fn find(const char* module, const char* name) {
