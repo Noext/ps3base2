@@ -796,6 +796,14 @@ target_include_directories(search_handlers PRIVATE runtime/include "${CMAKE_SOUR
 target_compile_options(search_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(search_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME search_handlers COMMAND search_handlers)
+# rtc_handlers: cellRtc's tick arithmetic -- 1970-01-01 is MAGIC, a day is 86400 s
+# in microseconds, GetTime_t/SetTime_t round-trip and clamp before the epoch, and
+# ConvertUtcToLocalTime treats its argument as MINUTES (rollover included).
+add_executable(rtc_handlers tests/rtc_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(rtc_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(rtc_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(rtc_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME rtc_handlers COMMAND rtc_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
