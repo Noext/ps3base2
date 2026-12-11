@@ -1141,3 +1141,21 @@ ctest -j4 -E '^(crash_stack|commit_if_merge|check_tests)$'
 The three excluded tests need `clang++`, address sanitizer, or a nested ctest
 layout; none touches the merged code. Build and log:
 `docs/unification/05-build-rc2.md`.
+
+## conformite hle : 0 import sans reponse, 62 ecarts soldes
+
+Carte regeneree avec les tables des trois ports : **558 imports des 4 jeux,
+0 absent** (322 corps, 22 refus nommes et testes, 214 servis par une image
+liftée). Les 80 lignes reseau/http et les 37 de cellSail sont fermees par le
+lift de libnet/libssl/librtc/libhttp (+ libsail pour lego), ajoutes aux
+files.firmware et aux tables des trois ports.
+
+Preuves : `docs/conformite/audit/correspondance-finale.md` (62 ecarts, verdict
+par ligne), `audit/lle-apres-lifts.md` (les NID couverts, port par port),
+sandbox `hle-conformite-xl` : 133 cibles, 129 vertes, 4 sans verdict pour une
+dependance absente (wgpu, refs/, out/ppu). 17 verificateurs du depot lances,
+1 rouge corrige (`vdec_codec.h` citait un chemin hote absolu).
+
+Laisses hors perimetre, mesures : cxml (0 import sur 4 jeux, 35 symboles) et
+cellFont/cellFontFT/cell_FreeType2 (0 import, 283 fonctions ; lift possible et
+total si un titre les importe).

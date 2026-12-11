@@ -595,8 +595,8 @@ static ModuleOverride g_vdec_override("libvdec.sprx", hle_enabled);
  * lego and gta; GoW is the only title in the tree that imports it. With the override
  * neutralised the PRX loads as LLE, the path RPCS3 takes (g_prx_list gives libsmvd2
  * flag 0). If a HLE libsmvd2 is ever written, it comes back with its handlers, not
- * before them. */
-static ModuleOverride g_smvd2_override("libsmvd2.sprx", [] { return false; });
+ * before them. There is deliberately NO ModuleOverride object here: one whose
+ * predicate is always false is dead code (audit/revue-7-commits.md). */
 
 HLE_FUNC(libvdec, cellVdecQueryAttr) {
     uint32_t type = a32(ctx, 0);
