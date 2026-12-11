@@ -592,9 +592,9 @@ HLE_FUNC(cellSysutil, cellMsgDialogProgressBarReset) {
  * save enumeration and funcFixed delivery are. It is registered once, there. */
 
 
-HLE_FUNC(cellSysutil, cellSaveDataListLoad2) {
-    ret(ctx, static_cast<int32_t>(0x8002b40b));   /* CELL_SAVEDATA_ERROR_NODATA */
-}
+/* cellSaveDataListLoad2 moved to runtime/src/hle/cellSaveData.cpp, where the save
+ * enumeration and the funcList/funcStat/funcFile sequence live. Registering it
+ * here as well would be a duplicate key in the dispatcher's table. */
 
 /* cellSaveDataDelete2(container): refs/.../cellSaveData.cpp:2527-2532 hands the
  * call to select_and_delete (:295-340), which shows the save-data list, and
