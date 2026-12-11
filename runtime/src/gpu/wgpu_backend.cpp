@@ -663,6 +663,11 @@ struct TargetKey {
     }
 };
 std::map<TargetKey, CBTTarget> g_targets;
+/* 0.8.202.0 INDEX OFFSET: recherche directe (offset,main) -> entree cible
+ * pour target_view_for_unit, au lieu du scan lineaire de g_targets a chaque
+ * unite adossee. Maintenu a chaque insertion (make_targets), vide au clear
+ * (shutdown). L index pointe dans la map: stable tant que pas d erase. */
+std::map<std::pair<uint32_t, bool>, std::map<TargetKey, CBTTarget>::iterator> g_target_index;
 const TargetKey* g_cur_target_key = nullptr;
 /* Pipeline last set on the open pass. Re-setting it is MANDATORY after a
  * pass is closed and reopened (bind_for's scratch copy): a fresh pass has
@@ -675,9 +680,12 @@ std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
 WGPUTextureView target_view_for_unit(uint32_t off, bool main, uint32_t fmt) {
     (void)fmt;
-    for (auto& kv : g_targets) {
-        const TargetKey& k = kv.first;
-        if (k.offset == off && k.main == main && kv.second.color) {
+    {   /* 0.8.202.0: recherche indexee (offset,main) au lieu du scan lineaire */
+        const auto iit = g_target_index.find(std::make_pair(off, main));
+        if (iit != g_target_index.end()) {
+            auto& kv = *iit->second;
+            const TargetKey& k = kv.first;
+            if (kv.second.color) {
             /* 0.8.158.0: meme descripteur qu avant (format de la surface,
              * 2D, 1 niveau), cree UNE fois et memorise dans la cible. */
             if (!kv.second.unit_view) {
@@ -689,6 +697,7 @@ WGPUTextureView target_view_for_unit(uint32_t off, bool main, uint32_t fmt) {
                 kv.second.unit_view = wgpuTextureCreateView(kv.second.color, &vd);
             }
             return kv.second.unit_view;
+            }
         }
     }
     return nullptr;
@@ -806,6 +815,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
     }
     /* Remember the target so the next change back to this size is free. */
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
+    g_target_index[std::make_pair(key.offset, key.main)] = g_targets.find(key);  /* 0.8.202.0 */
     g_cur_target_key = &g_targets.find(key)->first;
     const auto make_end = std::chrono::steady_clock::now();
     {
@@ -5083,6 +5093,7 @@ void shutdown() {
         if (kv.second.depth) wgpuTextureRelease(kv.second.depth);
     }
     g_targets.clear();
+    g_target_index.clear();  /* 0.8.202.0 */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
     g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
