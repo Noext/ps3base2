@@ -309,6 +309,16 @@ int main() {
         CHECK(g_stat_userdata == 0xAAAAAAAAu, "funcStat receives the same userdata");
     }
 
+    /* ---- 4b. an account that does not exist is NOUSER, before callbacks --- */
+    {
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListSave, 0, 99,
+                               set_list, g_set_buf, g_opd_list, g_opd_stat, g_opd_file);
+        CHECK(low32(r) == static_cast<uint32_t>(hle::savedata::ERR_NOUSER),
+              "UserListSave on a missing account -> CELL_SAVEDATA_ERROR_NOUSER (0x8002b409)");
+        CHECK(g_list_calls == 0, "and funcList is NOT called: the title must not see an empty list");
+    }
+
     /* ---- 5. UserListLoad, the same shape on the LOAD path ---------------- */
     {
         vm::write32(sp + 0x74, 0xAAAAAAAAu);
