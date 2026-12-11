@@ -270,6 +270,18 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * fois le menu atteint. */
         set_env(L"GOWA_AUDIO", L"", L"0");
         set_env_crt("GOWA_AUDIO", L"", L"0");
+        /* DIAGNOSTIC 0.1.0.2 : le guest s'auto-bloque dans
+         * cellMSCoreRoutingInit (0x1673f64) parce que l'octet « MultiStream
+         * initialise » a 0x2235998 vaut 0. On surveille les ecritures de cette
+         * ligne et l'etat des threads. A retirer une fois la cause nommee. */
+        set_env(L"PS3BASE_CODEWATCH", L"", L"1");
+        set_env_crt("PS3BASE_CODEWATCH", L"", L"1");
+        set_env(L"PS3BASE_CODEWATCH_NOTE", L"", L"2235998");
+        set_env_crt("PS3BASE_CODEWATCH_NOTE", L"", L"2235998");
+        set_env(L"PS3BASE_CODEWATCH_MAX", L"", L"20");
+        set_env_crt("PS3BASE_CODEWATCH_MAX", L"", L"20");
+        set_env(L"GOWA_STATUS", L"", L"1");
+        set_env_crt("GOWA_STATUS", L"", L"1");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
         /* An installed (PSN) title has no disc: its data is the VFS folder
