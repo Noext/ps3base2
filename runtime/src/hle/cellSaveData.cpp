@@ -518,19 +518,11 @@ int32_t run_op(Op& op) {
     pgw::fill(cb, 0, 0x10);
     vm::write32(cb + 0x10, op.userdata);
     pgw::fill(ss, 0, 0x10);
-    /* The console's 200/80 ms is a lower bound on the CALL, not on when
-     * funcStat fires. Applying it BEFORE the callback is what broke GTA's boot:
-     * the title's auto_load thread calls AutoLoad, MainThread waits ~26 ms for
-     * the stat result and, when it has not arrived, spawns 'No Space Msg
-     * Thread' and raises cellGameContentErrorDialog(102, -41937664, '') at
-     * t=2.141 s -- measured on the console. The 0.8.282 build, which plays to
-     * 4861 flips, answers the same stat in 2 ms (gowa.log: "load
-     * 'BLES02219AUTO' -> no data (after funcStat, result 1)" 2 ms after the
-     * thread starts). So the callback runs first and the call is padded before
-     * it returns: the total stays the measured 200/80 ms, the guest's event
-     * fires at once. */
-    call_guest(op.ctx, op.func_stat, cb, sg, ss);
+    /* 200 ms from the AutoSave/AutoLoad call to funcStat, 80 ms when the save
+     * does not exist yet: a lower bound the console measures, not a sleep
+     * added after the callback (refs/.../cellSaveData.cpp:1687-1690). */
     if (op.is_auto) wait_until_elapsed(op_start, savedata::stat_delay_us(!exists));
+    call_guest(op.ctx, op.func_stat, cb, sg, ss);
     int32_t result = static_cast<int32_t>(vm::read32(cb));
     if (result < 0) {
         LOG_WARN("savedata", "'%s' stat callback result %d", op.dir_name.c_str(), result);
