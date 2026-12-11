@@ -4001,7 +4001,8 @@ bool draw() {
     /* Differential probe, Vulkan side: the same numbers the mirror probe logs, read
      * from the variables the Vulkan path draws with. Both builds reach this line, so
      * the two runs can be compared without guessing which side is wrong. */
-    if (std::getenv("PS3BASE_MIRROR_PROBE")) {
+    static const bool mirror_probe = std::getenv("PS3BASE_MIRROR_PROBE") != nullptr;  /* 0.8.199.0: hoiste, pas par draw */
+    if (mirror_probe) {
         static std::atomic<uint32_t> mpv{0};
         const uint32_t k = mpv.fetch_add(1, std::memory_order_relaxed);
         if (k < 6 || (k % 500) == 0) {
@@ -4307,8 +4308,8 @@ bool draw() {
          * records them into a black target with a correct viewport, no validation
          * error and no depth rejection. What is left is the DATA: the vertices and
          * the transform constants. Logging them here (a place BOTH builds reach)
-         * makes the two runs comparable line by line. */
-        if (std::getenv("PS3BASE_MIRROR_PROBE")) {
+        static const bool mirror_probe = std::getenv("PS3BASE_MIRROR_PROBE") != nullptr;  /* 0.8.199.0: hoiste */
+        if (mirror_probe) {
             static std::atomic<uint32_t> mp{0};
             const uint32_t k = mp.fetch_add(1, std::memory_order_relaxed);
             if (k < 6 || (k % 500) == 0) {
