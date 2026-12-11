@@ -23,6 +23,7 @@
 #endif
 #include "runtime/compat.h"
 #include <sys/stat.h>
+#include <chrono>
 
 namespace crash {
 void log_here(const char* tag);
@@ -320,7 +321,25 @@ LV2_SYSCALL(802, sys_fs_read) {
     int64_t r;
     {
         std::lock_guard io(fd->io);
+        /* Timed, because a load hitch of 0.3-2.3 s was measured on the console
+         * with PS3Data(Main).obb opens clustered just before it, and the log had
+         * no read duration at all -- "the file was opened" and "the read took
+         * 2 s" were indistinguishable. Only reads above a threshold print, so a
+         * normal run costs a qpc() pair and a compare. */
+        const auto t0 = std::chrono::steady_clock::now();
         r = n ? do_read(*fd, buf, n, got) : CELL_OK;
+        const auto t1 = std::chrono::steady_clock::now();
+        static const double slow_ms = [] {
+            const char* e = std::getenv("PS3BASE_FS_SLOW_MS");
+            return e ? std::atof(e) : 8.0;
+        }();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (ms >= slow_ms) {
+            static std::atomic<uint32_t> nslow{0};
+            if (nslow.fetch_add(1, std::memory_order_relaxed) < 128)
+                LOG_WARN("fs", "SLOWREAD '%s' %llu B in %.1f ms",
+                         fd->guest.c_str(), static_cast<unsigned long long>(got), ms);
+        }
     }
     static const double us_per_kb = std::getenv("GOWA_FS_US_PER_KB") ? std::atof(std::getenv("GOWA_FS_US_PER_KB")) : 0.0;
     if (us_per_kb > 0.0 && got) host::sleep_us(static_cast<uint64_t>(us_per_kb * double(got) / 1024.0));
