@@ -44,7 +44,17 @@ constexpr uint32_t STAT_GET = 0x100;
 constexpr uint32_t STAT_SET = 0x800;
 constexpr uint32_t FILE_GET = 0x900;
 constexpr uint32_t FILE_SET = 0xA00;
+constexpr uint32_t DONE_GET = 0xC00;
 constexpr uint32_t SCRATCH_SIZE = 0x1000;
+
+/* CellSaveDataDoneGet, refs/.../cellSaveData.h:320-327:
+ *   be s32 excResult; char dirName[32]; be s32 sizeKB; be s32 hddFreeSizeKB;
+ *   char reserved[64]; */
+constexpr uint32_t DG_EXC = 0x00;
+constexpr uint32_t DG_DIR = 0x04;
+constexpr uint32_t DG_SIZE_KB = 0x24;
+constexpr uint32_t DG_FREE_KB = 0x28;
+constexpr uint32_t DG_SIZE = 0x6C;
 
 constexpr uint32_t SG_FREE_KB = 0x0;
 constexpr uint32_t SG_IS_NEW = 0x4;
@@ -172,6 +182,11 @@ struct Op {
     /* cellSaveData's errDialog argument: 0 NONE, 1 ALWAYS, 2 NOREPEAT
      * (refs/.../cellSaveData.h:126-128). Read since forever, acted on now. */
     uint32_t err_dialog = 0;
+    /* funcDone, when the operation has one. The AUTO variants pass null on the
+     * console itself (cellSaveData.cpp:2477-2490 hands vm::null to savedata_op),
+     * so zero here is the faithful value, not an omission; the LIST variants
+     * carry one and it is delivered by call_done(). */
+    uint32_t func_done = 0;
 };
 
 /* Defined below run_op; declared here so the error paths can report through it. */
@@ -295,6 +310,44 @@ int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
     return 0;
 }
 
+/* Deliver funcDone, if the operation has one, with the done structure the
+ * console fills: excResult, the directory name, its size in KiB (each file
+ * rounded up, savedata_hle.h size_kb_of) and the free space. The callback takes
+ * TWO arguments -- cbResult first, doneGet second
+ * (refs/.../cellSaveData.h:335) -- and cbResult is cleared except for the
+ * caller's userdata (cellSaveData.cpp:1251-1255). */
+void call_done(const Op& op, int32_t override_exc = -1) {
+    if (!op.func_done) return;
+    if (!g_scratch || !vm::range_mapped(op.func_done, 4)) {
+        LOG_WARN("savedata", "'%s' funcDone 0x%08x is not callable", op.dir_name.c_str(), op.func_done);
+        return;
+    }
+    std::error_code ec;
+    const bool had_dir = fsys::exists(op.dir, ec);
+    std::vector<uint64_t> sizes;
+    if (had_dir) {
+        for (const auto& de : fsys::directory_iterator(op.dir, ec)) {
+            std::error_code fe;
+            if (de.is_regular_file(fe)) sizes.push_back(de.file_size(fe));
+        }
+    }
+    savedata::DoneGet d = savedata::done_of(had_dir, op.dir_name, sizes);
+    if (override_exc >= 0) d.exc_result = override_exc;
+
+    const uint32_t dg = g_scratch + DONE_GET;
+    const uint32_t cb = g_scratch + CB_RESULT;
+    pgw::fill(dg, 0, DG_SIZE);
+    vm::write32(dg + DG_EXC, static_cast<uint32_t>(d.exc_result));
+    put_str(dg + DG_DIR, d.dir_name, 32);
+    vm::write32(dg + DG_SIZE_KB, static_cast<uint32_t>(d.size_kb));
+    vm::write32(dg + DG_FREE_KB, static_cast<uint32_t>(d.hdd_free_size_kb));
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, op.userdata);
+    LOG_INFO("savedata", "'%s' funcDone excResult 0x%x sizeKB %d", op.dir_name.c_str(),
+             static_cast<unsigned>(d.exc_result), d.size_kb);
+    call_guest(op.ctx, op.func_done, cb, dg);
+}
+
 int32_t run_op(Op& op) {
     std::lock_guard lk(g_lock);
     if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
@@ -328,10 +381,21 @@ int32_t run_op(Op& op) {
         LOG_WARN("savedata", "'%s' stat callback result %d", op.dir_name.c_str(), result);
         return ERR_CBRESULT;
     }
+    /* OK_LAST (1) and OK_LAST_NOCONFIRM (2) mean the title has finished: the
+     * file callback must NOT run. The old body carried on regardless, which is
+     * the other half of the LEGO boot discrepancy -- the title said "done" and
+     * we called funcFile anyway. Measured on the title: funcStat returns 1. */
+    if (!savedata::stat_continues(result)) {
+        LOG_INFO("savedata", "'%s' stat callback ended the operation (result %d) -> OK",
+                 op.dir_name.c_str(), result);
+        call_done(op);
+        return 0;
+    }
     /* Now that the title has been consulted, an absent save is the answer
      * refs/.../cellSaveData.cpp:2340 gives too -- but only for a LOAD. */
     if (!op.save && !exists) {
         LOG_INFO("savedata", "load '%s' -> no data (after funcStat, result %d)", op.dir_name.c_str(), result);
+        call_done(op);
         return ERR_NODATA;
     }
     uint32_t set_param = vm::read32(ss + 0x0);
@@ -448,6 +512,7 @@ int32_t run_op(Op& op) {
         if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM) break;
         if (int32_t r = file_op(op, fs, fg)) return r;
     }
+    call_done(op);
     return 0;
 }
 
@@ -1070,16 +1135,44 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
         return ret(ctx, ERR_CBRESULT);
     }
 
-    /* Getting further means presenting the list and letting the user pick an
-     * entry to delete. That browser does not exist here, and CELL_OK would
-     * claim a save was deleted that is still on disk. RPCS3 returns
-     * CELL_CANCEL when its dialog reports no selection
-     * (cellSaveData.cpp:1283-1286); same answer, same reason, and it is named
-     * in the log. */
-    LOG_WARN("savedata",
-             "cellSaveDataListDelete: list filled and funcList ran, but this runtime has no save-data browser "
-             "to choose an entry, so nothing was deleted -> CELL_CANCEL (1)");
-    ret(ctx, 1);
+    /* The title's own selection, when it made one. fixedListNum is how many
+     * entries it wrote into fixedList, and each is a CellSaveDataDirList whose
+     * first 32 bytes are the directory name (cellSaveData.h:197-202,
+     * :212-220). RPCS3 runs delete_save for each and delivers funcDone per
+     * entry (cellSaveData.cpp:1230-1257). A title that put a fixed list here
+     * expects the deletion; answering CELL_CANCEL is the "no browser" answer
+     * and is only correct when nothing was selected. */
+    const uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    if (savedata::delete_selection(fixed_list_num) == savedata::DeleteSelection::Cancel) {
+        LOG_WARN("savedata",
+                 "cellSaveDataListDelete: list filled, funcList chose nothing, no browser here to choose "
+                 "-> CELL_CANCEL (1)");
+        return ret(ctx, 1);
+    }
+    if (!fixed_list || !vm::range_mapped(fixed_list, fixed_list_num * savedata::DIR_LIST_SIZE)) {
+        LOG_WARN("savedata", "cellSaveDataListDelete -> PARAM (fixedList 0x%08x not readable for %u entries)",
+                 fixed_list, fixed_list_num);
+        return ret(ctx, ERR_PARAM);
+    }
+
+    uint32_t deleted = 0;
+    for (uint32_t i = 0; i < fixed_list_num; i++) {
+        const std::string dir_name = gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE);
+        if (dir_name.empty()) continue;
+        const std::string dir = root + "/" + dir_name;
+        std::error_code dec;
+        const bool present = fsys::exists(dir, dec);
+        if (present) fsys::remove_all(dir, dec);
+        Op dop{ctx, dir_name, dir, 0, 0, 0, userdata, false, 0};
+        dop.func_done = func_done;
+        call_done(dop, present ? 0 : ERR_NODATA);
+        if (present && !dec) deleted++;
+        LOG_INFO("savedata", "cellSaveDataListDelete: '%s' %s", dir_name.c_str(),
+                 present ? (dec ? "delete FAILED" : "deleted") : "was already gone");
+    }
+    LOG_INFO("savedata", "cellSaveDataListDelete: %u of %u selected save(s) deleted -> CELL_OK", deleted,
+             fixed_list_num);
+    ret(ctx, 0);
 }
 
 }

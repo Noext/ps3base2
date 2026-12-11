@@ -242,6 +242,24 @@ int main() {
               "a directory that is already gone reports NODATA, not success");
     }
 
+    /* --- 9. the callback result word, and what a fixed list means ---------
+     * stat_continues: only CBRESULT_OK_NEXT keeps the operation going. The
+     * LEGO boot case is a funcStat that writes 1; a runtime that ignores the
+     * word calls funcFile anyway. A negative result is an error, not "go on".
+     * delete_selection: zero entries in fixedList is "cancelled", anything
+     * else is a real deletion whose funcDone is delivered per entry. */
+    CHECK(sd::stat_continues(sd::CBRESULT_OK_NEXT), "result 0 (OK_NEXT) continues the operation");
+    CHECK(!sd::stat_continues(sd::CBRESULT_OK_LAST), "result 1 (OK_LAST) ends the operation");
+    CHECK(!sd::stat_continues(sd::CBRESULT_OK_LAST_NOCONFIRM),
+          "result 2 (OK_LAST_NOCONFIRM) ends the operation");
+    CHECK(!sd::stat_continues(-1), "a negative callback result does not continue");
+    CHECK(sd::delete_selection(0) == sd::DeleteSelection::Cancel,
+          "a delete list with no fixed entry is a cancel, not a deletion");
+    CHECK(sd::delete_selection(1) == sd::DeleteSelection::Delete,
+          "one fixed entry means one deletion");
+    CHECK(sd::delete_selection(3) == sd::DeleteSelection::Delete,
+          "three fixed entries still mean deletion");
+
     std::printf("savedata: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
