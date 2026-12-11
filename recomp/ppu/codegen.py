@@ -1149,6 +1149,10 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
     images = []
     imports = []
     exports = []
+    # Data imports: refs in their own flat array, imports in a table that points
+    # into it. Same shape as the Rust lifter's ImportVarRef / ImportVarEntry.
+    var_refs = []
+    var_imports = []
     unimpl = {}
     resolved_landmarks = []
     all_spans = {}
@@ -1365,6 +1369,16 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
             imports.append(dict(imp, image=idx))
         for exp in img.exports:
             exports.append(dict(exp, image=idx))
+        # Data imports go to their own tables, after exports[]: imports[] keeps
+        # its order, so every emitted import_base + idx keeps its value. The refs
+        # are appended flat and each variable names its own slice, which is what
+        # the runtime walks to patch the provider's address into the guest.
+        for v in img.variable_imports:
+            first = len(var_refs)
+            for r in v["refs"]:
+                var_refs.append(dict(r))
+            var_imports.append({"module": v["module"], "nid": v["nid"], "name": v["name"] or "",
+                                "image": idx, "ref_first": first, "ref_count": len(v["refs"])})
         order = sorted(funcs)
         files = []
         cur, buf = None, []
@@ -1466,7 +1480,23 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
     # byte-identical to one generated before the field existed.
     t += [f'    {{"{exp["module"]}", 0x{exp["nid"]}u, "{exp["name"] or ""}", {exp["image"]}, 0x{exp["opd"]:x}'
           f'{"" if exp.get("kind", 0) == 0 else ", %d" % exp["kind"]}}},' for exp in exports]
-    t += ["};", f"const uint32_t export_count = {len(exports)};", "", "}"]
+    t += ["};", f"const uint32_t export_count = {len(exports)};", ""]
+    # Data imports, in their own tables. The runtime patches each ref at image
+    # load with the address the provider's export entry already carries; nothing
+    # here is ever passed to resolve() or call_import().
+    #
+    # Emitted only when an image actually imports a variable, so a title with
+    # none produces a byte-identical table.cpp -- the non-regression of the
+    # Python lifter is a diff of its own output.
+    if var_imports:
+        t.append("const ImportVarRef import_var_refs[] = {")
+        t += ["    {%d, 0x%08x, %d}," % (r["ty"], r["addr"], r["addend"]) for r in var_refs]
+        t += ["};", f"const uint32_t import_var_ref_count = {len(var_refs)};", ""]
+        t.append("const ImportVarEntry import_vars[] = {")
+        t += [f'    {{"{v["module"]}", 0x{v["nid"]}u, "{v["name"]}", {v["image"]}, {v["ref_first"]}, {v["ref_count"]}}},'
+              for v in var_imports]
+        t += ["};", f"const uint32_t import_var_count = {len(var_imports)};", ""]
+    t.append("}")
     open(os.path.join(out_dir, "table.cpp"), "w").write(NL.join(t) + NL)
     # Layout fingerprint: the base each image was LIFTED at, written beside the
     # generated code. The runtime compares it against the modules it actually
@@ -1482,6 +1512,8 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
         "".join("%s 0x%08x 0x%08x\n" % (im["name"], im["text_lo"], im["text_hi"]) for im in images))
     print(f"total functions {len(all_funcs)} imports {len(imports)} exports {len(exports)}")
     print("unimplemented:", sorted(unimpl.items(), key=lambda kv: -kv[1]))
+    if var_imports:
+        print(f"variable imports {len(var_imports)} refs {len(var_refs)}")
 
 
 if __name__ == "__main__":

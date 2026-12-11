@@ -88,9 +88,15 @@ class Image:
         self.elf = Elf(path)
         prx = prx_param(self.elf)
         self.imports = []
+        # Data imports are kept apart from self.imports on purpose: self.stubs
+        # maps a CODE address to an import index and is consulted on every bl; a
+        # variable's ref address is data and is never a call target.
+        self.variable_imports = []
         for m in imports(self.elf, prx, nids or {}):
             for f in m["functions"]:
                 self.imports.append({"module": m["module"], "nid": f["nid"], "name": f["name"], "stub": int(f["stub_target"], 16)})
+            for v in m["variables"]:
+                self.variable_imports.append({"module": m["module"], "nid": v["nid"], "name": v["name"], "refs": v["refs"]})
         self.stubs = {imp["stub"]: i for i, imp in enumerate(self.imports)}
         # Switch tables supplied by hand in switch_tables.toml, keyed by the bctr
         # address. The detector recovers the shapes it recognises; this covers the
