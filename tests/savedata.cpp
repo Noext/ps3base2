@@ -250,9 +250,13 @@ int main() {
      * else is a real deletion whose funcDone is delivered per entry. */
     CHECK(sd::stat_continues(sd::CBRESULT_OK_NEXT), "result 0 (OK_NEXT) continues the operation");
     CHECK(!sd::stat_continues(sd::CBRESULT_OK_LAST), "result 1 (OK_LAST) ends the operation");
-    CHECK(!sd::stat_continues(sd::CBRESULT_OK_LAST_NOCONFIRM),
-          "result 2 (OK_LAST_NOCONFIRM) ends the operation");
-    CHECK(!sd::stat_continues(-1), "a negative callback result does not continue");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_NEXT) == sd::StatOutcome::Next, "outcome 0 is Next");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_LAST) == sd::StatOutcome::Last,
+          "outcome 1 is Last -- RPCS3 accepts only 1 as 'ended' for funcStat");
+    CHECK(sd::stat_outcome(sd::CBRESULT_OK_LAST_NOCONFIRM) == sd::StatOutcome::Error,
+          "outcome 2 belongs to the file callback, not to funcStat: it is an error here");
+    CHECK(sd::stat_outcome(-1) == sd::StatOutcome::Error, "a negative callback result is an error");
+    CHECK(sd::stat_outcome(3) == sd::StatOutcome::Error, "an unknown positive result is an error");
     CHECK(sd::delete_selection(0) == sd::DeleteSelection::Cancel,
           "a delete list with no fixed entry is a cancel, not a deletion");
     CHECK(sd::delete_selection(1) == sd::DeleteSelection::Delete,

@@ -316,7 +316,7 @@ int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
  * TWO arguments -- cbResult first, doneGet second
  * (refs/.../cellSaveData.h:335) -- and cbResult is cleared except for the
  * caller's userdata (cellSaveData.cpp:1251-1255). */
-void call_done(const Op& op, int32_t override_exc = -1) {
+void call_done(const Op& op, int32_t override_exc = -1, int32_t known_size_kb = -1) {
     if (!op.func_done) return;
     if (!g_scratch || !vm::range_mapped(op.func_done, 4)) {
         LOG_WARN("savedata", "'%s' funcDone 0x%08x is not callable", op.dir_name.c_str(), op.func_done);
@@ -333,6 +333,9 @@ void call_done(const Op& op, int32_t override_exc = -1) {
     }
     savedata::DoneGet d = savedata::done_of(had_dir, op.dir_name, sizes);
     if (override_exc >= 0) d.exc_result = override_exc;
+    /* A caller that removed the directory has already measured it; the scan
+     * above would see nothing and report sizeKB 0. */
+    if (known_size_kb >= 0) d.size_kb = known_size_kb;
 
     const uint32_t dg = g_scratch + DONE_GET;
     const uint32_t cb = g_scratch + CB_RESULT;
@@ -385,11 +388,22 @@ int32_t run_op(Op& op) {
      * file callback must NOT run. The old body carried on regardless, which is
      * the other half of the LEGO boot discrepancy -- the title said "done" and
      * we called funcFile anyway. Measured on the title: funcStat returns 1. */
-    if (!savedata::stat_continues(result)) {
+    switch (savedata::stat_outcome(result)) {
+    case savedata::StatOutcome::Last:
         LOG_INFO("savedata", "'%s' stat callback ended the operation (result %d) -> OK",
                  op.dir_name.c_str(), result);
         call_done(op);
         return 0;
+    case savedata::StatOutcome::Error:
+        /* 2 is the file callback's OK_LAST_NOCONFIRM, not the stat callback's
+         * "last" (cellSaveData.cpp:1697-1707); a negative result is an error.
+         * Both must reach the title as CBRESULT, with the errDialog path. */
+        LOG_WARN("savedata", "'%s' stat callback result %d is not OK_NEXT/OK_LAST", op.dir_name.c_str(),
+                 result);
+        report_cbresult(op, ERR_CBRESULT);
+        return ERR_CBRESULT;
+    case savedata::StatOutcome::Next:
+        break;
     }
     /* Now that the title has been consulted, an absent save is the answer
      * refs/.../cellSaveData.cpp:2340 gives too -- but only for a LOAD. */
@@ -1155,6 +1169,24 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
         return ret(ctx, ERR_PARAM);
     }
 
+    /* fixedList is a PRESELECTION, not a deletion order: the console filters
+     * the list with it, then shows the browser, then asks for confirmation
+     * (cellSaveData.cpp:1230-1257 -- delete_save runs after the dialog, not
+     * before). This runtime has no browser and no modal confirm, so deleting
+     * here would destroy saves nobody agreed to delete, and answering CELL_OK
+     * for it would be the fake success the depot forbids. The default answer is
+     * therefore the same as with no selection: CELL_CANCEL, nothing removed.
+     * PS3BASE_SAVEDATA_DELETE=1 turns the actual deletion on for a measurement;
+     * it is off unless a human asks for it. */
+    static const bool delete_enabled = std::getenv("PS3BASE_SAVEDATA_DELETE") != nullptr;
+    if (!delete_enabled) {
+        LOG_WARN("savedata",
+                 "cellSaveDataListDelete: %u preselected save(s), no confirmation dialog in this runtime, "
+                 "nothing deleted -> CELL_CANCEL (1). Set PS3BASE_SAVEDATA_DELETE=1 to delete them.",
+                 fixed_list_num);
+        return ret(ctx, 1);
+    }
+
     uint32_t deleted = 0;
     for (uint32_t i = 0; i < fixed_list_num; i++) {
         const std::string dir_name = gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE);
@@ -1168,14 +1200,42 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
                      i, dir_name.c_str());
             continue;
         }
+        /* The name must also be one this call enumerated under its own prefix
+         * and title id; otherwise a title could name another game's save. */
+        const bool enumerated = std::any_of(entries.begin(), entries.end(),
+                                            [&](const savedata::Entry& e) { return e.dir_name == dir_name; });
+        if (!enumerated) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' was not in this list, refused", dir_name.c_str());
+            continue;
+        }
         const std::string dir = root + "/" + dir_name;
         std::error_code dec;
         const bool present = fsys::exists(dir, dec);
-        if (present) fsys::remove_all(dir, dec);
+
+        /* The done structure reports the size of what was deleted, so it is
+         * measured BEFORE remove_all -- read after it, done_of sees no
+         * directory and reports NODATA with sizeKB 0. */
+        std::vector<uint64_t> sizes;
+        if (present) {
+            for (const auto& de : fsys::directory_iterator(dir, dec)) {
+                std::error_code fe;
+                if (de.is_regular_file(fe)) sizes.push_back(de.file_size(fe));
+            }
+        }
+        const int32_t size_kb = savedata::size_kb_of(sizes);
         Op dop{ctx, dir_name, dir, 0, 0, 0, userdata, false, 0};
         dop.func_done = func_done;
-        call_done(dop, present ? 0 : ERR_NODATA);
-        if (present && !dec) deleted++;
+        if (present) fsys::remove_all(dir, dec);
+        if (!present) {
+            call_done(dop, ERR_NODATA);
+        } else if (dec) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' could not be removed: %s", dir_name.c_str(),
+                     dec.message().c_str());
+            call_done(dop, ERR_CBRESULT, size_kb);
+        } else {
+            call_done(dop, 0, size_kb);
+            deleted++;
+        }
         LOG_INFO("savedata", "cellSaveDataListDelete: '%s' %s", dir_name.c_str(),
                  present ? (dec ? "delete FAILED" : "deleted") : "was already gone");
     }

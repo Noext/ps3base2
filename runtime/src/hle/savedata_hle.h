@@ -232,6 +232,18 @@ inline uint32_t check_list_args(const ListArgs& a, Op op) {
  * it calls the file callback anyway. */
 inline bool stat_continues(int32_t cbresult) { return cbresult == CBRESULT_OK_NEXT; }
 
+/* The three answers funcStat can give. RPCS3 accepts ONLY 1 as "ended"
+ * (cellSaveData.cpp:1697-1707); 2 (OK_LAST_NOCONFIRM) belongs to the file
+ * callback, and anything else -- including a negative value -- is a callback
+ * error that must surface as CBRESULT, not as a silent success. */
+enum class StatOutcome { Next, Last, Error };
+
+inline StatOutcome stat_outcome(int32_t cbresult) {
+    if (cbresult == CBRESULT_OK_NEXT) return StatOutcome::Next;
+    if (cbresult == CBRESULT_OK_LAST) return StatOutcome::Last;
+    return StatOutcome::Error;
+}
+
 /* After funcList returns OK_NEXT, the number of entries the title wrote into
  * fixedList decides what happens: zero means it picked nothing, and the
  * console's browser result is "cancelled"; one or more means delete_save runs

@@ -1,0 +1,425 @@
+{
+  "family": "lv2",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/sys_fs.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_fs.h"
+  ],
+  "modules": {
+    "sys_fs_fcntl": {
+      "state": "partial",
+      "notes": "syscall 817. Le switch couvre 47 valeurs d'op mais n'a AUCUN label default: les ops non listees, et une bonne moitie des ops listees qui ne font qu'un break, sortent du switch et tombent dans un epilogue commun qui journalise en error 'Unknown operation 0x%08x' et renvoie CELL_OK sans ecrire dans arg. Le contrat n'est donc pas 'un op inconnu echoue' mais 'un op inconnu reussit en silence avec les sorties de l'appelant intactes'. Les ops a corps reel sont: 0x80000004, 0x80000009, 0x8000000a, 0x8000000b, 0xc0000002, 0xc0000006, 0xc0000007, 0xc0000008, 0xc0000015, 0xc000001c, 0xc000001a, 0xe0000012, 0xe0000017, 0xe0000025. Les 33 autres valeurs listees sont des no-op (break) et se comportent exactement comme un op inconnu. Le mode d'echec n'est pas un code de retour mais une structure de sortie non ecrite: l'appelant lit out_code/out_size/out_fd non initialises."
+    }
+  },
+  "stubs": [],
+  "absent": [],
+  "extra": {
+    "ops": [
+      {
+        "op": "0x80000004",
+        "name": "sans nom (commentaire RPCS3: Unknown)",
+        "arg_layout": "aucune structure: un seul u32 a l'adresse arg. 0x00 = u32 valeur (sortie). Aucune en-tete, aucun champ op, aucun fd a l'interieur.",
+        "success": "_size <= 4: ecrit 0 dans le u32, puis break: le controle tombe dans l'epilogue commun, donc retour CELL_OK accompagne du log error 'Unknown operation 0x80000004'. Succes et 'op inconnu' sont ici la meme branche.",
+        "failures": "_size > 4 -> CELL_EINVAL, rien n'est ecrit. Aucun controle de fd (le parametre fd est ignore), aucun controle du pointeur: _arg non mappe provoque un defaut de page invite, pas un code CELL_*.",
+        "out_code": "pas de champ out_code: la valeur ecrite est le u32 lui-meme, toujours 0."
+      },
+      {
+        "op": "0x8000000A",
+        "name": "cellFsReadWithOffset",
+        "arg_layout": "lv2_file_op_rw, 0x38 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd (IGNORE: le code utilise le parametre fd du syscall), 0x14 buf, 0x18 offset u64, 0x20 size u64, 0x28 out_code s32, 0x30 out_size u64.",
+        "success": "lit size octets depuis offset absolu sans deplacer la position du fichier, out_size = octets lus, out_code = CELL_OK, retour CELL_OK. Pour un fd non regulier et size >= 0x100000 le thread est endormi le temps de la lecture (emulation de vitesse).",
+        "failures": "_size < 0x38 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; fichier ouvert en CELL_FS_O_WRONLY -> CELL_EBADF; file->file vide -> CELL_EBADF; file->lock == 2 -> CELL_EIO.",
+        "out_code": "ecrit a CELL_OK uniquement sur le chemin de succes; jamais ecrit sur les chemins d'erreur, donc la structure garde la valeur de l'appelant."
+      },
+      {
+        "op": "0x8000000B",
+        "name": "cellFsWriteWithOffset",
+        "arg_layout": "lv2_file_op_rw, 0x38 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd (ignore), 0x14 buf, 0x18 offset u64, 0x20 size u64, 0x28 out_code s32, 0x30 out_size u64.",
+        "success": "positionne le fichier sur offset, ecrit size octets, restaure la position d'origine, out_size = octets ecrits, out_code = CELL_OK, retour CELL_OK.",
+        "failures": "_size < 0x38 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; fd sans bit d'acces (CELL_FS_O_ACCMODE nul, donc ouvert en lecture seule) -> CELL_EBADF; fichier ouvert en CELL_FS_O_APPEND -> CELL_EBADF; montage read-only (file->mp.read_only ou flag lv2_mp_flag::read_only) -> CELL_EROFS; file->file vide -> CELL_EBADF; file->lock == 2 -> CELL_EIO; file->lock != 0 -> CELL_EBUSY.",
+        "out_code": "ecrit a CELL_OK uniquement sur le chemin de succes; les erreurs sont portees par le retour du syscall, out_code et out_size restent ceux de l'appelant."
+      },
+      {
+        "op": "0x80000009",
+        "name": "cellFsSdataOpenByFd",
+        "arg_layout": "lv2_file_op_09, 0x40 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C _xc, 0x10 fd, 0x18 offset u64, 0x20 _vtabl2, 0x24 arg1 (0x180), 0x28 arg2 (0x10), 0x2C arg_size, 0x30 arg_ptr, 0x34 _x34, 0x38 out_code s32, 0x3C out_fd u32.",
+        "success": "ouvre une vue EDATA chiffree sur le fd existant a partir de offset, lit l'en-tete SData, cree un nouveau fd de type sdata en lecture seule, out_code = CELL_OK, out_fd = nouveau fd, retour CELL_OK. Le nouveau fd consomme un quota de 16 fd NPDRM.",
+        "failures": "_size < 0x40 -> CELL_EINVAL; fd inconnu -> CELL_EBADF; file->file vide -> CELL_EBADF; en-tete EDATA illisible -> CELL_EFSSPECIFIC; quota de fd epuise -> CELL_EMFILE (out_code et out_fd non ecrits).",
+        "out_code": "CELL_OK + out_fd seulement au succes; le code d'erreur de l'echec est le retour du syscall, pas out_code. Un appelant qui ne teste que out_code lit une valeur non initialisee."
+      },
+      {
+        "op": "0xE0000012",
+        "name": "cellFsGetDirectoryEntries",
+        "arg_layout": "PAS l'enveloppe de 0x1C: le code caste _arg directement sur dir_info (0x10): 0x00 _code s32, 0x04 _size u32, 0x08 ptr (tableau de CellFsDirectoryEntry), 0x0C max u32. Dans l'enveloppe lv2_file_op_dir ce dir_info est place a 0x0C, apres _vtable/op/_x8 (0x1C au total).",
+        "success": "lit AU PLUS UNE entree par appel (meme si max > 1); remplit attribute (mode, uid/gid, atime, mtime, ctime, size, blksize) et entry_name (d_type, d_namlen, d_name); si le montage est read-only les bits d'ecriture du mode sont retires; les max-1 entrees restantes sont zeroisees; _size = nombre lu (0 ou 1), _code = CELL_OK, retour CELL_OK.",
+        "failures": "_size < 0x10 -> CELL_EINVAL; fd qui n'est pas un lv2_dir (fd de fichier) -> CELL_EBADF. Aucun controle du pointeur ptr: un ptr non mappe est un defaut de page invite.",
+        "out_code": "_code = CELL_OK y compris quand 0 entree est lue: la fin de repertoire se lit sur _size == 0, pas sur un code d'erreur. Ne pas attendre CELL_ENOENT."
+      },
+      {
+        "op": "0xE0000017",
+        "name": "cellFsAllocateFileAreaWithoutZeroFill",
+        "arg_layout": "lv2_file_e0000017, 0x28 octets: 0x00 size u32 (doit valoir 0x28), 0x04 _x4 u32 (doit valoir 0x10), 0x08 _x8 u32 (doit valoir 0x20), 0x0C _xc, 0x10 file_path, 0x18 file_size u64, 0x20 out_code u32.",
+        "success": "appelle en interne sys_fs_truncate(file_path, file_size), copie son code dans out_code et renvoie CELL_OK dans TOUS les cas (succes comme echec de troncature).",
+        "failures": "_size < 0x28, ou _x4 != 0x10, ou _x8 != 0x20 -> CELL_EINVAL, rien n'est ecrit. Troncature refusee (chemin absent, droits, etc.): out_code recoit le code d'erreur et le syscall renvoie quand meme CELL_OK.",
+        "out_code": "seul op ou out_code porte le resultat reel (code CELL_* de la troncature, CELL_OK si elle a reussi). C'est le champ a lire, pas le retour du syscall."
+      },
+      {
+        "op": "0xC0000002",
+        "name": "cellFsGetFreeSize (commentaire RPCS3: TODO)",
+        "arg_layout": "lv2_file_c0000002, 0x28 octets: 0x00 _vtable, 0x04 op, 0x08 _x8, 0x0C path, 0x10 _x10, 0x14 _x14, 0x18 out_code u32, 0x1C out_block_size u32, 0x20 out_block_count u64.",
+        "success": "out_block_size = block_size du montage /dev_hdd0, out_block_count = (40 Gio - 1) / block_size, retour CELL_OK.",
+        "failures": "aucun controle: ni _size, ni fd, ni le champ path (toujours /dev_hdd0), ni les champs _x10/_x14. Ne peut pas echouer autrement que par un defaut de page sur arg.",
+        "out_code": "NON ecrit. Le commentaire du header annonce CELL_ENOSYS mais le corps ne le pose pas: out_code reste la valeur de l'appelant, alors que size/count sont remplis."
+      },
+      {
+        "op": "0xC0000006",
+        "name": "sans nom (commentaire RPCS3: Unknown; appele avant cellFsOpen)",
+        "arg_layout": "lv2_file_c0000006, 0x20 octets: 0x00 size u32 (doit valoir 0x20), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C name_size, 0x10 name, 0x14 _x14 (0), 0x18 out_code u32, 0x1C out_id u32.",
+        "success": "path valide: out_code = CELL_ENOTSUP, out_id = 0, retour CELL_OK. La branche qui rendrait CELL_OK + out_id 0x1b5 pour /dev_hdd1, /dev_usb000, /dev_flash est presente mais desactivee par un if (false).",
+        "failures": "size != 0x20, ou _x4 != 0x10, ou _x8 != 0x18 -> log error puis break, donc retour CELL_OK avec arg intact (out_code/out_id non ecrits).",
+        "out_code": "CELL_ENOTSUP quand les champs de tete sont valides; jamais ecrit quand ils ne le sont pas."
+      },
+      {
+        "op": "0xC0000007",
+        "name": "cellFsArcadeHddSerialNumber",
+        "arg_layout": "lv2_file_c0000007, 0x1C: 0x00 out_code, 0x04 device, 0x08 device_size (0x14), 0x0C model, 0x10 model_size (0x29), 0x14 serial, 0x18 serial_size (0x15).",
+        "success": "out_code = CELL_OK; model et serial sont remplis depuis la configuration de l'emulateur, tronques a la taille fournie. Retour CELL_OK.",
+        "failures": "serial_size == 0 -> CELL_EFAULT (seul cas ou ce code apparait).",
+        "out_code": "CELL_OK des l'entree, avant meme les remplissages."
+      },
+      {
+        "op": "0xC0000008",
+        "name": "cellFsSetDefaultContainer / cellFsSetIoBuffer / cellFsSetIoBufferFromDefaultContainer",
+        "arg_layout": "lv2_file_c0000008, 0x28: 0x00 _x0, 0x04 op, 0x08 _x8, 0x10 container_id u64, 0x18 size u32, 0x1C page_type u32 (0x4000 | CELL_FS_IO_BUFFER_PAGE_SIZE_*), 0x20 out_code.",
+        "success": "fd == 0xFFFFFFFF: fixe le conteneur par defaut (id, cap, used remis a 0), out_code = CELL_OK. Sinon: rend au conteneur la memoire du fd, alloue size aligne sur 0x10000 ou 0x100000, rattache le fd au conteneur, out_code = CELL_OK. Alignement reduit size a 0 -> out_code = CELL_OK sans allocation.",
+        "failures": "fd inconnu -> CELL_EBADF; depassement de la capacite du conteneur par defaut -> CELL_ENOMEM; conteneur inexistant -> CELL_ESRCH; conteneur plein -> CELL_ENOMEM. Ces codes sont des retours, out_code n'est alors pas ecrit.",
+        "out_code": "CELL_OK sur les chemins de succes, y compris le cas degenere size aligne a 0."
+      },
+      {
+        "op": "0xC0000015",
+        "name": "requete USB vid/pid",
+        "arg_layout": "lv2_file_c0000015, 0x20: 0x00 size (0x20), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C path_size, 0x10 path, 0x14 _x14, 0x18 vendorID u16, 0x1A productID u16, 0x1C out_code.",
+        "success": "chemin sur un montage USB: vendorID/productID remplis, out_code = CELL_OK, retour CELL_OK.",
+        "failures": "size != 0x20 ou _x4 != 0x10 ou _x8 != 0x18 -> log error puis break, donc CELL_OK avec arg intact; chemin vide -> CELL_ENOMEM; chemin hors USB: out_code = CELL_ENOTMOUNTED (valeur posee avant le test) et retour CELL_OK.",
+        "out_code": "CELL_ENOTMOUNTED par defaut, CELL_OK seulement si le montage est dev_usb."
+      },
+      {
+        "op": "0xC000001C",
+        "name": "requete USB vid/pid/serial",
+        "arg_layout": "lv2_file_c000001c, 0x60: 0x00 size (0x60), 0x04 _x4 (0x10), 0x08 _x8 (0x18), 0x0C path_size, 0x10 path, 0x14 unk1, 0x18 vendorID u16, 0x1A productID u16, 0x1C out_code, 0x20 serial[32] u16.",
+        "success": "comme 0xC0000015, plus le serial encode en UTF-16BE et copie dans serial[32] (tronque); out_code = CELL_OK.",
+        "failures": "meme jeu que 0xC0000015 avec size == 0x60; CELL_ENOMEM sur chemin vide, CELL_ENOTMOUNTED hors USB.",
+        "out_code": "identique a 0xC0000015."
+      },
+      {
+        "op": "0xC000001A",
+        "name": "cellFsSetDiscReadRetrySetting (5731DF45)",
+        "arg_layout": "lv2_file_c000001a, 0x18: 0x00 disc_retry_type, 0x04 _x4, 0x08 _x8 (0x186A0), 0x0C _xC, 0x10 _x10, 0x14 _x14. Aucun out_code.",
+        "success": "retour CELL_OK immediat, sans lire ni ecrire arg et SANS journaliser: c'est le seul op du switch qui ne passe pas par l'epilogue 'Unknown operation'.",
+        "failures": "aucun. Ne peut echouer que sur un defaut de page, et encore: arg n'est jamais dereference.",
+        "out_code": "n'existe pas."
+      },
+      {
+        "op": "0xE0000025",
+        "name": "cellFsSdataOpenWithVersion",
+        "arg_layout": "lv2_file_e0000025, 0x30: 0x00 size (0x30), 0x04 _x4 (0x10), 0x08 _x8 (0x28), 0x0C name_size, 0x10 name, 0x14 _x14, 0x18 _x18, 0x1C _x1c, 0x20 _x20 (16), 0x24 _x24, 0x28 out_code, 0x2C fd.",
+        "success": "ouvre le chemin SData avec l'identifiant 0x18000000010, cree un fd de type sdata, out_code = CELL_OK, fd = nouvel id, retour CELL_OK.",
+        "failures": "size != 0x30 ou _x4 != 0x10 ou _x8 != 0x28 -> log error puis break donc CELL_OK arg intact; echec d'ouverture -> le code de l'ouverture est retourne tel quel (out_code non ecrit); quota epuise -> CELL_EMFILE.",
+        "out_code": "CELL_OK + fd au succes seulement."
+      },
+      {
+        "op": "0x80000006",
+        "name": "cellFsAllocateFileAreaByFdWithInitialData",
+        "arg_layout": "aucune: pas de cast, le corps est vide.",
+        "success": "break: epilogue commun, log error 'Unknown operation 0x80000006', retour CELL_OK. Arg totalement ignore.",
+        "failures": "aucun: l'op ne peut jamais echouer autrement que par un defaut de page sur arg, et arg n'est jamais dereference.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0x80000007",
+        "name": "cellFsAllocateFileAreaByFdWithoutZeroFill",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error 'Unknown operation 0x80000007', retour CELL_OK, arg ignore.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0x80000008",
+        "name": "cellFsChangeFileSizeByFdWithoutAllocation",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error 'Unknown operation 0x80000008', retour CELL_OK, arg ignore.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xC0000003",
+        "name": "cellFsUtilitySetFakeSize",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK, arg ignore.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xC0000004",
+        "name": "cellFsUtilityGetFakeSize",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK, arg ignore: la taille factice n'est jamais rendue.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xC0000016",
+        "name": "ps2disc_8160A811",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xC0000021",
+        "name": "9FDBBA89",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000000",
+        "name": "inconnu (commentaire: cellFsGetBlockSize)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error 'Unknown operation 0xE0000000', retour CELL_OK. La taille de bloc demandee n'est jamais ecrite.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000001",
+        "name": "inconnu (commentaire: cellFsStat)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK. La structure CellFsStat de sortie est laissee intacte.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000003",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000004",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000005",
+        "name": "inconnu (commentaire: cellFsMkdir)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK: la console repond OK meme si le repertoire n'est pas cree.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000006",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000007",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000008",
+        "name": "inconnu (commentaire: cellFsAclRead)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000009",
+        "name": "inconnu (commentaire: cellFsAccess)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK: un test d'acces repond toujours OK, y compris sur un chemin absent.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000A",
+        "name": "inconnu (E3D28395)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000B",
+        "name": "inconnu (commentaire: cellFsRename, FF29F478)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK: le renommage n'est pas fait et l'appelant croit avoir reussi.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000C",
+        "name": "inconnu (commentaire: cellFsTruncate)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000D",
+        "name": "inconnu (commentaire: cellFsUtime)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000E",
+        "name": "inconnu (commentaire: cellFsAclWrite)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000000F",
+        "name": "inconnu (commentaire: cellFsChmod)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK: le mode n'est pas applique.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000010",
+        "name": "inconnu (commentaire: cellFsChown)",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000011",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000015",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000016",
+        "name": "cellFsAllocateFileAreaWithInitialData",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK: aucune allocation n'a lieu.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000018",
+        "name": "cellFsChangeFileSizeWithoutAllocation",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000019",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000001B",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000001D",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000001E",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE000001F",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      },
+      {
+        "op": "0xE0000020",
+        "name": "inconnu",
+        "arg_layout": "aucune: corps vide.",
+        "success": "break: log error, retour CELL_OK.",
+        "failures": "aucun.",
+        "out_code": "aucun champ ecrit."
+      }
+    ],
+    "unknown_op": "Il n'y a aucun label default: le switch se termine et le controle tombe dans un epilogue commun qui journalise au niveau error 'sys_fs_fcntl(): Unknown operation 0x%08x (fd=%d, arg=*0x%x, size=0x%x)' puis renvoie CELL_OK sans avoir touche a arg. Un op non liste n'echoue donc pas: il reussit, ne fait rien, et laisse les structures de sortie de l'appelant dans leur etat anterieur.",
+    "sources": [
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2446 (signature sys_fs_fcntl)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2450 (log trace d'entree)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2454-2464 (0x80000004)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2481-2591 (0x8000000a/0x8000000b)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2593-2644 (0x80000009)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2646-2655 (0xc0000002)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2664-2703 (0xc0000006)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2705-2718 (0xc0000007)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2722-2805 (0xc0000008)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2807-2860 (0xc0000015 / 0xc000001c)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2857-2860 (0xc0000016, 0xc000001a)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:2962-3023 (0xe0000012)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3030-3040 (0xe0000017)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3080-3124 (0xe0000025)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.cpp:3126-3128 (epilogue: log error + return CELL_OK, absence de default)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:402-437 (lv2_file_op, vtable, lv2_file_op_rw 0x38)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:439-461 (lv2_file_op_09 0x40)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:463-486 (lv2_file_e0000025 0x30)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:488-506 (lv2_file_op_dir / dir_info 0x10, enveloppe 0x1c)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:508-519 (lv2_file_c0000002 0x28)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:521-534 (lv2_file_c0000006 0x20)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:536-546 (lv2_file_c0000007 0x1c)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:548-565 (lv2_file_c0000008 0x28)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:568-579 (lv2_file_c0000015 0x20)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:581-610 (lv2_file_c000001a 0x18, lv2_file_c000001c 0x60)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:612-624 (lv2_file_e0000017 0x28)",
+      "rpcs3/Emu/Cell/lv2/sys_fs.h:662 (declaration du syscall)"
+    ]
+  }
+}

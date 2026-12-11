@@ -1,0 +1,264 @@
+{
+  "family": "gamedata",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellGame.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGame.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Loader/PSF.h",
+    "rpcs3/Loader/PSF.cpp"
+  ],
+  "modules": {
+    "cellGame": {
+      "state": "partial",
+      "notes": "Chez nous : BootCheck, PatchCheck, DataCheck, ContentPermit, CreateGameData, GetParamString, SetParamString, ContentErrorDialog et GetParamInt ont un corps reel. Toute la creation/verification de game data manque : aucune occurrence de GameDataCheckCreate/CheckCreate2, GetSizeKB, DeleteGameData, SetSystemVer, ExitBroken ni des variantes HddGame dans runtime/src. Cote RPCS3 ces fonctions sont enregistrees, mais pas dans le meme module : les quatre Check/ExitBroken/SetSystemVer vivent sous cellSysutil, DeleteGameData et GetSizeKB sous cellGame."
+    },
+    "cellSysutil": {
+      "state": "implemented",
+      "notes": "Le sous-ensemble game data de cellSysutil (cellSysutil_GameData_init) est absent chez nous : rien n'y correspond. Deux pieges de lecture RPCS3 a ne pas recopier tels quels : cellHddGameCheck fait un ensure(game_dir.size()==9) (un dirName de longueur differente tue l'emulateur au lieu de rendre une erreur), et sa branche de creation est entierement commentee (le dossier USRDIR n'est jamais cree et PARAM.SFO jamais ecrit) alors qu'elle retourne CELL_OK : c'est un faux succes assume, a remplacer par la vraie creation. Les quatres variables g_stat_get/g_stat_set/g_file_param/g_cb_result sont des gvar cachees du module cellGame : les trois pointeurs passes au callback pointent sur ces buffers fixes et sont reutilises a chaque appel."
+    }
+  },
+  "stubs": [
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameSetSystemVer",
+      "why": "chez RPCS3 : log todo puis simple validation de forme, aucun stockage (rien n'est conserve ni ecrit dans PARAM.SFO). Le nom 'cellGameSetSystemVer' n'existe pas : la paire est cellHddGameSetSystemVer / cellGameDataSetSystemVer."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataSetSystemVer",
+      "why": "chez RPCS3 : log todo puis simple validation de forme, aucun stockage. Meme remarque que cellHddGameSetSystemVer."
+    }
+  ],
+  "absent": [
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataCheckCreate2",
+      "why": "aucune occurrence dans runtime/src : ni declare, ni enregistre. NID 0xC9645C41 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataCheckCreate",
+      "why": "aucune occurrence dans runtime/src. NID 0xE7951DEE (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameCheck",
+      "why": "aucune occurrence dans runtime/src. NID 0x9117DF20 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameCheck2",
+      "why": "aucune occurrence dans runtime/src. NID 0x4BDEC82A (cellSysutil) ; strictement identique a cellHddGameCheck cote RPCS3."
+    },
+    {
+      "module": "cellGame",
+      "name": "cellGameGetSizeKB",
+      "why": "aucune occurrence dans runtime/src. NID 0xEF9D42D5 (cellGame)."
+    },
+    {
+      "module": "cellGame",
+      "name": "cellGameDeleteGameData",
+      "why": "aucune occurrence dans runtime/src. NID 0xB367C6E3 (cellGame)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameSetSystemVer",
+      "why": "aucune occurrence dans runtime/src. NID 0x9CA9FFA7 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataSetSystemVer",
+      "why": "aucune occurrence dans runtime/src. NID 0x523A96C4 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameExitBroken",
+      "why": "aucune occurrence dans runtime/src. NID 0xAFD605B3 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataExitBroken",
+      "why": "aucune occurrence dans runtime/src. NID 0x9949BF82 (cellSysutil)."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellGameDataGetSizeKB",
+      "why": "voisin de la famille, absent aussi chez nous. NID 0xA9B0C1D9 (cellSysutil). Mesure le dossier du dernier cellGameDataCheckCreate2, pas la permission courante."
+    },
+    {
+      "module": "cellSysutil",
+      "name": "cellHddGameGetSizeKB",
+      "why": "voisin de la famille, absent aussi chez nous. NID 0xF82E2EF7 (cellSysutil). Mesure Emu.GetDir() (le dossier de boot HDD game)."
+    }
+  ],
+  "extra": {
+    "functions": [
+      {
+        "name": "cellGameDataCheckCreate2",
+        "args": [
+          "version : u32 — doit valoir CELL_GAMEDATA_VERSION_CURRENT (0), sinon PARAM",
+          "dirName : const char* — non NULL, 1..31 caracteres, alphabet [A-Z0-9_-], premier caractere != '_' ; longueur 32 refusee",
+          "errDialog : u32 — 0 = ERRDIALOG_NONE, 1 = ERRDIALOG_ALWAYS (test d'egalite stricte a 1 ; les valeurs 100/101/102 ne declenchent PAS le dialogue ici)",
+          "funcStat : pointeur CellGameDataStatCallback — non NULL, appele sur le thread appelant",
+          "container : u32 — journalise puis totalement ignore, aucune validation"
+        ],
+        "out_fields": "CellGameCBResult* (16 octets : result s32, errNeedSizeKB s32, invalidMsg ptr, reserved ptr) ; CellGameDataStatGet* (0x1448 octets, memset a 0 avant remplissage) : hddFreeSizeKB=41942784 (40*1024*1024-256), isNewData=CELL_GAMEDATA_ISNEWDATA_YES(1) si /dev_hdd0/game/<dirName>/PARAM.SFO est absent (erreur de flux) sinon 0, contentInfoPath=\"/dev_hdd0/game/<dirName>\" tronque a 1054+NUL, gameDataPath=le meme +\"/USRDIR\", st_atime_/st_mtime_/st_ctime_=0, sizeKB=-1 (CELL_GAMEDATA_SIZEKB_NOTCALC), sysSizeKB=0, getParam.attribute=0 (ATTR_NORMAL, force meme si le SFO existant en contient un), getParam.parentalLevel=PARENTAL_LEVEL ou 0, getParam.dataVersion=APP_VER sinon VERSION sinon vide, getParam.titleId=TITLE_ID, getParam.title=TITLE, getParam.titleLang[0..19]=TITLE_00..TITLE_19, getParam.resolution et getParam.soundFormat restent a 0 (non lus) ; CellGameDataStatSet* (8 octets : setParam ptr, reserved u32) : setParam pointe sur le gvar g_file_param remis a zero, reserved=0. Les trois pointeurs de sortie sont des adresses fixes (g_cb_result, g_stat_get, g_stat_set) reutilisees d'un appel a l'autre.",
+        "sleep_us": 5000,
+        "cbresult_map": "5000 us avant funcStat (latence disque simulee) puis 2000 us dans la branche OK. result==0 (OK) : si isNewData, setParam NULL -> CELL_GAMEDATA_ERROR_PARAM, sinon creation de <dir>/USRDIR (echec -> CELL_GAME_ERROR_ACCESS_ERROR) puis, si setParam non NULL, reecriture de PARAM.SFO (CATEGORY=\"GD\" seulement en creation, TITLE_ID 16 octets, TITLE, VERSION=dataVersion, PARENTAL_LEVEL, TITLE_00..19 non vides) ; registre invalide -> log + CELL_OK sans ecrire. result==1 (OK_CANCEL) : CELL_OK immediat, rien n'est cree ni ecrit. result==-1 (NOSPACE) / -3 (BROKEN) / -4 (NODATA) / -5 (INVALID) et toute valeur inconnue, y compris -2 qui n'est pas defini : message localise (errNeedSizeKB ou invalidMsg), puis si errDialog==1 dialogue modal d'erreur bloquant (echec du dialogue -> CELL_GAMEDATA_ERROR_INTERNAL), sinon 2000 us ; retour CELL_GAMEDATA_ERROR_CBRESULT dans tous les cas — le code du callback n'est jamais propage.",
+        "errors": [
+          ["CELL_GAMEDATA_ERROR_PARAM", "0x8002b604"],
+          ["CELL_GAMEDATA_ERROR_BROKEN", "0x8002b606"],
+          ["CELL_GAMEDATA_ERROR_CBRESULT", "0x8002b601"],
+          ["CELL_GAMEDATA_ERROR_INTERNAL", "0x8002b603"],
+          ["CELL_GAME_ERROR_ACCESS_ERROR", "0x8002cb09"]
+        ]
+      },
+      {
+        "name": "cellGameDataCheckCreate",
+        "args": [
+          "version : u32",
+          "dirName : const char*",
+          "errDialog : u32",
+          "funcStat : pointeur CellGameDataStatCallback",
+          "container : u32"
+        ],
+        "out_fields": "Identique a cellGameDataCheckCreate2 : RPCS3 delegue sans aucune difference. Le TODO du source annonce que la vraie fonction calcule toujours la taille du game data (la ou CheckCreate2 laisse sizeKB a -1), mais ce comportement n'est pas implemente : ne pas l'inventer.",
+        "sleep_us": 5000,
+        "cbresult_map": "Identique a cellGameDataCheckCreate2 (delegation directe, memes 5000/2000 us, meme mapping OK/OK_CANCEL/erreurs vers CELL_GAMEDATA_ERROR_CBRESULT).",
+        "errors": [
+          ["CELL_GAMEDATA_ERROR_PARAM", "0x8002b604"],
+          ["CELL_GAMEDATA_ERROR_BROKEN", "0x8002b606"],
+          ["CELL_GAMEDATA_ERROR_CBRESULT", "0x8002b601"],
+          ["CELL_GAMEDATA_ERROR_INTERNAL", "0x8002b603"],
+          ["CELL_GAME_ERROR_ACCESS_ERROR", "0x8002cb09"]
+        ]
+      },
+      {
+        "name": "cellHddGameCheck",
+        "args": [
+          "version : u32 — doit valoir 0 (CELL_GAMEDATA_VERSION_CURRENT)",
+          "dirName : const char* — non NULL, nom valide au sens sysutil (1..31 car., [A-Z0-9_-], pas de '_' en tete) ; RPCS3 ajoute un ensure de longueur exactement 9",
+          "errDialog : u32 — 0 = NONE, 1 = ALWAYS (egalite stricte)",
+          "funcStat : pointeur CellHddGameStatCallback (= CellGameDataStatCallback) — non NULL",
+          "container : u32 — ignore"
+        ],
+        "out_fields": "Memes structures que CheckCreate2 (CellHddGameStatGet/Set/Result sont des alias). CellHddGameStatGet : hddFreeSizeKB=41942784, isNewData=CELL_HDDGAME_ISNEWDATA_EXIST(0) si le DOSSIER /dev_hdd0/game/<dirName> existe, NODIR(1) sinon — attention, ce n'est PAS le critere de creation : la creation est decidee par la presence de PARAM.SFO (new_data), donc un dossier present sans PARAM.SFO donne isNewData=0 avec une branche de creation armee ; sysSizeKB=0, st_*=0, sizeKB=-1, contentInfoPath=dossier, gameDataPath=dossier+\"/USRDIR\". Si le dossier existe, getParam est rempli depuis PARAM.SFO : PARENTAL_LEVEL, ATTRIBUTE, RESOLUTION, SOUND_FORMAT, TITLE, dataVersion=APP_VER sinon VERSION, TITLE_ID, titleLang[0..19] ; si le dossier n'existe pas, getParam est entierement nul. setParam pointe sur g_file_param zeroe.",
+        "sleep_us": 5000,
+        "cbresult_map": "5000 us avant funcStat puis 2000 us dans la branche OK. result==0 (OK) : si new_data (PARAM.SFO absent) et setParam NULL -> CELL_GAMEDATA_ERROR_PARAM ; sinon CELL_OK sans rien creer ni ecrire (la creation de USRDIR et l'ecriture du SFO sont commentees dans RPCS3). result==1 (OK_CANCEL) -> CELL_OK. Autres valeurs (-1/-3/-4/-5/inconnue, -2 non defini) : message localise puis dialogue si errDialog==1 (echec dialogue -> CELL_GAMEDATA_ERROR_INTERNAL), sinon 2000 us, et retour CELL_HDDGAME_ERROR_CBRESULT.",
+        "errors": [
+          ["CELL_HDDGAME_ERROR_PARAM", "0x8002ba04"],
+          ["CELL_HDDGAME_ERROR_CBRESULT", "0x8002ba01"],
+          ["CELL_GAMEDATA_ERROR_BROKEN", "0x8002b606"],
+          ["CELL_GAMEDATA_ERROR_PARAM", "0x8002b604"],
+          ["CELL_GAMEDATA_ERROR_INTERNAL", "0x8002b603"]
+        ]
+      },
+      {
+        "name": "cellHddGameCheck2",
+        "args": [
+          "version : u32",
+          "dirName : const char*",
+          "errDialog : u32",
+          "funcStat : pointeur CellHddGameStatCallback",
+          "container : u32"
+        ],
+        "out_fields": "Identique a cellHddGameCheck (delegation directe, aucune difference de RPCS3).",
+        "sleep_us": 5000,
+        "cbresult_map": "Identique a cellHddGameCheck.",
+        "errors": [
+          ["CELL_HDDGAME_ERROR_PARAM", "0x8002ba04"],
+          ["CELL_HDDGAME_ERROR_CBRESULT", "0x8002ba01"],
+          ["CELL_GAMEDATA_ERROR_BROKEN", "0x8002b606"],
+          ["CELL_GAMEDATA_ERROR_PARAM", "0x8002b604"],
+          ["CELL_GAMEDATA_ERROR_INTERNAL", "0x8002b603"]
+        ]
+      },
+      {
+        "name": "cellGameGetSizeKB",
+        "args": [
+          "size : s32* — non NULL, ecrit avant tout test de verrou (0 en cas d'echec)"
+        ],
+        "out_fields": "*size = taille du dossier / 1024 en KB, s32. Dossier mesure : le dossier temporaire _GDATA_* s'il existe (juste apres cellGameCreateGameData), sinon /dev_hdd0/game/<dir de la derniere permission>. *size est remis a 0 des l'entree, avant la prise du verrou, donc un echec laisse 0 et non la valeur precedente.",
+        "sleep_us": 200000,
+        "cbresult_map": "Aucun callback. Prise d'un verrou d'acces partage non bloquant sur content_permission : indisponible -> CELL_GAME_ERROR_FAILURE (pas BUSY). Puis mesure recursive du dossier puis sommeil egal a 200000 us moins le temps deja consomme (1000 us si la mesure a echoue). Dossier absent -> CELL_OK avec *size=0 (cas normal avant la creation effective). Mesure impossible alors que le dossier existe -> CELL_GAME_ERROR_ACCESS_ERROR.",
+        "errors": [
+          ["CELL_GAME_ERROR_PARAM", "0x8002cb07"],
+          ["CELL_GAME_ERROR_FAILURE", "0x8002cb22"],
+          ["CELL_GAME_ERROR_ACCESS_ERROR", "0x8002cb09"]
+        ]
+      },
+      {
+        "name": "cellGameDeleteGameData",
+        "args": [
+          "dirName : const char* — non NULL, nom valide au sens sysutil (1..31 car., [A-Z0-9_-], pas de '_' en tete)"
+        ],
+        "out_fields": "Aucune structure de sortie, seulement un code. Suppression recursive de /dev_hdd0/game/<dirName> via le VFS hdd0 (fichiers reels).",
+        "sleep_us": 0,
+        "cbresult_map": "Aucun callback, aucun sommeil. Verrou : tente d'abord un verrou exclusif non bloquant sur content_permission ; s'il est indisponible, tente un verrou d'acces puis, si celui-ci echoue aussi, recommence en boucle serree (pas de sommeil). Regles : suppression de son propre dossier de boot (CATEGORY GD et nom egal au dossier de boot) -> NOTSUPPORTED ; dossier deja verifie par cellGameDataCheck comme game data creatable (meme nom, can_create) -> NOTSUPPORTED ; PARAM.SFO absent -> NOTFOUND (rien a supprimer) ; CATEGORY du SFO != \"GD\" et erreur de chargement != flux -> NOTSUPPORTED (un game data HG n'est pas supprimable, malgre le commentaire ERROR_BROKEN) ; TITLE_ID different du titre courant -> simple log d'erreur, la suppression a lieu ; echec de la suppression -> ACCESS_ERROR.",
+        "errors": [
+          ["CELL_GAME_ERROR_PARAM", "0x8002cb07"],
+          ["CELL_GAME_ERROR_NOTFOUND", "0x8002cb04"],
+          ["CELL_GAME_ERROR_NOTSUPPORTED", "0x8002cb21"],
+          ["CELL_GAME_ERROR_ACCESS_ERROR", "0x8002cb09"]
+        ]
+      },
+      {
+        "name": "cellHddGameSetSystemVer",
+        "args": [
+          "systemVersion : const char* — non NULL, exactement 7 caracteres de la forme \"NN.NNNN\" (chiffres en 0,1,3,4,5,6 et '.' en 2)"
+        ],
+        "out_fields": "Aucune sortie. La valeur n'est ni conservee ni ecrite dans PARAM.SFO : l'appel est une pure validation de forme.",
+        "sleep_us": 0,
+        "cbresult_map": "Aucun callback. Forme invalide ou pointeur NULL -> CELL_HDDGAME_ERROR_PARAM ; sinon CELL_OK. Le log RPCS3 est un todo, ce qui ne doit pas faire croire a un stockage.",
+        "errors": [
+          ["CELL_HDDGAME_ERROR_PARAM", "0x8002ba04"]
+        ]
+      },
+      {
+        "name": "cellGameDataSetSystemVer",
+        "args": [
+          "systemVersion : const char* — non NULL, exactement 7 caracteres \"NN.NNNN\""
+        ],
+        "out_fields": "Aucune sortie, aucun stockage : validation de forme uniquement.",
+        "sleep_us": 0,
+        "cbresult_map": "Aucun callback. Forme invalide ou NULL -> CELL_GAMEDATA_ERROR_PARAM ; sinon CELL_OK.",
+        "errors": [
+          ["CELL_GAMEDATA_ERROR_PARAM", "0x8002b604"]
+        ]
+      },
+      {
+        "name": "cellHddGameExitBroken",
+        "args": [],
+        "out_fields": "Aucune sortie. Ouvre un dialogue d'erreur modal (type erreur, bouton OK, annulation desactivee) avec le message localise CELL_HDD_GAME_EXIT_BROKEN et un callback qui demande la sortie du jeu (CELL_SYSUTIL_REQUEST_EXITGAME). L'appel bloque jusqu'a la fermeture du dialogue.",
+        "sleep_us": 0,
+        "cbresult_map": "Aucun funcStat. Retourne toujours CELL_OK, y compris si l'ouverture du dialogue echoue : dans ce cas la sortie du jeu est demandee directement, sans code d'erreur.",
+        "errors": []
+      },
+      {
+        "name": "cellGameDataExitBroken",
+        "args": [],
+        "out_fields": "Aucune sortie. Meme dialogue modal que cellHddGameExitBroken avec le message localise CELL_GAME_DATA_EXIT_BROKEN, callback de sortie du jeu.",
+        "sleep_us": 0,
+        "cbresult_map": "Aucun funcStat. Retourne toujours CELL_OK, dialogue ouvert ou non.",
+        "errors": []
+      },
+      {
+        "name": "cellGameGetParamInt",
+        "args": [
+          "id : s32 — 102 PARENTAL_LEVEL, 103 RESOLUTION, 104 SOUND_FORMAT ; tout autre id -> CELL_GAME_ERROR_INVALID_ID",
+          "value : s32* — non NULL, ecrit apres 2000 us et lecture du PARAM.SFO en memoire"
+        ],
+        "out_fields": "*value = valeur entiere du SFO, 0 si la cle est absente (avec un simple warning). Non detaille : deja corrige chez nous.",
+        "sleep_us": 2000,
+        "cbresult_map": "Aucun callback. Verrou d'acces indisponible -> CELL_GAME_ERROR_FAILURE ; id hors des trois valeurs entieres -> CELL_GAME_ERROR_INVALID_ID ; sinon CELL_OK.",
+        "errors": [
+          ["CELL_GAME_ERROR_PARAM", "0x8002cb07"],
+          ["CELL_GAME_ERROR_FAILURE", "0x8002cb22"],
+          ["CELL_GAME_ERROR_INVALID_ID", "0x8002cb25"]
+        ]
+      }
+    ],
+    "sfo_rules": "PARAM.SFO est lu a l'entree de cellHddGameCheck et de cellGameDataCheckCreate2 depuis /dev_hdd0/game/<dirName>/PARAM.SFO, et son absence (erreur de flux, et elle seule) est ce qui definit isNewData/new_data=YES ; un fichier present mais non-PSF ou corrompu n'est pas \"nouveau\" : il donne un registre vide et CATEGORY=\"\" donc CELL_GAMEDATA_ERROR_BROKEN. Quand les donnees existent, la CATEGORY est verifiee avant tout callback : HDD exige une categorie HDD (2 caracteres, second != 'D', ni \"DG\" ni \"MS\", donc \"GD\" est accepte), GD exige exactement \"GD\" ou \"DG\" ; CATEGORY incoherente -> BROKEN immediat, sans callback. RPCS3 n'ecrit le SFO que dans cellGameDataCheckCreate2 et seulement sur CBRESULT_OK avec setParam non NULL : CATEGORY=\"GD\" uniquement en creation, puis TITLE_ID (16 octets, troncature autorisee), TITLE, VERSION=dataVersion, PARENTAL_LEVEL et TITLE_00..19 non vides, reecriture par fichier temporaire + commit ; si check_registry refuse le registre produit, l'ecriture est abandonnee, CELL_OK est retourne et le prochain chargement verra un SFO inutilisable donc BROKEN. cellHddGameCheck n'ecrit jamais le SFO (code commente) et ne cree pas USRDIR tout en retournant CELL_OK."
+  }
+}

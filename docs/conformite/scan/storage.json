@@ -1,0 +1,145 @@
+{
+  "family": "storage",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellStorage.cpp",
+    "rpcs3/Emu/Cell/Modules/cellStorage.h",
+    "rpcs3/Emu/Cell/Modules/cellSysCache.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_fs.cpp",
+    "rpcs3/Emu/Cell/ErrorCodes.h"
+  ],
+  "modules": {
+    "cellStorage": {
+      "state": "stub",
+      "notes": "Trois fonctions, toutes enregistrees dans la table d'export du module cellSysutil (cellSysutil_Storage_init appele depuis DECLARE(cellSysutil)), donc aucun PRX cellStorage distinct cote RPCS3. Chacune logue todo, renvoie CELL_OK immediatement et n'arme qu'un funcFinish(CELL_OK, userdata) differe. Aucun octet n'est lu ni ecrit : pas de copie, pas de dialogue overlay, pas de lecture du support, pas de validation d'argument."
+    },
+    "cellSysCache": {
+      "state": "implemented",
+      "notes": "Mount et Clear font un vrai travail sur /dev_hdd1 : repertoire par titre sous <hdd1>/caches/<TITLEID>_<cacheId>/, montage VFS de /dev_hdd1 dessus, suppression du cache precedent, fichier indicateur d'inachevement, et empoisonnement des fichiers ouverts. Les deux fonctions sont enregistrees dans la table d'export cellSysutil (cellSysutil_SysCache_init). GetCacheId n'existe pas du tout chez RPCS3."
+    }
+  },
+  "stubs": [
+    {"module": "cellStorage", "name": "cellStorageDataImportMove", "why": "todo, CELL_OK immediat ; seule la copie du nom de destination (version 1) distingue cette variante de cellStorageDataImport, et RPCS3 ne la traite pas non plus"},
+    {"module": "cellStorage", "name": "cellStorageDataImport", "why": "todo, CELL_OK immediat ; aucun fichier importe, aucun callback d'erreur possible"},
+    {"module": "cellStorage", "name": "cellStorageDataExport", "why": "todo, CELL_OK immediat ; aucun fichier exporte, aucun dialogue de selection de support"}
+  ],
+  "absent": [
+    {"module": "cellSysCache", "name": "cellSysCacheGetCacheId", "why": "aucun handler, aucune mention dans le depot : ni enregistre ni declare. La fonction existe sur la console (libsysutil) mais RPCS3 ne la documente pas"}
+  ],
+  "extra": {
+    "cellStorage": {
+      "enregistrement": "REG_FUNC(cellSysutil, ...) pour les trois ; le module hote est cellSysutil, pas cellStorage. Aucune fonction cachee, aucun NID inconnu a cote.",
+      "functions": [
+        {
+          "name": "cellStorageDataImportMove",
+          "state": "stub",
+          "args": [
+            "version : 0 = CELL_STORAGEDATA_VERSION_CURRENT, 1 = CELL_STORAGEDATA_VERSION_DST_FILENAME (permet d'imposer le nom de fichier de destination) ; ignore",
+            "srcMediaFile : chemin du fichier source sur le support (BDVD/USB) ; lu uniquement pour le log (%s), jamais ouvert",
+            "dstHddDir : repertoire de destination sur HDD ; lu uniquement pour le log, jamais cree",
+            "param : CellStorageDataSetParam* ; jamais dereference",
+            "funcFinish : callback unique ; appele par la file sysutil",
+            "container : id de conteneur (0, ou 0xFF pour aucun) ; ignore",
+            "userdata : rendu tel quel au callback"
+          ],
+          "returns": "CELL_OK immediat, sans condition, sans toucher au disque",
+          "callback": "un seul funcFinish(CELL_OK, userdata)"
+        },
+        {
+          "name": "cellStorageDataImport",
+          "state": "stub",
+          "args": [
+            "version : 0 ou 1 ; ignore",
+            "srcMediaFile : fichier du support a importer ; log seulement",
+            "dstHddDir : repertoire HDD cible ; log seulement",
+            "param : CellStorageDataSetParam* ; jamais dereference",
+            "funcFinish : callback unique",
+            "container : ignore",
+            "userdata : rendu tel quel"
+          ],
+          "returns": "CELL_OK immediat",
+          "callback": "un seul funcFinish(CELL_OK, userdata)"
+        },
+        {
+          "name": "cellStorageDataExport",
+          "state": "stub",
+          "args": [
+            "version : 0 ou 1 ; ignore",
+            "srcHddFile : fichier HDD a exporter ; log seulement, jamais ouvert",
+            "dstMediaDir : repertoire du support de destination ; log seulement, jamais cree",
+            "param : CellStorageDataSetParam* ; jamais dereference",
+            "funcFinish : callback unique",
+            "container : ignore",
+            "userdata : rendu tel quel"
+          ],
+          "returns": "CELL_OK immediat",
+          "callback": "un seul funcFinish(CELL_OK, userdata)"
+        }
+      ],
+      "callback_order": "Un seul callback, funcFinish, arme dans la file sysutil et appele au prochain cellSysutilCheckCallback (donc jamais pendant l'appel). Il recoit le pointeur de thread PPU en premier argument cache, puis CELL_OK et userdata ; le resultat est toujours CELL_OK, aucune branche d'echec. cellStorage n'a pas de funcStat : le couple funcStat/ordre LIST-LOAD-SAVE appartient a cellSaveData, pas ici. Un funcFinish nul n'est pas valide non plus : RPCS3 ne le verifie pas et dereference au moment du dispatch.",
+      "pas_de_validation": "version, container, taille de fileSizeMax, nullabilite des chemins et du callback : rien n'est teste. Aucun des cinq codes CELL_STORAGEDATA_ERROR_* n'est produit par RPCS3.",
+      "structures": {
+        "CellStorageDataSetParam": "12 octets : fileSizeMax (be u32, borne haute du fichier a produire), title (pointeur char), reserved (pointeur void). Jamais lu ni ecrit par RPCS3 ; la console s'en sert pour le libelle affiche par l'utilitaire systeme.",
+        "CellStorageDataFinishCallback": "void callback(s32 result, void* userdata), result = code CELL_* ; cote PPU le premier argument visible est le resultat, le pointeur de thread etant passe par l'ABI d'appel RPCS3."
+      },
+      "codes": [
+        ["CELL_STORAGEDATA_ERROR_BUSY", "0x8002BE01"],
+        ["CELL_STORAGEDATA_ERROR_INTERNAL", "0x8002BE02"],
+        ["CELL_STORAGEDATA_ERROR_PARAM", "0x8002BE03"],
+        ["CELL_STORAGEDATA_ERROR_ACCESS_ERROR", "0x8002BE04"],
+        ["CELL_STORAGEDATA_ERROR_FAILURE", "0x8002BE05"],
+        ["CELL_STORAGEDATA_VERSION_CURRENT", "0x00000000"],
+        ["CELL_STORAGEDATA_VERSION_DST_FILENAME", "0x00000001"],
+        ["CELL_STORAGEDATA_HDD_PATH_MAX", "0x41F (1055)"],
+        ["CELL_STORAGEDATA_MEDIA_PATH_MAX", "0x400 (1024)"],
+        ["CELL_STORAGEDATA_FILENAME_MAX", "0x40 (64)"],
+        ["CELL_STORAGEDATA_FILESIZE_MAX", "0x40000000 (1 Gio)"],
+        ["CELL_STORAGEDATA_TITLE_MAX", "0x600 (256)"],
+        ["CELL_STORAGEDATA_IMPORT_FILENAME", "\"IMPORT.BIN\" (constante declaree, jamais utilisee)"],
+        ["CELL_STORAGEDATA_EXPORT_FILENAME", "\"EXPORT.BIN\" (constante declaree, jamais utilisee)"]
+      ],
+      "consequence_pour_nous": "Un jeu qui exporte une sauvegarde PS1/PS2 recoit CELL_OK et un callback de succes alors qu'aucun fichier n'existe sur le support. La console, elle, ecrit vraiment le fichier (IMPORT.BIN/EXPORT.BIN nommes dans l'en-tete SDK) et affiche son propre utilitaire de selection de support : ce comportement n'est documente nulle part dans RPCS3. Reproduire RPCS3 a la lettre, c'est mentir au jeu ; la cible console demande la copie reelle."
+    },
+    "cellSysCache": {
+      "enregistrement": "REG_FUNC(cellSysutil, cellSysCacheMount) et REG_FUNC(cellSysutil, cellSysCacheClear) via cellSysutil_SysCache_init. Aucun autre symbole. cellSysCacheGetCacheId absent.",
+      "functions": [
+        {
+          "name": "cellSysCacheMount",
+          "state": "implemented",
+          "args": [
+            "param : CellSysCacheParam* ; nul -> CELL_SYSCACHE_ERROR_PARAM",
+            "param->cacheId : lu comme chaine bornee a 32 octets ; vide autorise (= cache par defaut du titre) ; non vide doit passer sysutil_check_name_string(nom, 1, 32) : [A-Z0-9-_] seulement, pas de '_' en tete, longueur 1 a 31 (sdk > 0x36FFFF) sinon PARAM",
+            "param->getCachePath : recoit la chaine \"/dev_hdd1\" (1055 octets) avant toute autre operation, y compris sur le chemin de reutilisation",
+            "param->reserved : jamais touche"
+          ],
+          "returns": "0 (OK_CLEARED) quand un nouveau cache est cree et monte ; 1 (OK_RELAYED) quand le meme cacheId est deja celui du titre et que le montage VFS est refait ; 0x8002BC03 si param nul ou cacheId invalide",
+          "effets": "repertoire <hdd1>/caches/<TITLEID>_<cacheId>/ cree si absent, cache precedent supprime avec sa racine, fichier indicateur d'inachevement ecrit, /dev_hdd1 monte sur ce repertoire"
+        },
+        {
+          "name": "cellSysCacheClear",
+          "state": "implemented",
+          "args": ["aucun"],
+          "returns": "0 (OK_CLEARED) apres suppression ; 0x8002BC04 (NOTMOUNTED) si le verrou d'initialisation n'est pas pris, c'est-a-dire si aucun cache n'est monte et qu'aucun cache herite n'a ete repris au demarrage",
+          "effets": "si cacheId non vide, supprime le contenu du repertoire de cache en gardant la racine ; ne demonte pas /dev_hdd1 et ne remet pas cacheId a zero (un Mount ulterieur du meme id repondra donc OK_RELAYED sur un repertoire vide)"
+        }
+      ],
+      "codes": [
+        ["CELL_SYSCACHE_RET_OK_CLEARED", "0x00000000"],
+        ["CELL_SYSCACHE_RET_OK_RELAYED", "0x00000001"],
+        ["CELL_SYSCACHE_ERROR_ACCESS_ERROR", "0x8002BC01"],
+        ["CELL_SYSCACHE_ERROR_INTERNAL", "0x8002BC02"],
+        ["CELL_SYSCACHE_ERROR_PARAM", "0x8002BC03"],
+        ["CELL_SYSCACHE_ERROR_NOTMOUNTED", "0x8002BC04"],
+        ["CELL_SYSCACHE_ID_SIZE", "0x20 (32)"],
+        ["CELL_SYSCACHE_PATH_MAX", "0x41F (1055)"],
+        ["CELL_EIO", "0x8001002B"]
+      ],
+      "structure": "CellSysCacheParam : cacheId[32] a l'offset 0, getCachePath[1055] a l'offset 32, reserved (pointeur) a l'offset 1088, taille 1092. Aucun champ de taille ni de version : la longueur du cacheId est implicitement limitee par le tableau.",
+      "systeme_de_fichiers": "/dev_hdd1 est declare des le depart comme point de montage FAT avec le drapeau cache (taille de bloc 0x3FFFF8, cluster 32768, sans uid/gid) et pointe par defaut sur le repertoire hdd1 de la config. Mount le remonte sur le repertoire du titre. Clear(false) supprime le contenu sans demonter ; la destruction du cache (remove_root) passe par un chemin qui empoisonne les fichiers deja ouverts sur /dev_hdd1 : leur drapeau de verrou passe a 2 et toute lecture/ecriture ulterieure renvoie CELL_EIO (0x8001002B). Un cache dont le fichier indicateur est present au demarrage est considere incomplet : il est supprime et non repris.",
+      "fichier_indicateur": "nom fixe \"/＄hdd0_temp_state_indicator\" (le caractere est un dollar pleine chasse U+FF04, pas un '$' ASCII), ecrit a la creation du cache et retire seulement quand le cache est conserve volontairement a l'arret. Sa presence signifie \"etat incomplet\" pour le demarrage suivant.",
+      "note_console": "Le nom et les valeurs des deux codes de retour (0 and 1, non negatifs, donc pas des erreurs) sont des faits d'interface : un Mount reussi ne renvoie pas toujours 0 et un jeu peut tester == 1. Les commentaires de RPCS3 indiquent que ACCESS_ERROR et INTERNAL ne sont jamais produits."
+    },
+    "verdict": "Deux situations opposees. cellSysCache est reellement implemente et observable : creation et suppression d'un repertoire par titre sous /dev_hdd1, montage VFS, fichier indicateur d'inachevement, fichiers ouverts empoisonnes en CELL_EIO, et deux codes de succes distincts (0 cree, 1 reutilise). cellStorage, en revanche : RPCS3 ne fait rien du tout. Les trois fonctions renvoient CELL_OK sans valider un seul argument et n'arment qu'un funcFinish(CELL_OK) differe par la file sysutil ; aucun fichier n'est lu, copie ou ecrit, aucun dialogue n'apparait, aucune des cinq erreurs CELL_STORAGEDATA_* n'est atteignable. La console importe/exporte reellement (fichiers IMPORT.BIN/EXPORT.BIN, utilitaire systeme de selection de support) mais ce comportement n'est documente nulle part dans RPCS3 : donc, pour cellStorage, la console n'est pas documentee ici, RPCS3 ne fait rien. Un runtime qui copie ce stub annonce une sauvegarde exportee qui n'existe pas."
+  }
+}
