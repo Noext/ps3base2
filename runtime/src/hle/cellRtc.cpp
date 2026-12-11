@@ -13,6 +13,17 @@
 
 #include <ctime>
 
+/* MinGW has no POSIX timegm/gmtime_r: it declares _mkgmtime and gmtime_s
+ * instead, and the first UWP configure died on exactly these three symbols
+ * (cellRtc.cpp:142, :164, :168). The semantics are the same -- UTC, no host
+ * timezone, no locale. */
+#if defined(_WIN32)
+#  define timegm _mkgmtime
+static inline std::tm* gmtime_r(const std::time_t* t, std::tm* out) {
+    return gmtime_s(out, t) == 0 ? out : nullptr;
+}
+#endif
+
 namespace hle {
 
 namespace {
