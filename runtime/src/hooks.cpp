@@ -1197,7 +1197,7 @@ static bool transwait_probe(ppu::Context& ctx) {
 }
 /* SSX manche 254: entree de f_00a6ed98 pour Unpack (th 0x100000d)
  * seul, fenetre 0-45 s, agregee par (seconde, bit7) : bit7 = bit 7
- * du mot lu via le pointeur global [0x1BE42AC]->[+0] (test interne
+ * du mot lu via le pointeur global [0x1BE42F4]->[+0] (test interne
  * de f_00a6ed98 avant insertion, manche 253). Une ligne par
  * (seconde, bit7) videe ensuite. Env: PS3BASE_TLS_ENTRY_PROBE=1 */
 static bool unpackgate_probe(ppu::Context& ctx) {
@@ -1205,7 +1205,8 @@ static bool unpackgate_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
     if (up >= 45.0) return false;
     auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
-    const uint32_t desc = rd32(0x1BE42ACu);
+    /* Manche 254 artefact corrige : base 29229056 dec (0x1BE0000) +17140 = 0x1BE42F4, pas 0x1BE42AC. */
+    const uint32_t desc = rd32(0x1BE42F4u);
     const uint32_t word = rd32(desc);
     const int bit7 = static_cast<int>((word >> 7) & 1u);
     struct GKey { int sec; int b7; bool operator<(GKey const& o) const { return std::tie(sec,b7) < std::tie(o.sec,o.b7); } };
