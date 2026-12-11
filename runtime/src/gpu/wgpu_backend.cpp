@@ -183,6 +183,16 @@ struct Device {
     WGPUSurface surface = nullptr;
     WGPUTextureFormat surface_format = WGPUTextureFormat_BGRA8Unorm;
     WGPUTextureFormat depth_format = WGPUTextureFormat_Depth24PlusStencil8;
+    /* THE FORMATS OF THE TARGET THE OPEN PASS RENDERS INTO, not the defaults.
+     * A render pipeline must declare exactly the attachment formats of the pass
+     * it is used in; WebGPU turns a mismatch into a validation error, and this
+     * build makes a validation error fatal. LEGO reaches an HDR (Rgba16Float)
+     * surface at the end of its load, and a draw that names no target of its own
+     * (target_offset 0) could not switch the pass, so the pipeline kept the
+     * default BGRA8 while the pass was float. The submit then aborted with
+     * IncompatibleColorAttachment and the title died at 230 s. Keying the
+     * pipeline on the bound pass formats makes that state unrepresentable. */
+    uint32_t bound_color_format = 0, bound_depth_format = 0;
 
     WGPUCommandEncoder encoder = nullptr;
     WGPURenderPassEncoder pass = nullptr;
@@ -806,6 +816,8 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
         g.depth_view = tit->second.depth_view;
         g.width = width;
         g.height = height;
+        g.bound_color_format = tit->first.color_format ? tit->first.color_format : uint32_t(g.color_format);
+        g.bound_depth_format = tit->first.depth_format ? tit->first.depth_format : uint32_t(g.depth_format);
         if (g_cur_target_key != &tit->first) g_cur_target_key = &tit->first;
         return;
     }
@@ -841,6 +853,8 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
     t_rsz_create_us.fetch_add(seg_us(create_begin, clear_begin), std::memory_order_relaxed);
     g.width = width;
     g.height = height;
+    g.bound_color_format = key.color_format ? key.color_format : uint32_t(g.color_format);
+    g.bound_depth_format = key.depth_format ? key.depth_format : uint32_t(g.depth_format);
     /* Clear both attachments once. A newly created texture has undefined
      * contents and WebGPU REJECTS a pass that LOADs it ("Attachment without\n     * load"), which it reports at submit and then aborts on. Clearing here
      * gives the pass something to load and matches what the Vulkan path does
@@ -961,8 +975,12 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     Device::PipeKey k{};
     k.vs = in.vp_hash;
     k.fs = in.fp_hash;
-    k.color_format = in.color_format ? in.color_format : uint32_t(g.color_format);
-    k.depth_format = in.depth_format ? in.depth_format : uint32_t(g.depth_format);
+    /* From the BOUND pass, as above: the draw's opinion of its target cannot
+     * override what the encoder will actually validate against. */
+    k.color_format = g.bound_color_format ? g.bound_color_format
+                                         : (in.color_format ? in.color_format : uint32_t(g.color_format));
+    k.depth_format = g.bound_depth_format ? g.bound_depth_format
+                                         : (in.depth_format ? in.depth_format : uint32_t(g.depth_format));
     k.topology = in.topology;
     k.cull = in.cull;
     k.blend_enable = in.blend_enable;
