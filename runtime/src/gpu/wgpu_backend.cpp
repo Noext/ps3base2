@@ -1591,8 +1591,9 @@ SamplerDesc derive_sampler(const DrawInputs::Texture::RsxSampler& rs) {
     /* Mag is NEAREST only for code 1; every other code is LINEAR. Min is
      * NEAREST for 1, 3, 5 and LINEAR otherwise -- the same split sampler_slow
      * makes, and the codes are the RSX ones, not Vulkan's filter enum. */
+    static const bool sampler_linear = std::getenv("PS3BASE_WGPU_SAMPLER_LINEAR") != nullptr;  /* 0.8.198.0: hoiste */
     sd.magFilter = magf == 1 ? WGPUFilterMode_Nearest : WGPUFilterMode_Linear;
-    if (std::getenv("PS3BASE_WGPU_SAMPLER_LINEAR")) {
+    if (sampler_linear) {
         sd.magFilter = WGPUFilterMode_Linear;
         sd.minFilter = WGPUFilterMode_Linear;
     } else {
@@ -3745,7 +3746,8 @@ void draw(const DrawInputs& in) {
     /* PS3BASE_WGPU_SKIP_UNTEXTURED: a draw that samples nothing paints the whole
      * surface with the dummy texture, so the last one of those hides every draw
      * before it. Skipping them shows what the textured draws produced. */
-    if (std::getenv("PS3BASE_WGPU_SKIP_UNTEXTURED") && in.texture_mask == 0) return;
+    static const bool skip_untextured = std::getenv("PS3BASE_WGPU_SKIP_UNTEXTURED") != nullptr;  /* 0.8.198.0: hoiste, pas par draw */
+    if (skip_untextured && in.texture_mask == 0) return;
 
     /* The target size comes from the RENDERER, not from init(). The mirror used
      * to keep the 1280x720 it was created with while the Vulkan path drew into a
