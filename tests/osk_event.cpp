@@ -99,9 +99,29 @@ int main() {
     ppu::Context ctx;
     const uint32_t info = 0x20000000u;
     CHECK(vm::map(info, 0x1000), "guest memory for CellOskDialogInputFieldInfo");
-    vm::write32(info + 0, 0);   /* message, none */
-    vm::write32(info + 4, 0);   /* initial text, none */
-    vm::write32(info + 8, 16);  /* limit_length */
+    /* message and init_text are MANDATORY (refs/.../cellOskDialog.cpp:226): a
+     * null one is CELL_OSKDIALOG_ERROR_PARAM, not an empty string. The previous
+     * fixture passed 0 for both and asserted CELL_OK, which the console would
+     * refuse. */
+    const uint32_t prompt_ea = 0x20000200u;
+    const uint32_t init_ea = 0x20000300u;
+    {
+        const uint16_t prompt[] = {'n', 'a', 'm', 'e', 0};
+        const uint16_t initial[] = {'a', 'b', 'c', 0};
+        uint8_t* p = reinterpret_cast<uint8_t*>(vm::ptr(prompt_ea));
+        uint8_t* q = reinterpret_cast<uint8_t*>(vm::ptr(init_ea));
+        for (size_t i = 0; i < sizeof prompt / sizeof prompt[0]; i++) {
+            p[i * 2] = static_cast<uint8_t>(prompt[i] >> 8);
+            p[i * 2 + 1] = static_cast<uint8_t>(prompt[i] & 0xFF);
+        }
+        for (size_t i = 0; i < sizeof initial / sizeof initial[0]; i++) {
+            q[i * 2] = static_cast<uint8_t>(initial[i] >> 8);
+            q[i * 2 + 1] = static_cast<uint8_t>(initial[i] & 0xFF);
+        }
+    }
+    vm::write32(info + 0, prompt_ea);  /* message */
+    vm::write32(info + 4, init_ea);    /* initial text */
+    vm::write32(info + 8, 16);         /* limit_length */
 
     /* ---- 1. LoadAsync raises LOADED, and its three arguments are right --- */
     {

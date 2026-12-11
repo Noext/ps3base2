@@ -1415,6 +1415,16 @@ target_include_directories(np3_handlers PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(np3_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(np3_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME np3_handlers COMMAND np3_handlers)
+# osk2_handlers: the two codes cellOskDialogLoadAsync can answer, in the order the
+# console checks them: PARAM (0x8002b504) before BUSY (0x8002b105). The handler used
+# to answer GET_SIZE_ERROR (0x8002b502) for a dialog already open -- a code the
+# reference never returns -- and accepted a null message.
+add_executable(osk2_handlers tests/osk2_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(osk2_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_definitions(osk2_handlers PRIVATE OSK2_MODULE="${CMAKE_SOURCE_DIR}/runtime/src/hle/cellOskDialog.cpp")
+target_compile_options(osk2_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(osk2_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME osk2_handlers COMMAND osk2_handlers)
 # clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
 # reference validates a flag, then the two pointers, then flags != 0, and needs no
 # sceNpInit: conditioning it on our NP state would invent a failure.
