@@ -403,6 +403,10 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
     return wgpuDeviceCreateShaderModule(g.device, &d);
 }
 
+/* 0.8.212.0: make_buffer retire (definie, jamais appelee: grep = 1 seule
+ * occurrence, sa definition; les buffers reels passent par ring_upload/
+ * ring_reserve et les chemins d init). */
+#if 0
 WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
     WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
     d.usage = usage;
@@ -432,6 +436,7 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
     g.frame_buffers.push_back(b);
     return b;
 }
+#endif  /* 0.8.212.0 make_buffer */
 
 /* 0.8.117.0: callback d une soumission terminee (userdata1 = compteur). */
 void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void*) {
