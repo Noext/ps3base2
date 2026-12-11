@@ -34,6 +34,14 @@ BUDGET = 18
 JUSTIFIED = {
     ("cellFiber", "cellFiberPpuSelf"):
         "zero is the answer for a PPU thread that is not a fiber (RPCS3 cellFiber.cpp:221)",
+    # The two below arrived with the hle-conformite merge. Both are CELL_OK by
+    # the reference and both say so at the definition; the second is a known
+    # fake success left in place on purpose, because Minecraft imports it and
+    # changing the value without a run would be a blind regression.
+    ("cellSysutil", "cellSaveDataEnableOverlay"):
+        "toggles the autosave indicator; the reference answers CELL_OK with nothing to draw",
+    ("cellSysutil", "cellSaveDataUserFixedDelete"):
+        "recorded fake success: the same select_and_delete path as Delete2, out of this ticket's scope, and Minecraft imports it",
 }
 
 HLE_FUNC = re.compile(

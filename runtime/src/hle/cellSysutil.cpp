@@ -583,22 +583,6 @@ HLE_FUNC(cellSysutil, cellSaveDataListLoad2) {
     ret(ctx, static_cast<int32_t>(0x8002b40b));   /* CELL_SAVEDATA_ERROR_NODATA */
 }
 
-/* cellSaveDataListSave2 was the one member of this family with no handler at
- * all, while its load twin above has one and the title imports both. An import
- * with no handler resolves to nothing, so the dispatcher answered ENOSYS -- the
- * right shape (D-002) but the wrong code: a title branching on the save-data
- * error enum sees 0x8001003F, which is not a member of it.
- *
- * What it can honestly answer, this runtime has no save-data selection UI. The
- * list-save path exists to let the player pick a slot; with nothing to pick,
- * nothing is saved and CELL_CANCEL is the answer Delete2 already gives for the
- * same reason (refs/.../cellSaveData.cpp:2527-2532 -> select_and_delete). It is
- * NOT CELL_OK: that would tell the title a slot had been written. */
-HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
-    LOG_INFO("sysutil", "cellSaveDataListSave2: no save-data selection UI -> CELL_CANCEL, nothing written");
-    ret(ctx, su::CELL_CANCEL);
-}
-
 /* cellSaveDataDelete2(container): refs/.../cellSaveData.cpp:2527-2532 hands the
  * call to select_and_delete (:295-340), which shows the save-data list, and
  * returns CELL_CANCEL (1, refs/.../ErrorCodes.h:68) when nothing is selected.
