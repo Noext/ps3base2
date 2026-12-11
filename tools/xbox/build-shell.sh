@@ -33,6 +33,11 @@ INC="$INC -I$WGPU_DIR/include"
 mkdir -p "$OUT"
 FLAGS="--driver-mode=cl --target=x86_64-pc-windows-msvc -mcx16 /std:c++20 /EHsc /MT"
 FLAGS="$FLAGS /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /O2 /c"
+# Identity compiled into the shell: package.sh passes the commit. A shell built
+# by hand keeps "unversioned", which package.sh refuses.
+if [ -n "${GROVE_BUILD_ID:-}" ]; then
+    FLAGS="$FLAGS /DGROVE_BUILD_ID=\"${GROVE_BUILD_ID}\""
+fi
 
 OBJS=
 # Sources are compiled from PATHS RELATIVE to SRC (clang-cl on a

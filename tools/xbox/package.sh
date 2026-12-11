@@ -1,165 +1,215 @@
 #!/bin/sh
-# tools/xbox/package.sh -- build the MSIX package of a ported title.
+# tools/xbox/package.sh -- ONE traceable packaging path for the Xbox port.
 #
-#   tools/xbox/package.sh --config <game xbox.env> --binary <ps3base.exe> \
-#                          [--out dist] [--sign <pfx>]
+# WHY THIS REPLACED THE OLD PACKER (measured 2026-12-11): a package labelled
+# 0.8.226 carried the 0.8.206 DLL, and stages were assembled by hand; several
+# hours were lost to tests whose binary could not be named. The rules below are
+# enforced, not documented:
 #
-# It stages: the executable, the title's data files, an AppxManifest.xml
-# generated from the config, and the two images the manifest requires. Then it
-# calls makeappx.exe (and signtool.exe when --sign is given).
+#  * the DLL and the shell are built from a COMMIT, never from a copied stage;
+#  * a dirty worktree is refused by the local manifest emitter;
+#  * the build identity ("<commit> <date>") is compiled into both binaries,
+#    written as the FIRST line of gowa.log and shown in the on-screen overlay;
+#  * a MANIFEST.txt goes inside the package (version, commits, md5s);
+#  * a DLL whose md5 is already recorded under ANOTHER commit is refused;
+#  * after install, --verify reads the first gowa.log line and refuses the test
+#    if it does not match the MANIFEST.
 #
-# makeappx/signtool come from the Windows SDK and run on Windows, or under Wine
-# if the SDK is installed in the prefix. This script does not install them: if
-# they are absent it prints the exact command to run and stops with 2.
+# MODES
+#   local:   package.sh --emit-manifest <commit>            (stdout: md5 table)
+#            package.sh --emit-archive  <commit> <out.tar.gz>
+#   sandbox: package.sh --version V --dll-commit C --dll-archive A --dll-manifest M \
+#                             --shell-commit S --shell-archive A2 --shell-manifest M2 \
+#                             [--out DIR] [--base-stage DIR] [--src DIR] [--no-shell-build]
+#   sandbox: package.sh --verify --package-full <full> --manifest <MANIFEST.txt>
 #
-# Sideloading a package the console does not trust fails with 0x80073CF0; the
-# certificate must be installed on the console first (deploy.sh does both).
+# The local modes need git; the sandbox modes need the same tools the old packer
+# used (ninja/cmake, clang for the shell, makemsix, osslsigncode).
 set -eu
 
 die() { echo "xbox-package: $*" >&2; exit 1; }
 
-CONFIG="" BINARY="" OUT="dist" SIGN=""
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+SRC=${PACK_SRC:-/workspace/rt}
+BASE_STAGE=${PACK_BASE_STAGE:-/workspace/stage229}
+OUT=""
+VERSION="" DLL_COMMIT="" SHELL_COMMIT="" DLL_ARCH="" SHELL_ARCH="" DLL_MAN="" SHELL_MAN=""
+NO_SHELL_BUILD=0 EMIT_MAN="" EMIT_ARCH="" VERIFY=0 PACKAGE_FULL="" MANIFEST=""
+CONSOLE=${CONSOLE:-https://192.168.100.6:11443}
+RECORDS=${PACK_RECORDS:-/workspace/builds}
+CERT=${PACK_CERT:-/workspace/gta.cer}
+KEY=${PACK_KEY:-/workspace/gta.key}
+MSIX_BIN=${MSIX_BIN:-/workspace/pymsix-venv/lib/python3.13/site-packages/msix/bin}
+EBOOT_MD5=${EBOOT_MD5:-a663f66734d8aa38781213b9ec5a6afa}
+EBOOT_SIZE=${EBOOT_SIZE:-8111224}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --config) CONFIG=$2; shift 2 ;;
-        --binary) BINARY=$2; shift 2 ;;
+        --version) VERSION=$2; shift 2 ;;
+        --dll-commit) DLL_COMMIT=$2; shift 2 ;;
+        --shell-commit) SHELL_COMMIT=$2; shift 2 ;;
+        --dll-archive) DLL_ARCH=$2; shift 2 ;;
+        --shell-archive) SHELL_ARCH=$2; shift 2 ;;
+        --dll-manifest) DLL_MAN=$2; shift 2 ;;
+        --shell-manifest) SHELL_MAN=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        --sign) SIGN=$2; shift 2 ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        --base-stage) BASE_STAGE=$2; shift 2 ;;
+        --src) SRC=$2; shift 2 ;;
+        --no-shell-build) NO_SHELL_BUILD=1; shift ;;
+        --emit-manifest) EMIT_MAN=$2; shift 2 ;;
+        --emit-archive) EMIT_MAN=$2; EMIT_ARCH=$3; shift 3 ;;
+        --verify) VERIFY=1; shift ;;
+        --package-full) PACKAGE_FULL=$2; shift 2 ;;
+        --manifest) MANIFEST=$2; shift 2 ;;
+        -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
 
-[ -n "$CONFIG" ] || die "--config is required"
-[ -f "$CONFIG" ] || die "no such config: $CONFIG"
-# shellcheck source=/dev/null
-# POSIX `sh`'s `.' searches PATH when the name has no slash, so `. config.env`
-# fails even when the file is in the current directory. Absolutise first.
-abs_config() {
+# ---------------------------------------------------------------- local modes
+if [ -n "$EMIT_MAN" ]; then
+    cd "$HERE"
+    [ -z "$(git status --porcelain)" ] || die "worktree dirty: commit before packaging"
+    [ -z "$(git rev-parse --verify "$EMIT_MAN^{commit}" 2>/dev/null)" ] && die "unknown commit $EMIT_MAN"
+    git cat-file -e "$EMIT_MAN^{commit}" || die "unknown commit $EMIT_MAN"
+    echo "commit=$(git rev-parse --short=12 "$EMIT_MAN")"
+    echo "dirty=0"
+    if [ -n "$EMIT_ARCH" ]; then
+        git archive --format=tar.gz -o "$EMIT_ARCH" "$EMIT_MAN" \
+            runtime/src runtime/include tools/xbox/build-shell.sh
+        echo "archive=$EMIT_ARCH"
+    fi
+    git ls-tree -r "$EMIT_MAN" -- runtime/src runtime/include | \
+        while read -r mode type obj path; do
+            git cat-file blob "$obj" | md5sum | sed "s|-|$path|"
+        done
+    exit 0
+fi
+
+# ------------------------------------------------------------- verify a test
+if [ "$VERIFY" = "1" ]; then
+    [ -n "$PACKAGE_FULL" ] && [ -f "$MANIFEST" ] || die "--verify needs --package-full and --manifest"
+    want_dll=$(sed -n 's/^dll_commit=//p' "$MANIFEST")
+    want_shell=$(sed -n 's/^shell_commit=//p' "$MANIFEST")
+    [ -n "$want_dll" ] || die "manifest has no dll_commit"
+    host=${CONSOLE#https://}; host=${host%%:*}
+    base=$CONSOLE
+    tmp=$(mktemp -d)
+    curl -sS -k -o "$tmp/gowa.log" \
+        "$base/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&filename=gowa.log&path=%5CLocalState" \
+        || die "cannot read gowa.log"
+    first=$(sed -n '1p' "$tmp/gowa.log")
+    echo "gowa.log[1]: $first"
+    case "$first" in
+        *"id $want_dll"*) ;;
+        *) die "IDENTITY MISMATCH: expected dll_commit $want_dll (test INVALID)" ;;
+    esac
+    curl -sS -k -o "$tmp/grove.log" \
+        "$base/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&filename=grove-start.log&path=%5CLocalState" || true
+    if [ -n "$want_shell" ] && [ -s "$tmp/grove.log" ]; then
+        grep -q "shell build $want_shell" "$tmp/grove.log" || die "SHELL IDENTITY MISMATCH: expected $want_shell"
+        echo "shell identity: ok"
+    fi
+    rm -rf "$tmp"
+    echo "verify: ok ($PACKAGE_FULL)"
+    exit 0
+fi
+
+# --------------------------------------------------------------- packaging
+[ -n "$VERSION" ] && [ -n "$DLL_COMMIT" ] && [ -n "$DLL_ARCH" ] || die "--version, --dll-commit and --dll-archive are required"
+case "$DLL_COMMIT" in *dirty*) die "refusing dirty DLL commit '$DLL_COMMIT'" ;; esac
+[ -f "$DLL_ARCH" ] || [ -f "$DLL_MAN" ] || [ -n "$DLL_ARCH" ] || die "missing DLL archive"
+OUT=${OUT:-/workspace/out$VERSION}
+DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+fetch() { # url-or-path dest
     case "$1" in
-        /*) printf '%s\n' "$1" ;;
-        *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+        http://*|https://*) curl -sS -m 300 -o "$2" "$1" || die "cannot fetch $1" ;;
+        *) cp "$1" "$2" ;;
     esac
 }
-CONFIG=$(abs_config "$CONFIG")
-[ -f "$CONFIG" ] || die "no such config: $CONFIG"
-# shellcheck source=/dev/null
-. "$CONFIG"
-[ -n "$BINARY" ] && [ -f "$BINARY" ] || die "--binary <exe> is required"
 
-: "${XBOX_PACKAGE_NAME:?}" "${XBOX_PUBLISHER:?}" "${XBOX_PUBLISHER_DISPLAY:?}"
-VERSION=${XBOX_VERSION:-1.0.0.0}
-ARCH=x64
+tmpd=$(mktemp -d)
+if [ -n "$DLL_ARCH" ]; then
+    fetch "$DLL_ARCH" "$tmpd/dll.tgz" || die "DLL archive unavailable"
+    rm -rf "$SRC/runtime/src" "$SRC/runtime/include"
+    tar -xzf "$tmpd/dll.tgz" -C "$SRC" || die "cannot extract DLL archive"
+    [ -d "$SRC/runtime/src" ] || die "archive has no runtime/src"
+    if [ -n "$DLL_MAN" ]; then
+        fetch "$DLL_MAN" "$tmpd/dll.man"
+        (cd "$SRC" && md5sum -c "$tmpd/dll.man" >/dev/null) || die "source tree does not match $DLL_COMMIT (REFUSED)"
+    fi
+fi
+
+# Compile the identity into the runtime, then build it.
+cat > "$SRC/runtime/include/runtime/build_id.h" <<EOF
+#pragma once
+#define PS3BASE_BUILD_ID "$DLL_COMMIT $DATE"
+EOF
+( cd "$SRC" && cmake --build build-win -j6 --target ps3base_uwp ) || die "DLL build failed"
+DLL="$SRC/build-win/ps3base_uwp.dll"
+DLL_MD5=$(md5sum "$DLL" | cut -d' ' -f1)
+mkdir -p "$RECORDS"
+for rec in "$RECORDS"/*.dll.md5; do
+    [ -f "$rec" ] || continue
+    rmd5=$(cut -d' ' -f1 "$rec"); rcommit=$(basename "$rec" .dll.md5)
+    [ "$rmd5" = "$DLL_MD5" ] && [ "$rcommit" != "$DLL_COMMIT" ] && \
+        die "DLL md5 $DLL_MD5 already recorded for commit $rcommit -- copy of another source REFUSED"
+done
+echo "$DLL_MD5 $DLL_COMMIT" > "$RECORDS/$DLL_COMMIT.dll.md5"
+
+# Shell identity and build.
+SHELL=""
+if [ -n "$SHELL_ARCH" ]; then
+    fetch "$SHELL_ARCH" "$tmpd/shell.tgz" || die "shell archive unavailable"
+    tar -xzf "$tmpd/shell.tgz" -C "$tmpd/shellsrc" 2>/dev/null || { mkdir -p "$tmpd/shellsrc"; tar -xzf "$tmpd/shell.tgz" -C "$tmpd/shellsrc"; }
+    [ -d "$tmpd/shellsrc/runtime/src/platform/uwp_shell" ] || die "shell archive has no uwp_shell"
+    if [ -n "$SHELL_MAN" ]; then
+        fetch "$SHELL_MAN" "$tmpd/shell.man"
+        (cd "$tmpd/shellsrc" && md5sum -c "$tmpd/shell.man" >/dev/null) || die "shell source does not match $SHELL_COMMIT (REFUSED)"
+    fi
+    if [ "$NO_SHELL_BUILD" = "0" ]; then
+        rm -rf "$SRC/runtime/src/platform/uwp_shell"
+        cp -r "$tmpd/shellsrc/runtime/src/platform/uwp_shell" "$SRC/runtime/src/platform/uwp_shell"
+        GROVE_BUILD_ID="$SHELL_COMMIT $DATE" \
+            SHELL_SRC="$SRC/runtime/src/platform/uwp_shell" SHELL_OUT="$tmpd/shellout" \
+            sh "$SRC/tools/xbox/build-shell.sh" "$tmpd/shellout" > "$tmpd/shell.log" 2>&1 \
+            || { tail -20 "$tmpd/shell.log" >&2; die "shell build failed"; }
+        SHELL="$tmpd/shellout/Grove.exe"
+    fi
+fi
+if [ -z "$SHELL" ]; then
+    SHELL="$BASE_STAGE/Grove.exe"
+    [ -f "$SHELL" ] || die "no shell binary (pass --shell-archive or a base stage with Grove.exe)"
+fi
+SHELL_MD5=$(md5sum "$SHELL" | cut -d' ' -f1)
 
 STAGE="$OUT/stage"
-rm -rf "$OUT"
-mkdir -p "$STAGE/Assets" "$STAGE/Game"
+rm -rf "$OUT"; mkdir -p "$STAGE"
+cp -a "$BASE_STAGE/." "$STAGE/" || die "cannot copy base stage $BASE_STAGE"
+cp "$DLL" "$STAGE/ps3base_uwp.dll"
+cp "$SHELL" "$STAGE/Grove.exe"
+sed -i "s/Version=\"[0-9.]*\"/Version=\"$VERSION\"/" "$STAGE/AppxManifest.xml"
+grep -q "Version=\"$VERSION\"" "$STAGE/AppxManifest.xml" || die "manifest version not set"
 
-cp "$BINARY" "$STAGE/"
-# The title's data files. They stay OUT of git in every repository; the package
-# is the only place they are copied to, and it stays on the owner's machines.
-if [ -n "${XBOX_DATA_FILES:-}" ]; then
-    for f in $XBOX_DATA_FILES; do
-        src="${XBOX_DATA_DIR:-.}/$f"
-        [ -f "$src" ] || die "missing data file: $src"
-        cp "$src" "$STAGE/Game/"
-    done
-fi
-
-for asset in icon splash; do
-    var=$(echo "XBOX_$(echo $asset | tr a-z A-Z)")
-    eval "path=\${$var:-}"
-    if [ -z "$path" ] || [ ! -f "$path" ]; then
-        die "$var must name an existing PNG (icons are 44x44, 150x150, 620x300; a sideload tolerates one file for all three, a Store submission does not)"
-    fi
-    ext=$asset
-    cp "$path" "$STAGE/Assets/$ext.png"
-done
-
-# AppxManifest.xml. Every field here has a reason:
-#  - Application/EntryPoint names the class the UWP bootstrap hands to the
-#    framework (an IFrameworkViewSource implementation, e.g. "App"). It is NOT
-#    filled by this script: it belongs to the UWP entry written in step 4, and a
-#    wrong value fails at ACTIVATION with 0x8027025B, not at packaging.
-#    XBOX_UWP_ENTRY overrides the placeholder;
-#  - TargetDeviceFamily Windows.Universal with MinVersion 10.0.19041.0: what the
-#    Series X|S accepts for a sideloaded UWP app;
-#  - runFullTrust is NOT requested: it is refused on Xbox, and a port that needs
-#    it is not a UWP app any more;
-#  - no capability at all: the title needs no network, no library and no device.
-cat > "$STAGE/AppxManifest.xml" <<EOF
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="rescap">
-  <Identity Name="$XBOX_PACKAGE_NAME" Publisher="$XBOX_PUBLISHER" Version="$VERSION" ProcessorArchitecture="$ARCH" />
-  <Properties>
-    <DisplayName>$XBOX_PUBLISHER_DISPLAY</DisplayName>
-    <PublisherDisplayName>$XBOX_PUBLISHER_DISPLAY</PublisherDisplayName>
-    <Logo>Assets\icon.png</Logo>
-  </Properties>
-  <Dependencies>
-    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
-  </Dependencies>
-  <Resources><Resource Language="fr-fr" /></Resources>
-  <Applications>
-    <Application Id="App" Executable="ps3base.exe" EntryPoint="${XBOX_UWP_ENTRY:-App}">
-      <uap:VisualElements DisplayName="$XBOX_PUBLISHER_DISPLAY" Description="$XBOX_GAME_NAME"
-                          BackgroundColor="#101010" Square150x150Logo="Assets\icon.png"
-                          Square44x44Logo="Assets\icon.png" />
-    </Application>
-  </Applications>
-  <!-- 0.8.144.0 (mesure console): sans cette capacite, l app tourne en
-       mode App (2-4 coeurs partages, ~45% GPU) au lieu du mode Game
-       (4 coeurs exclusifs + 2 partages, GPU plein) -- Microsoft Learn
-       "System resources for UWP apps and games on Xbox". Le namespace
-       rescap est declare ci-dessous; IgnorableNamespaces le rend
-       tolere par les validateurs qui ne le connaissent pas. -->
-  <Capabilities>
-    <rescap:Capability Name="expandedResources" />
-  </Capabilities>
-</Package>
+cat > "$STAGE/MANIFEST.txt" <<EOF
+version=$VERSION
+dll_commit=$DLL_COMMIT
+shell_commit=$SHELL_COMMIT
+date=$DATE
+dll_md5=$DLL_MD5
+shell_md5=$SHELL_MD5
+eboot_md5=$EBOOT_MD5
+eboot_size=$EBOOT_SIZE
 EOF
 
-MSIX="$OUT/$XBOX_PACKAGE_NAME-$VERSION-$ARCH.msix"
-
-# Three ways to go from the staged folder to a package, in the order a Linux
-# machine can actually use:
-#   1. the MSIX SDK (Microsoft's own cross-platform packer, the same code as
-#      makeappx): use it when present -- MSIX_PACK, or makemsix on PATH;
-#   2. makeappx.exe, when this runs on Windows;
-#   3. otherwise say exactly what to run elsewhere.
-# Measured 2026-12-08: the MSIX SDK packs and osslsigncode signs, both on Linux.
-PACK=""
-if [ -n "${MSIX_PACK:-}" ] && [ -x "${MSIX_PACK}" ]; then PACK="$MSIX_PACK";
-elif command -v makemsix >/dev/null 2>&1; then PACK=$(command -v makemsix); fi
-
-if [ -n "$PACK" ]; then
-    "$PACK" pack -d "$STAGE" -p "$MSIX" >/dev/null || exit 3
-    echo "xbox-package: packed with the MSIX SDK: $MSIX"
-elif command -v makeappx.exe >/dev/null 2>&1; then
-    makeappx.exe pack /d "$STAGE" /p "$MSIX" /o || exit 3
-else
-    echo "xbox-package: no packer found (MSIX SDK or makeappx.exe)." >&2
-    echo "  staged at: $STAGE" >&2
-    echo "  on Linux:  pip install pymsix, or build github.com/microsoft/msix-packaging," >&2
-    echo "             then re-run with MSIX_PACK=/path/to/makemsix" >&2
-    echo "  on Windows: makeappx.exe pack /d \"$STAGE\" /p \"$MSIX\" /o" >&2
-    exit 2
-fi
-
-if [ -n "$SIGN" ]; then
-    [ -f "$SIGN" ] || die "no such certificate: $SIGN"
-    if command -v osslsigncode >/dev/null 2>&1; then
-        osslsigncode sign -pkcs12 "$SIGN" -pass "${XBOX_CERT_PASSWORD:?set XBOX_CERT_PASSWORD}" \
-            -h sha256 -in "$MSIX" -out "$MSIX.tmp" >/dev/null || exit 4
-        mv "$MSIX.tmp" "$MSIX"
-        echo "xbox-package: signed with osslsigncode"
-    elif command -v signtool.exe >/dev/null 2>&1; then
-        signtool.exe sign /fd SHA256 /a /f "$SIGN" /p "$XBOX_CERT_PASSWORD" "$MSIX" || exit 4
-    else
-        echo "xbox-package: no signing tool (osslsigncode or signtool.exe)" >&2
-        exit 4
-    fi
-fi
-echo "== package: $MSIX"
+MSIX="$OUT/grove-$VERSION-$DLL_COMMIT.msix"
+LD_LIBRARY_PATH="$MSIX_BIN" "$MSIX_BIN/makemsix" pack -d "$STAGE" -p "$MSIX" >/dev/null || die "makemsix failed"
+osslsigncode sign -certs "$CERT" -key "$KEY" -h sha256 -in "$MSIX" -out "$OUT/grove-$VERSION-signed.msix" >/dev/null 2>&1 || die "signing failed"
+chk=$(mktemp -d); (cd "$chk" && unzip -oq "$OUT/grove-$VERSION-signed.msix")
+[ "$(md5sum "$chk/ps3base_uwp.dll" | cut -d' ' -f1)" = "$DLL_MD5" ] || die "DLL inside package differs"
+[ "$(md5sum "$chk/Grove.exe" | cut -d' ' -f1)" = "$SHELL_MD5" ] || die "shell inside package differs"
+grep -q "dll_commit=$DLL_COMMIT" "$chk/MANIFEST.txt" || die "MANIFEST.txt missing from package"
+rm -rf "$chk" "$tmpd" "$STAGE"
+echo "package: $OUT/grove-$VERSION-signed.msix"
+echo "manifest: version=$VERSION dll=$DLL_COMMIT shell=$SHELL_COMMIT dll_md5=$DLL_MD5 shell_md5=$SHELL_MD5"

@@ -218,6 +218,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
         say("runtime: PS3BASE_LOG_FILE and PS3BASE_DISC_DIR pointed at the writable folder");
     }
+    /* 0.8.246.0: identite du binaire en PREMIERE ligne de gowa.log. Le script
+     * d empaquetage relit cette ligne et refuse le paquet si elle ne
+     * correspond pas a son MANIFEST.txt (paquet 226/DLL 206 mesure). */
+    { extern void ps3base_log_build_id(void); ps3base_log_build_id(); }
     /* The console runs out of GPU memory where a desktop does not: measured,
      * wgpuDeviceCreateTexture failed with "Not enough memory left" after 841
      * textures and 531 MiB uploaded, and every draw after that was skipped, so

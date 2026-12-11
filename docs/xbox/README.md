@@ -3832,6 +3832,44 @@ d'essai, sinon l'essai ne mesure rien. Chaque version installee = un commit + un
 nouvelle + l'empreinte md5 de la DLL dans le compte rendu, avec les captures de l'etape atteinte
 (derniere image = preuve).
 
+### 5.113 Identite et empaquetage tracable (11 decembre 2026)
+
+Cause : un paquet annonce 0.8.226 contenait en fait la DLL 0.8.206 (md5 identiques
+`fba1bc1a`), et des stages ont ete copies a la main ; plusieurs essais ont ete perdus a ne
+pas pouvoir nommer le binaire teste. Regles, desormais appliquees par l outillage :
+
+- la DLL et la coquille sont **construites depuis un commit** ; un worktree sale est refuse ;
+- l identite `<commit> <date>` est compilee dans les deux binaires. Le runtime expose
+  `ps3base_build_id()` et ecrit `I build: id <commit> <date>` en **premiere ligne** de
+  `gowa.log` ; la coquille affiche `DLL <commit8> SH <commit8>` dans l overlay (sous le
+  compteur) et l ecrit dans `grove-start.log` ;
+- le paquet contient `MANIFEST.txt` (version, commits, date, md5 DLL/coquille/EBOOT) ;
+- un md5 de DLL deja enregistre sous un **autre** commit est refuse ;
+- apres installation, `tools/xbox/package.sh --verify` relit la premiere ligne de
+  `gowa.log` et refuse le test si elle ne correspond pas au MANIFEST ;
+- une ligne par paquet dans `docs/xbox/VERSIONS.md` du depot du jeu.
+
+Forme mesuree (bac `gta-xbox-win`, le 11/12) :
+
+```sh
+# local (git) : manifese et archive du commit, refuses si le worktree est sale
+tools/xbox/package.sh --emit-manifest <commit>
+tools/xbox/package.sh --emit-archive  <commit> /tmp/src.tgz
+
+# bac : construit la DLL et la coquille depuis ces archives, empaquette et signe
+tools/xbox/package.sh --version 0.8.246.0 \
+  --dll-commit <commit> --dll-archive http://<poste>:8899/src.tgz --dll-manifest /tmp/src.man \
+  --shell-commit <commit2> --shell-archive http://<poste>:8899/shell.tgz --shell-manifest /tmp/shell.man \
+  --out /workspace/out246
+
+# apres installation + lancement
+tools/xbox/package.sh --verify --package-full <PackageFullName> \
+  --manifest /workspace/out246/clone/MANIFEST.txt
+```
+
+Le binaire 0.8.206 reste la reference saine ; il ne lit pas les sticks du fichier vpad
+(ajoutes en 0.8.228), donc le mouvement scripte exige un runtime reconstruit sain.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance

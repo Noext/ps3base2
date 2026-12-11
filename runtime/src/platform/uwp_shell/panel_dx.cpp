@@ -18,6 +18,9 @@
 #include <cstdio>
 #include <chrono>
 
+#include "build_id.h"
+
+extern "C" const char* grove_runtime_build_id(void);
 extern "C" void grove_log_appdata(const char* text);
 extern "C" void grove_writable_dir(wchar_t* out, int cap);  /* 0.8.227.0 LocalState */
 
@@ -400,6 +403,70 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                                     for (int dx = 0; dx < sc; ++dx)
                                         px_put(cx + col * sc + dx, oy + row * sc + dy);
                     cx += cw;
+                }
+            }
+            /* 0.8.246.0 IDENTITE A L ECRAN: seconde ligne sous le compteur,
+             * "DLL <commit8> SH <commit8>", pour que l identite du paquet soit
+             * lisible a la TV comme dans gowa.log. Police 5x7 dediee (chiffres,
+             * a-f, D L H S, -, =): un commit est de l hexadecimal. */
+            {
+                unsigned char* base = static_cast<unsigned char*>(m.pData);
+                const int pitch = int(m.RowPitch);
+                static const unsigned char G2[16][7] = {
+                    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
+                    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* 1 */
+                    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, /* 2 */
+                    {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, /* 3 */
+                    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* 4 */
+                    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* 5 */
+                    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, /* 6 */
+                    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* 7 */
+                    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* 8 */
+                    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, /* 9 */
+                    {0x00,0x0E,0x01,0x0F,0x11,0x0F,0x00}, /* a */
+                    {0x10,0x10,0x1E,0x11,0x11,0x1E,0x00}, /* b */
+                    {0x00,0x0E,0x11,0x10,0x11,0x0E,0x00}, /* c */
+                    {0x01,0x01,0x0F,0x11,0x11,0x0F,0x00}, /* d */
+                    {0x00,0x0E,0x11,0x1F,0x10,0x0E,0x00}, /* e */
+                    {0x06,0x09,0x08,0x1C,0x08,0x08,0x08}, /* f */
+                };
+                auto g2 = [&](char c) -> const unsigned char* {
+                    if (c >= '0' && c <= '9') return G2[c - '0'];
+                    if (c >= 'a' && c <= 'f') return G2[10 + (c - 'a')];
+                    if (c >= 'A' && c <= 'F') return G2[10 + (c - 'A')];
+                    switch (c) {
+                        case 'D': { static const unsigned char r[7] = {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}; return r; }
+                        case 'L': { static const unsigned char r[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}; return r; }
+                        case 'H': { static const unsigned char r[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; return r; }
+                        case 'S': { static const unsigned char r[7] = {0x0E,0x11,0x10,0x0E,0x01,0x11,0x0E}; return r; }
+                        case '-': { static const unsigned char r[7] = {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}; return r; }
+                        case '=': { static const unsigned char r[7] = {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}; return r; }
+                        default:  { static const unsigned char r[7] = {0,0,0,0,0,0,0}; return r; }
+                    }
+                };
+                const char* rid = grove_runtime_build_id ? grove_runtime_build_id() : "unversioned";
+                char idtxt[96];
+                snprintf(idtxt, sizeof idtxt, "DLL %.8s SH %.8s", rid ? rid : "?", GROVE_BUILD_ID);
+                const int sc = 3, ox = 12, oy2 = 10 + 7 * sc + 16, cw = 6 * sc, chh = 7 * sc;
+                for (int yy = 0; yy < chh + 12; ++yy)
+                    for (int xx = 0; xx < 24 * cw + 12; ++xx) {
+                        unsigned char* q = base + size_t(oy2 - 6 + yy) * pitch + size_t(ox - 6 + xx) * 4;
+                        q[0] = 20; q[1] = 20; q[2] = 20; q[3] = 200;
+                    }
+                int cx2 = ox;
+                for (const char* p = idtxt; *p; ++p) {
+                    const unsigned char* rows = g2(*p);
+                    for (int col = 0; col < 5; ++col)
+                        for (int row = 0; row < 7; ++row)
+                            if (rows[row] & (1 << (4 - col))) {
+                                unsigned char* q = base + size_t(oy2 + row * sc) * pitch + size_t(cx2 + col * sc) * 4;
+                                for (int dy = 0; dy < sc; ++dy)
+                                    for (int dx = 0; dx < sc; ++dx) {
+                                        unsigned char* r2 = q + size_t(dy) * pitch + size_t(dx) * 4;
+                                        r2[0] = 255; r2[1] = 255; r2[2] = 255; r2[3] = 255;
+                                    }
+                            }
+                    cx2 += cw;
                 }
             }
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */

@@ -17,6 +17,12 @@
 extern "C" void grove_log(const char* text);
 extern "C" void grove_log_to(const wchar_t* dir, const char* text);
 extern "C" unsigned long grove_try_load(const wchar_t* name);
+
+#include "build_id.h"
+/* Identity of the runtime DLL, resolved from ps3base_build_id() once the DLL is
+ * loaded, so the overlay can show BOTH identities (shell and runtime). */
+static const char* g_runtime_id = "unversioned";
+extern "C" const char* grove_runtime_build_id(void) { return g_runtime_id; }
 extern "C" void grove_redirect_stderr();
 extern "C" int grove_dx_start(void* panel_unknown);
 extern "C" int grove_dx_present_loop(void* read_frame);
@@ -264,6 +270,14 @@ namespace winrt::Grove::implementation
                 grove_log_appdata("runtime: LoadLibrary ps3base_uwp.dll failed");
             } else {
                 grove_log_appdata("runtime: ps3base_uwp.dll loaded");
+                if (auto bid = reinterpret_cast<const char* (*)(void)>(GetProcAddress(mod, "ps3base_build_id"))) {
+                    g_runtime_id = bid();
+                }
+                {
+                    char idb[192];
+                    snprintf(idb, sizeof idb, "shell build %s | runtime build %s", GROVE_BUILD_ID, g_runtime_id);
+                    grove_log_appdata(idb);
+                }
                 auto entry = reinterpret_cast<GameEntry>(GetProcAddress(mod, "ps3base_uwp_main"));
                 auto preinit = reinterpret_cast<int (*)(void*, void (*)(const char*))>(GetProcAddress(mod, "ps3base_uwp_gpu_preinit"));
                 /* preinit disabled: wgpuSurfaceConfigure crashes on the panel
