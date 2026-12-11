@@ -1185,3 +1185,36 @@ ces commits sont dans `unifie`, plus rien a fusionner depuis cette branche ; les
 comptes a jour sont 558 imports / 0 sans reponse, 277 corps, 20 refus nommes,
 261 LLE (registre 560), et `01-ecarts.md` donne 62 ecarts dont 60 fermes -- les
 deux restants, cxml et cellFont, n'ont AUCUN import dans les quatre jeux.
+
+## Milestone: GTA en jeu sur PC depuis `unifie`
+
+**Critère :** un binaire construit depuis l'arbre `unifie` affiche le monde, prouvé par
+une capture ouverte.
+
+```
+$ cmake -S . -B build-gta -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DPS3BASE_GENERATED_DIR=.../out-gta/ppu -DGOWA_SPU_GENERATED_DIR=.../out-gta/spu \
+    -DPS3BASE_SPU_NATIVE_GEN_DIR=.../out-gta/gen/spu
+$ tools/machine_lock.sh run "unifie build-gta pc" -- cmake --build build-gta -j 8
+[1152/1152] Linking CXX executable spu_live
+stat -c %s build-gta/ps3base  ->  603128856
+```
+
+```
+$ env DISPLAY=:0 GOWA_ROOT=<repo> PS3BASE_DISC_DIR=/root/Dev/ps3/donnees/gta-port/disc \
+    GOWA_AUTOPAD='cross@3:0.5,...' build-gta/ps3base --no-launcher
+$ xdotool search --name "GTA San Andreas" | head -1   ->  6291623
+$ import -window 6291623 /tmp/unif/preuve/gta-pc-unifie.png
+$ md5sum /tmp/unif/preuve/gta-pc-unifie.png
+d761a84c3161c47a799d7328f9e673e3
+```
+
+Capture ouverte et décrite : Carl Johnson de dos, débardeur blanc et jean, dans
+l'allée de Grove Street (murs de briques, palmiers, ciel de fin de journée), HUD
+complet — `06:50`, `$350`, barre de vie, icône de poing, radar en bas à gauche avec
+le marqueur `CJ`. Le titre de fenêtre est `GTA San Andreas`, le compteur OSD est en
+haut à gauche. Aucun écran noir, aucune image figée.
+
+Le profil est `(none)` et le jeu se charge quand même : c'est le comportement
+attendu d'un build sans profil compilé (le lift décide de l'image), et c'est la
+preuve que `unifie` n'a pas besoin d'un profil pour démarrer GTA.
