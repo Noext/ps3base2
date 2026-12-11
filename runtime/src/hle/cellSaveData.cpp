@@ -1146,6 +1146,14 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     vm::write32(list_get + 0x4, listing.dir_list_num);
     vm::write32(list_get + 0x8, buf);
     vm::write32(list_set + 0x0, 0);   /* focusPosition: first row */
+    /* listSet->newData: a buffer the title's LIST callback fills when it wants
+     * a new entry. Its struct carries the name pointer at +4 (measured on LEGO:
+     * the callback scans "<base>%03d" for the first free slot and exposes it
+     * through listSet->newData). Zeroed, never a null pointer: the callback
+     * writes through it. */
+    const uint32_t new_data = list_set + 0x18;
+    pgw::fill(new_data, 0, 0x40);
+    vm::write32(list_set + 0x10, new_data);
     pgw::fill(cb, 0, 0x20);
     vm::write32(cb + 0x10, userdata);
     call_guest(ctx, func_list, cb, list_get, list_set);
@@ -1166,6 +1174,20 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     if (fixed_num > 0 && fixed_list && vm::range_mapped(fixed_list, savedata::DIR_LIST_SIZE)) {
         const std::string n = gstr(fixed_list, savedata::DIRNAME_SIZE);
         if (savedata::is_valid_dir_name(n)) dir_name = n;
+    }
+    if (dir_name.empty()) {
+        const uint32_t nd = vm::read32(list_set + 0x10);
+        if (nd && vm::range_mapped(nd, 8)) {
+            const uint32_t name_ptr = vm::read32(nd + 4);
+            if (name_ptr && vm::range_mapped(name_ptr, 1)) {
+                const std::string n = gstr(name_ptr, savedata::DIRNAME_SIZE);
+                if (savedata::is_valid_dir_name(n)) {
+                    dir_name = n;
+                    LOG_INFO("savedata", "cellSaveDataListSave2: new entry named by newData '%s'",
+                             dir_name.c_str());
+                }
+            }
+        }
     }
     const char* ui = std::getenv("PS3BASE_UI");
     const bool cancel_ui = ui && std::string(ui) == "cancel";
