@@ -74,3 +74,30 @@ travail ; si ces lignes partagent une page 64 Kio avec les données écrites par
 PPU, le chemin rapide ne s'appliquera presque jamais. Il faut donc mesurer ce
 taux avant d'implémenter, et fermer la course « commit pendant le memcpy »
 identifiée par l'étude RPCS3 (marqueur de store en vol vérifié dans `commit_if`).
+
+## Handshake proposé (2026-12-11, revue RPCS3 + conception)
+
+Protocole Dekker par page 4 Kio hashée (2^15 buckets, collision = faux-lent) :
+`armed[page]` (réservations) et `inflight[page]` (memcpy rapide en vol), tout en
+seq_cst. Un store rapide publie `inflight++` avant de relire `armed` ; un snapshot
+(GETLLAR/lwarx) arme `armed++` avant de lire la version ; `commit_if` tient le
+verrou de groupe, marque la version (`&64`), puis attend `inflight==0`. Toute
+combinaison seq_cst donne soit un store qui avorte (bump), soit un commit qui
+attend puis échoue sur le contenu : aucun commit réussi ne peut être écrasé.
+
+Sites à instrumenter : `rsv::snapshot` (donc PPU `reserve()`, SPU GETLLAR lent,
+jobsys `mfc.h`/`edge_exec.cpp`/`core.cpp update_line`), `commit_if` pour le
+désarmement, et les clears de `raddr` (stwcx en échec, lost SPU, reset_regs).
+Les lectures simples (LineReader RSX, polls edge) passent par un
+`snapshot_plain` non armant.
+
+Coût : 2 RMW + 2 fences par page touchée, contre un CAS de verrou, un memcmp et
+des stores de version ; à mesurer, surtout sur des rafales de petits stores.
+
+**Prérequis non négociables** : (1) audit exhaustif des appelants de `snapshot` ;
+(2) test de stress concurrent store/commit, car `reservation_line` et
+`host_write_invalidation` sont séquentiels. Sans ces deux points, le patch reste
+trop risqué.
+
+Plafond mesuré : ~+10 à +17 % de fps **si le PPU est le chemin critique** ; si
+l'étage SPU l'est (4 × ~51 ms/frame), ce chemin ne déplace pas la mesure.
