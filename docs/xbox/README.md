@@ -3870,6 +3870,22 @@ tools/xbox/package.sh --verify --package-full <PackageFullName> \
 Le binaire 0.8.206 reste la reference saine ; il ne lit pas les sticks du fichier vpad
 (ajoutes en 0.8.228), donc le mouvement scripte exige un runtime reconstruit sain.
 
+### 5.114 Magenta d entree en jeu : le releve texture_offset/main deplace (0.8.207), corrige
+
+Mesure du 11/12 sur la console, une variable a la fois :
+
+- 0.8.240 (DLL source 226 + coquille sans enregistreur) : magenta des l entree en jeu ;
+- 0.8.239 (binaire 206 + coquille enregistreur) : rue saine plus de 10 min ;
+- 0.8.245 (DLL 232 **avec seulement le releve `texture_offset/texture_main` remis au
+  site 206**) : **rue avec HUD, saine** -- tout le reste identique a la 232 magenta.
+
+Cause : la 0.8.207 avait deplace ce releve plus haut dans `rsx_renderer.cpp` (tableaux
+`mir_tex_*`) pour economiser un releve de registres. L offset de la surface cible n etait
+plus celui du moment du draw : la copie plein ecran retombait sur la texture magenta.
+La correction (0.8.246/0.8.247) remet `texture_regs(tu)` au site d origine ; les tableaux
+`mir_tex_*` restent remplis mais ne sont plus la source. Le paquet 0.8.248 est le premier
+produit par `package.sh` avec identite verifiable, enregistreur et sticks.
+
 ## 6. Etape 3 -- voir le binaire Windows tourner sous Wine
 
 Le binaire de l'etape 2 ne fait rien de graphique : c'est un programme de test. On le lance
