@@ -1226,6 +1226,14 @@ add_executable(unresolved_import tests/unresolved_import.cpp runtime/src/hle_unr
 target_include_directories(unresolved_import PRIVATE runtime/include)
 target_compile_options(unresolved_import PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME unresolved_import COMMAND unresolved_import)
+# spu91_test: an unknown MFC command, an unknown channel, WrTagUpdate > 2 and an
+# out-of-range WrOutIntrMbox code leave an OBSERVABLE state (a per-reason counter
+# with the first operands) instead of a swallowed log line; RCHCNT stays quiet as
+# the console does. PS3BASE_SPU_STRICT_CHANNELS=1 reproduces the reference's halt.
+add_executable(spu91_test tests/spu91_test.cpp)
+target_include_directories(spu91_test PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(spu91_test PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME spu91_test COMMAND spu91_test)
 
 # error_codes_ref: the same name-to-value comparison as the table above, run
 # against refs/rpcs3 instead of a frozen copy, and extended to the constants that

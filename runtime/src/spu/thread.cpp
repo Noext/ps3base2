@@ -336,7 +336,14 @@ uint32_t SpuThread::channel_count_impl(uint32_t ch) {
     case 24: return tag.stat_count;
     case 25: return stall_stat_count;
     case 27: return atomic_stat_count;
-    case 9: return 0;
+    case 9:
+        /* RPCS3's get_ch_count has no case for ch 9 either: it logs
+         * "Unknown/illegal channel in RCHCNT (ch=MFC_WrMSSyncReq)" and returns
+         * 0 (SPUThread.cpp:5555-5556). The 0 is right; the silence was not. A
+         * guest polling RCHCNT(9) is the first half of a MSSYNC it will follow
+         * with the WRCH that this runtime refuses. */
+        note_channel_fault(CHANNEL_FAULT_RCHCNT_UNKNOWN, ch, 0, 0xFF, ctx.pc);
+        return 0;
     default: break;
     }
     std::lock_guard lk(m);
@@ -352,7 +359,7 @@ uint32_t SpuThread::channel_count_impl(uint32_t ch) {
     case 28: return out_mbox_full ? 0 : 1;
     case 29: return static_cast<uint32_t>(in_mbox.size());
     case 30: return out_intr_full ? 0 : 1;
-    case 9: return 0;
+    case 9: return 0;   /* unreachable: answered before the lock above */
     default: return 1;
     }
 }
@@ -503,6 +510,20 @@ void SpuThread::dump_channel_table(const char* why) {
             LOG_ERROR("spu", "    -%u: %s ch%-2u (%s) value 0x%08x at pc 0x%05x",
                       k + 1, r.wr == 1 ? "wrch" : r.wr == 2 ? "rchcnt" : "rdch",
                       r.ch, names(r.ch), r.value, r.pc);
+        }
+    }
+    /* Refusals are part of the state this dump exists to show: a guest that
+     * wrote a channel nobody implements left a count here even if the log line
+     * scrolled away, and the first operand says which command/tag it was. */
+    if (channel_faults.total()) {
+        LOG_ERROR("spu", "  channel refusals: %llu total",
+                  static_cast<unsigned long long>(channel_faults.total()));
+        for (uint32_t k = 0; k < CHANNEL_FAULT_KIND_COUNT; k++) {
+            if (!channel_faults.count[k]) continue;
+            const ChannelFaultInfo& f = channel_faults.first[k];
+            char line[256];
+            channel_fault_line(line, sizeof line, f, channel_faults.count[k]);
+            LOG_ERROR("spu", "    %s [ch %u value 0x%08x tag %u]", line, f.ch, f.value, f.tag);
         }
     }
 }
@@ -691,7 +712,21 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
     case 20: mfc_tag = value & 0x1F; return;
     case 21: process_mfc(value & 0xFF); return;
     case 22: tag.write_mask(value); return;
-    case 23: tag.write_update(value); return;
+    case 23:
+        /* MFC_WrTagUpdate, SPUThread.cpp:6446: above MFC_TAG_UPDATE_ALL the
+         * reference leaves through the unknown-channel throw (:6630) with the
+         * update neither armed nor marked, so returning false here is the same
+         * state -- and the refusal is recorded instead of vanishing. */
+        if (!tag.write_update(value))
+            note_channel_fault(CHANNEL_FAULT_TAG_UPDATE_RANGE, ch, value, mfc_tag, ctx.pc);
+        return;
+    case 9:
+        /* MFC_WrMSSyncReq (SPUThread.h:64) is declared and handled nowhere in
+         * spu_thread::set_ch_value, so WRCH 9 takes the throw at
+         * SPUThread.cpp:6630. The value is the tag mask the guest wanted
+         * synchronised; the MSS event is not one this runtime raises. */
+        note_channel_fault(CHANNEL_FAULT_WRCH_MSSYNC, ch, value, 0xFF, ctx.pc);
+        return;
     default: break;
     }
     std::unique_lock lk(m);
@@ -743,7 +778,11 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
         process_mfc(value & 0xFF);
         return;
     case 22: tag.write_mask(value); return;
-    case 23: tag.write_update(value); return;
+    case 23:
+        /* Same rule as the unlocked fast path above. */
+        if (!tag.write_update(value))
+            note_channel_fault(CHANNEL_FAULT_TAG_UPDATE_RANGE, ch, value, mfc_tag, ctx.pc);
+        return;
     case 26: {
         /* MFC_WrListStallAck, SPUThread.cpp:5463: clear the tag's stall status
          * and resume the walk from the stored cursor. The command keeps its
@@ -846,17 +885,29 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
             LOG_DEBUG("spu", "thread 0x%x event_flag_set 0x%x bit %u -> 0x%llx", id, data1, data0 & 63, static_cast<unsigned long long>(r));
             if (code == 128) push_in_mbox(static_cast<uint32_t>(r));
         } else {
-            LOG_ERROR("spu", "thread 0x%x unknown WrOutIntrMbox code %u", id, code);
+            /* SPUThread.cpp:6397: the reference throws "SPU_WrOutIntrMbox:
+             * unknown data". The out mailbox was already consumed above, which
+             * is the same state the throw leaves behind; what must not happen is
+             * the guest waiting on an inbox reply that will never come without
+             * anyone knowing why. */
+            note_channel_fault(CHANNEL_FAULT_OUTINTR_UNKNOWN, ch, value, 0xFF, ctx.pc);
         }
         return;
     }
     case 9:
+        /* Unreachable from here: ch 9 is handled on the unlocked path above.
+         * Kept out of the ignored list on purpose -- it is a refusal, not a
+         * no-op (SPUThread.h:64, SPUThread.cpp:6630). */
+        note_channel_fault(CHANNEL_FAULT_WRCH_MSSYNC, ch, value, 0xFF, ctx.pc);
+        return;
     case 69:
     case 70:
     case 71:
+        /* SPU_Set_Bkmk_Tag, SPU_PM_Start_Ev, SPU_PM_Stop_Ev: the reference
+         * returns true without touching any state (SPUThread.cpp:6622-6624). */
         return;
     default:
-        LOG_ERROR("spu", "thread 0x%x write 0x%x to unknown channel %u at 0x%05x", id, value, ch, ctx.pc);
+        note_channel_fault(CHANNEL_FAULT_WRCH_UNKNOWN, ch, value, 0xFF, ctx.pc);
         return;
     }
 }
@@ -1444,6 +1495,40 @@ void SpuThread::note_dma_refusal(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32
     }
 }
 
+/* A channel operation the reference raises on. Recording and logging is the
+ * default; PS3BASE_SPU_STRICT_CHANNELS=1 makes it fatal the way the reference's
+ * throw is, which is what a conformance run wants and what a title under
+ * investigation must not get by accident.
+ *
+ * Why not fatal by default: the reference's throw kills the SPU thread and the
+ * guest never resumes, so defaulting to it would turn a guest that writes ch 9
+ * once into a dead run -- the same trade the event-mask refusal already makes
+ * (event_unimplemented, spu/channel_state.h). The counter is what keeps that
+ * from being silence: three refusals of one motif are in the state even when
+ * only the first eight lines reached the log. */
+static const bool g_strict_channels = std::getenv("PS3BASE_SPU_STRICT_CHANNELS") != nullptr;
+
+void SpuThread::note_channel_fault(ChannelFault kind, uint32_t ch, uint32_t value, uint32_t tag, uint32_t pc) {
+    const ChannelFaultInfo f{kind, ch, value, tag, pc};
+    const bool fresh = channel_faults.record(f);
+    const uint64_t n = channel_faults.count[static_cast<uint32_t>(kind)];
+    if (fresh) {
+        char line[256];
+        channel_fault_line(line, sizeof line, f, n);
+        LOG_ERROR("spu", "thread 0x%x '%s' %s", id, name.c_str(), line);
+    }
+    if (g_strict_channels && channel_fault_fatal(kind)) {
+        /* The reference does not return from these: set_ch_value throws at
+         * SPUThread.cpp:6630, process_mfc_cmd at :5135. Stopping at the
+         * instruction is the same outcome as op_illegal's halt. RCHCNT is
+         * excluded: get_ch_count logs and returns 0, it does not throw. */
+        LOG_ERROR("spu", "thread 0x%x '%s' stopping at the refusal (PS3BASE_SPU_STRICT_CHANNELS)",
+                  id, name.c_str());
+        halt(pc, value);
+        ctx.halted = true;
+    }
+}
+
 namespace {
 /* Measurement only (SSX round 60): after the copy, bounded side-by-side
  * check of the bytes an SPU GET/GETLLAR just landed in LS against guest
@@ -1930,7 +2015,13 @@ void SpuThread::process_mfc(uint32_t cmd) {
         std::atomic_thread_fence(std::memory_order_seq_cst);
         break;
     default:
-        LOG_ERROR("spu", "thread 0x%x unknown MFC command 0x%x", id, cmd);
+        /* SPUThread.cpp:5135: no case in process_mfc_cmd is
+         * fmt::throw_exception("Unknown command (cmd=..., lsa=..., ea=...,
+         * tag=..., size=...)"). Nothing is queued and no completion is posted,
+         * so the tag must stay unfenced -- and the refusal must be counted,
+         * because the guest is otherwise waiting for a tag status that the
+         * reference would never have produced either. */
+        note_channel_fault(CHANNEL_FAULT_MFC_UNKNOWN, 21, cmd, tag, ctx.pc);
         break;
     }
 }

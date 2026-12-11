@@ -204,6 +204,15 @@ struct SpuThread : Host {
      * reports it and hands the guest the MFC error. */
     void note_dma_refusal(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, bool put,
                           DmaRefusal refusal, uint32_t list_element, uint32_t list_pos);
+    /* Channel operations the reference raises on: an unknown WRCH channel, ch 9
+     * (MFC_WrMSSyncReq), MFC_WrTagUpdate above ALL, an unknown MFC command, an
+     * unknown SPU_WrOutIntrMbox code. The request is not performed and must not
+     * look completed -- the tag stays unmarked and no status is posted. Every
+     * refusal is counted per motif here, so the state outlives the log, and with
+     * PS3BASE_SPU_STRICT_CHANNELS set the thread stops at the instruction, which
+     * is what the reference's throw does. */
+    ChannelFaults channel_faults{};
+    void note_channel_fault(ChannelFault kind, uint32_t ch, uint32_t value, uint32_t tag, uint32_t pc);
     uint32_t atomic_stat = 0;
     bool atomic_stat_count = false;
 

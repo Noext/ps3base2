@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 /* SPU channel state machines, written from RPCS3's implementation so they can be
  * unit-tested without a SpuThread, guest memory or a host thread.
@@ -111,11 +113,15 @@ struct TagState {
     /* get_mfc_completed: ch_tag_mask & ~mfc_fence. */
     uint32_t completed() const { return tag_mask & ~fence; }
 
-    /* MFC_WrTagUpdate, SPUThread.cpp:6446. A value above ALL is ignored by the
-     * caller (RPCS3 breaks out to its unknown-channel throw); it must not be
-     * treated as ALL. */
-    void write_update(uint32_t value) {
-        if (value > TAG_UPDATE_ALL) return;
+    /* MFC_WrTagUpdate, SPUThread.cpp:6446. A value above ALL leaves the
+     * reference through the "Unknown/illegal channel in WRCH" throw at
+     * SPUThread.cpp:6630 *before* ch_tag_upd or ch_tag_stat is touched: the
+     * pending update stays exactly as it was and no tag becomes visible on
+     * RdTagStat. It must not be treated as ALL, and it must not be treated as
+     * a success either -- so this returns false for that one case and the
+     * caller records the refusal. */
+    bool write_update(uint32_t value) {
+        if (value > TAG_UPDATE_ALL) return false;
         const uint32_t done = completed();
         if (value == TAG_UPDATE_IMMEDIATE) {
             update = TAG_UPDATE_IMMEDIATE;
@@ -129,6 +135,7 @@ struct TagState {
         } else {
             update = value;
         }
+        return true;
     }
 
     /* MFC_WrTagMask, SPUThread.cpp:6420: a write re-evaluates a deferred update. */
@@ -170,6 +177,176 @@ struct TagState {
         stat_count = true;
     }
 };
+
+/* ---- refused channel operations --------------------------------------- */
+
+/* Every one of these is a case where the reference raises and this runtime used
+ * to log and carry on:
+ *
+ *   CHANNEL_FAULT_WRCH_UNKNOWN   WRCH to a channel spu_thread::set_ch_value does
+ *                                not implement. SPUThread.cpp:6630 throws
+ *                                "Unknown/illegal channel in WRCH (ch=%d [%s],
+ *                                value=0x%x)".
+ *   CHANNEL_FAULT_WRCH_MSSYNC    ch 9, MFC_WrMSSyncReq, declared at
+ *                                SPUThread.h:64 and handled nowhere in
+ *                                set_ch_value, so it reaches the same throw at
+ *                                :6630. The value is the tag mask the guest
+ *                                wanted synchronised, and the MSS event
+ *                                (SPU_EVENT_MS, SPUThread.h:83) is one this
+ *                                runtime cannot raise.
+ *   CHANNEL_FAULT_TAG_UPDATE_RANGE
+ *                                MFC_WrTagUpdate above MFC_TAG_UPDATE_ALL:
+ *                                SPUThread.cpp:6446 breaks out to that throw
+ *                                before ch_tag_upd or ch_tag_stat is written,
+ *                                so the tag is neither armed nor marked.
+ *   CHANNEL_FAULT_MFC_UNKNOWN    MFC_Cmd with no case in process_mfc_cmd.
+ *                                SPUThread.cpp:5135 throws "Unknown command
+ *                                (cmd=..., lsa=..., ea=..., tag=..., size=...)";
+ *                                nothing is queued, so no tag is fenced and no
+ *                                completion is ever reported.
+ *   CHANNEL_FAULT_OUTINTR_UNKNOWN
+ *                                SPU_WrOutIntrMbox with a code outside 0..192.
+ *                                SPUThread.cpp:6397 throws "unknown data", so
+ *                                the guest gets no reply in its inbox either.
+ *   CHANNEL_FAULT_RCHCNT_UNKNOWN RCHCNT on a channel with no count. This one the
+ *                                reference does NOT throw on: get_ch_count logs
+ *                                "Unknown/illegal channel in RCHCNT" and returns
+ *                                0 (SPUThread.cpp:5555-5556). It is listed here
+ *                                so ch 9 polling is named rather than silent,
+ *                                and it is never fatal.
+ *
+ * A refusal is an observable state, not a message. The counter keeps rising
+ * after the log budget is spent, so "how often did the guest ask for something
+ * that cannot happen" stays answerable for the whole run; the first operand of
+ * each motif is kept because the fourth occurrence is usually the one that
+ * matters and the log has already moved on. */
+enum ChannelFault : uint32_t {
+    CHANNEL_FAULT_WRCH_UNKNOWN = 0,
+    CHANNEL_FAULT_WRCH_MSSYNC,
+    CHANNEL_FAULT_TAG_UPDATE_RANGE,
+    CHANNEL_FAULT_MFC_UNKNOWN,
+    CHANNEL_FAULT_OUTINTR_UNKNOWN,
+    CHANNEL_FAULT_RCHCNT_UNKNOWN,
+    CHANNEL_FAULT_KIND_COUNT
+};
+
+inline const char* channel_fault_name(ChannelFault f) {
+    switch (f) {
+    case CHANNEL_FAULT_WRCH_UNKNOWN: return "WRCH";
+    case CHANNEL_FAULT_WRCH_MSSYNC: return "MFC_WrMSSyncReq";
+    case CHANNEL_FAULT_TAG_UPDATE_RANGE: return "MFC_WrTagUpdate";
+    case CHANNEL_FAULT_MFC_UNKNOWN: return "MFC_Cmd";
+    case CHANNEL_FAULT_OUTINTR_UNKNOWN: return "SPU_WrOutIntrMbox";
+    case CHANNEL_FAULT_RCHCNT_UNKNOWN: return "RCHCNT";
+    default: return "?";
+    }
+}
+
+/* Everything the log line and the state need to identify one refusal. `ch` is
+ * the channel the guest wrote (or read, for RCHCNT); `value` is the word it
+ * carried -- the channel value, the MFC command byte, or the out-intr code;
+ * `tag` is the MFC tag in force, or 0xFF when the request names none. */
+struct ChannelFaultInfo {
+    ChannelFault kind = CHANNEL_FAULT_WRCH_UNKNOWN;
+    uint32_t ch = 0;
+    uint32_t value = 0;
+    uint32_t tag = 0xFF;
+    uint32_t pc = 0;
+};
+
+/* Per-motif evidence for one SPU thread. Plain counters, no allocation, no
+ * lock: only the thread that executes the WRCH record into it. */
+struct ChannelFaults {
+    static constexpr uint32_t BUDGET = 8;
+    uint64_t count[CHANNEL_FAULT_KIND_COUNT] = {};
+    uint32_t logged[CHANNEL_FAULT_KIND_COUNT] = {};
+    ChannelFaultInfo first[CHANNEL_FAULT_KIND_COUNT] = {};
+
+    /* Record one refusal. Returns true while the motif is inside its log
+     * budget, which is what gates the caller's log line. The count is advanced
+     * on every call, including the ones that return false, so a guest stuck in
+     * a retry loop still shows up in the state after the log has gone quiet. */
+    bool record(const ChannelFaultInfo& f, uint32_t budget = BUDGET) {
+        const uint32_t k = static_cast<uint32_t>(f.kind);
+        if (k >= CHANNEL_FAULT_KIND_COUNT) return false;
+        if (!count[k]) first[k] = f;
+        count[k]++;
+        if (logged[k] >= budget) return false;
+        logged[k]++;
+        return true;
+    }
+
+    uint64_t total() const {
+        uint64_t n = 0;
+        for (uint32_t k = 0; k < CHANNEL_FAULT_KIND_COUNT; k++) n += count[k];
+        return n;
+    }
+};
+
+/* The text of one refusal. thread.cpp logs this string verbatim, so what the
+ * log says is decided here, where the unit test can read it: which motif, which
+ * channel or command, which tag, where, and the running count for that motif.
+ * Keeping the format out of the logging macro is the point -- a line that names
+ * "unknown channel 9" without saying MSSYNC is what made this look like a
+ * harmless no-op for as long as it did. */
+inline int channel_fault_line(char* out, size_t n, const ChannelFaultInfo& f, uint64_t count) {
+    const uint32_t k = static_cast<uint32_t>(f.kind);
+    const char* name = channel_fault_name(f.kind);
+    switch (k) {
+    case CHANNEL_FAULT_WRCH_MSSYNC:
+        return std::snprintf(out, n,
+                             "%s REFUSED channel %u tag mask 0x%08x: multisource "
+                             "synchronisation is not performed and the MSS event is never raised "
+                             "(pc 0x%05x, refusal %llu)",
+                             name, f.ch, f.value, f.pc, static_cast<unsigned long long>(count));
+    case CHANNEL_FAULT_TAG_UPDATE_RANGE:
+        return std::snprintf(out, n,
+                             "%s REFUSED value %u (> MFC_TAG_UPDATE_ALL=%u): tag %u left unmarked "
+                             "and no update armed (pc 0x%05x, refusal %llu)",
+                             name, f.value, TAG_UPDATE_ALL, f.tag, f.pc,
+                             static_cast<unsigned long long>(count));
+    case CHANNEL_FAULT_MFC_UNKNOWN:
+        return std::snprintf(out, n,
+                             "MFC command REFUSED cmd 0x%02x on channel %u tag %u: no case in "
+                             "process_mfc_cmd, so nothing is queued and no completion is reported "
+                             "(pc 0x%05x, refusal %llu)",
+                             f.value, f.ch, f.tag, f.pc, static_cast<unsigned long long>(count));
+    case CHANNEL_FAULT_OUTINTR_UNKNOWN:
+        return std::snprintf(out, n,
+                             "%s REFUSED value 0x%08x (code %u): not a send/throw_event or "
+                             "event_flag_set_bit code, so the guest gets no reply (pc 0x%05x, "
+                             "refusal %llu)",
+                             name, f.value, f.value >> 24, f.pc,
+                             static_cast<unsigned long long>(count));
+    case CHANNEL_FAULT_RCHCNT_UNKNOWN:
+        return std::snprintf(out, n,
+                             "%s REFUSED channel %u: no count for this channel, answering 0 "
+                             "(pc 0x%05x, refusal %llu)",
+                             name, f.ch, f.pc, static_cast<unsigned long long>(count));
+    default:
+        return std::snprintf(out, n,
+                             "%s REFUSED channel %u value 0x%08x: no case in set_ch_value "
+                             "(pc 0x%05x, refusal %llu)",
+                             name, f.ch, f.value, f.pc,
+                             static_cast<unsigned long long>(count));
+    }
+}
+
+/* Which refusals the reference does not return from. set_ch_value throws at
+ * SPUThread.cpp:6630 and process_mfc_cmd at :5135; get_ch_count only logs and
+ * returns 0 (SPUThread.cpp:5552), so RCHCNT must not stop the thread even when
+ * every other refusal does. */
+inline bool channel_fault_fatal(ChannelFault f) {
+    return f != CHANNEL_FAULT_RCHCNT_UNKNOWN;
+}
+
+/* WRCH channels the reference answers with no side effect at all:
+ * SPU_Set_Bkmk_Tag, SPU_PM_Start_Ev, SPU_PM_Stop_Ev (SPUThread.cpp:6622-6624). */
+inline bool wrch_ignored(uint32_t ch) { return ch == 69 || ch == 70 || ch == 71; }
+
+/* Ch 9 is NOT one of them: it is declared at SPUThread.h:64 and never handled,
+ * which is how it reaches the unknown-channel throw. */
+inline bool wrch_is_mssync(uint32_t ch) { return ch == 9; }
 
 /* STOP / STOPD signal codes. STOP carries its code in the low 14 bits of the
  * instruction word (SPUInterpreter.cpp:159, "op.opcode & 0x3fff"); STOPD has no
