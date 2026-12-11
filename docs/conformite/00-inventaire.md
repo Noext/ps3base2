@@ -1189,7 +1189,6 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | 4 | `cellSaveData` | 12 | 8 | 2 | 3 | sauvegarde : premier ecran de presque tout titre |
 | 5 | `cellGame` | 15 | 2 | 8 | 4 | PARAM.SFO, game data, disque |
 | 6 | `sys_io` | 52 | 0 | 16 | 4 | cellPad/cellKb/cellMouse : toute entree ; contrat de CellPadData |
-| 7 | `cellSysutil` | 220 | 46 | 51 | 4 | cellMsgDialog/cellOskDialog/cxml vivent dans cellSysutil |
 | 8 | `cellSpurs` | 141 | 44 | 15 | 3 | job system ; deja importe par trois ports |
 | 9 | `cellFont` | 85 | 69 | 0 | 0 | texte a l'ecran hors GCM |
 | 10 | `cellSearchUtility` | 21 | 0 | 0 | 1 | cellSearch : recherche de contenu / scenes |
@@ -1212,7 +1211,6 @@ l'importe. `pourquoi` = la raison de la position, ecrite en clair.
 | 27 | `cellVoice` | 35 | 14 | 21 | 1 | voix temps reel |
 | 28 | `libsnd3` | 50 | 50 | 0 | 0 | synthese audio |
 | 29 | `libsynth2` | 17 | 17 | 0 | 0 | synthese audio |
-| 30 | `cellSysutil` | 220 | 46 | 51 | 4 | cellWebBrowser : navigateur integre (dans cellSysutil) |
 | 31 | `cellPrintUtility` | 14 | 14 | 0 | 0 | impression / captures |
 | 32 | `cellBGDLUtility` | 4 | 4 | 0 | 1 | cellBgdl : telechargement en arriere-plan |
 | 33 | `cellSubDisplay` | 11 | 8 | 0 | 0 | PSP/Vita comme second ecran |
