@@ -30,7 +30,7 @@
 #include "runtime/log.h"
 #include "runtime/host.h"
 #include "gpu/wgpu_backend.h"
-#include "gpu/overlay.h"
+#include "overlay.h"
 #include "gpu/presenter.h"
 
 #if defined(PS3BASE_UWP)
