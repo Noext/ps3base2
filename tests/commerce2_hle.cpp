@@ -288,7 +288,12 @@ int main() {
               "a null parameter is legal: only a present one is size-checked");
 
         /* ProductCode: 32-byte structure, mode first, then the three blocks. */
+        /* Only four bytes have to be mapped to answer INVALID_SIZE: the
+         * reference reads the size field before anything else. */
         std::memset(vm::ptr(param), 0, 0x40);
+        vm::write32(param, 16);   /* neither 4 nor 32 */
+        CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002301cu,
+              "a 32-byte structure declaring 16 -> INVALID_SIZE, not INVALID_ARGUMENT");
         vm::write32(param, 32);
         vm::write32(param + 4, 5);   /* neither 0 nor 1 */
         CHECK(call4("sceNpCommerce2DoProductCodeStartAsync", 0x9999, 0, param, 0) == 0x8002301au,
