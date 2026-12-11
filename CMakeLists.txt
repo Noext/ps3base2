@@ -578,6 +578,16 @@ target_include_directories(var_import PRIVATE runtime/include)
 target_compile_options(var_import PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(var_import PRIVATE ps3base_ppu_ops)
 add_test(NAME var_import COMMAND var_import)
+# var_link: the write half of link_variable_imports, driven directly (that
+# function lives in ppu_runtime.cpp, which a test cannot link alone). Pins the
+# measured type 1 (32-bit big-endian), the 16-bit halves of 4/6, the 14-bit
+# TOC displacement of 57 with the field's two low bits kept, and the refusals:
+# an unknown type and an unmapped ref are never written best-effort.
+add_executable(var_link tests/var_link.cpp runtime/src/var_link.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(var_link PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(var_link PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(var_link PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME var_link COMMAND var_link)
 
 # celluserinfo_bounds: the two cellUserInfo constants were far larger than the
 # console values, so the handler wrote 64 and 192 bytes past the caller buffer.

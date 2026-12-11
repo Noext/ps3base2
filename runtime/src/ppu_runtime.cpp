@@ -12,6 +12,7 @@
 #include "runtime/kernel.h"
 #include "runtime/loader.h"
 #include "runtime/log.h"
+#include "runtime/var_link.h"
 #include "runtime/cbwatch.h"
 #include "runtime/force.h"
 #include "runtime/trace.h"
@@ -354,36 +355,24 @@ void link_variable_imports() {
         for (uint32_t r = 0; r < v.ref_count; r++) {
             const image::ImportVarRef& ref = image::import_var_refs[v.ref_first + r];
             const uint32_t value = e.opd + ref.addend;
-            switch (ref.type) {
-            case 1: {
-                if (!vm::range_mapped(ref.addr, 4)) { refused = true; break; }
-                const uint32_t be = __builtin_bswap32(value);
-                pgw::write(ref.addr, &be, 4);
+            /* The arithmetic lives in runtime/src/var_link.cpp so a test can
+             * drive it: ppu_runtime.cpp is one TU with the dispatch table. */
+            const uint32_t toc = image::images[v.image].toc;
+            const var_link::Result res = var_link::apply(ref.type, ref.addr, value, toc);
+            switch (res.outcome) {
+            case var_link::Outcome::Written:
                 written++;
                 break;
-            }
-            case 4:
-            case 6:
-            case 57: {
-                if (!vm::range_mapped(ref.addr, 2)) { refused = true; break; }
-                uint16_t half;
-                if (ref.type == 4) {
-                    half = static_cast<uint16_t>(value & 0xFFFF);
-                } else if (ref.type == 6) {
-                    half = static_cast<uint16_t>(value >> 16);
-                } else {
-                    const uint32_t toc = image::images[e.image].toc;
-                    half = static_cast<uint16_t>((value - toc) & 0xFFFF);
-                }
-                const uint16_t be = __builtin_bswap16(half);
-                pgw::write(ref.addr, &be, 2);
-                written++;
-                break;
-            }
-            default:
-                LOG_WARN("import", "variable import %s::%s: ref %u has unknown type %u; refusing",
+            case var_link::Outcome::RefusedUnmapped:
+                LOG_WARN("import", "variable import %s::%s: ref %u at 0x%08x is not mapped; refusing",
                          v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?",
-                         v.ref_first + r, ref.type);
+                         v.ref_first + r, ref.addr);
+                refused = true;
+                break;
+            case var_link::Outcome::RefusedType:
+                LOG_WARN("import", "variable import %s::%s: ref %u has type %u, not one of %s; refusing",
+                         v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?",
+                         v.ref_first + r, ref.type, var_link::known_types());
                 refused = true;
                 break;
             }
