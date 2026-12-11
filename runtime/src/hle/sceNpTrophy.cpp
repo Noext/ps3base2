@@ -734,7 +734,7 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
 
     const uint32_t n = tropusr.count();
     const uint32_t u = tropusr.unlocked_count();
-    const uint32_t pct = n ? static_cast<uint32_t>((u * 200u + n) / (2u * n)) : 0u;
+    const uint32_t pct = trophy::progress_percent(u, n);
     vm::write32(pct_ea, pct);
     LOG_INFO("sceNpTrophy", "GetGameProgress: %u/%u -> %u%%", u, n, pct);
     ret(ctx, 0);

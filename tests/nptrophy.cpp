@@ -829,6 +829,17 @@ int main() {
     std::error_code ec;
     fs::remove_all(tmp_root, ec);
 
+    /* --- 13. GetGameProgress: round to nearest, ties DOWN ----------------
+     * Fiche docs/conformite/scan/trophy-state.md. A truncation would lose a
+     * point on 2/3, 1/6 and 5/6, which a title shows as "66 %" forever. */
+    CHECK(progress_percent(0, 0) == 0, "no trophies -> 0 %");
+    CHECK(progress_percent(0, 10) == 0, "none unlocked -> 0 %");
+    CHECK(progress_percent(10, 10) == 100, "all unlocked -> 100 %");
+    CHECK(progress_percent(2, 3) == 67, "2/3 rounds to 67, not 66");
+    CHECK(progress_percent(1, 6) == 17, "1/6 rounds to 17, not 16");
+    CHECK(progress_percent(5, 6) == 83, "5/6 rounds to 83, not 83.33 truncated to 83");
+    CHECK(progress_percent(1, 2) == 50, "a tie (1/2) rounds down to 50");
+
     std::printf("nptrophy: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

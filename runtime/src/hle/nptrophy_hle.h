@@ -150,6 +150,14 @@ struct TrophyData {
 };
 static_assert(sizeof(TrophyData) == 16, "SceNpTrophyData: u64 + s32 + b8 + 3");
 
+/* sceNpTrophyGetGameProgress: round(unlocked * 100 / total), ties DOWN
+ * (scan/trophy-state.md, refs/.../asm.hpp:440-451). 2/3 is 67, not 66: a plain
+ * truncation loses a point on 2/3, 1/6 and 5/6. */
+inline uint32_t progress_percent(uint32_t unlocked, uint32_t total) {
+    if (!total) return 0;
+    return (unlocked * 200u + total) / (2u * total);
+}
+
 struct FlagArray {
     uint32_t flag_bits[FLAG_SETSIZE >> FLAG_BITS_SHIFT];
 };
