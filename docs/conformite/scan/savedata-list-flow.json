@@ -1,0 +1,80 @@
+{
+  "family": "savedata-flow",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.h"
+  ],
+  "modules": {
+    "cellSaveData": {
+      "state": "implemented",
+      "notes": "HLE complet, un seul savedata_op pour les 15 operations. ListDelete passe errDialog=0 (ERRDIALOG_NONE) : les erreurs de callback ne sont jamais montrees en dialogue pour cette operation, elles reviennent en CELL_SAVEDATA_ERROR_CBRESULT."
+    },
+    "cellSaveDataListDelete": {
+      "state": "implemented",
+      "notes": "Boucle liste + confirmation YESNO par entree. Supprime sur YES, reaffiche la liste sinon. funcDone appele une fois par suppression confirmee."
+    },
+    "cellSaveDataFixedDelete": {
+      "state": "implemented",
+      "notes": "Meme delete_save, une seule entree. option NONE = dialogue de confirmation (refus -> CELL_CANCEL) ; option NOCONFIRM = suppression sans dialogue ; retour CELL_OK apres funcDone OK_NEXT."
+    }
+  },
+  "stubs": [],
+  "absent": [
+    {
+      "module": "cellMinisSaveData",
+      "name": "cellMinisSaveDataListDelete",
+      "why": "REG_FUNC commente (0xe63eb964), jamais enregistre"
+    }
+  ],
+  "extra": {
+    "steps": [
+      "1. cellSaveDataListDelete appelle savedata_op(SAVEDATA_OP_LIST_DELETE) avec errDialog=CELL_SAVEDATA_ERRDIALOG_NONE(0), userdata, funcDone.",
+      "2. Enumeration : repertoires de /dev_hdd0/home/<usr>/savedata/ filtres par dirNamePrefix (liste separee par '|') ; '*' n'est honore que pour LIST_DELETE et vaut le title ID du jeu. Chaque candidat doit avoir un PARAM.SFO lisible (SAVEDATA_DIRECTORY, LIST_PARAM, TITLE, SUB_TITLE, DETAIL) et un nom valide ; les tailles de fichiers sont sommees, ICON0.PNG est lu. Tri par sortType (MODIFIEDTIME/SUBTITLE) et sortOrder (ASCENT/DESCENT).",
+      "3. Ecriture de listGet AVANT le callback : dirNum = total des repertoires correspondants, dirListNum = min(dirNum, setBuf->dirListMax), dirList[i] = {dirName, listParam} rempli depuis la liste triee, buf remis a zero sur bufSize des que dirNum devient non nul. Cette liste est complete : fixedList ne la reduit pas.",
+      "4. Avant funcList, RPCS3 force listSet->focusPosition = CELL_SAVEDATA_FOCUSPOS_DIRNAME (0) pour LIST_DELETE, LISTHEAD (1) sinon, remet result a zero en conservant userdata, puis appelle funcList(ppu, result, listGet, listSet).",
+      "5. funcList ecrit : focusPosition + focusDirName (position du curseur ; DIRNAME exige un focusDirName non nul et valide), fixedListNum + fixedList (restriction), newData (interdit en delete : CELL_SAVEDATA_ERROR_PARAM). Les erreurs de parametre sont numerotees 34 a 46 dans le log.",
+      "6. Codes de retour de funcList : OK_NEXT(0) poursuit ; OK_LAST(1) et OK_LAST_NOCONFIRM(2) rendent CELL_OK immediatement, sans ouvrir de liste (le commentaire source dit que NOCONFIRM n'est valide que pour funcFile/funcDone, mais il est accepte quand meme) ; tout autre code passe par le message d'erreur de callback : ERR_NOSPACE/ERR_FAILURE/ERR_BROKEN/ERR_NODATA/ERR_INVALID rendent CELL_SAVEDATA_ERROR_CBRESULT (0x8002b401), un code inconnu rend CELL_SAVEDATA_ERROR_PARAM (0x8002b404) avec le detail '22'. errDialog=0 (NONE) supprime le dialogue d'erreur : retour immediat.",
+      "7. fixedListNum > 0 : validation (<= CELL_SAVEDATA_LISTITEM_MAX = 2048, fixedList non nul, chaque dirName valide) puis FILTRAGE destructif : il ne reste que les entrees dont dirName (celui du PARAM.SFO) figure dans fixedList. Le dialogue et la boucle de suppression ne voient donc que ce sous-ensemble, dans l'ordre du tri. fixedListNum = 0 : aucun filtrage. listGet->dirList garde la liste complete : un ecart entre dirList et le dialogue est normal.",
+      "8. Confirmation : boite modale bloquante, type CELL_MSGDIALOG_TYPE_SE_TYPE_NORMAL | CELL_MSGDIALOG_TYPE_BUTTON_TYPE_YESNO, texte localise CELL_SAVEDATA_DELETE avec titre, sous-titre, date, taille et details de l'entree. YES (1) -> suppression. NO (2) ou ESCAPE (3) -> le curseur revient sur l'entree choisie, la liste est reaffichee, aucun funcDone, aucun code d'erreur.",
+      "9. Si le dialogue ne peut pas s'ouvrir (retour != CELL_OK), savedata_op rend CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403) et rien n'est supprime.",
+      "10. delete_save, dans cet ordre : remplit doneGet (dirName, hddFreeSizeKB = 40*1024*1024-256 constant, sizeKB = octets de fichiers alignes a 1024 puis /1024, reserved a zero), calcule la taille, puis supprime <dir>/.backup_<escaped>, renomme <dir>/ en .backup_<escaped>/ et supprime recursivement le backup. Si le repertoire est deja absent : excResult = CELL_SAVEDATA_ERROR_NODATA (0x8002b40b) et aucune operation de fichier.",
+      "11. Un echec du renommage leve une exception (le call meurt, aucune valeur ecrite dans doneGet) : il n'existe pas de chemin 'echec d'ecriture' rendant proprement un code. Le seul code d'echec atteignable par le guest est NODATA.",
+      "12. funcDone est appele UNE FOIS PAR SUPPRESSION CONFIRMEE (fin de delete_save), avec result remis a zero avant l'appel (donc result->result = OK_NEXT). Retour OK_LAST/OK_LAST_NOCONFIRM -> CELL_OK et fin de l'operation ; autre code -> message d'erreur de callback (CBRESULT, sans dialogue car errDialog=0). Sinon l'entree est retiree de la liste, le curseur passe a l'index supprime, et la liste est reaffichee : la boucle dure jusqu'a annulation.",
+      "13. FixedDelete suit le meme delete_save mais sans boucle : funcFixed choisit dirName et option. option NONE -> dialogue YESNO (meme texte) ; refus -> CELL_CANCEL (1) ; option NOCONFIRM -> suppression directe sans dialogue ; retour CELL_OK apres un funcDone OK_NEXT.",
+      "14. Liste vide ou annulee : funcDone n'est JAMAIS appele. Une liste videe par des suppressions est reaffichee vide ; l'UI ne renvoie alors aucune selection valide, ce qui vaut annulation -> CELL_CANCEL (1). Une annulation directe du dialogue de liste rend aussi CELL_CANCEL, sans code d'erreur et sans ecriture."
+    ],
+    "confirm_dialog": "Boite modale bloquante YES/NO (SE_TYPE_NORMAL | BUTTON_TYPE_YESNO), texte localise CELL_SAVEDATA_DELETE suivi du bloc titre / sous-titre / date / taille / details. YES=1 supprime ; NO=2 et ESCAPE=3 reviennent a la liste sans rien supprimer ni appeler funcDone. Dialogue indisponible -> CELL_SAVEDATA_ERROR_INTERNAL 0x8002b403.",
+    "func_done_calls": "Une fois par entree effectivement supprimee, dans delete_save, apres le renommage et le nettoyage du backup : N suppressions = N appels en mode liste, un seul en mode fixed. excResult = CELL_OK si le repertoire existait et a ete retire, CELL_SAVEDATA_ERROR_NODATA (0x8002b40b) s'il etait deja absent ; un echec de renommage leve une exception et n'ecrit pas de code. Jamais d'appel sur refus, annulation ou liste vide.",
+    "headless": "Aucun dialogue de liste disponible : la selection vaut -2 et savedata_op rend CELL_CANCEL (1) immediatement, sans funcDone et sans toucher au disque. Si la liste est affichable mais que le dialogue de message echoue (CELL_SYSUTIL_ERROR_BUSY 0x8002b105), le retour est CELL_SAVEDATA_ERROR_INTERNAL (0x8002b403), toujours sans suppression. Aucun chemin headless ne confirme implicitement une suppression.",
+    "sources": [
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:2634",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:716",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:800",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:963",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:987",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1028",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1206",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1246",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1257",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1260",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1272",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1311",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1335",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1442",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1457",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:1479",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:408",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.cpp:458",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:68",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:11",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:126",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:214",
+      "rpcs3/Emu/Cell/Modules/cellSaveData.h:311",
+      "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:166",
+      "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp:225",
+      "rpcs3/Emu/Cell/Modules/cellMsgDialog.h:55"
+    ]
+  }
+}

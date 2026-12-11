@@ -6,6 +6,7 @@
 #include "runtime/vfs.h"
 
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -333,6 +334,55 @@ HLE_FUNC(cellGame, cellGameCreateGameData) {
 
     LOG_INFO("cellGame", "cellGameCreateGameData('%s') -> temporary '%s'",
              p.dir_name.c_str(), guest_info.c_str());
+    ret(ctx, RET_OK);
+}
+
+/* cellGameGetSizeKB(size)
+ * Fiche docs/conformite/scan/gamedata.json (cellGame.cpp get_size_kb).
+ *
+ * The answer is the size of what the last Check established: the temporary
+ * _GDATA_* directory right after cellGameCreateGameData, otherwise the game
+ * directory. Three details a title can tell apart:
+ *   - *size is zeroed before the lock, so a failure leaves 0;
+ *   - a directory that does not exist is CELL_OK with 0 (the normal state
+ *     before creation), not NODATA;
+ *   - the call takes ~200 ms, and 1 ms when the measurement failed early.
+ * A mode that was never established is FAILURE (not BUSY), and a directory
+ * that exists but cannot be measured is ACCESS_ERROR. */
+HLE_FUNC(cellGame, cellGameGetSizeKB) {
+    const uint32_t size_ea = a32(ctx, 0);
+    if (!size_ea || !vm::range_mapped(size_ea, 4)) return ret(ctx, ERR_PARAM);
+    vm::write32(size_ea, 0);
+
+    Permission& p = perm();
+    if (p.mode == CheckMode::NotSet) {
+        LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
+        return ret(ctx, ERR_FAILURE);
+    }
+    /* The temporary directory wins while a creation is in flight. */
+    const std::string dir = p.temp_host.empty() ? p.guest_dir : p.temp_host;
+
+    std::error_code ec;
+    const bool exists = !dir.empty() && std::filesystem::exists(dir, ec);
+    uint64_t bytes = 0;
+    bool measured = true;
+    if (exists) {
+        for (const auto& de : std::filesystem::recursive_directory_iterator(dir, ec)) {
+            std::error_code fe;
+            if (de.is_regular_file(fe)) bytes += de.file_size(fe);
+        }
+        if (ec) {
+            LOG_WARN("cellGame", "cellGameGetSizeKB: '%s' cannot be measured: %s", dir.c_str(),
+                     ec.message().c_str());
+            return ret(ctx, ERR_ACCESS);
+        }
+    } else {
+        measured = false;
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(cellgame::size_kb_remaining_us(measured)));
+    const int32_t kb = exists ? cellgame::kb_of(bytes) : 0;
+    vm::write32(size_ea, static_cast<uint32_t>(kb));
+    LOG_INFO("cellGame", "cellGameGetSizeKB -> %d KB (%s)", kb, dir.c_str());
     ret(ctx, RET_OK);
 }
 

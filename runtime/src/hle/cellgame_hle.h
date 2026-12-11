@@ -147,6 +147,17 @@ inline int32_t get_param_int(uint32_t id, bool has_key, uint32_t value, uint32_t
     return RET_OK;
 }
 
+/* cellGameGetSizeKB answers in whole KiB, and it zeroes the caller's word
+ * BEFORE taking the lock, so a failure leaves 0 rather than a stale value
+ * (fiche gamedata.json, cellGameGetSizeKB). */
+inline int32_t kb_of(uint64_t bytes) { return static_cast<int32_t>(bytes / 1024); }
+
+/* The wait the console spends measuring: 200 ms total, or 1 ms when the
+ * measurement failed early. Returned as the remaining sleep. */
+inline uint32_t size_kb_remaining_us(bool measured) {
+    return measured ? 200000u : 1000u;
+}
+
 /* Which SFO the last Check call established. RPCS3 content_permission::check_mode
  * (refs/.../cellGame.cpp:60-80). */
 enum class CheckMode { NotSet, DiscGame, Patch, HddGame, GameData };

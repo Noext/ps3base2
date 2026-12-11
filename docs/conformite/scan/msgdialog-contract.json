@@ -1,0 +1,76 @@
+{
+  "family": "msgdialog",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.cpp",
+    "rpcs3/Emu/Cell/Modules/cellMsgDialog.h",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSysutil.h",
+    "rpcs3/Emu/RSX/Overlays/overlay_message_dialog.cpp",
+    "rpcs3/Emu/RSX/Overlays/overlays.cpp",
+    "rpcs3/rpcs3qt/msg_dialog_frame.cpp",
+    "rpcs3/headless_application.cpp"
+  ],
+  "modules": {
+    "cellMsgDialog": {
+      "state": "implemented",
+      "notes": "Validation + delegation complete pour Open2/OpenErrorCode/Close/Abort/ProgressBar*. Deux backends: overlay RSX (message_dialog) si un display_manager existe, sinon MsgDialogBase fourni par le frontend (Qt) via g_emu_callbacks. Le code du bouton n'est jamais ecrit dans une structure: il est le premier argument du callback CellMsgDialogCallback(s32 buttonType, void* userData), ou la valeur de retour interne quand l'appelant utilise le helper bloquant."
+    },
+    "cellSysutil": {
+      "state": "implemented",
+      "notes": "sysutil_send_system_cmd et sysutil_register_cb poussent dans une seule file (sysutil_cb_manager.registered) videe par cellSysutilCheckCallback. DRAWING_BEGIN/END sont livres a tous les slots enregistres par cellSysutilRegisterCallback (4 slots, sinon CELL_SYSUTIL_ERROR_VALUE)."
+    }
+  },
+  "stubs": [
+    {"module": "cellMsgDialog", "name": "cellMsgDialogOpen", "why": "log todo puis delegation directe a Open2, pas de chemin propre; le commentaire RPCS3 signale un conflit de signature non resolu"},
+    {"module": "cellMsgDialog", "name": "cellMsgDialogOpenSimulViewWarning", "why": "log todo, message fige 'SimulView Warning' + Close(5000) apres succes"},
+    {"module": "cellMsgDialog", "name": "extParam", "why": "argument accepte et ignore partout (ni valide ni propage); la console exige NULL, divergence non reproduite"}
+  ],
+  "absent": [],
+  "extra": {
+    "button_types": [
+      ["CELL_MSGDIALOG_TYPE_BUTTON_TYPE_NONE", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_BUTTON_TYPE_YESNO", "0x00000010"],
+      ["CELL_MSGDIALOG_TYPE_BUTTON_TYPE_OK", "0x00000020"]
+    ],
+    "type_flags": [
+      ["CELL_MSGDIALOG_TYPE_SE_TYPE_ERROR", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_SE_TYPE_NORMAL", "0x00000001"],
+      ["CELL_MSGDIALOG_TYPE_SE_MUTE_OFF", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_SE_MUTE_ON", "0x00000002"],
+      ["CELL_MSGDIALOG_TYPE_BG_VISIBLE", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_BG_INVISIBLE", "0x00000004"],
+      ["CELL_MSGDIALOG_TYPE_DISABLE_CANCEL_OFF", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_DISABLE_CANCEL_ON", "0x00000080"],
+      ["CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_NONE", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_YES", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_OK", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_DEFAULT_CURSOR_NO", "0x00000100"],
+      ["CELL_MSGDIALOG_TYPE_PROGRESSBAR_NONE", "0x00000000"],
+      ["CELL_MSGDIALOG_TYPE_PROGRESSBAR_SINGLE", "0x00001000"],
+      ["CELL_MSGDIALOG_TYPE_PROGRESSBAR_DOUBLE", "0x00002000"]
+    ],
+    "button_results": [
+      ["CELL_MSGDIALOG_BUTTON_NONE", "-1"],
+      ["CELL_MSGDIALOG_BUTTON_INVALID", "0"],
+      ["CELL_MSGDIALOG_BUTTON_OK", "1"],
+      ["CELL_MSGDIALOG_BUTTON_YES", "1"],
+      ["CELL_MSGDIALOG_BUTTON_NO", "2"],
+      ["CELL_MSGDIALOG_BUTTON_ESCAPE", "3"]
+    ],
+    "events": [
+      ["CELL_SYSUTIL_DRAWING_BEGIN", "0x0121"],
+      ["CELL_SYSUTIL_DRAWING_END", "0x0122"],
+      ["CELL_SYSUTIL_REQUEST_EXITGAME", "0x0101"]
+    ],
+    "errors": [
+      ["CELL_MSGDIALOG_ERROR_PARAM", "0x8002b301"],
+      ["CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED", "0x8002b302"],
+      ["CELL_SYSUTIL_ERROR_BUSY", "0x8002b105"],
+      ["CELL_SYSUTIL_ERROR_VALUE", "0x8002b102"]
+    ],
+    "open_contract": "Open2(type,msg,cb,userData,extParam) valide d'abord: msg non nul, strlen < 512 (CELL_MSGDIALOG_STRING_SIZE), et type & ~0x000033F7 == 0 sinon CELL_MSGDIALOG_ERROR_PARAM. Le masque 0x33F7 couvre les bits 0,1,2 (SE/mute/BG), 4-6 (bouton), 7 (disable_cancel), 8-9 (curseur par defaut), 12-13 (barres); le bit 3, les bits 10-11, 14-15 et tout bit >= 16 sont refuses. Combinaisons refusees meme dans le masque: NONE avec curseur non nul ou >2 barres; YESNO avec curseur >1 ou une barre; OK avec curseur non nul ou une barre; tout button_type autre que 0x00/0x10/0x20. Conclusion pour une confirmation de suppression: 0x10 (YESNO), reponse YES=1 / NO=2, et IL N'EXISTE PAS de BUTTON_TYPE_OKCANCEL: 0x30 est rejete en PARAM (aucune des 6 definitions d'en-tete presentes dans refs ne le declare). Apres validation Open2 appelle le helper interne avec is_blocking=false: enregistre, envoie DRAWING_BEGIN, cree la fenetre sur le main thread en rendant la main au PPU, et ne rend CELL_OK qu'une fois la fenetre creee et l'input attache; le resultat vient plus tard. Open(log todo) et OpenErrorCode(type = SE_ERROR|BUTTON_OK, texte localise par code 0x8001xxxx, defaut 'An error has occurred') finissent sur le meme chemin. extParam n'est ni lu ni valide.",
+    "result_read": "Il n'y a pas de structure de resultat. Le code du bouton est le premier parametre du callback CellMsgDialogCallback(s32 buttonType, vm::ptr<void> userData) enregistre a l'ouverture; le second est le userData rendu tel quel. Ordre exact: DRAWING_BEGIN (0x0121) pousse dans la file sysutil -> fenetre affichee -> choix -> on_close: DRAWING_END (0x0122) pousse D'ABORD, puis le callback du dialogue est empile -> le prochain cellSysutilCheckCallback vide la file, donc le jeu voit END avant l'appel de son callback. Les deux passent par la meme file, aucun evenement numerote ne porte le code du bouton. Pour le helper interne bloquant (utilise par cellSaveData), le code est ecrit dans le s32* return_code avant DRAWING_END, initialise a -1 (NONE) et la fonction attend que l'etat passe de Open a Close. Mapping des entrees: cross -> OK(1) si OK only, YES(1) sinon; circle -> NO(2), ou ESCAPE(3) si le dialogue est cancel-only (NONE avec DISABLE_CANCEL_OFF).",
+    "headless": "Oui et il refuse. En headless (rpcs3/headless_application.cpp) le frontend installe un get_msg_dialog qui rend un MsgDialogBase nul, et il n'y a pas de display_manager RSX: make() rend null et open_msg_dialog rend CELL_SYSUTIL_ERROR_BUSY (0x8002b105) sans jamais rendre CELL_OK. Meme resultat si le GUI Qt tourne sans fenetre (m_show_gui faux). Un titre qui attend une reponse n'obtient donc ni succes ni callback: il doit traiter BUSY, pas supposer un refus. Divergence a decider cote ps3base: refuser explicitement en nommant cellMsgDialogOpen2, ou implementer un dialogue scripte. Aucun mode 'dialogue auto-repondu' n'existe chez RPCS3.",
+    "busy_and_edge_cases": "Fenetre deja ouverte: CELL_SYSUTIL_ERROR_BUSY, teste AVANT l'envoi de DRAWING_BEGIN (manager->get<message_dialog>() non nul). Un second DRAWING_BEGIN dans la meme file rend aussi CELL_SYSUTIL_ERROR_BUSY (log error 'second or more DRAWING_BEGIN'); un DRAWING_END sans BEGIN rend -1. Callback nul: accepte, le dialogue s'affiche et se ferme normalement, DRAWING_END est envoye, seul l'appel final est omis (avec le helper bloquant, return_code est quand meme rempli). Fermeture par l'utilisateur: la fenetre Qt rejette -> ESCAPE(3) seulement si disable_cancel est faux, sinon rien (le dialogue reste a l'ecran). cellMsgDialogClose(delay) rend CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED si aucun dialogue de source cellMsgDialog n'est ouvert, sinon arme une fermeture differee (ms, negatif ramene a 0) qui appelle on_close(NONE) sans callback utilisateur. cellMsgDialogAbort rend CELL_OK meme sans dialogue (commente 'tested on HW'), ferme sans appeler on_close; si l'etat n'est pas Open il rend BUSY. Close/Abort d'un dialogue ouvert par cellSaveData rendent DIALOG_NOT_OPENED (filtre sur la source). ProgressBar* rendent PARAM si index >= nombre de barres, DIALOG_NOT_OPENED si aucun dialogue, texte de barre limite a 64 octets."
+  }
+}

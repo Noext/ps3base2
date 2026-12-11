@@ -200,6 +200,18 @@ int main() {
               "a present key is copied out unchanged");
     }
 
+    /* --- cellGameGetSizeKB: whole KiB, zeroed before any failure ----------
+     * Fiche docs/conformite/scan/gamedata.json. The size is a floor division
+     * by 1024, so a 1023-byte save is 0 KB and a 1024-byte one is 1 KB. The
+     * wait is 200 ms when the directory was measured and 1 ms when it was
+     * missing -- the short path is what a first boot takes. */
+    CHECK(cg::kb_of(0) == 0, "0 bytes is 0 KB");
+    CHECK(cg::kb_of(1023) == 0, "1023 bytes is still 0 KB (floor, not ceil)");
+    CHECK(cg::kb_of(1024) == 1, "1024 bytes is 1 KB");
+    CHECK(cg::kb_of(1024 * 1024) == 1024, "1 MiB is 1024 KB");
+    CHECK(cg::size_kb_remaining_us(true) == 200000, "a measured directory waits 200 ms");
+    CHECK(cg::size_kb_remaining_us(false) == 1000, "a missing directory waits 1 ms");
+
     std::printf("cellgame: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
