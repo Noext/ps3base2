@@ -8,6 +8,7 @@
 #include "event.h"
 #include "gpu/presenter.h"
 #include "gpu/rsx.h"
+#include "gpu/rsx_method.h"
 #include "runtime/trace.h"
 #include "ppu/ops.h"
 #include "runtime/reservation.h"
@@ -532,6 +533,28 @@ void fifo_thread() {
     }();
     uint32_t* regs = gpu::rsx::registers();
     static const bool full_dispatch = std::getenv("GOWA_RSX_TRACE") || std::getenv("GOWA_RSX_STATS");
+    /* A method the console does not declare is a broken FIFO, not a register.
+     *
+     * The reference latches the value and asks afterwards (RSXFIFO.cpp:982 then
+     * :991); an undeclared number reaches invalid_method, which logs the method,
+     * its argument, the packet's start and its count, then recovers
+     * (rsx_methods.cpp:19-31). This runtime latched and said nothing, and the
+     * latch happened below on a fast path that never even calls
+     * gpu::rsx::method(), so there was no place but here to report it.
+     *
+     * Latching is kept: it is what the console's dispatch does before it decides.
+     * PS3BASE_RSX_UNKNOWN=drop also refuses the latch and discards the rest of
+     * the packet -- the part of recover_fifo() this architecture can reproduce;
+     * runtime/src/gpu/rsx_method.cpp says why it is not the default.
+     *
+     * Returns true when the caller must stop the packet. */
+    auto unknown_method = [](uint32_t reg, uint32_t arg, uint32_t method, uint32_t count, uint32_t get, uint32_t i) {
+        if (gpu::rsx::method_known(reg)) return false;
+        const gpu::rsx::UnknownMethod u = gpu::rsx::note_unknown_method(reg, arg, method, count);
+        if (u.drop && i + 1 < count)
+            LOG_WARN("rsx", "desynchronised packet at 0x%08x: dropped %u of %u arguments after 0x%04x", get, count - i - 1, count, reg);
+        return u.drop;
+    };
     uint32_t loops = 0;
     while (g_rsx.running) {
         uint64_t now = (++loops & 4095) == 0 ? host::qpc() : window_start;
@@ -704,13 +727,20 @@ void fifo_thread() {
                     i += k;
                     continue;
                 }
+                if (unknown_method(reg, args[i], method, count, get, i)) break;
                 execute(reg, args[i]);
                 i++;
             }
         } else if (!noninc || method != 0x0100) {
             for (uint32_t i = 0; i < count; i++) {
-                uint32_t reg = noninc ? method : method + i * 4;
+                /* The method id is 16 bits: the reference masks it the same way
+                 * ((command.reg & 0xffff) >> 2, RSXFIFO.cpp:979). Without the
+                 * mask a grouped packet whose header claims more arguments than
+                 * the register file holds walks regs[0x4000] out of bounds --
+                 * and a desynchronised header is exactly a count nobody checked. */
+                uint32_t reg = (noninc ? method : method + i * 4) & 0xFFFF;
                 uint32_t arg = reader.read(ea + 4 + i * 4);
+                if (unknown_method(reg, arg, method, count, get, i)) break;
                 if (!full_dispatch && !special[reg >> 2]) {
                     regs[reg >> 2] = arg;
 #if defined(PS3BASE_GROUPED_PROBE) && PS3BASE_GROUPED_PROBE

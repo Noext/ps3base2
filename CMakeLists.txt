@@ -1172,6 +1172,15 @@ target_include_directories(savedata_sd4 PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(savedata_sd4 PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME savedata_sd4 COMMAND savedata_sd4 ${CMAKE_SOURCE_DIR})
 
+# rsx_method_audit: the RSX FIFO walker now audits every method id against the
+# 2762 ids the PS3 actually declares (generated table, regenerable from
+# gcm_enums.h + rsx_methods.cpp). An undeclared id used to be latched silently on
+# the fast path, which shifts the whole packet into registers draw() reads.
+add_executable(rsx_method_audit tests/rsx_method_audit.cpp runtime/src/gpu/rsx_method.cpp runtime/src/log.cpp runtime/src/host.cpp)
+target_include_directories(rsx_method_audit PRIVATE runtime/include runtime/src)
+target_compile_options(rsx_method_audit PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(rsx_method_audit PRIVATE pthread)
+add_test(NAME rsx_method_audit COMMAND rsx_method_audit "${CMAKE_SOURCE_DIR}")
 # sysio: sys_io's keyboard and pad rules (hle/sysio_hle.h), driven through the
 # same header the imports use. Pure host logic -- no guest memory, no PPU runtime
 # -- because the subject is the return codes and the argument-check ORDER, which
