@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include "../gpu/overlay.h"
 
 /* The profile and the title id come from the build, never from a default that
  * would silently boot the wrong image: a UWP DLL is one game. CMake sets both
@@ -238,6 +239,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, 
     const int need = int(w * h * 4);
     if (need > dst_bytes) return 0;
     memcpy(dst, px.data(), size_t(need));
+    /* The counter goes into this buffer: the shell uploads it verbatim, so it is
+     * the only surface a console actually shows. */
+    gpu::overlay::draw_frame(dst, w, h);
     if (out_w) *out_w = int(w);
     if (out_h) *out_h = int(h);
     return 1;

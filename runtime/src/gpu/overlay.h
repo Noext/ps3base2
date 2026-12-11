@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 /* FPS overlay switch, readable and togglable at runtime.
  *
  * The console draws the counter into the presented surface from
@@ -27,5 +29,9 @@ void fps_toggle();
 
 /* Force it, for a config file or a startup switch. */
 void fps_set(bool on);
+
+/* Draw the counter into a BGRA8 frame -- the one the shell presents, since a
+ * console has no wgpu surface for the older draw site. No-op when off. */
+void draw_frame(uint8_t* bgra, unsigned w, unsigned h);
 
 }  // namespace gpu::overlay
