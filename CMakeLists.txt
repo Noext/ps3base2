@@ -772,6 +772,14 @@ target_include_directories(game_handlers PRIVATE runtime/include "${CMAKE_SOURCE
 target_compile_options(game_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(game_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME game_handlers COMMAND game_handlers)
+# pamf_handlers: cellPamfGetHeaderSize against a synthetic PAMF header -- the
+# magic/version refusals, header_size*0x800, the sizes-add-up check and the
+# fileSize == 0 case that skips it.
+add_executable(pamf_handlers tests/pamf_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(pamf_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(pamf_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(pamf_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME pamf_handlers COMMAND pamf_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
