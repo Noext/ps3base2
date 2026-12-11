@@ -754,6 +754,15 @@ target_include_directories(savedata_arity PRIVATE runtime/include "${CMAKE_SOURC
 target_compile_options(savedata_arity PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(savedata_arity PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME savedata_arity COMMAND savedata_arity)
+# pad_handlers: cellPadGetInfo (648 bytes, raw max_connect, real now_connect),
+# GetCapabilityInfo (mask in info[0] only) and the two Info*Mode answers, through
+# the handler with real guest memory. The header-level sysio test cannot see any
+# of that.
+add_executable(pad_handlers tests/pad_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(pad_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(pad_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(pad_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME pad_handlers COMMAND pad_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
