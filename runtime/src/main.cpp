@@ -269,14 +269,6 @@ int main(int argc, char** argv) {
     hooks::init();
     bench_events::stage("hooks");
     host::init_timers();
-    /* The virtual pad was attached only from the Vulkan presenter's SDL event
-     * thread. With PS3BASE_NO_VK (the wgpu path on Windows) that thread never
-     * runs, so the title saw no controller at all: measured on the Windows VM,
-     * GTA sat on its legal screen with "PLEASE RECONNECT WIRELESS CONTROLLER TO
-     * CONTINUE" and never accepted a scripted press. Attach it here as well;
-     * attach_virtual_pad is idempotent and defers to a real pad when one exists. */
-    if (std::getenv("PS3BASE_VPAD_FILE") || std::getenv("PS3BASE_VPAD_SCRIPT"))
-        host::attach_virtual_pad();
     gpu::init();
     bench_events::stage(gpu::enabled() ? "gpu" : "gpu_headless");
     if (const char* root = std::getenv("GOWA_ROOT")) loader::g_root = root;
