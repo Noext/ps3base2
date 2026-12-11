@@ -501,6 +501,26 @@ DWORD WINAPI present_loop(LPVOID param) {
             const bool is_new = (reads > 1 && hh != prev_hash);
             if (is_new) cnt_new++;
             prev_hash = hh;
+            /* 0.8.186.0 SONDE COUTURE (mesure seule): periodes entre
+             * lectures dont le hash change, fenetre 5 s. Si la coquille
+             * ne voit que ~8-11/s alors que frame_seq avance a ~16/s,
+             * ce sont des trames publiees jamais relues (couture entre
+             * la boucle de polling Sleep(2) et la publication async). */
+            static auto seam_t0 = std::chrono::steady_clock::now();
+            static uint64_t seam_n = 0; static double seam_min=1e9, seam_max=0.0, seam_sum=0.0;
+            static auto seam_last = seam_t0;
+            if (is_new) {
+                const auto _now = std::chrono::steady_clock::now();
+                const double _dt = std::chrono::duration<double, std::milli>(_now - seam_last).count();
+                if (seam_n) { if (_dt < seam_min) seam_min = _dt; if (_dt > seam_max) seam_max = _dt; seam_sum += _dt; }  /* ternaires: macros min/max de windows.h */
+                seam_last = _now; seam_n++;
+                if (_now - seam_t0 >= std::chrono::seconds(5)) {
+                    char sm[160];
+                    snprintf(sm, sizeof sm, "dx sonde couture 5s: nouvelles=%llu periode ms min %.2f moy %.2f max %.2f", (unsigned long long)seam_n, seam_n > 1 ? seam_min : 0.0, seam_n > 1 ? seam_sum / double(seam_n - 1) : 0.0, seam_max);
+                    grove_log_appdata(sm);
+                    seam_t0 = _now; seam_n=0; seam_min=1e9; seam_max=0.0; seam_sum=0.0; seam_last=_now;
+                }
+            }
             /* 0.8.131.0: pas de trame nouvelle = pas de presentation (fin de
              * la boucle libre 255/s qui volait un coeur au runtime).
              * L attente se fait sur Sleep(2) par tour; le hash coute ~0. */
