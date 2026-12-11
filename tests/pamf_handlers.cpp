@@ -205,6 +205,141 @@ int main() {
               "an unknown type -> INVALID_ARG");
     }
 
+    /* ---- 9. the ten libsail entry points -------------------------------- */
+    {
+        /* Rebuild the header: put_header zeroes the whole 0x800 bytes. */
+        put_header(hdr, "PAMF", "0040", 2, 3);
+        vm::ptr(hdr + 0x50)[0x1F] = 1;                 /* grouping_period_num */
+        vm::ptr(hdr + 0x50 + 0x20)[0x11] = 1;          /* group_num */
+        vm::ptr(hdr + 0x50 + 0x20 + 0x12)[0x05] = 1;   /* stream_num */
+        stream = hdr + 0x50 + 0x20 + 0x12 + 0x06;
+        vm::ptr(stream)[0x00] = 0x1b;                  /* AVC */
+        vm::ptr(stream)[0x04] = 0xE2;                  /* channel 2 */
+        vm::write16(hdr + 0x50 + 0x06, 0);             /* start_pts_high */
+        vm::write32(hdr + 0x50 + 0x08, 0xABCD1234);    /* start_pts_low */
+        vm::write32(hdr + 0x50 + 0x12, 0xFFFFFFFF);    /* mux_rate_bound, top bits set */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderInitialize, self, hdr, 5 * 0x800, 0)) == 0,
+              "ReaderInitialize again for the libsail cases -> CELL_OK");
+
+        /* GetPresentationStartTime: the mirror of EndTime, on 0x06/0x08. */
+        const uint32_t ts2 = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        std::memset(vm::ptr(ts2), 0xEE, 0x10);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetPresentationStartTime, self, ts2)) == 0,
+              "GetPresentationStartTime -> CELL_OK");
+        CHECK(vm::read32(ts2 + 0) == 0, "start_pts_high (u16 at 0x06) reaches upper");
+        CHECK(vm::read32(ts2 + 4) == 0xABCD1234u, "start_pts_low (u32 at 0x08) reaches lower");
+
+        /* GetStreamOffsetAndSize: BOTH sizes, in units of 0x800. */
+        const uint32_t off = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        const uint32_t osz = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfGetStreamOffsetAndSize, hdr, 5 * 0x800, off,
+                         osz)) == 0,
+              "GetStreamOffsetAndSize -> CELL_OK");
+        CHECK(vm::read64(off) == 0x1000, "the offset is header_size * 0x800 (2 * 0x800)");
+        CHECK(vm::read64(osz) == 0x1800, "the size is data_size * 0x800 (3 * 0x800)");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfGetStreamOffsetAndSize, hdr, 0x1234, off,
+                         osz)) == static_cast<uint32_t>(INVALID_PAMF),
+              "a file length the two sizes do not add up to -> INVALID_PAMF");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfGetStreamOffsetAndSize, hdr, 5 * 0x800, 0,
+                         0)) == 0,
+              "null outputs only validate, and still answer CELL_OK");
+
+        /* The four accessors. */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetStreamIndex, self)) == 0,
+              "GetStreamIndex returns the stored index (0)");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetMuxRateBound, self)) == 0x3FFFFFu,
+              "GetMuxRateBound masks to the 22 valid bits");
+        vm::write32(stream + 0x0C, 3);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetNumberOfEp, self)) == 3,
+              "GetNumberOfEp reads ep_num as a be32 (cellPamf.h:296)");
+
+        /* Three entry points at hdr+0x600. */
+        vm::write32(stream + 0x08, 0x600);
+        for (uint32_t i = 0; i < 3; i++) {
+            const uint32_t ep = hdr + 0x600 + i * 12;
+            vm::write16(ep + 0, static_cast<uint16_t>((i << 14) | 0x0010));
+            vm::write16(ep + 2, 0);
+            vm::write32(ep + 4, 100 + i * 400);        /* 100, 500, 900 */
+            vm::write32(ep + 8, 4);                    /* rpnOffset in 0x800 units */
+        }
+
+        const uint32_t it = vm::alloc(vm::Region::Stack, 0x20, 0x10);
+        const uint32_t ep_out = vm::alloc(vm::Region::Stack, 0x40, 0x8);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithIndex, self, 1, it)) == 0,
+              "GetEpIteratorWithIndex(1) -> CELL_OK");
+        CHECK(vm::ptr(it)[0x00] == 1, "the iterator says PAMF (isPamf 1)");
+        CHECK(vm::read32(it + 0x04) == 1, "index is the requested one");
+        CHECK(vm::read32(it + 0x08) == 3, "num is ep_num");
+        CHECK(vm::read32(it + 0x0C) == hdr + 0x600 + 12, "pCur is header + ep_offset + 1*12");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithIndex, self, 3, it)) ==
+                  static_cast<uint32_t>(0x80610503),
+              "an index past ep_num -> INVALID_ARG");
+
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithIndex, self, 0, it)) == 0,
+              "GetEpIteratorWithIndex(0) -> CELL_OK");
+        std::memset(vm::ptr(ep_out), 0xEE, 0x40);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfEpIteratorGetEp, it, ep_out)) == 0,
+              "EpIteratorGetEp -> CELL_OK");
+        CHECK(vm::read32(ep_out + 0x00) == 1, "indexN is the 2-bit field + 1");
+        CHECK(vm::read32(ep_out + 0x04) == 0x8800, "nThRefPictureOffset is (0x10 * 0x800) + 0x800");
+        CHECK(vm::read32(ep_out + 0x0C) == 100, "pts.lower is copied");
+        CHECK(vm::read64(ep_out + 0x10) == 0x2000, "rpnOffset is in 0x800 units");
+
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfEpIteratorMove, it, 1, ep_out)) == 1,
+              "EpIteratorMove(+1) returns the steps actually applied");
+        CHECK(vm::read32(it + 0x04) == 1 && vm::read32(ep_out + 0x0C) == 500,
+              "the move lands on entry point 1 and unpacks it");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfEpIteratorMove, it, 10, ep_out)) == 1,
+              "a move past the end is clamped: 1 is applied, not 10");
+        CHECK(vm::read32(it + 0x04) == 2, "the index is clamped to num - 1");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfEpIteratorMove, it, -5, ep_out)) == -2,
+              "a move before the start is clamped to -index");
+        CHECK(vm::read32(it + 0x04) == 0, "the index is back at 0");
+
+        /* Descending search: the last entry point at or before the stamp. */
+        const uint32_t stamp = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        vm::write32(stamp + 0, 0);
+        vm::write32(stamp + 4, 500);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithTimeStamp, self, stamp,
+                         it)) == 0,
+              "GetEpIteratorWithTimeStamp -> CELL_OK");
+        CHECK(vm::read32(it + 0x04) == 1, "stamp 500 lands on entry point 1, not 0 and not 2");
+        CHECK(vm::read32(it + 0x0C) == hdr + 0x600 + 12, "pCur follows the index");
+
+        vm::write32(stamp + 4, 1);   /* before every entry point: always ep 0 */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithTimeStamp, self, stamp,
+                         it)) == 0,
+              "a stamp before all of them -> CELL_OK");
+        CHECK(vm::read32(it + 0x04) == 0, "it lands on entry point 0, as the reference does");
+
+        vm::write32(stream + 0x0C, 0);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithTimeStamp, self, stamp,
+                         it)) == static_cast<uint32_t>(0x80610507),
+              "ep_num 0 -> EP_NOT_FOUND (0x80610507)");
+        vm::write32(stream + 0x0C, 3);
+
+        /* MINIMUM_HEADER: the table is not in the header, so NOT_AVAILABLE. */
+        vm::write32(self + 0x10, 2);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithIndex, self, 0, it)) ==
+                  static_cast<uint32_t>(0x80610508),
+              "attribute MINIMUM_HEADER -> NOT_AVAILABLE (0x80610508)");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetEpIteratorWithTimeStamp, self, stamp,
+                         it)) == static_cast<uint32_t>(0x80610508),
+              "GetEpIteratorWithTimeStamp refuses it too");
+        vm::write32(self + 0x10, 0);
+
+        /* SetStreamWithTypeAndIndex: the return is the GLOBAL index. */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderSetStreamWithTypeAndIndex, self, 20,
+                         0)) == 0,
+              "type VIDEO, index 0 -> the stream's global index (0)");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderSetStreamWithTypeAndIndex, self, 21,
+                         0)) == static_cast<uint32_t>(0x80610501),
+              "no audio stream -> STREAM_NOT_FOUND (0x80610501)");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderSetStreamWithTypeAndIndex, self, 20,
+                         1)) == static_cast<uint32_t>(0x80610503),
+              "index past stream_num -> INVALID_ARG");
+    }
+
     std::printf("pamf_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
