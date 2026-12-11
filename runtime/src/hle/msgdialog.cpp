@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -30,6 +32,10 @@ constexpr int32_t BUTTON_ESCAPE = 3;
 constexpr int32_t ERR_PARAM = static_cast<int32_t>(0x8002b301);
 constexpr int32_t ERR_BUSY = static_cast<int32_t>(0x8002b105);   /* CELL_SYSUTIL_ERROR_BUSY */
 constexpr int32_t ERR_NOT_OPENED = static_cast<int32_t>(0x8002b302);
+/* How long a dialog with no interface stays up before it answers itself. Two
+ * frames at 60 Hz is enough for a title that closes it on the next frame to win
+ * the race, and short enough that a title waiting on the callback does not stall. */
+constexpr uint32_t kAutoAnswerMs = 33;
 
 /* Pad bits as cellPad hands them over: b[3] is the face/shoulder byte.
  * Cross = 0x40, Circle = 0x20 (runtime/src/hle/cellPad.cpp button_of). */
@@ -88,6 +94,46 @@ int32_t button_for(const Dialog& d, uint16_t pressed_mask) {
  * cellSysutilCheckCallback on the guest thread, so this lands on the thread
  * that owns the callback queue -- the same discipline as RPCS3's
  * sysutil_register_cb (refs/.../cellMsgDialog.cpp:196-201). */
+/* --- the headless policy, decisions/ui-systeme.md ------------------------
+ * A dialog with no interface never closes by itself: nothing presses a button.
+ * RPCS3 answers BUSY at open, which makes the title take its "cannot show"
+ * branch; that loses the information the dialog carried. The policy here is the
+ * same vocabulary cellSaveData uses:
+ *
+ *   PS3BASE_UI unset or "default"  auto-answer the affirmative button after a
+ *                                  short delay, so a title that waits for the
+ *                                  callback gets one (logged, with the button);
+ *   PS3BASE_UI=cancel              auto-answer the negative button instead
+ *                                  (NO on a yes/no dialog, ESCAPE on a
+ *                                  cancel-only one) -- the branch a user who
+ *                                  dismissed the dialog would take;
+ *   PS3BASE_UI=wait                keep the dialog open until the guest closes
+ *                                  it or a pad press arrives: the behaviour
+ *                                  before this policy existed, kept for a run
+ *                                  that wants to observe the open state.
+ *
+ * The answer is delivered through the Closing path, so a title that calls
+ * Close() first still wins. Nothing is delivered here directly, which keeps
+ * "the dialog opened" and "the dialog resolved" as two observable events. */
+enum class UiPolicy { AutoConfirm, AutoCancel, Wait };
+
+UiPolicy ui_policy() {
+    const char* v = std::getenv("PS3BASE_UI");
+    if (!v || !*v || std::strcmp(v, "default") == 0) return UiPolicy::AutoConfirm;
+    if (std::strcmp(v, "cancel") == 0) return UiPolicy::AutoCancel;
+    if (std::strcmp(v, "wait") == 0) return UiPolicy::Wait;
+    return UiPolicy::AutoConfirm;   /* an unknown value falls back, and logs below */
+}
+
+int32_t policy_button(const Dialog& d, UiPolicy p) {
+    const uint32_t btn = d.type & 0x70u;
+    if (p == UiPolicy::AutoConfirm) return BUTTON_OK;
+    /* AutoCancel: the negative button, or the only one a cancel-only dialog has. */
+    if (btn == BUTTON_TYPE_YESNO) return BUTTON_NO;
+    if (btn == BUTTON_TYPE_NONE) return BUTTON_ESCAPE;
+    return BUTTON_OK;
+}
+
 void deliver(uint32_t callback, uint32_t userdata, int32_t button) {
     g_resolves.fetch_add(1);
     g_last_button.store(button);
@@ -132,6 +178,22 @@ int32_t open(uint32_t type, const char* message, uint32_t callback, uint32_t use
     g_opens.fetch_add(1);
     LOG_INFO("msgdialog", "open2 type 0x%x button_type %u msg '%s' callback 0x%08x userdata 0x%08x -> OPEN",
              type, btn >> 4, message, callback, userdata);
+
+    /* No interface: schedule the answer instead of waiting for a press that
+     * will never come. */
+    const UiPolicy pol = ui_policy();
+    if (pol == UiPolicy::Wait) {
+        LOG_INFO("msgdialog", "PS3BASE_UI=wait: the dialog stays OPEN until Close/Abort or a pad press");
+        return 0;
+    }
+    const int32_t answer = policy_button(g_dlg, pol);
+    g_dlg.state = State::Closing;
+    g_dlg.pending_button = answer;
+    g_dlg.has_pending_button = true;
+    g_dlg.close_at = ppu::timebase() + kAutoAnswerMs * 80000ull;
+    LOG_INFO("msgdialog",
+             "no interface: PS3BASE_UI=%s -> answering button %d in %u ms (logged, not silent)",
+             pol == UiPolicy::AutoCancel ? "cancel" : "default", answer, kAutoAnswerMs);
     return 0;
 }
 
