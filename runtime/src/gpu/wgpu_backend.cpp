@@ -1860,14 +1860,16 @@ void texel_to_float(const uint8_t* p, int vk_format, float out[4]) {
     case VK_FORMAT_B8G8R8A8_UNORM_:
     case VK_FORMAT_B8G8R8A8_SRGB_:
         /* The renderer decoder (texture_decode SWAP32) already reversed the
-         * guest word into the format's own byte order (B,G,R,A), so the bytes
-         * here are B first -- read them in order. The old p[2],p[1],p[0] swap
-         * swapped a second time and exchanged R/B (skin/walls blue in
-         * 0.8.72.0, while BC textures and the HUD, which never pass here,
-         * were correct). */
-        out[0] = p[0] / 255.0f;
+         * guest word into the format's own byte order (B,G,R,A). texel_to_float
+         * returns NAMED components (out[0]=R, out[2]=B: what the Vulkan
+         * B8G8R8A8 view hands the shader, and what apply_mapping expects),
+         * so extract R from p[2] and B from p[0]. Copying B,G,R,A verbatim
+         * into the RGBA8Unorm upload (upload_texture) swapped R/B on sample.
+         * The verbatim read (0.8.73) compensated the shell CPU scaler's
+         * 2,1,0 swap; that scaler left with the GPU copy (0.8.121). */
+        out[0] = p[2] / 255.0f;
         out[1] = p[1] / 255.0f;
-        out[2] = p[2] / 255.0f;
+        out[2] = p[0] / 255.0f;
         out[3] = p[3] / 255.0f;
         break;
     case VK_FORMAT_R8G8B8A8_UNORM_:
