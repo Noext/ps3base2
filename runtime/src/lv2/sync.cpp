@@ -1,6 +1,9 @@
 #include "object.h"
 
 #include "runtime/syncwatch.h"
+#include "runtime/log.h"
+#include <map>
+#include <tuple>
 
 #include <atomic>
 #include <cstdlib>
@@ -233,6 +236,32 @@ LV2_SYSCALL(106, sys_cond_destroy) {
 static bool asset_cond(uint32_t id) {
     return id == 0x86004600u || id == 0x86004900u || id == 0x86004b00u || id == 0x8601b100u;
 }
+/* Manche 202: agregation fenetree 20-45 s des traces filtrees
+ * condanon+condasset. Compteurs par (seconde, cond, thread, type)
+ * vides une ligne par seconde (~25 s x poche) au lieu d ecrire
+ * chaque evenement (qui saturait avant la fenetre des trous). */
+struct AggKey { int sec; uint32_t id; uint32_t th; int kind; bool operator<(AggKey const& o) const { return std::tie(sec,id,th,kind) < std::tie(o.sec,o.id,o.th,o.kind); } };
+static std::map<AggKey,unsigned long long> g_condagg;
+static std::mutex g_condagg_m;
+static int g_agg_last_sec = -1;
+static void condagg_add(uint32_t id, uint32_t th, int kind) {
+    const double up = uptime();
+    if (up < 20.0 || up >= 45.0) return;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(g_condagg_m);
+    if (g_agg_last_sec < 0) g_agg_last_sec = sec;
+    while (g_agg_last_sec < sec) {
+        for (auto& [k,v] : g_condagg) {
+            if (k.sec == g_agg_last_sec)
+                LOG_INFO("condagg", "sec=%d id=0x%08x th=0x%x kind=%d n=%llu", k.sec, k.id, k.th, k.kind, v);
+        }
+        for (auto it = g_condagg.begin(); it != g_condagg.end(); ) {
+            if (it->first.sec <= g_agg_last_sec) it = g_condagg.erase(it); else ++it;
+        }
+        ++g_agg_last_sec;
+    }
+    g_condagg[{sec,id,th,kind}]++;
+}
 LV2_SYSCALL(107, sys_cond_wait) {
     auto c = get<Cond>(u32arg(ctx, 0));
     /* SSX manche 171: trace ciblee sur la cond des anonymes (id observe
@@ -240,13 +269,10 @@ LV2_SYSCALL(107, sys_cond_wait) {
      * QUE cette cond, donc pas de compteur partage avec le demarrage. */
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> nw{0};
-        LOG_INFO("condanon", "wait th=0x%x mutex=0x%08x timeout=%llu lr=0x%08x",
-                     current_thread_id(), u32arg(ctx, 1),
-                     static_cast<unsigned long long>(u64arg(ctx, 1)),
-                     static_cast<uint32_t>(ctx.lr));
+        condagg_add(0x86027500u, current_thread_id(), 0);
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        LOG_INFO("condasset", "wait id=0x%08x th=0x%x lr=0x%08x", u32arg(ctx, 0), current_thread_id(), static_cast<uint32_t>(ctx.lr));
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 0);
     }
     if (!c) return CELL_ESRCH;
     /* PS3BASE_COND_TRACE: name the cond, its mutex owner and the timeout. A
@@ -288,12 +314,10 @@ LV2_SYSCALL(108, sys_cond_signal) {
     auto c = get<Cond>(u32arg(ctx, 0));
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> ns{0};
-        LOG_INFO("condanon", "signal th=0x%x waiters=%zu lr=0x%08x",
-                     current_thread_id(), c ? c->waiters.size() : 0,
-                     static_cast<uint32_t>(ctx.lr));
+        condagg_add(0x86027500u, current_thread_id(), 1);
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        LOG_INFO("condasset", "signal id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 1);
     }
     if (!c) return CELL_ESRCH;
     if (std::getenv("PS3BASE_COND_TRACE")) {
@@ -313,12 +337,10 @@ LV2_SYSCALL(109, sys_cond_signal_all) {
     auto c = get<Cond>(u32arg(ctx, 0));
     if (u32arg(ctx, 0) == 0x86027500u) {
         static std::atomic<int> ns{0};
-        LOG_INFO("condanon", "signal_all th=0x%x waiters=%zu lr=0x%08x",
-                     current_thread_id(), c ? c->waiters.size() : 0,
-                     static_cast<uint32_t>(ctx.lr));
+        condagg_add(0x86027500u, current_thread_id(), 2);
     }
     if (asset_cond(u32arg(ctx, 0))) {
-        LOG_INFO("condasset", "signal_all id=0x%08x th=0x%x waiters=%zu lr=0x%08x", u32arg(ctx, 0), current_thread_id(), c ? c->waiters.size() : 0, static_cast<uint32_t>(ctx.lr));
+        condagg_add(u32arg(ctx, 0), current_thread_id(), 2);
     }
     if (!c) return CELL_ESRCH;
     std::lock_guard lk(c->mutex->m);
