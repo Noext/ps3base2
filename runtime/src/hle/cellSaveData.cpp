@@ -1309,9 +1309,21 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListSave) {
     if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
     const uint32_t userdata =
         static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
-    const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
-    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
-                               a32(ctx, 5), a32(ctx, 6), userdata, true));
+    const uint32_t user = a32(ctx, 1);
+    const std::string guest_home = std::string("/dev_hdd0/home/") + user_dir(user);
+    /* A non-zero user id names an account that must EXIST: the console answers
+     * NOUSER before any callback (audit/userlist-review.md, RPCS3 :836-839).
+     * With no account directory we used to call funcList with an empty list and
+     * then CELL_CANCEL, which a title reads as "the player cancelled". */
+    if (user != 0) {
+        std::error_code ec;
+        if (!fsys::exists(vfs::host_path(guest_home), ec)) {
+            LOG_WARN("savedata", "UserListSave: user 0x%x has no account -> NOUSER", user);
+            return ret(ctx, savedata::ERR_NOUSER);
+        }
+    }
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(guest_home + "/savedata"), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 6), userdata, true));
 }
 
 /* cellSaveDataUserListLoad: same shape, the LOAD path. */
@@ -1319,9 +1331,17 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListLoad) {
     if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
     const uint32_t userdata =
         static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
-    const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
-    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
-                               a32(ctx, 5), a32(ctx, 6), userdata, false));
+    const uint32_t user = a32(ctx, 1);
+    const std::string guest_home = std::string("/dev_hdd0/home/") + user_dir(user);
+    if (user != 0) {
+        std::error_code ec;
+        if (!fsys::exists(vfs::host_path(guest_home), ec)) {
+            LOG_WARN("savedata", "UserListLoad: user 0x%x has no account -> NOUSER", user);
+            return ret(ctx, savedata::ERR_NOUSER);
+        }
+    }
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(guest_home + "/savedata"), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 6), userdata, false));
 }
 
 HLE_FUNC(cellSaveData, cellSaveDataListDelete) {

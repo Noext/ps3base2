@@ -16,6 +16,13 @@ Fichiers lus : `runtime/src/hle/cellSaveData.cpp`, `runtime/src/hle/savedata_hle
 > citations RPCS3 ci-dessous viennent de `/root/Dev/ps3/refs/rpcs3/…`, dont les
 > numéros de ligne correspondent exactement à ceux que cite la fiche
 > (`:2542`, `:2550`…), donc c'est bien la même copie.
+>
+> Une seconde copie existe en `/tmp/rpcs3src/rpcs3/` (autre révision : les
+> numéros y sont décalés de +26, `cellSaveDataUserListSave` à `:2568`,
+> `base_dir` à `:834`). Les deux donnent la **même** signature pour les deux
+> fonctions auditées — pas d'`errDialog`, `setList` en 3e argument — et le même
+> `%08u`. Les verdicts ci-dessous ne dépendent donc pas de la copie lue ;
+> seuls les numéros de ligne cités sont ceux de `refs/`, comme la fiche.
 
 ## Tableau
 
