@@ -1176,3 +1176,12 @@ le journal de refus n'est jamais lu.
 
 **Docs.** **33 fiches** portent une note datee quand le code les a contredites ;
 table dans `docs/conformite/audit/docs-perimes.md`.
+
+## conformite hle : fusion dans unifie
+
+`hle-conformite` est arrivee dans `unifie` en fast-forward, 34 commits lineaires,
+sans conflit (rebase sur `55de1998` puis `git merge --ff-only`). Pour l'agent unif :
+ces commits sont dans `unifie`, plus rien a fusionner depuis cette branche ; les
+comptes a jour sont 558 imports / 0 sans reponse, 277 corps, 20 refus nommes,
+261 LLE (registre 560), et `01-ecarts.md` donne 62 ecarts dont 60 fermes -- les
+deux restants, cxml et cellFont, n'ont AUCUN import dans les quatre jeux.

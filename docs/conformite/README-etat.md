@@ -9,7 +9,7 @@ arbre propre (4 journaux non suivis : `bgdl_test.log`, `reasons_test.log`,
 
 | quoi | chiffre | preuve |
 |---|---|---|
-| imports des 4 jeux | **558 distincts, 0 sans reponse** : 322 corps, 22 refus nommes, 214 servis par une image liftee | `docs/conformite/data/console-map.json` ; compte du code au tip dans `docs/progress.md` |
+| imports des 4 jeux | **558 distincts, 0 sans reponse** : 277 corps, 20 refus nommes, 261 servis par une image liftee (registre 560 cles) | `docs/conformite/data/console-map.json` ; compte du code au tip dans `docs/progress.md` |
 | ecarts | **62 lignes, 60 soldees, 2 ouvertes** (3.1 cxml, 10.4 cellFont ; 9.1 SPU ferme par decision le 2026-12-11) | `01-ecarts.md`, `audit/correspondance-finale.md` |
 | LLE des 3 ports | 6 modules, chaque NID importe resout vers un OPD dont le corps est lifte ; 1 342 exports | `audit/lle-apres-lifts.md`, `audit/lle-trois-ports.md` |
 | tests | np **155**, reasons **98**, var_import **15**, spu91 76, vdec 82, savedata 33, unresolved 24 -- 0 echec | `ctest -R` sur ces sept cibles, sortie de chacune dans son en-tete |
