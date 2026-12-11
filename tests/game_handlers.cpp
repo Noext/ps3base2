@@ -135,6 +135,20 @@ int main() {
         CHECK(vm::read32(size_ea) != 0xDEADBEEFu, "the caller's word was written, not left stale");
     }
 
+    /* cellGameGetDiscContentInfoUpdatePath: gta imports it. The reference
+     * answers CELL_OK without writing, so the caller reads its own stack; we
+     * write an empty path, which is the truthful "no update available". */
+    {
+        const uint32_t path = vm::alloc(vm::Region::Stack, 0x40, 0x10);
+        std::memset(vm::ptr(path), 0x41, 0x40);
+        CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, path)) == 0,
+              "GetDiscContentInfoUpdatePath -> CELL_OK");
+        CHECK(vm::ptr(path)[0] == 0, "it writes an empty path, not the caller's stale bytes");
+        CHECK(low32(call(ctx, hle::hle_cellGame_cellGameGetDiscContentInfoUpdatePath, 0)) ==
+                  0x8002cb07u,
+              "a null pointer -> CELL_GAME_ERROR_PARAM (0x8002cb07), not a fake CELL_OK");
+    }
+
     std::printf("game_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

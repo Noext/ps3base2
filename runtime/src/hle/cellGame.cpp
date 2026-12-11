@@ -509,6 +509,21 @@ HLE_FUNC(cellGame, cellGameSetParamString) {
  * application for the *_EXIT types; this runtime does not terminate a guest
  * for a dialog, so those types still raise the dialog and the log says the
  * termination was not acted upon. */
+/* cellGameGetDiscContentInfoUpdatePath(char* updatePath) -- cellGame.cpp:1685-1693.
+ * The reference validates the pointer and answers CELL_OK WITHOUT writing, which
+ * leaves the caller reading whatever its own stack held. gta imports it while
+ * preparing a disc-installed game, so it is on a real path. Our answer is the
+ * truthful one: an empty path, which a caller reads as "no update available".
+ * The deviation is stated rather than hidden. */
+HLE_FUNC(cellGame, cellGameGetDiscContentInfoUpdatePath) {
+    const uint32_t path = a32(ctx, 0);
+    if (!path) return ret(ctx, 0x8002cb07);   /* CELL_GAME_ERROR_PARAM */
+    if (!vm::range_mapped(path, 1)) return ret(ctx, 0x8002cb07);
+    vm::ptr(path)[0] = 0;   /* empty: there is no update path to report */
+    LOG_INFO("cellGame", "GetDiscContentInfoUpdatePath -> \"\" (no update), CELL_OK");
+    ret(ctx, 0);
+}
+
 HLE_FUNC(cellGame, cellGameContentErrorDialog) {
     const uint32_t type = a32(ctx, 0);
     const int32_t need_kb = s32(ctx, 1);
