@@ -327,9 +327,13 @@ bool make_swapchain(void* panel_unknown) {
                     {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 };
                 ComPtr<ID3D11InputLayout> il;
-                const HRESULT hil = g_dev->CreateInputLayout(layout, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &il);
-                if (SUCCEEDED(hil)) g_fs_layout = il;
-                else { char mm[96]; snprintf(mm, sizeof mm, "dx: layout refused 0x%08lx", (unsigned long)hil); grove_log_appdata(mm); }
+                /* 0.8.272.0: ne pas dereferencer vsb si la compilation VS a
+                 * echoue (crash possible a l init, hors sonde). */
+                if (SUCCEEDED(hvs)) {
+                    const HRESULT hil = g_dev->CreateInputLayout(layout, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &il);
+                    if (SUCCEEDED(hil)) g_fs_layout = il;
+                    else { char mm[96]; snprintf(mm, sizeof mm, "dx: layout refused 0x%08lx", (unsigned long)hil); grove_log_appdata(mm); }
+                } else grove_log_appdata("dx: layout skipped (VS compile failed)");
             }
             if (SUCCEEDED(hvs) && SUCCEEDED(hps) &&
                 SUCCEEDED(g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_fs_vs)) &&
@@ -390,7 +394,12 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
     /* 0.8.121.0 TEXTE COMPTEUR (coin haut-gauche, dessin dans la texture
      * presentee): valeurs de la derniere fenetre de 1 s, rafraichies par la
      * boucle present_loop via g_overlay_*. Police 5x7 grossie x3. */
-    if (g_src_tex) /* 0.8.124.0: plus de test dimension stricte, toute trame runtime fait 1280x720 */ {
+    /* 0.8.272.0: le chemin GPU n'est pris que si TOUT le quad est pret;
+     * sinon on laisse tomber sur le scaler CPU plus bas (avant, le bloc
+     * presentait un buffer vide en pretendant avoir reussi). */
+    const bool quad_ok = g_src_tex && g_fs_ready && g_src_srv && g_fs_vb && g_fs_layout && g_fs_rs && g_fs_blend && g_fs_samp &&
+                         src_w == 1280 && src_h == 720;
+    if (quad_ok) {
         const auto t0 = std::chrono::steady_clock::now();
         /* 0.8.124.0 upload: copie ligne a ligne dans un tampon CPU local
          * (BGRA natif + texte), puis UpdateSubresource (texture DEFAULT). */
@@ -541,14 +550,17 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                 if (rtv_tex != back.Get() || !rtv) {
                     rtv.Reset();
                     if (FAILED(g_dev->CreateRenderTargetView(back.Get(), nullptr, &rtv))) {
-                        grove_log_appdata("dx: RTV backbuffer refused");
-                        return 5;
+                        static bool told = false;
+                        if (!told) { told = true; grove_log_appdata("dx: RTV backbuffer refused (repli, retry)"); }
+                        return 1;   /* B2: on retente au frame suivant, on ne tue pas la boucle */
                     }
                     rtv_tex = back.Get();
                 }
-                if (g_fs_ready && g_src_srv && g_fs_vb && g_fs_layout && g_fs_rs && g_fs_blend && g_fs_samp) {
+                {
                     g_ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-                    D3D11_VIEWPORT vp{0.0f, 0.0f, float(g_swap_w), float(g_swap_h), 0.0f, 1.0f};
+                    D3D11_TEXTURE2D_DESC bdd{};
+                    back->GetDesc(&bdd);
+                    D3D11_VIEWPORT vp{0.0f, 0.0f, float(bdd.Width), float(bdd.Height), 0.0f, 1.0f};
                     g_ctx->RSSetViewports(1, &vp);
                     g_ctx->RSSetState(g_fs_rs.Get());
                     g_ctx->OMSetBlendState(g_fs_blend.Get(), nullptr, 0xFFFFFFFF);
@@ -564,12 +576,10 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                     ID3D11SamplerState* smp = g_fs_samp.Get();
                     g_ctx->PSSetSamplers(0, 1, &smp);
                     g_ctx->Draw(3, 0);
-                } else {
-                    /* Repli sans shader: copie 1:1 seulement si les tailles
-                     * coincident, sinon on ne fait rien plutot que d ecraser. */
-                    D3D11_TEXTURE2D_DESC bd{};
-                    back->GetDesc(&bd);
-                    if (bd.Width == 1280 && bd.Height == 720) g_ctx->CopyResource(back.Get(), g_src_tex.Get());
+                    /* B1: detacher le RTV AVANT Present1 (un RTV lie pendant
+                     * Present, ou libere alors qu il est lie, est une source
+                     * connue d ecran noir sur le pilote console). */
+                    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 }
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
@@ -639,7 +649,7 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
             const unsigned char* p11 = r1 + size_t(x1) * 4;
             for (int c = 0; c < 3; ++c) {
                 /* RGBA source order is R,G,B -> BGRA destination: 2,1,0 */
-                const int sc = 2 - c;
+                const int sc = c;   /* 0.8.272.0: trame BGRA native, aucun swap */
                 const float top = float(p00[sc]) * (1.0f - tx) + float(p10[sc]) * tx;
                 const float bot = float(p01[sc]) * (1.0f - tx) + float(p11[sc]) * tx;
                 drow[x * 4 + c] = (unsigned char)(top * (1.0f - ty) + bot * ty + 0.5f);
