@@ -1415,6 +1415,14 @@ target_include_directories(clans_handlers PRIVATE runtime/include "${CMAKE_SOURC
 target_compile_options(clans_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(clans_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME clans_handlers COMMAND clans_handlers)
+# tus_handlers: sceNpTusInit/Term/CreateTitleCtx, the three sceNpTus imports rc2
+# uses. Offline the title context is still allocated locally (the reference does
+# not touch the network there), so the answer is a real id, not a refusal.
+add_executable(tus_handlers tests/tus_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(tus_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(tus_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(tus_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME tus_handlers COMMAND tus_handlers)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context
