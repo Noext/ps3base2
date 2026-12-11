@@ -694,6 +694,13 @@ public:
         std::call_once(started_, [this] {
             for (int i = 0; i < 2; i++) {
                 std::thread([this] {
+#ifdef _WIN32
+                    /* No pthread in the UWP DLL: the std::thread is already a
+                     * native thread, and its stack is reserved by the CRT. The
+                     * pthread dance below exists only for the Linux shader
+                     * compiler and its 32 MiB stack. */
+                    run();
+#else
                     pthread_attr_t attr;
                     pthread_attr_init(&attr);
                     pthread_attr_setstacksize(&attr, 32 * 1024 * 1024);
@@ -704,6 +711,7 @@ public:
                     }, this);
                     pthread_attr_destroy(&attr);
                     pthread_detach(th);
+#endif
                 }).detach();
             }
         });

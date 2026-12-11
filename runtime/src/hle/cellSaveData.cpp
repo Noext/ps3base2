@@ -433,7 +433,7 @@ void enumerate_saves(const std::string& root, const std::vector<std::string>& pr
         /* RPCS3 uses the directory's own mtime for sorting
          * (cellSaveData.cpp:908-910). */
         struct _stat64 st {};
-        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
+        if (_stat64(de.path().string().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
         entries.push_back(std::move(e));
     }
     savedata::sort_entries(entries, sort_type, sort_order);
