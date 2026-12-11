@@ -1115,7 +1115,12 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     k.depth_write = in.depth_write ? 1u : 0u;
     k.depth_compare = in.depth_compare;
     k.depth_bias = in.depth_bias;
-    k.depth_bias_slope = in.depth_bias_slope;
+    /* -0.0f and +0.0f are equal as bias and render identically, but PipeKey is
+     * compared with memcmp, so the raw bit pattern split one pipeline into two.
+     * Canonicalise before storing: a value of zero becomes +0.0f, nothing else
+     * is touched, so the pipeline state is bit-identical to what the guest
+     * asked for. */
+    k.depth_bias_slope = (in.depth_bias_slope == 0.0f) ? 0.0f : in.depth_bias_slope;
     k.cw = in.front_face_cw ? 1u : 0u;
     /* The declared-input mask, from the shader, NOT inferred from which pointers
      * happen to be non-null: a declared slot with no data still has to appear in
