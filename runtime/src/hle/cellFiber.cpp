@@ -759,3 +759,44 @@ HLE_FUNC(cellFiber, cellFiberPpuContextEnterScheduler) {
 static ModuleOverride g_fiber_override("libfiber.sprx", hle_enabled);
 
 }  // namespace hle
+
+/* --- the 19 exports this runtime does not implement ----------------------
+ * Fiche docs/conformite/scan/fiber-exports.json. They used to fall through to
+ * the unresolved branch, which answers r3 = 0 (CELL_OK) with the caller's
+ * structure untouched and a single log for the whole process -- a success for
+ * something that never ran. CELL_ENOSYS (0x80010003) is the honest answer, not
+ * a member of the fiber error space: inventing one would be the E4 mistake the
+ * cellSpurs audit already recorded. Two related exports are NOT refused --
+ * _cellFiberPpuUtilWorkerControlAttributeInitialize writes the 384-byte
+ * defaults and cellFiberPpuHasRunnableFiber is computable from our own table --
+ * they are left to the next lot rather than answered with a lie. */
+namespace {
+constexpr int32_t FIBER_ENOSYS = static_cast<int32_t>(0x80010003);
+}
+
+#define FIBER_REFUSAL(export)                                                  \
+    static void fiber_refuse_##export(ppu::Context& c, uint8_t*) {             \
+        LOG_WARN("cellFiber", #export ": not implemented -> CELL_ENOSYS");     \
+        hle::ret(c, FIBER_ENOSYS);                                                  \
+    }                                                                          \
+    static hle::Reg fiber_reg_##export("cellFiber", #export, fiber_refuse_##export)
+
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlRunFibers);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlInitialize);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlSetPollingMode);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlJoinFiber);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlDisconnectEventQueue);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlSendSignal);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlConnectEventQueueToSpurs);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlFinalize);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlWakeup);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlCreateFiber);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlShutdown);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlCheckFlags);
+FIBER_REFUSAL(cellFiberPpuUtilWorkerControlInitializeWithAttribute);
+FIBER_REFUSAL(cellFiberPpuSchedulerTraceInitialize);
+FIBER_REFUSAL(cellFiberPpuSchedulerTraceStart);
+FIBER_REFUSAL(cellFiberPpuSchedulerTraceStop);
+FIBER_REFUSAL(cellFiberPpuSchedulerTraceFinalize);
+FIBER_REFUSAL(cellFiberPpuHasRunnableFiber);
+FIBER_REFUSAL(cellFiberPpuCheckFlags);

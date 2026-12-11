@@ -1,0 +1,625 @@
+{
+  "family": "spurs",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellFiber.cpp",
+    "rpcs3/Emu/Cell/Modules/cellFiber.h"
+  ],
+  "module": "cellFiber",
+  "rev": "10a48c62",
+  "source": "runtime/src/hle/cellFiber.cpp",
+  "counts": {
+    "exports_nid_db": 47,
+    "exports_console_map": 47,
+    "registered_hle_func": 28,
+    "registered_matching_export": 27,
+    "registered_not_an_export": 1,
+    "missing": 20,
+    "refusals_proposed": 19,
+    "refusal_already_in_place": 13
+  },
+  "modules": {
+    "cellFiber": {
+      "state": "partial",
+      "notes": "Vraies fibres hote (creation, commutation, yield, join, exit) pour 27 des 47 exports ; 13 handlers sont des refus nommes en INVAL, 20 exports n'ont aucun handler et tombent sur r3=0 (E28). Non LLE par construction : libfiber.sprx est neutralise par override, ON par defaut."
+    }
+  },
+  "stubs": [
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextReturnToThread",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextRunScheduler",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextEnterScheduler",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextSelf",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuWaitSignal",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextInitialize",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuSendSignal",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextRun",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextFinalize",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextCheckStackLimit",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuContextSwitch",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuCheckStackLimit",
+      "why": "refus nomme en INVAL (0x80760002)"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuDeleteFiber",
+      "why": "nom absent des 47 exports"
+    }
+  ],
+  "absent": [
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlRunFibers",
+      "why": "spurs.json:195 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlInitialize",
+      "why": "spurs.json:196 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuSchedulerTraceFinalize",
+      "why": "spurs.json:192 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlSetPollingMode",
+      "why": "spurs.json:197 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlJoinFiber",
+      "why": "spurs.json:198 : validation seule, *exitCode non ecrit"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlDisconnectEventQueue",
+      "why": "spurs.json:199 : todo + CELL_OK, aucun detachement"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlSendSignal",
+      "why": "spurs.json:200 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlConnectEventQueueToSpurs",
+      "why": "spurs.json:201 : todo + CELL_OK, aucune connexion de port"
+    },
+    {
+      "module": "cellFiber",
+      "name": "_cellFiberPpuUtilWorkerControlAttributeInitialize",
+      "why": "spurs.json:310-311 : une des quatre seules fonctions qui ecrivent — memset de la taille exacte puis autoCheckFlags=false, autoCheckFlagsIntervalUsec=0, debuggerSupport=false, onExitCallback=null"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlFinalize",
+      "why": "spurs.json:202 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuSchedulerTraceStart",
+      "why": "spurs.json:193 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlWakeup",
+      "why": "spurs.json:203 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuSchedulerTraceInitialize",
+      "why": "spurs.json:191 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlCreateFiber",
+      "why": "spurs.json:204 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlShutdown",
+      "why": "spurs.json:205 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuHasRunnableFiber",
+      "why": "spurs.json:170 : validation seule, *flag non ecrit"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuSchedulerTraceStop",
+      "why": "spurs.json:194 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlCheckFlags",
+      "why": "spurs.json:206 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuUtilWorkerControlInitializeWithAttribute",
+      "why": "spurs.json:207 : validation seule"
+    },
+    {
+      "module": "cellFiber",
+      "name": "cellFiberPpuCheckFlags",
+      "why": "spurs.json:169 : validation seule"
+    }
+  ],
+  "extra": {
+    "exports": [
+      {
+        "name": "cellFiberPpuUtilWorkerControlRunFibers",
+        "nid": "0x1E7A247A",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:195 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlInitialize",
+        "nid": "0x3204B146",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:196 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuSchedulerTraceFinalize",
+        "nid": "0x3860A12A",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:192 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlSetPollingMode",
+        "nid": "0x392C5AA5",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:197 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlJoinFiber",
+        "nid": "0x3B417F82",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:198 : validation seule, *exitCode non ecrit",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlDisconnectEventQueue",
+        "nid": "0x4FC86B2C",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:199 : todo + CELL_OK, aucun detachement",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller ; RPCS3 lui-meme n'a rien (todo), donc CELL_OK serait un mensonge double"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlSendSignal",
+        "nid": "0x5D3992DD",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:200 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlConnectEventQueueToSpurs",
+        "nid": "0x62A20F0D",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:201 : todo + CELL_OK, aucune connexion de port",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller ; RPCS3 lui-meme n'a rien (todo), donc CELL_OK serait un mensonge double"
+      },
+      {
+        "name": "_cellFiberPpuUtilWorkerControlAttributeInitialize",
+        "nid": "0x68BA4568",
+        "registered": false,
+        "fiche_rpcs3_state": "implemented",
+        "fiche": "spurs.json:310-311 : une des quatre seules fonctions qui ecrivent — memset de la taille exacte puis autoCheckFlags=false, autoCheckFlagsIntervalUsec=0, debuggerSupport=false, onExitCallback=null",
+        "refusal": null,
+        "refusal_value": null,
+        "note": "a implementer, pas a refuser : nos trois initialiseurs voisins font deja exactement cela, et spurs.json:308 donne des attributs de 256/128/384 o dont les 384 ne sont pris par aucun des trois — c'est la taille de celui-ci"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlFinalize",
+        "nid": "0xA27C95CA",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:202 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuSchedulerTraceStart",
+        "nid": "0xADEDBEBF",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:193 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlWakeup",
+        "nid": "0xBABF714B",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:203 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuSchedulerTraceInitialize",
+        "nid": "0xBF9CD933",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:191 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlCreateFiber",
+        "nid": "0xBFCA88D3",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:204 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller ; notre machinerie CreateFiber existe, mais l'objet CellFiberPpuUtilWorkerControl n'existe pas chez nous"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlShutdown",
+        "nid": "0xC04E2438",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:205 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuHasRunnableFiber",
+        "nid": "0xE492A675",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:170 : validation seule, *flag non ecrit",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller ; implementable en dix lignes sur notre table (State::Ready/Suspended => *flag=1), a preferer au refus"
+      },
+      {
+        "name": "cellFiberPpuSchedulerTraceStop",
+        "nid": "0xE665F9A9",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:194 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlCheckFlags",
+        "nid": "0xEA6DC1AD",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:206 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuUtilWorkerControlInitializeWithAttribute",
+        "nid": "0xF2CCAD4F",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:207 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller"
+      },
+      {
+        "name": "cellFiberPpuCheckFlags",
+        "nid": "0xF6C6900C",
+        "registered": false,
+        "fiche_rpcs3_state": "stub",
+        "fiche": "spurs.json:169 : validation seule",
+        "refusal": "CELL_ENOSYS",
+        "refusal_value": "0x80010003",
+        "note": "aucun corps chez nous ; la fiche dit que RPCS3 valide puis rend CELL_OK — ENOSYS nomme le manque au lieu de le maquiller ; implementable une fois autoCheckFlags modelise"
+      },
+      {
+        "name": "cellFiberPpuContextReturnToThread",
+        "nid": "0x01036193",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextRunScheduler",
+        "nid": "0x081C98BE",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextEnterScheduler",
+        "nid": "0x0A25B6C8",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuYield",
+        "nid": "0x0C44F441",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "suspend/reprend reellement ; NOSYSINIT si pas d'initialisation, PERM hors fibre",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuRunFibers",
+        "nid": "0x12B1ACF0",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "round-robin reel sur les fibres Ready/Suspended ; pose initialized sans passer par _cellFiberPpuInitialize (E34)",
+        "refusal": null
+      },
+      {
+        "name": "_cellFiberPpuContextAttributeInitialize",
+        "nid": "0x31252EC3",
+        "registered": true,
+        "fiche_rpcs3_state": "implemented",
+        "current": "ecrit les 128 o de l'attribut, CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextSelf",
+        "nid": "0x34A81091",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "_cellFiberPpuInitialize",
+        "nid": "0x55870804",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "ecrit st->initialized et st->live_ctx, rend CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuSelf",
+        "nid": "0x5D9A7034",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "rend 0 toujours (E30 ; conforme a RPCS3, pas a la console dans une fibre)",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuWaitSignal",
+        "nid": "0x6C164B3B",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextInitialize",
+        "nid": "0x72086315",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuCreateFiber",
+        "nid": "0x7C2F4034",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "cree une fibre hote reelle, ecrit le handle dans l'objet guest, CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuSendSignal",
+        "nid": "0x8AFB8356",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuFinalizeScheduler",
+        "nid": "0x8B6BAA01",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "valide null/align puis CELL_OK : ne detruit pas ThreadState (E32)",
+        "refusal": null
+      },
+      {
+        "name": "_cellFiberPpuSchedulerAttributeInitialize",
+        "nid": "0x9E25C72D",
+        "registered": true,
+        "fiche_rpcs3_state": "implemented",
+        "current": "met les 256 o de l'attribut a zero (flags=false, interval=0), CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuWaitFlag",
+        "nid": "0xA4599CF3",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "valide le flag (NULL_POINTER) puis refus nomme, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuJoinFiber",
+        "nid": "0xA6004249",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "attend en executant les autres fibres ; CELL_OK + *status=0 si la cible n'a jamais tourne (E29)",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextRun",
+        "nid": "0xABA1C563",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuGetScheduler",
+        "nid": "0xB0594B2D",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "ecrit st->scheduler_ea sans valider le handle de fibre (E36)",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextFinalize",
+        "nid": "0xB3A48079",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextCheckStackLimit",
+        "nid": "0xB90C871B",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "_cellFiberPpuAttributeInitialize",
+        "nid": "0xC11F8056",
+        "registered": true,
+        "fiche_rpcs3_state": "implemented",
+        "current": "ecrit les 256 o de l'attribut, CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuContextSwitch",
+        "nid": "0xD0066B17",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuInitializeScheduler",
+        "nid": "0xEE3B604D",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "valide null/align/mapped, stocke st->scheduler_ea, CELL_OK",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuCheckStackLimit",
+        "nid": "0xF3E81219",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL (0x80760002)",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuExit",
+        "nid": "0xFA8D5F95",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "termine la fibre, rend sa pile, _longjmp vers le scheduler",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuSetPriority",
+        "nid": "0xFBF5FE40",
+        "registered": true,
+        "fiche_rpcs3_state": "stub",
+        "current": "refuse priority>3, sinon CELL_OK sans rien ecrire (E31)",
+        "refusal": null
+      },
+      {
+        "name": "cellFiberPpuDeleteFiber",
+        "nid": null,
+        "registered": true,
+        "fiche_rpcs3_state": null,
+        "current": "refus nomme + log, CELL_FIBER_ERROR_INVAL ; nom absent des 47 exports",
+        "refusal": null,
+        "note": "enregistre mais absent des 47 exports de ref/nid_db.json, de console-map.json modules.cellFiber et de refs/ : aucun import ne peut l'atteindre, le handler est mort"
+      }
+    ],
+    "notes": "REGISTRATION. Les 28 handlers sont des HLE_FUNC (cellFiber.cpp:320-754). Aucun hle::Reg manuel : la macro (runtime/include/runtime/hle.h:33-36) definit elle-meme un static hle::Reg, cle \"cellFiber::<nom>\" (runtime/src/ppu_runtime.cpp:84-86). Le NID n'apparait nulle part dans notre code : la resolution se fait par (module, nom) depuis la table d'imports de l'image levee (ppu_runtime.cpp:188-197), le NID ne servant qu'a l'etape export-first. Enregistrer le nom suffit donc ; un nom mal orthographie n'est jamais atteint et rien ne le signale. COMPTAGE. 47 exports dans ref/nid_db.json['cellFiber'] et 47 lignes identiques dans console-map.json modules.cellFiber. 27 des 28 handlers portent un de ces noms ; cellFiberPpuDeleteFiber n'en est pas (absent de nid_db, de console-map et de refs/) : c'est du code mort, et c'est ce qui reconcilie \"28 handlers\" avec \"20 absents\" (47-27=20), pas 47-28=19. CE QUE CA CHANGE. libfiber.sprx est neutralise par ModuleOverride g_fiber_override(\"libfiber.sprx\", hle_enabled) (cellFiber.cpp:759-761), ON par defaut : les 20 exports n'ont aucune reponse LLE de secours. Ils tombent sur ppu_runtime.cpp:941-945, qui journalise une fois par import puis pose r3=0 : un CELL_OK silencieux pour la vie du processus. CODE DE REFUS. CELL_ENOSYS = 0x80010003 (runtime/include/runtime/kernel.h:14) pour les 19 refus proposes. Raison : l'espace cellFiber est ferme (0x80760001..0x80760020, cellFiber.cpp:62-73) et inventer un membre supplementaire est exactement la faute relevee en E4 pour cellSpurs, ou six codes hors table rendent les refus meconnaissables. CELL_FIBER_ERROR_INVAL affirmerait que l'argument est mauvais alors qu'il est valide (critique E33) ; NOSYSINIT affirmerait qu'il n'y a pas de scheduler alors que st->scheduler_ea existe. ENOSYS est hors de 0x807600xx : un titre qui branche sur CELL_FIBER_ERROR_* tombe dans sa branche par defaut, ce qui est le but — un refus qui ne peut pas etre confondu avec un etat fiber defini. CONTRE-ARGUMENT, enregistre pour ne pas le redecouvrir : la fiche (spurs.json:165-207) dit que RPCS3 valide puis rend CELL_OK sur ces 20, et AGENTS.md fait de RPCS3 la specification. Le choix de ENOSYS est donc une divergence deliberee de RPCS3 au nom de \"never a fake success\", valable parce que ces fonctions n'ont aucun corps chez nous. Le jour ou un titre est observe branchant sur ces retours, c'est cette ligne qu'il faut rouvrir. DEUX EXCEPTIONS UTILES. (1) _cellFiberPpuUtilWorkerControlAttributeInitialize ne doit pas etre un refus : la fiche (spurs.json:310-311) la classe parmi les quatre seules fonctions qui ecrivent des defauts, et spurs.json:308 donne des attributs de 256/128/384 o dont les 384 ne sont pris par aucun de nos trois initialiseurs — c'est la taille de celui-ci. (2) cellFiberPpuHasRunnableFiber est calculable sur notre table (State::Ready/Suspended) ; un refus y serait un mensonge la ou dix lignes donnent la reponse de la console. Les 13 refus deja en place (CheckStackLimit, SendSignal, WaitSignal, WaitFlag, 9 Context*) rendent INVAL : E33 demande de les passer a ENOSYS, et tests/cellfiber_contract.cpp:163,170,174 ne verifient que \"!= 0\", donc le changement de code ne casse pas le test (seule la branche Yield verifie NOSYSINIT/PERM, :155-157). cellFiberPpuDeleteFiber en est un quatorzieme (INVAL lui aussi), mais son nom n'est pas un export. DONNEE DE SCAN FAUSSE. console-map.json modules.cellFiber porte ours:0 et imported:0 alors que 28 handlers existent et que les 47 lignes de ce module nomment toutes cellFiber.cpp : le compteur \"ours\" de ce module est perime, a ne pas citer comme preuve. imported:0 ne vaut que pour les quatre ports inventories ; RDR importe cellFiber et appelle Yield 426 077 fois par run (findings/f-rdr-fiber-crash.md:107)."
+  }
+}
