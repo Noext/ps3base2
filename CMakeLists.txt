@@ -763,6 +763,15 @@ target_include_directories(pad_handlers PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(pad_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(pad_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME pad_handlers COMMAND pad_handlers)
+# game_handlers: cellGameGetSizeKB's two measured rules -- each file rounds up to
+# a whole KiB before summing (100 one-byte files + PARAM.SFO = 101 KB, not 0),
+# and the lock it tests is perm.init, so GetSizeKB after Check -> Permit is
+# CELL_OK even though ContentPermit resets the mode.
+add_executable(game_handlers tests/game_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(game_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(game_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(game_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME game_handlers COMMAND game_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
