@@ -559,7 +559,8 @@ void fifo_thread() {
      * spins on idle_wait), a FIFO whose contents are not methods, or a get
      * pointing somewhere io_to_ea cannot translate. Printing the two counters
      * and the first words at get tells them apart in one line. */
-    if (std::getenv("PS3BASE_FIFO_DUMP")) {
+    static const bool fifo_dump = std::getenv("PS3BASE_FIFO_DUMP") != nullptr;  /* hoiste: lu une fois, pas par iteration */
+    if (fifo_dump) {
         static std::atomic<int> dn{0};
         const int k = dn.fetch_add(1, std::memory_order_relaxed);
         if (k < 6) {
