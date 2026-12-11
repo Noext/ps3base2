@@ -47,6 +47,7 @@ int g_stat_calls = 0;
 int g_file_calls = 0;
 int g_list_calls = 0;
 std::string g_picked;      /* what the fake funcList puts in fixedList */
+uint32_t g_opd_list = 0, g_opd_stat = 0, g_opd_file = 0;   /* allocated guest descriptors */
 uint32_t g_list_dir_num = 0;
 }
 
@@ -62,8 +63,7 @@ void sysutil_post(std::function<void(ppu::Context&)> fn) { g_queue.push_back(std
  * after one file. */
 void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t,
                 uint64_t) {
-    switch (opd) {
-    case 0x0F0000: {   /* funcList(cbResult, listGet, listSet) */
+    if (opd == g_opd_list) {   /* funcList(cbResult, listGet, listSet) */
         g_list_calls++;
         g_list_dir_num = vm::read32(static_cast<uint32_t>(a1) + 0x0);
         if (!g_picked.empty()) {
@@ -73,20 +73,18 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
             put_str(set + 0x100, g_picked, savedata::DIRNAME_SIZE);
         }
         vm::write32(static_cast<uint32_t>(a0), 0);
-        break;
+        return;
     }
-    case 0x0F0001: {   /* funcStat(cbResult, statGet, statSet) */
+    if (opd == g_opd_stat) {   /* funcStat(cbResult, statGet, statSet) */
         g_stat_calls++;
         vm::write32(static_cast<uint32_t>(a2) + 0x0, 1);   /* setParam: write the SFO */
         vm::write32(static_cast<uint32_t>(a0), 0);
-        break;
+        return;
     }
-    case 0x0F0002: {   /* funcFile(cbResult, fileGet, fileSet) */
+    if (opd == g_opd_file) {   /* funcFile(cbResult, fileGet, fileSet) */
         g_file_calls++;
         vm::write32(static_cast<uint32_t>(a0), savedata::CBRESULT_OK_LAST);
-        break;
-    }
-    default: break;
+        return;
     }
 }
 }
@@ -186,7 +184,7 @@ int main() {
         g_list_calls = g_stat_calls = g_file_calls = 0;
         g_picked.clear();
         const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListSave2, 0, set_list, set_buf,
-                               0x0F0000u, 0x0F0001u, 0x0F0002u, 0);
+                               g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 1, "an empty account answers CELL_CANCEL (1), not CELL_OK");
         CHECK(g_list_calls == 1, "funcList was called even with nothing to list");
         CHECK(g_stat_calls == 0 && g_file_calls == 0, "no stat and no file callback ran");
@@ -203,7 +201,7 @@ int main() {
         g_picked.clear();
         unsetenv("PS3BASE_UI");   /* default policy */
         const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListSave2, 0, set_list, set_buf,
-                               0x0F0000u, 0x0F0001u, 0x0F0002u, 0);
+                               g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "a save exists -> CELL_OK");
         CHECK(g_list_calls == 1, "funcList ran once");
         CHECK(g_list_dir_num == 2, "the listing reported both saves");
@@ -216,7 +214,7 @@ int main() {
         g_list_calls = g_stat_calls = g_file_calls = 0;
         g_picked = "TEST00001-SAVE1";   /* funcList selects SAVE1 explicitly */
         const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListSave2, 0, set_list, set_buf,
-                               0x0F0000u, 0x0F0001u, 0x0F0002u, 0);
+                               g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "an explicit selection saves without a dialogue");
         CHECK(g_stat_calls == 1 && g_file_calls >= 1, "the stat/file sequence ran for it");
     }
