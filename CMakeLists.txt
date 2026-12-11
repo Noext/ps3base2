@@ -1744,6 +1744,16 @@ target_compile_options(overlay_levels PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_include_directories(overlay_levels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 add_test(NAME overlay_levels COMMAND overlay_levels)
 
+# Le rasteriseur de l'overlay : le niveau 0 n'ecrit pas un octet, le niveau 1
+# reste dans son panneau en haut a gauche, et aucun niveau n'ecrit au-dela de
+# w*h*4 (64 octets canaris apres le tampon, a 240x80 ou le panneau depasse la
+# trame). Meme TU que overlay_levels, memes stubs, executable separe pour ne pas
+# les dupliquer.
+add_executable(fps_overlay tests/fps_overlay.cpp runtime/src/gpu/overlay.cpp)
+target_compile_options(fps_overlay PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_include_directories(fps_overlay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+add_test(NAME fps_overlay COMMAND fps_overlay)
+
 # The SPU segment table: `base + i * 0x18` in uint32_t wrapped to low, mapped
 # guest memory. Latent for this title (it never calls the SPU), not for the other
 # title that shares this runtime.

@@ -56,6 +56,18 @@ void on_pad(const uint16_t*) {}
 }
 }
 
+/* The pad hotkey drives the diagnostic overlay, which lives in its own
+ * translation unit. This test does not link it: these four symbols are the
+ * whole surface cellPad.cpp uses, and stubbing them keeps the test about the
+ * pad bytes rather than about the overlay's state machine. */
+namespace gpu::overlay {
+int g_test_level = 0;
+int level() { return g_test_level; }
+void cycle_level() { g_test_level = (g_test_level + 1) & 3; }
+bool persist() { return true; }
+bool fps_enabled() { return g_test_level != 0; }
+}  // namespace gpu::overlay
+
 static int fails = 0;
 static int checks = 0;
 #define CHECK(cond, msg) do { \
