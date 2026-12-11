@@ -1206,8 +1206,13 @@ static bool unpackgate_probe(ppu::Context& ctx) {
     if (up >= 45.0) return false;
     auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
     /* Manche 254 artefact corrige : base 29229056 dec (0x1BE0000) +17140 = 0x1BE42F4, pas 0x1BE42AC. */
-    const uint32_t desc = rd32(0x1BE42F4u);
-    const uint32_t word = rd32(desc);
+    /* Manche 256: chaine exacte du lift (L_a6ee48) : 4 derefs apres le global. */
+    const uint32_t d1 = rd32(0x1BE42F4u);
+    const uint32_t d2 = rd32(d1);
+    const uint32_t d3 = rd32(d2);
+    const uint32_t desc = d3;
+    const uint32_t word = rd32(d3);
+    /* word lu ci-dessus via la chaine complete. */
     const int bit7 = static_cast<int>((word >> 7) & 1u);
     struct GKey { int sec; int b7; bool operator<(GKey const& o) const { return std::tie(sec,b7) < std::tie(o.sec,o.b7); } };
     static std::map<GKey,unsigned long long> agg;
