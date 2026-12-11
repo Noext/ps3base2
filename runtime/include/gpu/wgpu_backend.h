@@ -193,6 +193,11 @@ struct DrawInputs {
      * depth test sur les objets proches (l'ombre traverse le poteau). */
     int32_t depth_bias = 0;      /* unites entieres du format de profondeur */
     float depth_bias_slope = 0.0f;
+    /* 0.8.282.0: surface zeta RSX utilisee par le draw (offset guest). La cle
+     * de cible du mirror ne la contient pas : deux draws de meme cible couleur
+     * mais de zeta differents partagent la meme image depth. Journal + sonde. */
+    uint32_t zeta_offset = 0;
+    bool zeta_main = false;
     uint32_t blend_enable = 0;
     uint32_t sfactor = 0, dfactor = 0, equation = 0;  /* WGPUBlendFactor/Op */
     /* The ALPHA factors are separate in WebGPU and are derived from the upper

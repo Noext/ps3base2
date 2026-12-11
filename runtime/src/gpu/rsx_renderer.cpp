@@ -4201,6 +4201,8 @@ bool draw() {
         win.topology = k.topology_class;
         win.depth_test = dtest;
         win.depth_write = dtest && R(DEPTH_MASK);
+        win.zeta_offset = depth ? depth->offset : 0xFFFFFFFFu;   /* 0.8.282.0 */
+        win.zeta_main = depth && depth->main;
         win.depth_compare = uint32_t(wgpu::compare_for(depth_op));
         /* 0.8.254.0: meme polygon offset que le vkCmdSetDepthBias Vulkan
          * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU
@@ -4255,6 +4257,15 @@ bool draw() {
                          unsigned(R(ALPHA_TEST_ENABLE)), unsigned(R(ALPHA_FUNC) & 7u), double(arf),
                          unsigned(R(STENCIL_TEST_ENABLE)), unsigned(R(STENCIL_FUNC) & 7u), unsigned(R(STENCIL_REF)), unsigned(R(STENCIL_MASK)), unsigned(R(STENCIL_MASK) >> 24),
                          unsigned(win.texture_mask));
+                /* 0.8.282.0: zeta reellement utilise (0xFFFFFFFF = aucune). */
+                {
+                    static std::set<std::pair<uint64_t, uint64_t>> z_seen;
+                    if (z_seen.size() < 32 && z_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) { }
+                    LOG_INFO("rsx", "zeta vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x pitch 0x%x deepth 0x%x",
+                             (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
+                             unsigned(win.zeta_offset), unsigned(win.zeta_main ? 1 : 0), unsigned(depth ? depth->pitch : 0),
+                             unsigned(R(CONTEXT_DMA_ZETA)));
+                }
             }
         }
         /* The blend constant, in the same order the Vulkan path passes it to
