@@ -189,8 +189,15 @@ struct Device {
         uint32_t cw = 0;
         uint32_t inputs = 0;
         bool operator<(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
+        bool operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
     };
     std::map<PipeKey, WGPURenderPipeline> pipelines;
+    /* 0.8.201.0 MEMO DERNIER PIPELINE: les draws consecutifs reutilisent
+     * souvent le meme pipeline; une comparaison memcmp de la cle de 72 o
+     * evite la recherche dans l arbre (log pi, ramification). Le memo est
+     * invalide a chaque clear() du cache (shutdown/clear pipelines). */
+    PipeKey pipe_memo_key{};
+    WGPURenderPipeline pipe_memo = nullptr;
 
     /* One vertex/index/uniform buffer set per draw, released when the frame is
      * submitted. A ring allocator is what a real port would use; this backend
@@ -877,6 +884,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the pipeline, or the draw is rejected.
      */
     k.inputs = in.vertex_inputs;
+    if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 */
     auto it = g.pipelines.find(k);
     if (it != g.pipelines.end()) {
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
@@ -891,6 +899,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                          occ, (void*)it->second, triv ? triv : "(unset)");
             }
         }
+        g.pipe_memo_key = k; g.pipe_memo = it->second;  /* 0.8.201.0 */
         return it->second;
     }
 
@@ -1222,6 +1231,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     }
     if (p && g.errors == before) {
         g.pipelines[k] = p;
+        g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         s.pipelines++;
         static std::atomic<uint32_t> nok{0};
@@ -5075,6 +5085,7 @@ void shutdown() {
     g_targets.clear();
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
+    g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
     for (auto& kv : g.vs_modules) wgpuShaderModuleRelease(kv.second);
     g.vs_modules.clear();
     for (auto& kv : g.fs_modules) wgpuShaderModuleRelease(kv.second);
