@@ -69,7 +69,31 @@ MAX_READS = 21
 # from alloc_index_area, cellFiber writes the guest stack, cellL10n tests dst_ea
 # and the module is never imported by this title, and cellSaveData's `fg` is a
 # parameter its caller checks with fill_guest. See docs/perf/0239-guards-intersection.md.
-MAX_WRITES = 38
+# 2026-12-11: 38 -> 20, and the arithmetic is written down because 38 + 3 - 21
+# is not a straight improvement.
+#
+# At d4a62e5d the detector reports 41: the 38 this file was pinned at, plus the
+# three stores in cellGame's write_size, whose extent guard commit 7ac8ad1b
+# removed on purpose with an A/B on spurs-rc2 (the comment in the function says
+# what it measured: with the guard, nothing was written and the title parked).
+# That is a decision to revisit -- it is recorded here, not silently accepted --
+# and this patch is not the place to revert another agent's measurement.
+#
+# The -21 is this change: every one of them a pointer the CALLER supplied.
+#   cellL10n      UTF8stoUTF16s destination (3 stores, 1 check), plus its
+#                 UTF16stoUTF8s twin, which writes through memcpy and the
+#                 detector cannot see at all
+#   cellMusicDecode  Read2's three out-parameters
+#   cellSaveData  the four dirList buffers, and GetListItem's four out-parameters
+#   sceNpTrophy   GetTrophyUnlockState's flags and count, GetGameProgress' pct
+#   cellFiber     the guest-stack back-chain write, at resume
+#
+# The seventeen that remain were each read and judged internal: cellMic,
+# cellMouse and cellPamf write from a helper whose every caller range-checks the
+# whole structure, and cellSaveData's dg/cb/fg are g_scratch + offset -- a buffer
+# this process allocated with vm::alloc, at a different offset than the one the
+# detector followed.
+MAX_WRITES = 20
 
 
 def count(tool):

@@ -165,6 +165,13 @@ HLE_FUNC(cellMusicDecodeUtility, cellMusicDecodeRead2) {
     const uint32_t position = a32(ctx, 5);
     if (!buf || !start_time || !position || !req_size || !read_size)
         return ret(ctx, kErrorParam);
+    /* The three outputs are cleared BEFORE the NO_LPCM_DATA answer, so they are
+     * written on a call that reports a failure: a null pointer is PARAM above
+     * and a pointer that is not mapped for its own size is the same caller
+     * mistake, answered the same way as GetDecodeStatus2 does for `status`. */
+    if (!vm::range_mapped(start_time, 4) || !vm::range_mapped(read_size, 8) ||
+        !vm::range_mapped(position, 4))
+        return ret(ctx, kErrorParam);
     vm::write32(position, 0);   /* CELL_MUSIC_DECODE_POSITION_NONE */
     vm::write64(read_size, 0);
     vm::write32(start_time, 0);

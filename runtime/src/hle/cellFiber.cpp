@@ -229,6 +229,15 @@ void prepare_guest_stack(Fiber& f, ppu::Context& c) {
         LOG_WARN("cellFiber", "fibre stack 0x%08x+0x%x cannot hold the reserved area", f.stack_lo, f.stack_size);
         return;
     }
+    /* CreateFiber range-checked this same buffer (cellFiber.cpp:465), but the
+     * write below happens at RESUME time and nothing re-checks that the title
+     * has not unmapped its own stack since. Eight bytes into an unmapped address
+     * is exactly the fault this function exists to avoid, so the refusal is the
+     * one used above: log, and leave the context alone rather than switch. */
+    if (!vm::range_mapped(sp, 8)) {
+        LOG_WARN("cellFiber", "fibre stack 0x%08x+0x%x is no longer mapped", f.stack_lo, f.stack_size);
+        return;
+    }
     c.gpr[1] = sp;
     vm::write64(sp, sp);   /* back chain: a valid pointer, not 0 */
     c.lr = 0;

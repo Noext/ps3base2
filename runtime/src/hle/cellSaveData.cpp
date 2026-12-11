@@ -842,6 +842,18 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     }
     std::sort(names.begin(), names.end());
 
+    /* buf and buf_size are the TITLE's dirList buffer and its size, read out of
+     * a CellSaveDataSetBuf whose 0x28 bytes the entry point checked -- the value
+     * inside it is an address nothing has checked. fill_stat tests exactly this
+     * pair before writing (cellSaveData.cpp:265) and returns rather than fault.
+     * The buffer is written only when there is at least one match (the firmware
+     * clears it on the first hit), so the test is made only in that case: an
+     * empty account still answers as before and touches nothing. */
+    if (!names.empty() && buf && buf_size && !vm::range_mapped(buf, buf_size)) {
+        LOG_WARN("savedata", "dirList 0x%08x+0x%x is not writable", buf, buf_size);
+        return ERR_PARAM;
+    }
+
     /* dirNum is the total number of matches; dirListNum is how many of them
      * fit in the caller's buffer. Filling more than dirListMax would overrun
      * it, and filling more than bufSize allows would overrun the buffer. */
@@ -1100,6 +1112,17 @@ HLE_FUNC(cellSaveData, cellSaveDataGetListItem) {
         return ret(ctx, static_cast<int32_t>(ERR_NODATA));
     }
 
+    /* Every pointer below is the caller's. A null one is skipped, as before; one
+     * that is not mapped for the structure it names is the same caller mistake
+     * as the empty directory name above and gets PARAM. Sizes are
+     * CellSaveDataDirStat (0x38), CellSaveDataSystemFileParam (0x610) and the
+     * two u32 out-parameters (cellSaveData.h:197-247). */
+    if (dir && !vm::range_mapped(dir, 0x38)) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    if (sys_file_param && !vm::range_mapped(sys_file_param, 0x610))
+        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    if (bind && !vm::range_mapped(bind, 4)) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    if (size_kb && !vm::range_mapped(size_kb, 4)) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+
     if (dir) {
         pgw::fill(dir, 0, 0x38);
         vm::write64(dir + 0x0, file_time(path, 0));
@@ -1305,7 +1328,17 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     const uint32_t buf_size = vm::read32(set_buf + 0x20);
     const uint32_t buf = vm::read32(set_buf + 0x24);
     const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
-    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    if (listing.clear_buffer && buf && buf_size) {
+        /* buf is the title's dirList and the address inside its set_buf is what
+         * nothing checked; the test is the one list_auto_load_op makes. The fill
+         * happens only when a match was found, so a caller whose buffer is never
+         * used keeps its answer. */
+        if (!vm::range_mapped(buf, buf_size)) {
+            LOG_WARN("savedata", "dirList 0x%08x+0x%x is not writable", buf, buf_size);
+            return ERR_PARAM;
+        }
+        pgw::fill(buf, 0, buf_size);
+    }
     for (uint32_t i = 0; i < listing.dir_list_num; i++) {
         const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
         if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
@@ -1403,7 +1436,15 @@ int32_t fixed_save_op(ppu::Context& ctx, const std::string& root, uint32_t set_l
     const uint32_t buf_size = vm::read32(set_buf + 0x20);
     const uint32_t buf = vm::read32(set_buf + 0x24);
     const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
-    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    if (listing.clear_buffer && buf && buf_size) {
+        /* Same test as list_auto_load_op above, and only when the buffer is
+         * about to be written. */
+        if (!vm::range_mapped(buf, buf_size)) {
+            LOG_WARN("savedata", "dirList 0x%08x+0x%x is not writable", buf, buf_size);
+            return ERR_PARAM;
+        }
+        pgw::fill(buf, 0, buf_size);
+    }
     for (uint32_t i = 0; i < listing.dir_list_num; i++) {
         const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
         if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
@@ -1624,7 +1665,15 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
 
     /* The buffer is cleared exactly once, and only when a match was found
      * (cellSaveData.cpp:863-868). */
-    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    if (listing.clear_buffer && buf && buf_size) {
+        /* Same test as list_auto_load_op above, and only when the buffer is
+         * about to be written. */
+        if (!vm::range_mapped(buf, buf_size)) {
+            LOG_WARN("savedata", "dirList 0x%08x+0x%x is not writable", buf, buf_size);
+            return ret(ctx, ERR_PARAM);
+        }
+        pgw::fill(buf, 0, buf_size);
+    }
 
     vm::write32(list_get + 0x0, listing.dir_num);
     vm::write32(list_get + 0x4, listing.dir_list_num);

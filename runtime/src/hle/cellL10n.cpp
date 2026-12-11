@@ -73,6 +73,17 @@ HLE_FUNC(cellL10n, UTF16stoUTF8s) {
     const uint32_t dst_len = (dst_len_ea && vm::range_mapped(dst_len_ea, 4)) ? vm::read32(dst_len_ea) : 0;
     const uint32_t written_ea = 0;
 
+    /* Same shape as the guard the reverse direction now has: the destination is
+     * the caller's buffer, dst_len is its size in BYTES, and the loop writes at
+     * most dst_len of them through memcpy -- which the write detector cannot see
+     * because it is not a vm::write*. An unmapped destination therefore faulted
+     * here with nothing reported, one line above a sibling that refuses. */
+    if (dst_ea && dst_len && !vm::range_mapped(dst_ea, dst_len)) {
+        LOG_WARN("cellL10n", "UTF16stoUTF8s: destination 0x%08x+%u is unmapped -> DSTExhausted",
+                 dst_ea, dst_len);
+        return ret(ctx, DSTExhausted);
+    }
+
     uint8_t* dst = dst_ea ? vm::ptr(dst_ea) : nullptr;
     uint32_t produced = 0;
 
@@ -122,6 +133,19 @@ HLE_FUNC(cellL10n, UTF8stoUTF16s) {
     /* The source pointer is guarded, like the reverse direction does: a bad src
      * returns SRCIllegal rather than faulting on the first byte. */
     if (src_len && (!src || !vm::range_mapped(src, src_len))) return ret(ctx, SRCIllegal);
+
+    /* The destination is the caller's buffer and dst_len is its size in BYTES,
+     * so this one check covers every vm::write16 below: the loop already refuses
+     * to write past dst_len/2 units, and a buffer that is not mapped for the
+     * length the caller declared cannot receive the conversion at all.
+     * DSTExhausted is the handler's own answer for a destination nothing fits
+     * into; the reference faults on the first store, which is the deviation this
+     * turns into a named result. */
+    if (dst_ea && dst_len && !vm::range_mapped(dst_ea, dst_len)) {
+        LOG_WARN("cellL10n", "UTF8stoUTF16s: destination 0x%08x+%u is unmapped -> DSTExhausted",
+                 dst_ea, dst_len);
+        return ret(ctx, DSTExhausted);
+    }
 
     uint32_t out_units = 0;
     bool illegal = false;

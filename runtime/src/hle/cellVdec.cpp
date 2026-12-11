@@ -544,9 +544,9 @@ const bool g_dump_taps = [] {
 }
 
 static ModuleOverride g_vdec_override("libvdec.sprx", hle_enabled);
-/* libsmvd2 is NOT forced to HLE. No handler of that module exists here (grep
- * HLE_FUNC(libsmvd2 -> nothing), so the override only replaced a lifted PRX with
- * the unresolved branch: 0x8001003F and nothing executed. None of the four games
+/* libsmvd2 is NOT forced to HLE. No handler of that module exists here (no
+ * registration under that module name at all), so the override only replaced a
+ * lifted PRX with the unresolved branch and nothing executed. None of the four games
  * imports libsmvd2 (console-map.json: 0 lines), and rpcs3's own build links it as
  * an image. If a title ever needs it, it reaches the lifted PRX. */
 static ModuleOverride g_smvd2_override("libsmvd2.sprx", [] { return false; });

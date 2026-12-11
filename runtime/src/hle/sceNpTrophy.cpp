@@ -712,7 +712,14 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
     const uint32_t handle = a32(ctx, 1);
     const uint32_t flags_ea = a32(ctx, 2);
     const uint32_t count_ea = a32(ctx, 3);
-    if (!flags_ea || !count_ea) return ret(ctx, ERR_INVALID_ARGUMENT);
+    /* flags is the SceNpTrophyFlagArray the console declares -- 16 bytes, four
+     * u32 (nptrophy_hle.h:161, static_assert :164) -- and count is a u32. A
+     * pointer that is not mapped for its structure is the same caller mistake as
+     * a null one and gets the same answer, as the rest of this file does
+     * (sceNpTrophy.cpp:302, :513). */
+    if (!flags_ea || !vm::range_mapped(flags_ea, sizeof(FlagArray)) || !count_ea ||
+        !vm::range_mapped(count_ea, 4))
+        return ret(ctx, ERR_INVALID_ARGUMENT);
 
     Context* c = nullptr;
     {
@@ -750,7 +757,7 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
     const uint32_t context = a32(ctx, 0);
     const uint32_t handle = a32(ctx, 1);
     const uint32_t pct_ea = a32(ctx, 2);
-    if (!pct_ea) return ret(ctx, ERR_INVALID_ARGUMENT);
+    if (!pct_ea || !vm::range_mapped(pct_ea, 4)) return ret(ctx, ERR_INVALID_ARGUMENT);
 
     Context* c = nullptr;
     {
