@@ -434,7 +434,20 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
     spirv.code = words;
     WGPUShaderModuleDescriptor d = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     d.nextInChain = &spirv.chain;
-    return wgpuDeviceCreateShaderModule(g.device, &d);
+    /* PS3BASE_PROBE_GPU: name the call the RSX thread does not return from.
+     * On the console the thread's last line is the 'shader dumped' above, and
+     * nothing follows for 64 s; both CreateShaderModule and CreateRenderPipeline
+     * are in that silent gap, so each is bracketed. Capped so a boot stays
+     * readable. */
+    static std::atomic<uint32_t> probe_n{0};
+    const bool probe = std::getenv("PS3BASE_PROBE_GPU") != nullptr;
+    const bool loud = probe && probe_n.fetch_add(1, std::memory_order_relaxed) < 24;
+    /* stderr, not LOG_INFO: the log mutex is one more thing that could be held
+     * by another thread, and this probe must only say whether the call returns. */
+    if (loud) { std::fprintf(stderr, "PROBE shader_module begin %zu words\n", count); std::fflush(stderr); }
+    WGPUShaderModule m = wgpuDeviceCreateShaderModule(g.device, &d);
+    if (loud) { std::fprintf(stderr, "PROBE shader_module end %p\n", (void*)m); std::fflush(stderr); }
+    return m;
 }
 
 /* 0.8.212.0: make_buffer retire (definie, jamais appelee: grep = 1 seule
@@ -1411,7 +1424,17 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     rp.depthStencil = no_depth ? nullptr : &ds;
     rp.fragment = &fstate;
     const int before = g.errors;
+    /* PS3BASE_PROBE_GPU: bracketed on stderr so the question "does this call
+     * return" cannot be confused with a log mutex held elsewhere. */
+    static std::atomic<uint32_t> pipe_n{0};
+    const bool pipe_loud =
+        std::getenv("PS3BASE_PROBE_GPU") && pipe_n.fetch_add(1, std::memory_order_relaxed) < 24;
+    if (pipe_loud) { std::fprintf(stderr, "PROBE render_pipeline begin\n"); std::fflush(stderr); }
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
+    if (pipe_loud) {
+        std::fprintf(stderr, "PROBE render_pipeline end %p errors %d\n", (void*)p, g.errors);
+        std::fflush(stderr);
+    }
     { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     /* The console reported "0 pipelines" while still drawing thousands of times,
      * which cannot both be true: log the first creations so the run says whether
