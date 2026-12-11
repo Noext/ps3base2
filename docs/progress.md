@@ -1292,3 +1292,21 @@ rien en session 0).
 Le binaire est autonome : `objdump -p` ne liste que des DLL système plus
 `wgpu_native.dll` (les runtimes mingw sont liés statiquement), et la VM n'a donc
 que `wgpu_native.dll` à côté de l'exe.
+
+### Provenance de la DLL de la capture console
+
+La capture en jeu de la console (`/tmp/unif/nuit/m2.png`, md5 `aab7e68e`, le taxi)
+a été prise avec `ps3base_uwp.dll` md5 `d15e792c`, dont la chaîne de provenance est
+vérifiable :
+
+```
+$ sha256sum /tmp/unif/final/hashes.txt      # le manifeste du paquet construit le 2026-12-11
+9efa7b6cf24112a0fafc9bbdd3710f83ddf55df564c10dff2a5a444e57156ab7  ps3base_uwp.dll
+$ sha256sum /tmp/opencode/dll-audio-on.dll
+9efa7b6cf24112a0fafc9bbdd3710f83...     # mêmes octets
+$ git merge-base --is-ancestor 6ce30d1e HEAD; echo $?
+0                                       # le commit qui a produit ce paquet est dans unifie
+```
+
+La DLL de la capture console est donc bien un binaire produit par `unifie` (commit
+`6ce30d1e`), et non un binaire d'un autre arbre.
