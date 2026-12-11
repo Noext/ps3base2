@@ -15,11 +15,12 @@
  *   ControlTransfer / InterruptTransfer   0x8011000d  PIPE_NOT_FOUND
  *   ScanStaticDescriptor                 0           CELL_OK
  *   UnregisterExtraLdd                   0x80110009  LDD_NOT_FOUND
- *   SetThreadPriority2                   0x80110004 if arg2 <= arg1, else 0
+ *   SetThreadPriority2                   0x80110004 if arg2 <= arg1 OR arg2 >= arg3
  *   RegisterExtraLdd                     0, but AFTER sys_usbd_register_extra_ldd
  *
- * Every one of them starts with the init flag: 0x80110001 before Init, and Init
- * twice is 0x80110002.
+ * Every one of them EXCEPT ScanStaticDescriptor starts with the init flag:
+ * 0x80110001 before Init, and Init twice is 0x80110002. Scan answers 0 with the
+ * flag clear too -- its stub returns a 0 register, not a code.
  *
  * Two stay refused, and the reason is specific:
  *   - RegisterExtraLdd answers 0 only after the LDD registration syscall (559),
@@ -103,11 +104,13 @@ HLE_FUNC(cellUsbd, cellUsbdSetPrivateData) {
     ret(ctx, E_DEVICE_NOT_FOUND);
 }
 
-/* The one CELL_OK of the lot: with nothing attached there is no descriptor to
- * scan, and the firmware answers success (0x8c90). */
+/* The one CELL_OK of the lot, and the ONE export NOT behind the init gate: the
+ * firmware's export stub answers 0 with a zero flag (0x380 -> 0x3a8: `li r10,0`
+ * then return) and the internal body does the same at 0x8c90. Gating it, as this
+ * file first did, would answer NOT_INITIALIZED where the console answers success
+ * (audit/usbd-review.md). */
 HLE_FUNC(cellUsbd, cellUsbdScanStaticDescriptor) {
-    if (!gate(ctx)) return;
-    LOG_INFO("cellUsbd", "cellUsbdScanStaticDescriptor: nothing to scan -> CELL_OK");
+    LOG_INFO("cellUsbd", "cellUsbdScanStaticDescriptor: nothing to scan -> CELL_OK (no init gate)");
     ret(ctx, 0);
 }
 
@@ -116,12 +119,21 @@ HLE_FUNC(cellUsbd, cellUsbdUnregisterExtraLdd) {
     ret(ctx, E_LDD_NOT_FOUND);
 }
 
-/* SetThreadPriority2(arg1, arg2): the firmware's own comparison, 0x80110004 when
- * arg2 <= arg1. The success path additionally needs Init's thread. */
+/* SetThreadPriority2(arg1, arg2, arg3): TWO comparisons, both measured in the
+ * firmware (0x69ac and 0x69dc): arg2 <= arg1 and arg2 >= arg3 each answer
+ * 0x80110004. Missing the second one let a clearly invalid call through.
+ *
+ * Past the comparisons the function sends on two THREADS that Init would have
+ * created (sc 47/48). This runtime creates none, so the answer is a named
+ * refusal rather than 0: a 0 here would report a priority change that nothing
+ * performed (audit/usbd-review.md). */
 HLE_FUNC(cellUsbd, cellUsbdSetThreadPriority2) {
     if (!gate(ctx)) return;
-    const int32_t arg1 = s32(ctx, 0), arg2 = s32(ctx, 1);
-    ret(ctx, arg2 <= arg1 ? E_INVALID_ARGUMENT : 0);
+    const int32_t arg1 = s32(ctx, 0), arg2 = s32(ctx, 1), arg3 = s32(ctx, 2);
+    if (arg2 <= arg1 || arg2 >= arg3) return ret(ctx, E_INVALID_ARGUMENT);
+    LOG_WARN("cellUsbd", "cellUsbdSetThreadPriority2: the target threads do not exist here "
+             "-> CELL_ENOSYS");
+    ret(ctx, USBD_ENOSYS);
 }
 
 /* RegisterExtraLdd answers 0 in the firmware, but only after sc 559

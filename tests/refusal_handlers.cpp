@@ -129,7 +129,9 @@ int main() {
     {
         const uint32_t b = buf;
         CHECK(call("cellUsbd", "cellUsbdOpenPipe", ctx, b, 0, 0, 0) == 0x80110001u,
-              "every entry point answers NOT_INITIALIZED before Init");
+              "every entry point but Scan answers NOT_INITIALIZED before Init");
+        CHECK(call("cellUsbd", "cellUsbdScanStaticDescriptor", ctx, b, b, b, 0) == 0,
+              "ScanStaticDescriptor answers 0 even before Init: it is not gated");
         CHECK(call("cellUsbd", "cellUsbdInit", ctx, 0, 0, 0, 0) == 0, "cellUsbdInit -> CELL_OK");
         CHECK(call("cellUsbd", "cellUsbdInit", ctx, 0, 0, 0, 0) == 0x80110002u,
               "a second Init -> ALREADY_INITIALIZED (0x80110002)");
@@ -145,14 +147,18 @@ int main() {
               "ControlTransfer with every pointer null is still PIPE_NOT_FOUND");
         CHECK(call("cellUsbd", "cellUsbdInterruptTransfer", ctx, b, b, b, 8) == 0x8011000du,
               "InterruptTransfer -> PIPE_NOT_FOUND");
+        /* Scan is the ONE export without the init gate: its stub returns 0 with
+         * the flag clear, measured at 0x380 -> 0x3a8. */
         CHECK(call("cellUsbd", "cellUsbdScanStaticDescriptor", ctx, b, b, b, 0) == 0,
               "ScanStaticDescriptor is the one CELL_OK of the lot");
         CHECK(call("cellUsbd", "cellUsbdUnregisterExtraLdd", ctx, b, 0, 0, 0) == 0x80110009u,
               "UnregisterExtraLdd -> LDD_NOT_FOUND (0x80110009)");
-        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 2, 1, 0, 0) == 0x80110004u,
-              "SetThreadPriority2(2, 1): arg2 <= arg1 -> INVALID_ARGUMENT (0x80110004)");
-        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 1, 2, 0, 0) == 0,
-              "SetThreadPriority2(1, 2) -> CELL_OK");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 2, 1, 3, 0) == 0x80110004u,
+              "SetThreadPriority2(2, 1, 3): arg2 <= arg1 -> INVALID_ARGUMENT (0x80110004)");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 1, 2, 0, 0) == 0x80110004u,
+              "SetThreadPriority2(1, 2, 0): arg2 >= arg3 -> INVALID_ARGUMENT, the second comparison");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 1, 2, 3, 0) == TEST_ENOSYS,
+              "past both comparisons the target threads do not exist -> CELL_ENOSYS, not 0");
         CHECK(call("cellUsbd", "cellUsbdRegisterExtraLdd", ctx, b, 0, 0, 0) == TEST_ENOSYS,
               "RegisterExtraLdd stays a refusal: sc 559 is absent here");
 
