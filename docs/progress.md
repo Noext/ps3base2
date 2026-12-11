@@ -1482,3 +1482,40 @@ fois le programme en cache (`wgpu: chunk 424: 400 draws in 5572.5 ms (13.931
 ms/draw)` contre `chunk 1524: 5.8 ms (0.015 ms/draw)`). La cause n'est donc ni le
 streaming ni le disque : c'est la création de pipeline au premier usage, dans la
 trame qui en a besoin.
+
+## Milestone: `check_no_game_conditions` existe dans `unifie` et il est vert
+
+**Critère :** le test est dans l'arbre, enregistré dans ctest, et il ne trouve
+aucune identité de jeu hors des profils.
+
+```
+$ python3 tools/check_no_game_conditions.py
+clean: no title identity in 296 files of runtime/src outside game/ (0 justified)
+EXIT=0
+
+$ ctest --test-dir /workspace/linux3 -j 1
+141/142 Test #141: check_no_game_conditions ..........   Passed    1.67 sec
+100% tests passed, 0 tests failed out of 142
+The following tests did not run:
+	  87 - error_codes_ref (Skipped)
+Total Test time (real) =  31.56 sec
+```
+
+Le test vient de la branche `xboxprep` (`a81818d4`, `a68ed8db`, `6810c8a1`), porté
+dans `unifie` avec ses corrections : profils à identité seule (`name()` seul, plus
+de `address_hooks`, `install_spu_natives`, `install_ppu_shims` ni `self_path`),
+plus de sélection de profil par comptage, `argv[0]` qui suit le SFO, et les 21
+occurrences de marque/title id/journal corrigées dans le code commun.
+
+Deux conflits ont été résolus à la main, et ils valent d'être notés :
+
+- `overlay.cpp` : on garde `stamp_frame()` — la coquille ne présente que si le hash
+  de la trame change, donc une image fixe n'atteint jamais la TV — **et** notre
+  `draw_frame()` à quatre niveaux, pas l'ancien compteur ;
+- `tools/check-tests.sh` : liste fusionnée (`build_id_generator`,
+  `error_codes_ref`, `check_no_game_conditions`).
+
+`write_paths` vérifiait `gowa.log` ; le renommage du journal en `ps3base.log`
+étant voulu par le même commit, le test lit maintenant le nouveau nom. Le run
+`-j 4` échoue parfois sur `reservation_race` (test de course de 1 M de snapshots)
+et sur `check_tests` quand le script n'est pas exécutable ; en série, 142/142.
