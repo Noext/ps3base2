@@ -76,14 +76,25 @@ def main():
 
         git(runtime, "checkout", "--", "file")
         with (port / "file").open("a") as f:
-            f.write("two\n")
+            f.write("three\n")
         check(
             "port dirty",
             run(runtime, port),
             f"{runtime_commit}+{port_commit}-dirty-{DATE}",
         )
 
+        # Both trees dirty at once: the runtime's flag sits between the two
+        # commits, and the port token must survive it.
+        with (runtime / "file").open("a") as f:
+            f.write("two\n")
+        check(
+            "runtime and port dirty",
+            run(runtime, port),
+            f"{runtime_commit}-dirty+{port_commit}-dirty-{DATE}",
+        )
+
         # An untracked file is not a source modification.
+        git(runtime, "checkout", "--", "file")
         git(port, "checkout", "--", "file")
         (port / "untracked").write_text("scratch\n")
         check(
@@ -98,7 +109,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("build_id: 5 checks pass")
+    print("build_id: 6 checks pass")
     return 0
 
 

@@ -19,34 +19,30 @@ namespace {
 
 bool g_logged = false;
 
-/* The full identity is <commit>[-dirty][+<port>[-dirty]]-<date>: the two
- * commit tokens are hexadecimal, so '-' ends the first token and '+' starts the
- * port's. Keep at most eight characters of each, as the tool emits. */
-std::string compact_identity(const char* id) {
-    if (!*id || std::strcmp(id, "unversioned") == 0) return "ID UNVERSIONED";
+/* The full identity is <commit>[-dirty][+<port>[-dirty]]-<date>. The two commit
+ * tokens are hexadecimal; '-' or '+' ends a token, and only the suffix "-dirty"
+ * is a flag rather than the token boundary. Keep at most eight characters of
+ * each, as the tool emits.
+ *
+ * The runtime's own dirty flag sits *between* its commit and the port's
+ * ("aaaa-dirty+bbbb-date"), so the parser must not treat the first '-' as the
+ * end of the identity: the port token still has to be read after it. */
+constexpr size_t kCompactSize = 40;
+thread_local char g_compact[kCompactSize];
 
-    char text[40] = {};
-    size_t n = 0;
-    text[n++] = 'I';
-    text[n++] = 'D';
-    text[n++] = ' ';
-    const char* p = id;
+void append(char* text, size_t& n, char c) {
+    if (n + 1 < kCompactSize) text[n++] = c;
+}
+
+void append_token(char* text, size_t& n, const char*& p) {
     size_t k = 0;
-    while (*p && *p != '-' && *p != '+' && k < 8 && n + 1 < sizeof text) {
-        text[n++] = char(std::toupper(static_cast<unsigned char>(*p++)));
+    while (*p && *p != '-' && *p != '+' && k < 8) {
+        append(text, n, char(std::toupper(static_cast<unsigned char>(*p++))));
         ++k;
     }
-    if (*p == '+') {
-        if (n + 1 < sizeof text) text[n++] = '+';
-        ++p;
-        k = 0;
-        while (*p && *p != '-' && *p != '+' && k < 8 && n + 1 < sizeof text) {
-            text[n++] = char(std::toupper(static_cast<unsigned char>(*p++)));
-            ++k;
-        }
-    }
-    if (std::strstr(id, "dirty") && n + 1 < sizeof text) text[n++] = '*';
-    return text;
+    /* A longer revision is still one token: skip the rest so the flag and the
+     * port token that follow are seen. */
+    while (*p && *p != '-' && *p != '+') ++p;
 }
 
 }
@@ -55,10 +51,43 @@ extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id(void) {
     return PS3BASE_BUILD_ID;
 }
 
+extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id_compact(const char* id) {
+    char* text = g_compact;
+    size_t n = 0;
+    text[0] = '\0';
+    if (!id || !*id || std::strcmp(id, "unversioned") == 0) {
+        const char* bare = "ID UNVERSIONED";
+        std::strncpy(text, bare, kCompactSize - 1);
+        text[kCompactSize - 1] = '\0';
+        return text;
+    }
+
+    append(text, n, 'I');
+    append(text, n, 'D');
+    append(text, n, ' ');
+    const char* p = id;
+    append_token(text, n, p);
+
+    bool dirty = false;
+    if (std::strncmp(p, "-dirty", 6) == 0) {
+        dirty = true;
+        p += 6;
+    }
+    if (*p == '+') {
+        ++p;
+        append(text, n, '+');
+        append_token(text, n, p);
+        if (std::strncmp(p, "-dirty", 6) == 0) dirty = true;
+    }
+    if (dirty) append(text, n, '*');
+    text[n] = '\0';
+    return text;
+}
+
 extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id_osd(void) {
     /* A local static is initialised once, thread-safely, and the string lives
      * for the process; the returned pointer stays valid for every draw. */
-    static const std::string text = compact_identity(PS3BASE_BUILD_ID);
+    static const std::string text = ps3base_build_id_compact(PS3BASE_BUILD_ID);
     return text.c_str();
 }
 

@@ -27,6 +27,12 @@ extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id(void);
  * the log; on screen the commit is what lets a screenshot name the binary. */
 extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id_osd(void);
 
+/* The same compaction for an arbitrary identity, so the four dirty combinations
+ * can be tested without rebuilding the runtime once per case. The port token is
+ * kept when the runtime is dirty ("<runtime>-dirty+<port>-<date>"). Returns a
+ * pointer to a thread-local buffer valid until the next call. */
+extern "C" PS3BASE_BUILD_ID_EXPORT const char* ps3base_build_id_compact(const char* id);
+
 /* Log the identity once, as early as possible. Called from main() before
  * anything else opens a log, so it is the first line of gowa.log. */
 extern "C" void ps3base_log_build_id(void);

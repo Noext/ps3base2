@@ -333,7 +333,7 @@ add_test(NAME hook_flags COMMAND hook_flags)
 add_executable(build_id tests/build_id.cpp runtime/src/build_id.cpp runtime/src/log.cpp runtime/src/host.cpp)
 target_include_directories(build_id PRIVATE runtime/include)
 target_compile_options(build_id PRIVATE ${PS3BASE_ARCH_FLAGS})
-target_compile_definitions(build_id PRIVATE "PS3BASE_BUILD_ID=\"0123abcd+4567ef89-dirty-2026-12-11\"")
+target_compile_definitions(build_id PRIVATE "PS3BASE_BUILD_ID=\"0123abcd-dirty+4567ef89-dirty-2026-12-11\"")
 target_link_libraries(build_id PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME build_id COMMAND build_id)
 
