@@ -1352,7 +1352,7 @@ static bool scanloop_probe(ppu::Context& ctx) {
     if (ctx.thread_id != 0x1000000u) return false;
     const double up = logging::uptime();
     if (up >= 45.0) return false;
-    const uint32_t fn = static_cast<uint32_t>(ctx.cia);
+    const uint32_t fn = static_cast<uint32_t>(ctx.lr);
     struct SKey { int sec; uint32_t fn; bool operator<(SKey const& o) const { return std::tie(sec,fn) < std::tie(o.sec,o.fn); } };
     static std::map<SKey,unsigned long long> agg;
     static std::mutex agg_m;
