@@ -65,6 +65,12 @@ void dump(const char*) {}
 
 namespace vfs {
 std::string host_path(const std::string&) { return {}; }
+/* cellSysCacheMount resolves the patch SFO and remounts /dev_hdd1 onto the
+ * title's cache directory. The test has neither, and stubbing them here is the
+ * same rule the rest of this file follows: the module is driven, its services
+ * are faked, nothing touches the filesystem. */
+const Psf& patch_sfo() { static Psf s; return s; }
+void remount(const std::string&, const std::string&) {}
 const Psf& disc_sfo() {
     static Psf s;
     s.strings["TITLE_ID"] = "BLES00680";

@@ -1237,7 +1237,7 @@ add_test(NAME sysutil COMMAND sysutil)
 # value that lands in r3 are checked -- not only the rules in the header. The
 # services it calls (msgdialog, osk, vfs, cbwatch) are stubbed, so this runs with
 # no game, no GPU and no threads.
-add_executable(sysutil_handlers tests/sysutil_handlers.cpp runtime/src/vfs.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(sysutil_handlers tests/sysutil_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(sysutil_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(sysutil_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
