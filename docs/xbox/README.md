@@ -4391,3 +4391,131 @@ Piege associe : `tools/xbox/deploy.sh --launch` redemarre la console quand le la
 sans processus (`no process alive: restarting the console`) -- a interdire par defaut ; lancer
 par l API directe (`POST /api/taskmanager/app?appid=<base64 AUMID>`, cookie+header CSRF).
 
+### 5.106 Empaquetage distant complet quand le disque local est plein (2026-12-11)
+
+Symptome : la machine de travail est a 100 % (quelques centaines de Mio libres) ; aucun paquet,
+binaire intermediaire ou journal volumineux ne doit y etre ecrit. Recette prouvee (0.8.188 a
+0.8.204) : **tout se construit, se compose, se signe et s installe depuis le bac Harbor**
+(`gta-xbox-win`, ne jamais le supprimer sans accord explicite du proprietaire).
+
+1. Construire la DLL dans le bac (`cmake --build build-win -j6 --target ps3base_uwp`, cache
+   existant). Garder la copie de la DLL derriere `build_rc=0` + md5 + `strings | grep -c` sur
+   le banc de test : un echec de compilation ne doit jamais laisser passer l ancien binaire.
+2. Synchroniser un fichier source par un petit serveur HTTP lecture-seule ephemere sur la
+   machine locale (port libre, tue apres transfert, verifie ferme). Les gros fichiers restent
+   dans le bac ; seuls les sources (~300 Ko) et les captures (~1 Mo) transitent.
+3. Stage = copie du stage sain precedent (`cp -r stage<N-1> stage<N>`), remplacer la seule
+   DLL changee, monter `Version=` du manifeste, verifier Grove/DLL/wgpu par md5.
+4. Outils dans le bac : venv `pymsix` (`makemsix`) + `osslsigncode`. Piege mesure :
+   `LD_LIBRARY_PATH=$BINDIR` avec un glob dans l affectation n est PAS expanse ; resoudre
+   d abord `BINDIR=$(echo .../site-packages/msix/bin)`. `makemsix` exige `libicuuc.so.74` :
+   sur un bac Debian (ICU 76), telecharger le classeur Ubuntu Noble avec
+   `deb [trusted=yes] http://archive.ubuntu.com/ubuntu noble main universe`,
+   `apt-get download libicu74`, extraire les `.so.74` dans le repertoire bin de msix.
+   Un symlink 76 -> 74 echoue (`undefined symbol ..._74`) : ne pas insister.
+5. Certificat : transfere depuis la machine locale par le meme serveur ephemere lecture-seule,
+   tue apres usage. Signature dans le bac : `osslsigncode sign -certs gta.cer -key gta.key`.
+6. Verification avant installation : lister les entrees du paquet signe (zipfile) et comparer
+   les md5 de `ps3base_uwp.dll`, `Grove.exe`, `wgpu_native.dll`, `AppxSignature.p7x`.
+7. Installation depuis le bac (voir 5.108), jamais de desinstallation (voir 5.105).
+
+Regle disque associee : ne rien supprimer sur la machine locale sans l accord du proprietaire ;
+les paquets signes locaux anciens restent tant que le nettoyage n est pas autorise.
+
+### 5.107 Piege `libstdc++-6.dll` : le double encodage qui fait croire a un portail mort (2026-12-11)
+
+Symptome : apres installation distante, `/ext/screenshot` repond HTTP 500
+`Failed to take screenshot` (`-2147024809`), le jeu semble fige sur la licence, et trois
+lancements ne changent rien. Cause mesuree (0.8.186/187) : le runtime importe
+`libstdc++-6.dll` ; dans le paquet sains, l entree s appelle `libstdc%2B%2B-6.dll`
+(encodage MSIX des `+`). Si le fichier est fetche sous le nom deja encode
+`libstdc%2B%2B-6.dll`, `makemsix` le re-encode en `libstdc%252B%252B-6.dll` : le chargeur
+ne le trouve jamais et le journal de la coquille dit
+`runtime: LoadLibrary ps3base_uwp.dll failed`. Autres variantes du meme piege : stage sans
+`libstdc++-6.dll` du tout (0.8.186).
+
+Correctif : nommer le fichier stage au nom litteral `libstdc++-6.dll` AVANT `makemsix pack`,
+puis verifier dans le paquet signe que l entree est exactement `libstdc%2B%2B-6.dll`
+(une seule couche d encodage).
+
+Diagnostic differentiel a retenir : un screenshot 500 n est pas une preuve portail. Avant de
+blamer le portail ou un gel du jeu, lire le segment courant de `grove-start.log` (depuis le
+dernier `OnLaunched entered`) et chercher `LoadLibrary ... failed`. Ici, la capture 500 etait
+un simple effet de bord d une DLL runtime jamais chargee.
+
+### 5.108 Installation par le portail : la requete POST exige `?package=` (2026-12-11)
+
+Forme prouvee :
+
+```sh
+curl -k --http1.1 -H 'Expect:' -H "Cookie: CSRF-Token=$CSRF" -H "X-CSRF-Token: $CSRF" \
+  -F file=@grove-<version>-signed.msix \
+  "https://<console>:11443/api/app/packagemanager/package?package=grove-<version>-signed.msix"
+```
+
+Sans le parametre `?package=<basename>`, le portail repond
+`{"Reason" : "Missing or invalid package parameter"}` et l etat peut encore afficher un ancien
+Success : toujours poller `/api/app/packagemanager/state` apres le POST, puis verifier la liste
+des paquets et les donnees (`EBOOT.elf` par GET, taille comparee) AVANT de lancer.
+Sans les en-tetes CSRF, le POST repond 403.
+
+Televersement de fichier neuf (banc de test, donnees) : le nom de fichier doit etre sur la
+partie multipart elle-meme, `-F 'file=@<src>;filename=<base>'` ; un `filename=` en champ de
+formulaire, un nom seulement dans l URL, ou un chemin vide donnent POST 200 avec fichier perdu
+(GET 404 derriere). Pour un fichier en sous-dossier, le dossier va dans `path`
+(voir 5.105), jamais dans `filename`.
+
+Lancement : `POST /api/taskmanager/app?appid=<base64(AUMID)>`, corps vide,
+`Content-Length: 0`, cookie + en-tete CSRF ; confirmer le PID dans
+`/api/resourcemanager/processes`. Ne jamais appeler `/api/control/restart` sans demande
+explicite. Installation par-dessus uniquement : une version inferieure est refusee
+(`-2147009274`), on renumerote vers le haut, on ne desinstalle pas (5.105).
+
+### 5.109 Vitesse en jeu : ce qui a vraiment compte, et les fausses pistes fermees (2026-12-11)
+
+Bilan mesure sur GTA (console, captures HUD ouvertes, fenetres alignees coquille + flips RSX +
+sonde couture) : de 12,6 images nouvelles/s (0.8.176) a 27,5-29,5/s avec fenetres a 30,4-30,8/s
+(0.8.199b/203b), objectif 30/s = 33 ms. Les corrections gardees, dans l ordre d effet :
+
+- **Tampons CPU de staging** (uniforms, puis vertex/index) verses en un seul
+  `wgpuQueueWriteBuffer` avant les submits : le poste dominant par tirage (miroir 513 -> 43 us).
+- **Cache de bind groups** cle textures/samplers ; le cache n est vide que si le ring est
+  frais (reprise de pool = meme tampon, cache conserve) : 12,6 -> 12,8/s puis socle commun.
+- **Lecture de trame async pipe-linee** (anneau de 3 tampons GPU->CPU, publication non bloquante
+  des trames terminees, latence 1 trame pour la coquille) : 12,6 -> 14,5-15,0/s. Le thread FIFO
+  ne doit jamais attendre un map : prouve par l A/B sans lecture (flips 12,4 -> 15,5/s).
+- **Chunks de submits en regime async** : 100 -> 200 -> 400 draws gardes ; **800 rejete**
+  (coquille 12,8-15,4/s malgre un ledger plus court) et **1 submit/trame rejete** (2,8/s) :
+  le timing des submits est porteur, dans les deux sens. Ne pas regrouper davantage.
+- **Verser le tampon stage AVANT chaque submit qui reference le ring.** Un flush seulement si
+  le tampon depasse 8 Mio a gele la licence sur trois lancements (0.8.196, retire en 0.8.197) :
+  des chunks intermediaires soumettaient des draws pointant des slots ring pas encore verses.
+- **`getenv` par appel sur les chemins chauds** (cinq occurrences mesurees) : lu une fois en
+  `static const`. Le plus grave : un `getenv` a chaque iteration de la boucle FIFO coutait
+  38 % du thread (hors-paquet 40,1 % -> 2,1 %, images 17 -> 28/s en 0.8.190). Meme pattern
+  par draw (SKIP_UNTEXTURED, MIRROR_PROBE), par unite (TEX_SRGB), par vue texture (TEXDBG :
+  phase bind 2,70 -> 0,69 ms). Auditer `getenv` dans `draw`/`bind_for`/`sampler_for`/renderer
+  a chaque chantier ; les sites bornes par une fenetre 5 s ou un `if (trace)` sont benigns.
+- **Hash de contenu partage** : le renderer calcule deja un hash des octets guest au decode ;
+  le backend ne doit pas re-hacher les octets decodes par draw (upload 1-2 us -> <0,2 us/appel).
+- **Memos de dernier hit** : dernier pipeline (cle entiere comparee en un memcmp), memo sampler
+  teste AVANT le `find` de la carte, index `(offset,main)` des cibles au lieu du scan lineaire.
+  Gains faibles a nuls mesures, risques nuls : garder seulement si l image est identique.
+- **Travail mort retire** : anneau de diagnostic DrawRec gate par une variable, copie UniCache
+  d une reutilisation desactivee depuis 0.8.142.
+
+Falses pistes fermees par mesure (ne pas rouvrir sans preuve nouvelle) : lecture FIFO directe
+ou mot a mot (gain nul), emission vblank (exacte : 300/5 s, moy 16,68 ms), couture coquille
+(la coquille lit les trames publiees 1 pour 1, couture = flips), cache d unites `bind_for`
+(aucune variation), `unit_view` recreee par draw (deja creee une fois), texture partagee
+D3D11 (handle NT refuse `0x80070057`, handle legacy accepte mais pas d interop HAL exportee
+par wgpu-native livre), frequence de chunk > 400 (voir ci-dessus).
+
+Discipline de mesure associee : l horloge du jeu ne discrimine plus la vitesse quand elle est
+temps reel ; l arbitre est **images nouvelles/s + ms/trame sur 30 s de jeu, capture ouverte**.
+Les flips RSX et les presentations se rapportent separement, jamais melanges. Une fenetre carte
+ou pause qui suit le script de pad se mesure, s ecart, et se remesure apres sortie : on ne la
+cite jamais comme resultat. Le gel de licence au premier lancement (Present1 bloque au boot,
+guéri par terminate + relance) est un artefact connu, a traiter par une relance avant de
+conclure a une regression.
+
