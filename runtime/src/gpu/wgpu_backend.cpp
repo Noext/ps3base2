@@ -1726,6 +1726,7 @@ WGPUSampler sampler_for(const DrawInputs::Texture::RsxSampler& rs, uint32_t unit
     uint32_t h = key.address * 0x9E3779B1u ^ key.control0 * 0x85EBCA77u ^ key.filter * 0xC2B2AE3Du;
     h ^= key.levels * 0x165667B1u ^ (key.shadow ? 0x100u : 0u);
     Memo& m = memo[(h ^ (h >> 16)) & 255u];
+    if (m.valid && m.s && m.k == key) return m.s;  /* 0.8.203.0: memo d abord */
     const auto pit = cache.find(key);
     if (!m.valid) {
         m.k = key;
