@@ -1444,6 +1444,36 @@ static bool ec4c_probe(ppu::Context& ctx) {
     agg[{sec,static_cast<uint32_t>(ctx.lr)}]++;
     return false;
 }
+/* SSX manche 286: entrees des sept fonctions hotes qui appellent
+ * f_00a6c978 pour main (manche 285 : quatre s arretent apres sec4).
+ * Agregees par (seconde, fonction, thread) -- dit si la fonction n est
+ * plus appelee (amont) ou si elle est appelee et sort avant l appel EA.
+ * Les adresses sont celles des sites mesures, pas des chaines d appel.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+template<unsigned ID>
+static bool producer_entry_probe(ppu::Context& ctx) {
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    struct K { int sec; unsigned id; uint32_t th; bool operator<(K const& o) const { return std::tie(sec,id,th) < std::tie(o.sec,o.id,o.th); } };
+    static std::map<K,unsigned long long> agg;
+    static std::mutex m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("producer", "sec=%d fn=%u th=0x%x n=%llu", kk.sec, kk.id, kk.th, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,ID,ctx.thread_id}]++;
+    return false;
+}
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
  * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
@@ -2268,6 +2298,17 @@ void init() {
         add_guard(0x00a70e98, unpackins_probe);
         add_guard(0x00a6d2e0, mainloop_probe);
         add_guard(0x00a6c978, thunkcall_probe);
+        // f_XXX deduites du corps contenant le site, pas du wrapper le plus
+        // proche (manche 286 : premier essai sur f_006f8224 = 0 entree).
+        add_guard(0x006f82c0, producer_entry_probe<1>);
+        add_guard(0x006f9694, producer_entry_probe<2>);
+        add_guard(0x011cb180, producer_entry_probe<3>);
+        add_guard(0x0022d294, producer_entry_probe<4>);
+        add_guard(0x0039a894, producer_entry_probe<5>);
+        add_guard(0x006f9054, producer_entry_probe<6>);
+        add_guard(0x006f8c74, producer_entry_probe<7>);
+        add_guard(0x00d162fc, producer_entry_probe<8>);
+        LOG_INFO("producer", "guards: fn1=0x006f82c0 fn2=0x006f9694 fn3=0x011cb180 fn4=0x0022d294 fn5=0x0039a894 fn6=0x006f9054 fn7=0x006f8c74 fn8=0x00d162fc");
         add_guard(0x00d16f64, thunk2_probe);
         add_guard(0x00d1645c, scanloop_probe);
         add_guard(0x00d16668, scanloop_probe);
