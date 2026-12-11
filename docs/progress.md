@@ -1218,3 +1218,46 @@ haut à gauche. Aucun écran noir, aucune image figée.
 Le profil est `(none)` et le jeu se charge quand même : c'est le comportement
 attendu d'un build sans profil compilé (le lift décide de l'image), et c'est la
 preuve que `unifie` n'a pas besoin d'un profil pour démarrer GTA.
+
+## Milestone: `unifie` contient hle et lego-xbox, et sa suite de tests est verte
+
+**Critère :** les deux branches sont des ancêtres de `unifie` (donc déjà fusionnées),
+et `ctest` rend 100 % sur l'arbre.
+
+```
+$ git rev-parse --short HEAD                 ->  938feccd   (puis f897ed55)
+$ git merge-base --is-ancestor hle-conformite HEAD; echo $?   ->  0
+$ git merge-base --is-ancestor lego-xbox     HEAD; echo $?    ->  0
+$ git rev-list --left-right --count HEAD...hle-conformite     ->  22  0
+$ git rev-list --left-right --count HEAD...lego-xbox          -> 441  0
+$ git diff --name-only HEAD...lego-xbox | wc -l               ->  0
+```
+
+Zéro commit propre à `lego-xbox` ou à `hle-conformite` n'est absent de `unifie`,
+et le diff de fichiers est vide : la fusion est faite, pas à faire.
+
+```
+$ cmake -S . -B linux -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DPS3BASE_GENERATED_DIR=.../out-gta/ppu -DGOWA_SPU_GENERATED_DIR=.../out-gta/spu \
+    -DPS3BASE_SPU_NATIVE_GEN_DIR=.../out-gta/gen/spu
+$ cmake --build linux -j 8
+$ ctest --test-dir linux --output-on-failure -j 4
+100% tests passed, 0 tests failed out of 140
+The following tests did not run:
+	  87 - error_codes_ref (Skipped)
+Total Test time (real) =   7.60 sec
+```
+
+Le seul « non lancé » est `error_codes_ref`, qui sort 77 quand `refs/rpcs3` est absent :
+c'est un skip explicite, pas un vert déguisé.
+
+Deux corrections ont été nécessaires pour arriver à ce vert, toutes deux des défauts
+de l'arbre et non de l'environnement :
+
+- `tests/pad_handlers.cpp` inclut `cellPad.cpp`, qui appelle désormais
+  `gpu::overlay::level/cycle_level/persist` : la cible ne liait pas `overlay.cpp`,
+  donc l'édition de liens échouait. Les quatre symboles sont maintenant déclarés
+  en stubs dans le test, ce qui garde le test centré sur les octets du pad.
+- `tools/check-tests.sh` réclamait un exécutable pour `build_id_generator` et
+  `error_codes_ref`, qui sont des tests Python, pas des cibles compilées. Ils sont
+  ajoutés à sa liste de tests-scripts.
