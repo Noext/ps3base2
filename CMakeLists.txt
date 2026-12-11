@@ -711,6 +711,16 @@ target_include_directories(netctl PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/r
 target_compile_options(netctl PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(netctl PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME netctl COMMAND netctl)
+# osk_event: the cellSysutil callback contract as cellOskDialog raises it --
+# func(status, param, userdata), with the title's pointer in the THIRD slot, and
+# the slot resolved when the queue drains rather than when the event is posted.
+# The module is included and called with a real ppu::Context; the queue and the
+# guest trampoline are local and record their arguments.
+add_executable(osk_event tests/osk_event.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(osk_event PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(osk_event PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(osk_event PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME osk_event COMMAND osk_event)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
