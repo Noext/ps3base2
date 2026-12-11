@@ -307,4 +307,18 @@ continu : 4,93 a 5,38 flips/s sur les fenetres de 30 s 920-1070 s
 EDITE=30 ralentissent). Le titre et le menu principal n'ont pas ete
 photographies : la chaine passe directement du film a la sauvegarde puis
 au niveau.
+## 20. Menu principal photographie (2026-12-11)
+
+Recette RPCS3 reproduite : Cross repetes seulement pour fermer le dialogue
+PSN ; puis aucun appui ~60 s (attract : films 67 -> 73 -> 69, salon avec
+« Press START » en surimpression verticale) ; puis UN seul Start ; puis
+30 s sans appui. Le menu apparait et reste affiche : trois panneaux
+verticaux translucides sur fond de station verte (tuyaux), curseur sur
+le premier panneau (New Game) — scenes f001740 t131,6 a f002100 t140,4
+(distinctes par le curseur), puis stables apres le Cross unique
+(f006060 t335, md5 c76f85d5...). Apres le Cross de New Game, retour a
+l'attract (le Cross arrive apres la fin du film, ou selectionne un
+mode qui relance l'attract) : le journal montre a nouveau 69/73.
+Aucun diff avec RPCS3 constate sur cet ecran : meme fond, meme menu.
+
 
