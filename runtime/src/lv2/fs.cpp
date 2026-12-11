@@ -80,7 +80,13 @@ constexpr uint32_t CELL_ENOTSUP_CODE = 0x80010037;
 bool is_ro(const std::string& guest) {
     std::string g = guest;
     for (auto& ch : g) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    if (g == "/dev_hdd0/game/bces01741" || g.rfind("/dev_hdd0/game/bces01741/", 0) == 0) return true;
+    /* The installed-game mount is read-only for the title that owns it. The id
+     * comes from the environment the package sets, not from a literal. */
+    if (const char* id = std::getenv("PS3BASE_TITLE_ID"); id && *id) {
+        std::string p = "/dev_hdd0/game/";
+        for (const char* c = id; *c; ++c) p += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+        if (g == p || g.rfind(p + "/", 0) == 0) return true;
+    }
     return g.rfind("/dev_bdvd", 0) == 0 || g.rfind("/dev_ps2disc", 0) == 0;
 }
 

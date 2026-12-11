@@ -699,7 +699,7 @@ bool init() {
                 WNDCLASSW wc{};
                 wc.lpfnWndProc = wnd_proc;
                 wc.hInstance = GetModuleHandleW(nullptr);
-                wc.lpszClassName = L"GOWA";
+                wc.lpszClassName = L"ps3base";
                 wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
                 RegisterClassW(&wc);
                 float ws = window_scale();
@@ -711,7 +711,7 @@ bool init() {
                 fit_window(cw, ch, (work.right - work.left) - (frame.right - frame.left), (work.bottom - work.top) - (frame.bottom - frame.top));
                 RECT r{0, 0, cw, ch};
                 AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-                HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+                HWND h = CreateWindowExW(0, L"ps3base", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
                 if (h && want_fullscreen()) toggle_fullscreen(h);
                 { std::lock_guard lk(wm2); g.hwnd = h; }
                 wcv2.notify_all();
@@ -745,7 +745,7 @@ bool init() {
         WNDCLASSW wc{};
         wc.lpfnWndProc = wnd_proc;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"GOWA";
+        wc.lpszClassName = L"ps3base";
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         float ws = window_scale();
@@ -760,7 +760,7 @@ bool init() {
         /* The title is the disc's own (window_title_w reads TITLE from PARAM.SFO);
          * it was hardcoded to the fork's origin game, which is the wrong name on
          * every other title and the wrong name on a console build. */
-        HWND h = CreateWindowExW(0, L"GOWA", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
+        HWND h = CreateWindowExW(0, L"ps3base", ps3base::window_title_w().c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                                  r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (h && want_fullscreen()) toggle_fullscreen(h);
         {

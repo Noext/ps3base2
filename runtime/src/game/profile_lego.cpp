@@ -1,13 +1,11 @@
-/* ps3base -- profil LEGO (profil vide nomme lego).
+/* ps3base -- LEGO Marvel's Avengers identity (image name only).
  *
  * Meme role que profile_gta.cpp : enregistrer le nom du profil pour que
- * main.cpp choisisse l'image "lego" du manifeste au lieu de retourner 1 avant
- * liblv2. Aucun hook, aucune native SPU, aucun self_path : LEGO est servi par
- * le runtime generique.
+ * main.cpp trouve l'image "lego" du manifeste. Identite pure : aucun hook,
+ * aucune native SPU, aucun self_path, aucune variable de reglage -- LEGO est
+ * servi par le runtime generique, exactement comme n'importe quel titre.
  */
 #include "runtime/game_profile.h"
-
-#ifdef PS3BASE_PROFILE_LEGO
 
 namespace {
 
@@ -20,5 +18,3 @@ LegoProfile g_profile;
 game::Registrar g_registrar(&g_profile);
 
 }  // namespace
-
-#endif  // PS3BASE_PROFILE_LEGO

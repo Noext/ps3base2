@@ -98,9 +98,14 @@ void init() {
         if (patch.empty() && want_patch && *want_patch)
             patch = rpcs3_hdd0 + "/game/" + want_patch;
         g_patch = patch;
+        /* The patch/installed game dir is mounted under the id the package
+         * declares, never under a literal: a title id in the source is a game
+         * condition the runtime must not have. */
+        const std::string patch_mount =
+            std::string("/dev_hdd0/game/") + (want_patch && *want_patch ? want_patch : "UNKNOWN");
         g_mounts = {
             {"/dev_bdvd", g_disc},
-            {"/dev_hdd0/game/bces01741", g_patch},
+            {patch_mount, g_patch},
             {"/dev_hdd0", hdd0},
             {"/dev_hdd1", hdd1},
             {"/dev_flash", flash},

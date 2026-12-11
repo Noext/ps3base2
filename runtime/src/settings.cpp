@@ -84,7 +84,7 @@ const std::vector<Option>& options() {
          "A thread created with a higher priority than its creator runs until its first blocking call before the creator continues (the console's rule). Off restores the older behaviour where every child races its creator.", nullptr},
         {"advanced", "record_session", "GOWA_SESSION", Kind::Bool, "0", "Record session for analysis",
          "Writes frame timings, job waits and CPU use to sessions/<date> (a few GB per hour, costs a few FPS).", nullptr},
-        {"advanced", "log_level", "GOWA_LOG", Kind::Choice, "", "Log level", "More detail in gowa.log for bug reports.", "=Normal|debug=Debug|trace=Trace"},
+        {"advanced", "log_level", "GOWA_LOG", Kind::Choice, "", "Log level", "More detail in ps3base.log for bug reports.", "=Normal|debug=Debug|trace=Trace"},
         {"launcher", "show_at_start", nullptr, Kind::Bool, "1", "Show this launcher at start", "Start the game with --launcher to open it anyway.", nullptr},
     };
     return o;
@@ -132,7 +132,7 @@ bool save() {
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) return false;
-        f << "# God of War Ascension PC settings. Environment variables of the same name override these.\n";
+        f << "# ps3base settings. Environment variables of the same name override these.\n";
         std::string section;
         for (const Option& o : options()) {
             if (section != o.section) {

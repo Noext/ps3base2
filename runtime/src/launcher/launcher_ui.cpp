@@ -1,6 +1,7 @@
 #include "launcher_ui.h"
 
 #include "runtime/settings.h"
+#include "runtime/window_title.h"
 
 #include <algorithm>
 #include <array>
@@ -286,12 +287,13 @@ bool frame(Result& result) {
         float iw = left - 20.0f, ih = iw * g_icon.h / std::max(1, g_icon.w);
         ImGui::Image(g_icon.id, ImVec2(iw, ih));
     } else {
+        /* The title shown is the disc's own (PARAM.SFO TITLE), which is what
+         * the console would display. It used to be a literal, which made the
+         * launcher name one game whatever disc was mounted. */
+        const std::string shown = ps3base::window_title();
         if (g_title) ImGui::PushFont(g_title);
-        ImGui::TextColored(kGold, "GOD OF WAR");
+        ImGui::TextColored(kGold, "%s", shown.c_str());
         if (g_title) ImGui::PopFont();
-        if (g_subtitle) ImGui::PushFont(g_subtitle);
-        ImGui::TextColored(ImVec4(0.80f, 0.16f, 0.11f, 1.0f), "A S C E N S I O N");
-        if (g_subtitle) ImGui::PopFont();
     }
     ImGui::Dummy(ImVec2(0, 10));
     ImVec2 line = ImGui::GetCursorScreenPos();

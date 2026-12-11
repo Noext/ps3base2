@@ -52,7 +52,7 @@ bool begin() {
     set_default("GOWA_CRITPATH_FILE", g_dir + "/critpath.bin");
     set_default("GOWA_THREAD_CPU", "1");
     set_default("GOWA_HITCH_DUMP_MS", "150");
-    logging::mirror_to((g_dir + "/gowa.log").c_str());
+    logging::mirror_to((g_dir + "/ps3base.log").c_str());
     LOG_INFO("session", "recording to %s", std::filesystem::absolute(g_dir, ec).string().c_str());
     return true;
 }

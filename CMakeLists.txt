@@ -1794,6 +1794,15 @@ if (Python3_Interpreter_FOUND)
                      ${CMAKE_SOURCE_DIR}/runtime/src)
     set_tests_properties(check_range_extents PROPERTIES
                          FAIL_REGULAR_EXPRESSION "[1-9][0-9]* guard\(s\) too short")
+
+    # A profile carries IDENTITY only. The common runtime must treat every title
+    # the same, like the console does, so no game name, title id, profile macro
+    # or hard-coded image may appear in runtime/src outside runtime/src/game/.
+    # This is a rule that decays in review -- "gowa.log", L"GOWA" and
+    # PS3BASE_PROFILE_GOWA all passed unnoticed -- so it is checked here.
+    add_test(NAME check_no_game_conditions
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_no_game_conditions.py
+             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")
@@ -1922,27 +1931,39 @@ if(PS3BASE_BUILD_UWP_DLL)
                 "${PS3BASE_GENERATED_DIR}/table.cpp"
                 $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
     set_target_properties(ps3base_uwp PROPERTIES OUTPUT_NAME "ps3base_uwp" PREFIX "")
-    # One profile per package, and no game tuning in the common code: the
-    # profile source is compiled HERE, not in the shared object library, and the
-    # package picks which one with PS3BASE_UWP_PROFILE. The UWP entry reads the
-    # two macros: the guest image is named after the profile, and a PSN title
-    # needs its own id to find /dev_hdd0/game/<id>.
-    set(PS3BASE_UWP_PROFILE "gta" CACHE STRING "Game profile compiled into the UWP DLL (gta|lego)")
-    set(PS3BASE_UWP_TITLE_ID "BLES02219" CACHE STRING "Title id of the game packaged as UWP")
+    # IDENTITY, not a game condition. These two values say WHICH image the
+    # package boots and under which id its data lives; they cannot change how
+    # the runtime behaves, and no source file is selected by them. Every
+    # identity in runtime/src/game/ is compiled in, so a build cannot silently
+    # lose one and no `if(game)` appears at configure time -- the runtime picks
+    # the identity by name, exactly as a console reads the disc it was given.
+    set(PS3BASE_UWP_PROFILE "" CACHE STRING "Guest image the UWP package boots (identity only)")
+    set(PS3BASE_UWP_TITLE_ID "" CACHE STRING "Title id of the packaged game (identity only)")
     target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1
         PS3BASE_UWP_PROFILE="${PS3BASE_UWP_PROFILE}"
         PS3BASE_UWP_TITLE_ID="${PS3BASE_UWP_TITLE_ID}")
-    if(PS3BASE_UWP_PROFILE STREQUAL "gta")
-        target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_gta.cpp)
-        set_source_files_properties(runtime/src/game/profile_gta.cpp PROPERTIES
-                                    COMPILE_DEFINITIONS PS3BASE_PROFILE_GTA=1)
-    elseif(PS3BASE_UWP_PROFILE STREQUAL "lego")
-        target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_lego.cpp)
-        set_source_files_properties(runtime/src/game/profile_lego.cpp PROPERTIES
-                                    COMPILE_DEFINITIONS PS3BASE_PROFILE_LEGO=1)
-    else()
-        message(FATAL_ERROR "PS3BASE_UWP_PROFILE must be gta or lego, not '${PS3BASE_UWP_PROFILE}'")
-    endif()
+    # profile_gta.cpp and profile_lego.cpp are excluded from the shared object
+    # library (see GOWA_RUNTIME_SOURCES above), so the UWP target compiles them
+    # itself. profile_gowa.cpp stays in the library and arrives through
+    # $<TARGET_OBJECTS:ps3base_runtime>; adding it here would define it twice.
+    target_sources(ps3base_uwp PRIVATE
+        runtime/src/game/profile_gta.cpp
+        runtime/src/game/profile_lego.cpp)
+    # A profile is identity: a second point of extension is how per-game
+    # behaviour comes back. Fail the configure if one grows one.
+    foreach(_idp runtime/src/game/profile_gta.cpp runtime/src/game/profile_lego.cpp
+                  runtime/src/game/profile_gowa.cpp)
+        file(READ "${CMAKE_SOURCE_DIR}/${_idp}" _idt)
+        foreach(_bad self_path address_hooks install_spu_natives install_ppu_shims)
+            string(FIND "${_idt}" "${_bad}" _idpos)
+            if(NOT _idpos EQUAL -1)
+                message(FATAL_ERROR
+                    "${_idp} overrides ${_bad}: a profile is identity only "
+                    "(runtime/src/game/README.md). A title that needs a fix needs "
+                    "a fix the runtime owes every title.")
+            endif()
+        endforeach()
+    endforeach()
     target_include_directories(ps3base_uwp PRIVATE runtime/include third_party/volk third_party/stb)
     target_compile_options(ps3base_uwp PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
     target_link_libraries(ps3base_uwp PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops

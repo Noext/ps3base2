@@ -24,11 +24,15 @@
  * would silently boot the wrong image: a UWP DLL is one game. CMake sets both
  * (PS3BASE_UWP_PROFILE / PS3BASE_UWP_TITLE_ID); the fallbacks keep a manual
  * build working and are the values of the first package. */
+/* No game-name fallback: CMake always defines both for the UWP target, and a
+ * default here would silently boot some other title's image. Empty means "boot
+ * the first image of the manifest and read the id from its SFO", which is the
+ * generic answer. */
 #ifndef PS3BASE_UWP_PROFILE
-#define PS3BASE_UWP_PROFILE "gta"
+#define PS3BASE_UWP_PROFILE ""
 #endif
 #ifndef PS3BASE_UWP_TITLE_ID
-#define PS3BASE_UWP_TITLE_ID "BLES02219"
+#define PS3BASE_UWP_TITLE_ID ""
 #endif
 
 // The runtime's own entry, renamed by -Dmain=ps3base_main. C++ linkage, so it is
@@ -244,6 +248,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, 
     const int need = int(w * h * 4);
     if (need > dst_bytes) return 0;
     memcpy(dst, px.data(), size_t(need));
+    /* Mark the buffer as a NEW frame before anything else touches it. The
+     * shell presents only when the hash it samples differs, so a still picture
+     * (a menu, a loading screen, a correct scene) would never reach the
+     * television. See stamp_frame() -- one bit, invisible, and it is what makes
+     * "the runtime published a frame" mean "the panel shows it". */
+    gpu::overlay::stamp_frame(dst, size_t(need));
     /* The counter goes into this buffer: the shell uploads it verbatim, so it is
      * the only surface a console actually shows. */
     /* The panel is painted HERE, on the copy this entry returns, for every
@@ -278,7 +288,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env_crt("GOWA_ROOT", writable_dir, L"");
         set_env(L"PS3BASE_PROFILE", L"", wide_profile());
         set_env_crt("PS3BASE_PROFILE", L"", wide_profile());
-        set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
+        set_env(L"PS3BASE_LOG_FILE", writable_dir, L"ps3base.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
         /* GOWA_AUDIO: NOT forced any more. 0.8.282 runs with audio ON (its
          * settings.ini default) and plays; unifie forced it to 0 as an
@@ -304,7 +314,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env_crt("PS3BASE_SYSCALL_THREAD", L"", L"0x1000000");
         set_env(L"GOWA_STATUS", L"", L"1");
         set_env_crt("GOWA_STATUS", L"", L"1");
-        set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
+        set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"ps3base.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
         /* An installed (PSN) title has no disc: its data is the VFS folder
          * below. The runtime reads the starting PARAM.SFO OUTSIDE the VFS (the

@@ -2616,21 +2616,12 @@ static bool loop_entry_probe(ppu::Context& ctx) {
 }
 
 void init() {
-    /* Everything below is title-specific: patches by guest address, job
-     * intercepts, the jobsys edge, the critical-path hooks. A profile with
-     * nothing to declare gets none of it, and its guest runs on the generic
-     * runtime alone. This is the whole point of the seam -- the runtime must
-     * not know a game name, and a foreign disc must not inherit one. */
-    const game::Profile& profile = game::current();
-    for (const game::AddressHook& h : profile.address_hooks()) {
-        LOG_INFO("hooks", "profile '%s': hook %s at 0x%08x",
-                 profile.name(), h.what, h.guest_addr);
-        /* The map holds Hook* values; an address hook is a named watchpoint
-         * with no code of its own, so it registers with a null Hook and the
-         * name is only for the log. */
-        g_hooks[h.guest_addr] = nullptr;
-    }
-    profile.install_ppu_shims();
+    /* Nothing here is selected by the name of the game. The blackbox/watcher
+     * set is an OPERATOR diagnostic, declared by PS3BASE_GAME_HOOKS and its
+     * spec (below); a title's identity has no say in it. A profile used to
+     * register eight watchpoints by guest address here and, because it wrote
+     * them as null entries first, the real spec was then skipped -- it
+     * disabled the diagnostic it was meant to enable. */
     /* Force and call-trace modes need every lifted call to funnel through impl
      * so a return value can be overridden or recorded. They must still honour
      * GOWA_HOOK specs, so the flags are filled and the parse continues. */

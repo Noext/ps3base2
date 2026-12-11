@@ -276,7 +276,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(lvl, "trace")) logging::set_level(logging::Level::Trace);
         else if (!std::strcmp(lvl, "debug")) logging::set_level(logging::Level::Debug);
     }
-    LOG_INFO("main", "GOWA-pc: %u images, %u functions, %u imports, %u exports, root %s", image::image_count, image::function_count, image::import_count, image::export_count, loader::g_root.c_str());
+    LOG_INFO("main", "ps3base: %u images, %u functions, %u imports, %u exports, root %s", image::image_count, image::function_count, image::import_count, image::export_count, loader::g_root.c_str());
 #if defined(PS3BASE_HAVE_WGPU)
     /* PS3BASE_WGPU=1: bring the WebGPU device up beside Vulkan, before any
      * guest code runs. Provenance: the backend comes from explore/rR2 of this
@@ -321,8 +321,11 @@ int main(int argc, char** argv) {
     {
         const char* want_profile = std::getenv("PS3BASE_PROFILE");
         const game::Profile* chosen = want_profile ? game::find(want_profile) : nullptr;
-        if (!chosen && !want_profile && game::profiles_available() == 1)
-            chosen = game::first_profile();
+        /* No count-based auto-selection: "this build has exactly one profile"
+         * is a fact about the BUILD, not about the disc in the drive, and it
+         * used to pick a profile whose image was absent and return 1 before
+         * liblv2. With no profile named, the boot takes image 0 of the
+         * manifest -- the lifted title -- which is what a generic boot wants. */
         game::set_profile(chosen);
         const char* active = game::current().name();
         LOG_INFO("main", "game profile: '%s'%s", active[0] ? active : "(none)",
@@ -358,13 +361,12 @@ int main(int argc, char** argv) {
         ? vfs::disc_sfo().str("TITLE_ID")
         : vfs::patch_sfo().str("TITLE_ID");
     if (title_id.empty()) title_id = vfs::disc_sfo().str("TITLE_ID");
-    std::string self_path = profile.self_path(title_id);
-    if (self_path.empty()) {
+    std::string self_path = [&] {
         const std::string dir = vfs::patch_sfo().strings.empty()
             ? std::string("/dev_bdvd/PS3_GAME/USRDIR")
             : "/dev_hdd0/game/" + (title_id.empty() ? std::string("UNKNOWN") : title_id) + "/USRDIR";
-        self_path = dir + "/" + (want ? want : "EBOOT") + ".SELF";
-    }
+        return dir + "/" + (want ? want : "EBOOT") + ".SELF";
+    }();
     std::vector<std::string> arg_list = {self_path};
     if (const char* extra = std::getenv("GOWA_ARGS")) {
         std::string e = extra;

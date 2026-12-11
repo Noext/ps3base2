@@ -19,6 +19,7 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace gpu::overlay {
@@ -61,5 +62,20 @@ void syscall_slow(uint32_t number, uint64_t us);
 
 /* Draw the overlay into the BGRA frame the host presents. Cheap when off. */
 void draw_frame(uint8_t* bgra, unsigned w, unsigned h);
+
+/* Make the buffer count as a NEW frame for the shell's presentation gate.
+ *
+ * The UWP shell (Grove.exe, precompiled and shared with the reference package)
+ * hashes the buffer -- one byte every 4096 starting at 0, plus the last 64 --
+ * and calls Present only when that hash changed; it also skips the very first
+ * reading. A still picture therefore never reaches the television: the guest
+ * keeps flipping, the panel keeps its initial black, and that is
+ * indistinguishable from a rendering failure.
+ *
+ * Toggling one bit of the first byte -- sampled, one LSB of the top-left pixel,
+ * invisible -- makes each new guest frame (and, when the guest is idle, each
+ * 250 ms) count as new. Common to every title: it says nothing about what is
+ * in the frame, only that it is a fresh one. */
+void stamp_frame(uint8_t* bgra, size_t bytes);
 
 }  // namespace gpu::overlay

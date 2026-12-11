@@ -424,6 +424,37 @@ double cpu_percent() {
 
 /* ---- the frame --------------------------------------------------------- */
 
+void stamp_frame(uint8_t* bgra, size_t bytes) {
+    /* The shell's presentation gate compares a 64-bit hash of this buffer with
+     * the previous reading -- one byte every 4096, starting at 0, plus the last
+     * 64 -- and calls Present only when it differs; it also drops the very
+     * first reading (reads > 1). A still picture therefore never reaches the
+     * television: the guest flips at 30 Hz, the panel keeps its initial black,
+     * and the two are indistinguishable from a failed render.
+     *
+     * Toggling the low bit of byte 0 makes each new guest frame count as new.
+     * Byte 0 is sampled by the gate and is one bit of the top-left pixel's blue
+     * channel, so it is invisible. When the guest is idle the same bit is
+     * toggled every 250 ms, which also covers the first frame: the panel shows
+     * the newest published frame within a quarter second, whatever the title.
+     * This is a property of how the console presents, not of any game. */
+    if (!bgra || bytes == 0) return;
+    static uint64_t seen = ~0ull;
+    static bool bit = false;
+    static std::chrono::steady_clock::time_point last{};
+    const uint64_t flips = lv2::rsx_flip_count();
+    const auto now = std::chrono::steady_clock::now();
+    const bool new_frame = flips != seen;
+    const bool tick = last.time_since_epoch().count() == 0 ||
+                      std::chrono::duration<double>(now - last).count() >= 0.25;
+    if (!new_frame && !tick) return;
+    seen = flips;
+    last = now;
+    bit = !bit;
+    bgra[0] = uint8_t((bgra[0] & 0xFEu) | (bit ? 1u : 0u));
+}
+
+
 void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
     const int lvl = current();
     if (lvl <= 0 || !bgra || w < 240 || h < 80) return;

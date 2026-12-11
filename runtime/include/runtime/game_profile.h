@@ -1,71 +1,52 @@
 /* ps3base -- the game profile.
 
- * One type describes everything a title-specific layer may contribute to the
- * boot. The generic runtime never names a game; it asks the profile, and the
- * profile is empty for a title that has nothing extra to say.
+ * A profile carries IDENTITY ONLY: which guest image to boot, and under which
+ * title id its data lives. That is the whole contract, and it is deliberate.
  *
- * What lives behind this interface is exactly what does NOT generalise:
+ * The runtime must behave identically for every title, the way the console
+ * does: one loader, one LV2, one VFS, one RSX, one SPU. There is no
+ * "if this game" anywhere in runtime/src, and no profile may add one. If a
+ * title needs a fix, the runtime is wrong FOR EVERY TITLE and the fix belongs
+ * in the generic code -- never behind a title check.
  *
- *   - the guest image name and its disc metadata,
- *   - the sysutil/disc paths the CRT is handed,
- *   - hooks registered by guest address (patches, job intercepts, watchpoints),
- *   - SPU job natives, which are handwritten rewrites of one title's own jobs.
- *
- * Everything else -- the loader, the LV2 kernel, the VFS, PPU and SPU
- * execution, the RSX front end -- is generic and must stay so. If a change to
- * the runtime needs to know a title's name, it belongs here instead.
+ * Consequences of the rule, recorded here because they were learned the hard
+ * way:
+ *   - a profile cannot install hooks by guest address: a console has no
+ *     per-title patch list, and a watchpoint is an operator diagnostic that
+ *     belongs in a declarative file, not in a title's identity;
+ *   - a profile cannot install SPU natives: handwritten rewrites of one
+ *     title's jobs are lift artefacts, selected by their code, not by the
+ *     name of the game being booted;
+ *   - a profile cannot choose argv[0] or the disc-vs-installed path: those
+ *     follow the SFO metadata of the image actually loaded.
  */
 #ifndef PS3BASE_GAME_PROFILE_H
 #define PS3BASE_GAME_PROFILE_H
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace game {
-
-/* A hook the profile installs before the guest runs. `guest_addr` is a guest
- * text address; `what` is for the log. Returning false leaves it uninstalled,
- * so a profile whose addresses do not match the loaded image degrades to doing
- * nothing rather than faulting. */
-struct AddressHook {
-    uint32_t guest_addr;
-    const char* what;
-};
 
 class Profile {
 public:
     virtual ~Profile() = default;
 
-    /* Short identifier: matches the image name in recomp/images.json. */
+    /* Short identifier: matches the image name in recomp/images.json. This is
+     * the only thing the runtime asks, and it names no behaviour. */
     virtual const char* name() const = 0;
 
-    /* The guest path handed to the CRT as argv[0]. Empty means "derive it from
-     * the disc metadata", which is what a generic boot wants. */
-    virtual std::string self_path(const std::string& title_id) const
-    {
-        (void)title_id;
-        return {};
-    }
-
-    /* Address-keyed hooks. Empty for a generic title. */
-    virtual std::vector<AddressHook> address_hooks() const { return {}; }
-
-    /* Install the title's SPU job natives. Called once, lazily, by the first
-     * SPU thread. A generic title installs nothing and its SPU work is AOT
-     * lifted like any other code. */
-    virtual void install_spu_natives() const {}
-
-    /* Extra PPU work before the guest starts, if the title needs a shim.
-     * Default: nothing. */
-    virtual void install_ppu_shims() const {}
+    /* The title id the data tree is keyed on, when the profile knows it ahead
+     * of the SFO. Empty means "read it from the image's PARAM.SFO", which is
+     * what a generic boot does. */
+    virtual const char* title_id() const { return ""; }
 };
 
 /* The profile in force. Never null: an empty profile is the default. */
 const Profile& current();
 void set_profile(const Profile* p);
 
-/* The empty profile -- what a title with no special layer gets. */
+/* The empty profile -- what a title with no identity layer gets. */
 const Profile& empty_profile();
 
 /* Register a profile at static-init time. One file per title does this; adding
@@ -78,8 +59,7 @@ struct Registrar {
  * with exist; anything else gets the empty one. */
 const Profile* find(const std::string& name);
 
-/* How many profiles this build compiled in, and the first of them. A build
- * with exactly one does not need the operator to name it. */
+/* How many profiles this build compiled in, and the first of them. */
 unsigned profiles_available();
 const Profile* first_profile();
 

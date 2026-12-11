@@ -44,7 +44,7 @@ void mirror_to(const char* path) {
     if (!g_mirror) return;
     if (g_file) {
         std::fflush(g_file);
-        if (FILE* f = std::fopen("gowa.log", "r")) {
+        if (FILE* f = std::fopen("ps3base.log", "r")) {
             char buf[65536];
             size_t n;
             while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) std::fwrite(buf, 1, n, g_mirror);
@@ -67,10 +67,10 @@ void write(Level level, const char* channel, const char* fmt, ...) {
     std::lock_guard lk(g_lock);
     if (!g_file) {
         // PS3BASE_LOG_FILE exists for hosts whose working directory is read-only:
-        // a packaged app cannot create gowa.log beside itself, and a log that
+        // a packaged app cannot create the log beside itself, and a log that
         // silently goes nowhere is worse than none.
         const char* path = std::getenv("PS3BASE_LOG_FILE");
-        g_file = std::fopen(path && *path ? path : "gowa.log", "w");
+        g_file = std::fopen(path && *path ? path : "ps3base.log", "w");
     }
     char line[2300];
     int n = std::snprintf(line, sizeof line, "%s %10.6f [%5u] %s: %s\n", tag(level), t, host::tid(), channel, msg);

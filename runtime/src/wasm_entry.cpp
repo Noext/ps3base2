@@ -116,9 +116,16 @@ int main(int argc, char** argv) {
      * "lifted code runs" from "the title starts": load the two images the boot
      * needs, create the main guest thread on liblv2's entry, build the CRT argv on
      * that thread's stack, and start it. */
-    const int game = loader::find_image("mc");
+    /* The title image is the first NOT-PRX entry of the manifest, the same
+     * rule main.cpp applies (there the title is index 0). Naming a game here
+     * was the last place the boot spelled a title, and it is not needed: the
+     * generated table already orders the title first. getenv is inert under
+     * wasm, so PS3BASE_PROFILE is not an option for this entry. */
+    int game = -1;
+    for (uint32_t i = 0; i < image::image_count; i++)
+        if (!image::images[i].prx) { game = int(i); break; }
     const int lv2 = loader::find_image("liblv2");
-    std::printf("ps3base-wasm: images mc=%d liblv2=%d of %u\n", game, lv2, image::image_count);
+    std::printf("ps3base-wasm: images title=%d liblv2=%d of %u\n", game, lv2, image::image_count);
     if (game < 0 || lv2 < 0) {
         std::printf("ps3base-wasm: image table incomplete\n");
         return 1;
@@ -343,9 +350,11 @@ int main(int argc, char** argv) {
          * header to show the loader reads through the hook rather than fopen. */
         std::printf("ps3base-wasm: %u images in the table, provider %s\n", image::image_count,
                     files::has_provider() ? "installed" : "absent");
-        const int game = loader::find_image("mc");
+        int game = -1;
+        for (uint32_t i = 0; i < image::image_count; i++)
+            if (!image::images[i].prx) { game = int(i); break; }
         const int lv2 = loader::find_image("liblv2");
-        std::printf("ps3base-wasm: mc=%d liblv2=%d\n", game, lv2);
+        std::printf("ps3base-wasm: title=%d liblv2=%d\n", game, lv2);
         if (game >= 0) {
             std::vector<uint8_t> data = files::read(loader::host_path(image::images[game].file));
             std::printf("ps3base-wasm: mc data %zu bytes\n", data.size());

@@ -7,6 +7,7 @@
 #include "runtime/vfs.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -148,7 +149,20 @@ bool write_guest_file(const std::string& guest, const std::vector<uint8_t>& byte
  * "/dev_bdvd/PS3_GAME/" (System.cpp:1710, :1972, :2690), so the two coincide
  * and the GD fallback is the same path. */
 bool read_trp(const std::string& trp_name, std::vector<uint8_t>& out) {
-    return read_guest_file("/dev_bdvd/PS3_GAME/TROPDIR/" + trp_name + "/TROPHY.TRP", out);
+    /* Two spellings, because the runtime boots a disc image AND an installed
+     * PSN title. RPCS3 carries the same pair. The disc path was the only one
+     * tried, so a title installed under /dev_hdd0/game/<id> -- which stores its
+     * TROPDIR beside PARAM.SFO -- reported CONF_DOES_NOT_EXIST and never
+     * registered its trophies, with no other symptom. The id is the one the
+     * package declares; nothing here names a game. */
+    if (read_guest_file("/dev_bdvd/PS3_GAME/TROPDIR/" + trp_name + "/TROPHY.TRP", out))
+        return true;
+    if (const char* id = std::getenv("PS3BASE_TITLE_ID"); id && *id) {
+        const std::string installed =
+            std::string("/dev_hdd0/game/") + id + "/TROPDIR/" + trp_name + "/TROPHY.TRP";
+        if (read_guest_file(installed, out)) return true;
+    }
+    return false;
 }
 
 /* Load the installed trophy data of a context: TROPUSR.DAT next to
