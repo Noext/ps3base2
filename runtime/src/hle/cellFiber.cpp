@@ -766,10 +766,12 @@ static ModuleOverride g_fiber_override("libfiber.sprx", hle_enabled);
  * structure untouched and a single log for the whole process -- a success for
  * something that never ran. CELL_ENOSYS (0x80010003) is the honest answer, not
  * a member of the fiber error space: inventing one would be the E4 mistake the
- * cellSpurs audit already recorded. Two related exports are NOT refused --
+ * cellSpurs audit already recorded. ONE export is NOT refused:
  * _cellFiberPpuUtilWorkerControlAttributeInitialize writes the 384-byte
- * defaults and cellFiberPpuHasRunnableFiber is computable from our own table --
- * they are left to the next lot rather than answered with a lie. */
+ * defaults, and refusing it would be a lie where the body already exists three
+ * times. cellFiberPpuHasRunnableFiber IS refused here: it is computable on our
+ * own table (State::Ready/Suspended), and implementing it is the next step --
+ * not a correction of this block (audit/fiber-refusals.md). */
 namespace {
 constexpr int32_t FIBER_ENOSYS = static_cast<int32_t>(0x80010003);
 }
