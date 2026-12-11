@@ -4114,7 +4114,7 @@ void draw(const DrawInputs& in) {
         StageTimer _sb(&t_bind_for_us);
         if (!bind_for(in)) return;
     }
-    const auto t_bind_end = std::chrono::steady_clock::now();  /* 0.8.132.0 sonde tail */
+    const auto t_bind_end = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 sonde tail gatee */
     if (ledger_probe_on) prof.ttail_bind += ms_tail(t3, t_bind_end);  /* 0.8.132.0: probe + bind_for */
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
@@ -4141,10 +4141,10 @@ void draw(const DrawInputs& in) {
         wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
     }
 
-    const auto t4 = std::chrono::steady_clock::now();
+    const auto t4 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
     if (ledger_probe_on) prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
-    {
+    if (ledger_probe_on) {
         static double td = 0;
         static uint64_t nd = 0;
         static auto tlastd = std::chrono::steady_clock::now();
@@ -4155,11 +4155,11 @@ void draw(const DrawInputs& in) {
             std::fprintf(stderr, "wgpu: drawcall %.3f ms per DrawIndexed over %llu draws\n", td / double(nd), (unsigned long long)nd);
             td = 0; nd = 0; tlastd = t5;
         }
-    }
+    }  /* 0.8.216.0 sonde drawcall gatee */
     static uint64_t issued = 0;
     if (issued++ < 3) std::fprintf(stderr, "wgpu: issued DrawIndexed(%u, 1, 0, %d, 0)\n", in.index_count, in.base_vertex);
     {
-        const auto t_end = std::chrono::steady_clock::now();
+        const auto t_end = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
         if (ledger_probe_on) lg_tail_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t_end - t3).count()), std::memory_order_relaxed);
         lg_after_tail = t_end;
         if (ledger_probe_on) prof.ttail += ms_tail(t3, t_end);  /* 0.8.215.0 */
