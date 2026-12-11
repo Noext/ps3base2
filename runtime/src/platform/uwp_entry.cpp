@@ -275,6 +275,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
+     * position des draws d'ombre. Journal seul, aucun effet de rendu. */
+    SetEnvironmentVariableW(L"GOWA_PASS_TRACE", L"1");
+    _putenv_s("GOWA_PASS_TRACE", "1");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");

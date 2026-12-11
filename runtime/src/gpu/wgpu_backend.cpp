@@ -726,6 +726,13 @@ const TargetKey* g_cur_target_key = nullptr;
  * MissingPipeline and wgpu-native panics inside QueueSubmit (measured in
  * stderr.log of 0.8.67.0: thread stops, panel frozen). */
 WGPURenderPipeline g_cur_pipeline = nullptr;
+/* 0.8.276.0 PASSTRACE (diagnostic ombres): liste des passes ouvertes (cible
+ * couleur, image depth, loadOp) + position des draws d'ombre, pour verifier si
+ * la passe des ombres a bien le depth de la scene et son contenu, ou si une
+ * nouvelle passe/cible a efface le depth (1.0) juste avant. Muet sans
+ * GOWA_PASS_TRACE. */
+bool pass_trace_on() { static const bool on = std::getenv("GOWA_PASS_TRACE") != nullptr; return on; }
+std::atomic<uint32_t> g_passtrace_n{0};
 /* 0.8.262.0: etat dynamique deja pose dans la passe courante. WebGPU repond
  * a chaque SetPipeline/SetBlendConstant par une validation + un appel FFI;
  * les draws consecutifs partagent tres souvent le meme programme et la meme
@@ -866,6 +873,10 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key) {
         WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(enc, &rp);
         wgpuRenderPassEncoderEnd(p);
         wgpuRenderPassEncoderRelease(p);
+        if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300)
+            LOG_INFO("passtrace", "NEWDEPTH+CLEAR depth %p off 0x%x %ux%u df %u draw %llu (depthLoadOp Clear 1.0)",
+                     (void*)g.depth, unsigned(key.offset), unsigned(width), unsigned(height),
+                     unsigned(key.depth_format), (unsigned long long)s.draws);
         /* The clear stays in the frame encoder: no finish, no QueueSubmit. */
         const auto make_end = std::chrono::steady_clock::now();
         const uint64_t clear_total_us = seg_us(clear_begin, make_end);
@@ -908,6 +919,16 @@ void begin_pass() {
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
     g.pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
+    if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300) {
+        static WGPUTexture last_depth = nullptr;
+        const bool newd = (g.depth != last_depth);
+        last_depth = g.depth;
+        LOG_INFO("passtrace", "BEGINPASS draw %llu tgt 0x%x cf %u df %u %ux%u | depth %p new %u | loadOp Load",
+                 (unsigned long long)s.draws,
+                 g_cur_target_key ? unsigned(g_cur_target_key->offset) : 0u,
+                 unsigned(g.color_format), unsigned(g.depth_format),
+                 unsigned(g.width), unsigned(g.height), (void*)g.depth, newd ? 1u : 0u);
+    }
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
     static uint64_t passes = 0;
@@ -4043,6 +4064,13 @@ void draw(const DrawInputs& in) {
     const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     begin_pass();
     if (!g.pass) return;
+    if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300 &&
+        in.blend_enable && !in.depth_write && in.index_count > 6 && in.depth_compare != 8u) {
+        LOG_INFO("passtrace", "SHADOW draw %llu pass %p depth %p tgt 0x%x df %u cmp %u idx %u",
+                 (unsigned long long)s.draws, (void*)g.pass, (void*)g.depth,
+                 unsigned(in.target_offset), unsigned(in.depth_format),
+                 unsigned(in.depth_compare), unsigned(in.index_count));
+    }
     if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
         wgpuRenderPassEncoderSetPipeline(g.pass, p);
         g_cur_pipeline = p;
