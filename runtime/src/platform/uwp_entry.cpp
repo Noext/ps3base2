@@ -274,18 +274,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * cellMSCoreRoutingInit (0x1673f64) parce que l'octet « MultiStream
          * initialise » a 0x2235998 vaut 0. On surveille les ecritures de cette
          * ligne et l'etat des threads. A retirer une fois la cause nommee. */
-        set_env(L"PS3BASE_CODEWATCH", L"", L"1");
-        set_env_crt("PS3BASE_CODEWATCH", L"", L"1");
-        set_env(L"PS3BASE_BLOCKWATCH", L"", L"2235700-2235c00");
-        set_env_crt("PS3BASE_BLOCKWATCH", L"", L"2235700-2235c00");
-        set_env(L"PS3BASE_CENSUS", L"", L"1");
-        set_env_crt("PS3BASE_CENSUS", L"", L"1");
-        set_env(L"PS3BASE_CENSUS_AT", L"", L"2");
-        set_env_crt("PS3BASE_CENSUS_AT", L"", L"2");
-        set_env(L"PS3BASE_CENSUS_CALLS", L"", L"1");
-        set_env_crt("PS3BASE_CENSUS_CALLS", L"", L"1");
-        set_env(L"PS3BASE_CODEWATCH_MAX", L"", L"20");
-        set_env_crt("PS3BASE_CODEWATCH_MAX", L"", L"20");
+        set_env(L"PS3BASE_SYSCALL_LOG", L"", L"300");
+        set_env_crt("PS3BASE_SYSCALL_LOG", L"", L"300");
+        set_env(L"PS3BASE_SYSCALL_AFTER", L"", L"0.4");
+        set_env_crt("PS3BASE_SYSCALL_AFTER", L"", L"0.4");
+        set_env(L"PS3BASE_SYSCALL_THREAD", L"", L"0x1000000");
+        set_env_crt("PS3BASE_SYSCALL_THREAD", L"", L"0x1000000");
         set_env(L"GOWA_STATUS", L"", L"1");
         set_env_crt("GOWA_STATUS", L"", L"1");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
