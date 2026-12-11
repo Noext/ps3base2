@@ -120,8 +120,30 @@ if [ "$VERIFY" = "1" ]; then
         die "EBOOT.elf missing or wrong in bin/gta (got $got_eboot, want $want_eboot): test INVALID"
     fi
     echo "bin/gta/EBOOT.elf: ok ($got_eboot)"
-    lstate=$(curl -sS -k -m 30 "$base/api/filesystem/apps/files?knownfolderid=LocalAppData&packagefullname=$PACKAGE_FULL&path=%5CLocalState" | \
-        python3 -c "import sys,json;d=json.load(sys.stdin);print('%d'%(sum(i.get('FileSize',0) for i in d.get('Items',[]))/1048576))" 2>/dev/null || echo "?")
+    # Total LocalState, subdirectories included: the quota is on the whole
+    # folder, and a root-only sum hid the second copy of the game data.
+    lstate=$(python3 - "$base" "$PACKAGE_FULL" <<'PY'
+import sys, json, ssl, urllib.request, urllib.parse
+base, pkg = sys.argv[1], sys.argv[2]
+ctx = ssl._create_unverified_context()
+def ls(path):
+    u = (base + '/api/filesystem/apps/files?knownfolderid=LocalAppData&packagefullname='
+         + pkg + '&path=' + urllib.parse.quote(path, safe=''))
+    return json.load(urllib.request.urlopen(u, context=ctx, timeout=20)).get('Items', [])
+total = 0
+def walk(path, depth):
+    global total
+    if depth > 3: return
+    for i in ls(path):
+        if i.get('Type') == 16:
+            walk(i.get('SubPath', ''), depth + 1)
+        else:
+            total += i.get('FileSize', 0) or 0
+walk('\\LocalState', 0)
+print(total // (1024 * 1024))
+PY
+)
+    [ -n "$lstate" ] || lstate="?"
     echo "LocalState: $lstate MiB"
     case "$lstate" in
         ''|'?') echo "WARNING: LocalState size unreadable" ;;
