@@ -3005,7 +3005,7 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)t_rsz_clearsub_us.load(std::memory_order_relaxed));
             }
         }
-    const auto bf_t0 = std::chrono::steady_clock::now();  /* 0.8.133.0 sonde */
+    const auto bf_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.220.0 sonde ventilee gatee */
     /* One bind group per draw. EVERY binding of the layout is filled: WebGPU
      * rejects a group that leaves a declared binding empty, which is what made
      * the first version invalid ("BindGroup with ... is invalid") and aborted the
@@ -3095,8 +3095,7 @@ bool bind_for(const DrawInputs& in) {
             e.size = bgc ? kWindow : size;
             be.push_back(e);
         }
-        { const auto bf_tu = std::chrono::steady_clock::now();
-          t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }
+        if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
         WGPUSampler dsampler = dummy_sampler();
         /* FINAL-BIND STATE, per unit, for the world draws. The capture shows a
@@ -3156,9 +3155,9 @@ bool bind_for(const DrawInputs& in) {
             }
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
                 if (unit < 16) { ust[unit] = 1; ufmt[unit] = in.texture[unit].vk_format; uw[unit] = in.texture[unit].width; uh[unit] = in.texture[unit].height; }
-                const auto bf_up0 = std::chrono::steady_clock::now();
+                const auto bf_up0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
                 WGPUTexture uploaded = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D);
-                t_bf_upload_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_up0).count()), std::memory_order_relaxed);
+                if (ledger_probe_on) t_bf_upload_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_up0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
                 n_bf_upload_calls.fetch_add(1, std::memory_order_relaxed);  /* 0.8.133.0 */
                 if (!uploaded) {
                     /* LOG ONLY: the binding stays exactly as before (the unit keeps
@@ -3350,10 +3349,7 @@ bool bind_for(const DrawInputs& in) {
         /* With the flag on, the group depends only on the texture/sampler set.
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
-        { const auto bf_tn = std::chrono::steady_clock::now();
-          /* units = tout sauf les uniforms, y compris l upload chronometre
-           * separement ci-dessus (double comptage assume, lu en ratio). */
-          t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }
+        if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
         std::string bkey;  /* 0.8.133.0 borne cachekey */
         if (bgc) {
             bkey.reserve(be.size() * sizeof(uint64_t));
@@ -3370,17 +3366,15 @@ bool bind_for(const DrawInputs& in) {
              * passent au SetBindGroup du hit (dyn.data()). Le ring reste
              * invalide par clear_bind_cache a chaque remplacement. */
             (void)dyn;
-            const auto bf_ck0 = std::chrono::steady_clock::now();
+            const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             auto cit = g_bg_cache.find(bkey);
-            t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);
+            if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
             n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
             n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
             if (cit != g_bg_cache.end()) {
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                { const auto bf_s0 = std::chrono::steady_clock::now();
-                  wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());
-                  t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); }
+                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second, 4, dyn.data());  /* 0.8.220.0 */
                 return true;
             }
         }
