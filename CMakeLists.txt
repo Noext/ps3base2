@@ -1398,6 +1398,15 @@ add_executable(np tests/np.cpp)
 target_include_directories(np PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(np PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME np COMMAND np)
+# np_restants: the eleven remaining sceNp imports that have a complete offline
+# contract (friend presence, DRM availability, lookup abort/small storage,
+# entitlements, signin id, sub-signout, profile GUI, score ctx/term). Each answers
+# what an offline console answers, with the code the reference returns.
+add_executable(np_restants tests/np_restants.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(np_restants PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(np_restants PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(np_restants PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME np_restants COMMAND np_restants)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context
