@@ -1,10 +1,12 @@
 /* ps3base -- cellPamf, the PS3 media container (PAMF).
  *
- * Fiche docs/conformite/scan/pamf-impl.md. This first commit is the probe only:
- * GetHeaderSize, which is what a title calls to recognise the container and
- * learn where its data block starts. The stream table (ReaderInitialize,
- * GetNumberOfStreams, the six stream calls) follows in the next commit; the
- * point of separating them is that this one is small enough to test exactly.
+ * Fiche docs/conformite/scan/pamf-impl.md and scan/pamf-offsets.md. All 18 NIDs
+ * imported by a game or by libsail are implemented (8 by the lego EBOOT, 10 more
+ * by libsail.sprx); the seven left are NIDs nobody imports and they answer
+ * CELL_ENOSYS by name rather than falling through to r3 = 0.
+ *
+ * GetHeaderSize is what a title calls first, to recognise the container and
+ * learn where its data block starts; the stream table follows.
  *
  * Header layout, from the reference's PamfHeader (cellPamf.h:418-430):
  *   0x00 magic "PAMF", 0x04 version "0040" or "0041",
@@ -409,7 +411,8 @@ HLE_FUNC(cellPamf, cellPamfReaderGetStreamInfo) {
  * :167).
  */
 namespace {
-constexpr int32_t PAMF_UNKNOWN_STREAM = static_cast<int32_t>(0x80610506);
+/* 0x80610506 is UNKNOWN_STREAM: defined by the module but returned by none of
+ * the functions implemented here, so it is not declared. */
 constexpr int32_t PAMF_EP_NOT_FOUND = static_cast<int32_t>(0x80610507);
 constexpr int32_t PAMF_NOT_AVAILABLE = static_cast<int32_t>(0x80610508);
 constexpr uint32_t ATTRIBUTE_MINIMUM_HEADER = 2;
