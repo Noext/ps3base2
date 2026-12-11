@@ -396,3 +396,39 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyReq) {
 }
 
 }  // namespace hle
+
+/* --- the sixteen imports this module does not implement ------------------
+ * The store is unavailable on this runtime, and for the calls below the
+ * reference has no body at all. They used to fall through to the unresolved
+ * branch, which answers r3 = 0 (CELL_OK) once and says nothing: a title asking
+ * for a product list got a success and an empty result it could not parse.
+ * CELL_ENOSYS names them instead. The rest of the module keeps the console's
+ * own answers -- SERVER_MAINTENANCE for the store calls that do have one --
+ * because those are the console's answers, not stubs. */
+namespace {
+constexpr int32_t COM2_ENOSYS = static_cast<int32_t>(0x80010003);
+}
+
+#define COM2_REFUSAL(export)                                                   \
+    static void com2_refuse_##export(ppu::Context& c, uint8_t*) {              \
+        LOG_WARN("sceNpCommerce2", #export ": not implemented -> CELL_ENOSYS");\
+        hle::ret(c, COM2_ENOSYS);                                                   \
+    }                                                                          \
+    static hle::Reg com2_reg_##export("sceNpCommerce2", #export, com2_refuse_##export)
+COM2_REFUSAL(sceNpCommerce2DestroyGetProductInfoListResult);
+COM2_REFUSAL(sceNpCommerce2DoCheckoutFinishAsync);
+COM2_REFUSAL(sceNpCommerce2DoCheckoutStartAsync);
+COM2_REFUSAL(sceNpCommerce2DoDlListFinishAsync);
+COM2_REFUSAL(sceNpCommerce2DoDlListStartAsync);
+COM2_REFUSAL(sceNpCommerce2DoProductBrowseFinishAsync);
+COM2_REFUSAL(sceNpCommerce2DoProductBrowseStartAsync);
+COM2_REFUSAL(sceNpCommerce2DoProductCodeFinishAsync);
+COM2_REFUSAL(sceNpCommerce2DoProductCodeStartAsync);
+COM2_REFUSAL(sceNpCommerce2GetBGDLAvailability);
+COM2_REFUSAL(sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult);
+COM2_REFUSAL(sceNpCommerce2GetProductInfoListCreateReq);
+COM2_REFUSAL(sceNpCommerce2GetProductInfoListGetResult);
+COM2_REFUSAL(sceNpCommerce2GetProductInfoListStart);
+COM2_REFUSAL(sceNpCommerce2InitGetProductInfoListResult);
+COM2_REFUSAL(sceNpCommerce2SetBGDLAvailability);
+
