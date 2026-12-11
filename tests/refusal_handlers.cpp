@@ -161,6 +161,10 @@ int main() {
               "past both comparisons the target threads do not exist -> CELL_ENOSYS, not 0");
         CHECK(call("cellUsbd", "cellUsbdRegisterExtraLdd", ctx, b, 0, 0, 0) == TEST_ENOSYS,
               "RegisterExtraLdd stays a refusal: sc 559 is absent here");
+        /* ... but its ARGUMENT is validated first, as the firmware does: a null
+         * ldd is INVALID_ARGUMENT, not ENOSYS (audit/usbd-refus.md). */
+        CHECK(call("cellUsbd", "cellUsbdRegisterExtraLdd", ctx, 0, 0, 0, 0) == 0x80110004u,
+              "a null ldd -> INVALID_ARGUMENT (0x80110004) before the missing syscall");
 
         CHECK(call("cellUsbd", "cellUsbdEnd", ctx, 0, 0, 0, 0) == 0, "cellUsbdEnd -> CELL_OK");
         CHECK(call("cellUsbd", "cellUsbdOpenPipe", ctx, b, 0, 0, 0) == 0x80110001u,

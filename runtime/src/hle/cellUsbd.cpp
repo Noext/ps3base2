@@ -139,8 +139,14 @@ HLE_FUNC(cellUsbd, cellUsbdSetThreadPriority2) {
 /* RegisterExtraLdd answers 0 in the firmware, but only after sc 559
  * (sys_usbd_register_extra_ldd), which does not exist here. A registered LDD is
  * state someone must hold; answering 0 would claim it is held. */
+/* RegisterExtraLdd(ldd, ...): the firmware validates its ARGUMENT first
+ * (null -> 0x80110004) and only then reaches sc 559. Refusing before the check
+ * answered ENOSYS for a call the console rejects with a different code
+ * (audit/usbd-refus.md). The success path still needs sc 559, which this runtime
+ * does not implement: a table and a lock, ~8 lines, measured feasible. */
 HLE_FUNC(cellUsbd, cellUsbdRegisterExtraLdd) {
     if (!gate(ctx)) return;
+    if (!a32(ctx, 0)) return ret(ctx, E_INVALID_ARGUMENT);
     LOG_WARN("cellUsbd", "cellUsbdRegisterExtraLdd: sys_usbd_register_extra_ldd is absent -> CELL_ENOSYS");
     ret(ctx, USBD_ENOSYS);
 }
