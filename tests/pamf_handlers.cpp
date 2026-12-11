@@ -189,6 +189,22 @@ int main() {
               "size below the structure -> INVALID_ARG");
     }
 
+    /* ---- 8. StreamTypeToEsFilterId: be32 at 0x00 and 0x04 ---------------- */
+    {
+        const uint32_t es = vm::alloc(vm::Region::Stack, 0x20, 0x10);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfStreamTypeToEsFilterId, 0 /*AVC*/, 2, es)) == 0,
+              "StreamTypeToEsFilterId(AVC, ch 2) -> CELL_OK");
+        CHECK(vm::read32(es + 0x00) == 0xe0, "filterIdMajor is 0xe0 for AVC, big-endian at 0x00");
+        CHECK(vm::read32(es + 0x04) == 0x02, "filterIdMinor is the channel, at 0x04");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfStreamTypeToEsFilterId, 3 /*LPCM*/, 1, es)) == 0,
+              "StreamTypeToEsFilterId(LPCM, ch 1) -> CELL_OK");
+        CHECK(vm::read32(es + 0x00) == 0xbd, "LPCM major is 0xbd");
+        CHECK(vm::read32(es + 0x04) == 0x41, "LPCM minor is 0x40 | channel");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfStreamTypeToEsFilterId, 9, 0, es)) ==
+                  0x80610503u,
+              "an unknown type -> INVALID_ARG");
+    }
+
     std::printf("pamf_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
