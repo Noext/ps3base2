@@ -2222,8 +2222,8 @@ Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface
         static const bool snap = std::getenv("PS3BASE_TEXIMG") != nullptr;
         static std::atomic<uint32_t> sn{0};
         const uint32_t code = (t.format >> 8) & 0xFF;
-        /* Only the mono-channel glyph atlas: 0x81 is what the text draws bind. */
-        if (snap && code == 0x81 && sn.fetch_add(1) < 2) {
+        /* Glyph atlases: mono B8 (0x81) and BC3 font shapes (0xc8/0x88). */
+        if (snap && (code == 0x81 || code == 0xC8 || code == 0x88) && sn.fetch_add(1) < 6) {
             char nm[128];
             std::snprintf(nm, sizeof nm, "teximg_f%02x_%ux%u_%llx_off%x.ppm",
                           code, tex->layout.width, tex->layout.height,
@@ -4190,9 +4190,13 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
     }
     if (reg >= 0x1900 && reg < 0x1940) {
         uint32_t a = (reg - 0x1900) / 4;
-        /* arg is already host-order (LineReader byte-swaps FIFO words); the two
-         * s16 components are the high then low halves, as in decode_attribute. */
-        float v[2] = {float(int16_t(arg >> 16)), float(int16_t(arg & 0xFFFF))};
+        /* arg is already host-order (LineReader byte-swaps FIFO words). RPCS3
+         * set_vertex_data_impl applies the LE->BE conversion and then swaps
+         * the two 16-bit halves back ((be << 16) | (be >> 16)), so relative to
+         * the LineReader word the components arrive low half first: reading
+         * hi/lo here transposes UVs (glyphs were rotated 90 degrees in the
+         * RC2 menu/attract). Store lo first, for every attribute. */
+        float v[2] = {float(int16_t(arg & 0xFFFF)), float(int16_t(arg >> 16))};
         if (a < 16) { imm_attr_begin(a); imm_attr_store(a, 0, v[0]); imm_attr_store(a, 1, v[1]); }
         set_immediate(a, v, 2);
         return true;
