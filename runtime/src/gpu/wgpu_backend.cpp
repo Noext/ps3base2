@@ -523,13 +523,12 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * que d attendre: jamais de fence dans le chemin chaud). */
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0: reprise pool = meme buffer */
-        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
+        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; n_obj_buffer.fetch_add(1, std::memory_order_relaxed); }
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
-        n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         /* The previous ring is still referenced by commands already recorded in
          * this frame, so it is retired and released with the frame, not now. */
         /* 0.8.160.0: les groupes caches nomment le buffer ring. Si le ring
@@ -592,13 +591,12 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
         const int before = g.errors;
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0 */
-        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; }
+        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; n_obj_buffer.fetch_add(1, std::memory_order_relaxed); }
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
-        n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
