@@ -3135,7 +3135,8 @@ bool bind_for(const DrawInputs& in) {
                      * makes the whole bind group invalid, and the message names the
                      * group rather than the binding. */
                     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-                    vd.format = std::getenv("PS3BASE_WGPU_TEX_SRGB") ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+                    static const bool tex_srgb = std::getenv("PS3BASE_WGPU_TEX_SRGB") != nullptr;  /* hoiste: lu une fois, pas par unite */
+                    vd.format = tex_srgb ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
                     vd.dimension = dim;
                     /* The view must expose the WHOLE chain. With
                      * mipLevelCount = 1 the texture holds all 11 levels but the
