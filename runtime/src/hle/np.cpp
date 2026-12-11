@@ -994,68 +994,19 @@ HLE_FUNC(sceNp, sceNpDrmIsAvailable) {
     ret(ctx, r);
 }
 
-HLE_FUNC(sceNpTrophy, sceNpTrophyInit) { ret(ctx, 0); }
-HLE_FUNC(sceNpTrophy, sceNpTrophyTerm) { ret(ctx, 0); }
-HLE_FUNC(sceNpTrophy, sceNpTrophyCreateContext) {
-    if (uint32_t p = a32(ctx, 0)) vm::write32(p, 1);
-    ret(ctx, 0);
-}
-HLE_FUNC(sceNpTrophy, sceNpTrophyCreateHandle) {
-    if (uint32_t p = a32(ctx, 0)) vm::write32(p, 1);
-    ret(ctx, 0);
-}
-HLE_FUNC(sceNpTrophy, sceNpTrophyRegisterContext) {
-    /* The status callback is
-     *   s32 (u32 context, u32 status, s32 completed, s32 total, void* arg)
-     * -- argument 5 is the caller's own pointer, not a user id. The handler
-     * read a32(ctx, 3) as that pointer, which is the trophy handle, so the
-     * callback received a pointer into nothing and dereferenced it. Passing the
-     * real arg through is the whole fix. */
-    const uint32_t context = a32(ctx, 0);
-    const uint32_t cb = a32(ctx, 2);
-    const uint32_t arg = a32(ctx, 3);   /* the title's opaque pointer */
-    if (cb) {
-        /* SCE_NP_TROPHY_STATUS_INSTALLED (0) then AVAILABLE (1); completed and
-         * total are zero because there is no trophy pack on this machine. */
-        call_guest(ctx, cb, context, 0, 0, 0, arg);
-        call_guest(ctx, cb, context, 1, 0, 0, arg);
-    }
-    ret(ctx, 0);
-}
-/* sceNpTrophyGetGameInfo( context, handle, SceNpTrophyGameDetails* details,
- *                        SceNpTrophyGameData* data )
+/* The eight sceNpTrophy handlers that used to live here -- Init, Term,
+ * CreateContext, CreateHandle, RegisterContext, GetGameInfo,
+ * GetRequiredDiskSpace, UnlockTrophy -- are REMOVED. They were a second
+ * registration of keys sceNpTrophy.cpp already provides, and hle::Reg
+ * overwrites without a word, so which body answered depended on the order the
+ * GLOB handed the source files to the linker (audit/trophy.md,
+ * audit/trophy-duplicates.md). sceNpTrophy.cpp is the one that follows the
+ * fiche (docs/conformite/scan/np.json): it installs TROPHY.TRP, writes
+ * TROPUSR.DAT and delivers SETUP/PROGRESS/FINALIZE/COMPLETE in order.
  *
- * Both structures are output-only. Leaving them unfilled was not a cosmetic
- * gap: the caller wrote the returned counts into its own list and walked it,
- * so a garbage count meant a walk off the end -- which is a vm::write32 fault
- * at address 0x18, three functions away from here.
- *
- *   SceNpTrophyGameDetails: u32 numTrophies, numPlatinum, numGold, numSilver,
- *                           numBronze; char title[128]; char description[1024];
- *                           u8 reserved[4]           (1176 bytes)
- *   SceNpTrophyGameData:    u32 unlocked*5          (20 bytes)
- */
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
-    const uint32_t details = a32(ctx, 2);
-    const uint32_t data = a32(ctx, 3);
-    /* SceNpTrophyGameDetails is 1176 bytes, not 1200: 5*4 + 128 + 1024 + 4
-     * (nptrophy_hle.h:118, static_assert). Writing 1200 put 24 bytes past the
-     * caller's structure -- the exact failure mode AGENTS.md records. */
-    if (details) pgw::fill(details, 0, 1176);
-    if (data) pgw::fill(data, 0, 20);
-    LOG_INFO("trophy", "GetGameInfo -> 0 trophies (no pack installed)");
-    ret(ctx, 0);
-}
+ * The two below exist ONLY here, and both answer zero; they are the next
+ * subject, not removed duplicates. */
 
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetRequiredDiskSpace) {
-    if (uint32_t p = a32(ctx, 2)) vm::write64(p, 0);
-    ret(ctx, 0);
-}
-HLE_FUNC(sceNpTrophy, sceNpTrophyUnlockTrophy) {
-    LOG_INFO("trophy", "unlock trophy %d", s32(ctx, 2));
-    if (uint32_t p = a32(ctx, 3)) vm::write32(p, 0xFFFFFFFF);
-    ret(ctx, 0);
-}
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
     if (uint32_t p = a32(ctx, 2)) pgw::fill(p, 0, 16);
     if (uint32_t p = a32(ctx, 3)) vm::write32(p, 0);
