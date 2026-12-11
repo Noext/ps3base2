@@ -1131,6 +1131,33 @@ static bool arg40_probe(ppu::Context& ctx) {
         if (s_a1 > s_maxa1) s_maxa1 = s_a1;
         if (s_b1 > s_maxb1) s_maxb1 = s_b1;
     }
+    /* SSX manche 292 (consigne superviseur) : le mot que la boucle d attente
+     * de main teste avant chaque usleep est [arg+40] (f_00a6b7e0 ne lit que
+     * ce mot, verifie dans le lift). On journalise une fois par seconde la
+     * DERNIERE lecture de la seconde + l etat de la file de jobs SPU autour
+     * de 0x41dfe680 (32 mots), pour comparer au poll RPCS3 seconde par
+     * seconde. Aucune remontee d appelant. */
+    if (ctx.thread_id == 0x1000000u) {
+        static int w_sec = -1;
+        static uint32_t w_arg = 0, w_word = 0;
+        static std::mutex w_m;
+        const int usec = static_cast<int>(up);
+        std::lock_guard wl(w_m);
+        if (usec != w_sec) {
+            if (w_sec >= 0) {
+                char q[32 * 9 + 8]; int p = 0; q[0] = 0;
+                for (int i = 0; i < 32; i++) {
+                    const uint32_t ea = 0x41dfe680u + 4u * static_cast<uint32_t>(i);
+                    const uint32_t v = vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu;
+                    p += std::snprintf(q + p, sizeof(q) - static_cast<size_t>(p), "%08x ", v);
+                }
+                LOG_INFO("waitword", "sec=%d arg=0x%08x word=0x%08x q=%s", w_sec, w_arg, w_word, q);
+            }
+            w_sec = usec;
+        }
+        w_arg = arg;
+        w_word = v40;
+    }
     /* SSX manche 291: etat du singleton EA [0x1ADBF54] -> vtable -> +44
      * (le method Update que les wrappers f_005cb5bc/f_005cb5f8 appellent,
      * = f_006f82c0). Echantillonne par main a chaque passage (325/s) mais
