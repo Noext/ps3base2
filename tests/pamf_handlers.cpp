@@ -38,10 +38,11 @@ static int checks = 0;
 
 namespace {
 int64_t call(ppu::Context& ctx, void (*fn)(ppu::Context&, uint8_t*), uint64_t a0 = 0,
-             uint64_t a1 = 0, uint64_t a2 = 0) {
+             uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
     ctx.gpr[3] = a0;
     ctx.gpr[4] = a1;
     ctx.gpr[5] = a2;
+    ctx.gpr[6] = a3;
     fn(ctx, nullptr);
     return static_cast<int64_t>(ctx.gpr[3]);
 }
@@ -114,6 +115,49 @@ int main() {
     put_header(hdr, "PAMF", "0040", 2, 3);
     CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfGetHeaderSize, hdr, 5 * 0x800, 0)) == 0,
           "a null pSize still validates and answers CELL_OK");
+
+    /* ---- 6. ReaderInitialize + the stream table ------------------------- */
+    {
+        /* A minimal but structurally exact header: seq at 0x50, one period at
+         * 0x72, one group at 0x84, one AVC stream at 0x8A. */
+        put_header(hdr, "PAMF", "0040", 2, 3);
+        vm::ptr(hdr + 0x50)[0x21] = 1;                 /* grouping_period_num */
+        vm::ptr(hdr + 0x50 + 0x22)[0x11] = 1;          /* period: group_num */
+        vm::ptr(hdr + 0x50 + 0x22 + 0x12)[0x05] = 1;   /* group: stream_num */
+        const uint32_t stream = hdr + 0x50 + 0x22 + 0x12 + 0x06;
+        vm::ptr(stream)[0x00] = 0x1b;                  /* coding_type AVC */
+        vm::ptr(stream)[0x04] = 0xE2;                  /* stream_id: channel 2 */
+        vm::write16(hdr + 0x50 + 0x0C, 0);             /* end_pts_high */
+        vm::write32(hdr + 0x50 + 0x10, 0x12345678);    /* end_pts_low */
+
+        const uint32_t self = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        std::memset(vm::ptr(self), 0xEE, 0x100);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderInitialize, self, hdr, 5 * 0x800, 0)) == 0,
+              "ReaderInitialize(attribute 0) -> CELL_OK");
+        CHECK(vm::read32(self + 0x18) == 0, "currentGroupingPeriodIndex is 0, not -1");
+        CHECK(vm::read32(self + 0x20) == 0, "SetStreamWithIndex(0) ran: currentStreamIndex is 0");
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetNumberOfStreams, self)) == 1,
+              "GetNumberOfStreams returns the u8 count (1), not a code");
+
+        const uint32_t type_ea = vm::alloc(vm::Region::Stack, 0x10, 0x4);
+        const uint32_t ch_ea = vm::alloc(vm::Region::Stack, 0x10, 0x4);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetStreamTypeAndChannel, self, type_ea,
+                         ch_ea)) == 0,
+              "GetStreamTypeAndChannel -> CELL_OK");
+        CHECK(vm::ptr(type_ea)[0] == 0, "type 0 is AVC");
+        CHECK(vm::ptr(ch_ea)[0] == 2, "channel is stream_id & 0x0f, so 2");
+
+        const uint32_t ts = vm::alloc(vm::Region::Stack, 0x10, 0x8);
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderGetPresentationEndTime, self, ts)) == 0,
+              "GetPresentationEndTime -> CELL_OK");
+        CHECK(vm::read32(ts + 4) == 0x12345678, "it copies end_pts_low from the sequence info");
+
+        /* VERIFY_ON is refused, not faked: we do not have the twenty-step
+         * validator, and answering OK would claim the table was checked. */
+        CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderInitialize, self, hdr, 5 * 0x800, 1)) ==
+                  static_cast<uint32_t>(INVALID_PAMF),
+              "ReaderInitialize with VERIFY_ON -> INVALID_PAMF (validator absent)");
+    }
 
     std::printf("pamf_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

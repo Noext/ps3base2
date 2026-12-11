@@ -77,4 +77,229 @@ HLE_FUNC(cellPamf, cellPamfGetHeaderSize) {
     ret(ctx, 0);
 }
 
+/* --- the reader state ----------------------------------------------------
+ * Offsets read from the reference's own structures (cellPamf.h, all packed
+ * align 1):
+ *   CellPamfReader  0x80: headerSize 0x00 u64, dataSize 0x08 u64,
+ *        attribute 0x10, isPsmf 0x14 u16, version 0x16 u16,
+ *        currentGroupingPeriodIndex 0x18, currentGroupIndex 0x1C,
+ *        currentStreamIndex 0x20, then header 0x24, sequenceInfo 0x28,
+ *        currentGroupingPeriod 0x2C, currentGroup 0x30, currentStream 0x34.
+ *   PamfSequenceInfo: start_pts_high 0x06, start_pts_low 0x08,
+ *        end_pts_high 0x0C, end_pts_low 0x10, mux_rate_bound 0x14,
+ *        total_stream_num 0x1C, grouping_period_num 0x21,
+ *        grouping_periods 0x22.
+ *   PamfGroupingPeriod: group_num 0x11, groups 0x12.
+ *   PamfGroup: stream_num 0x05, streams 0x06 (48 bytes each).
+ *   PamfStreamHeader: coding_type 0x00, stream_id 0x04,
+ *        private_stream_id 0x05, data[32] at 0x10.
+ */
+namespace {
+constexpr uint32_t READER_SIZE = 0x80;
+constexpr uint32_t R_HEADER_SIZE = 0x00;
+constexpr uint32_t R_DATA_SIZE = 0x08;
+constexpr uint32_t R_ATTRIBUTE = 0x10;
+constexpr uint32_t R_ISPAMF = 0x14;
+constexpr uint32_t R_VERSION = 0x16;
+constexpr uint32_t R_GPI = 0x18;
+constexpr uint32_t R_GI = 0x1C;
+constexpr uint32_t R_SI = 0x20;
+constexpr uint32_t R_HEADER = 0x24;
+constexpr uint32_t R_SEQ = 0x28;
+constexpr uint32_t R_PERIOD = 0x2C;
+constexpr uint32_t R_GROUP = 0x30;
+constexpr uint32_t R_STREAM = 0x34;
+
+constexpr uint32_t SEQ_GROUPING_PERIOD_NUM = 0x21;
+constexpr uint32_t SEQ_PERIODS = 0x22;
+constexpr uint32_t PERIOD_GROUP_NUM = 0x11;
+constexpr uint32_t PERIOD_GROUPS = 0x12;
+constexpr uint32_t GROUP_STREAM_NUM = 0x05;
+constexpr uint32_t GROUP_STREAMS = 0x06;
+constexpr uint32_t STREAM_SIZE = 48;
+constexpr uint32_t STREAM_CODING_TYPE = 0x00;
+constexpr uint32_t STREAM_ID = 0x04;
+constexpr uint32_t STREAM_PRIVATE_ID = 0x05;
+
+void set_stream_with_index(uint32_t self, uint32_t index);
+}
+
+/* cellPamfReaderInitialize( pSelf, pAddr, u64 fileSize, attribute ) -> s32.
+ * Fiche 2.2, reference :730-772. attribute & 1 asks for pamfVerify, which this
+ * runtime does not implement yet: headerSize and dataSize then stay 0, exactly
+ * as on the console when verification is skipped. */
+HLE_FUNC(cellPamf, cellPamfReaderInitialize) {
+    const uint32_t self = a32(ctx, 0), addr = a32(ctx, 1);
+    const uint64_t file_size = a64(ctx, 2);
+    const uint32_t attribute = a32(ctx, 3);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, PAMF_INVALID_ARG);
+    if (!addr || !vm::range_mapped(addr, 0x54)) return ret(ctx, PAMF_INVALID_ARG);
+
+    pgw::fill(self, 0, READER_SIZE);
+    vm::write32(self + R_ATTRIBUTE, attribute);
+    if (attribute & 1) {
+        /* VERIFY_ON: the validator is a twenty-step checker we do not have yet.
+         * Refuse explicitly rather than pretend the stream table was verified. */
+        LOG_WARN("cellPamf", "ReaderInitialize: attribute VERIFY_ON is not implemented -> INVALID_PAMF");
+        return ret(ctx, PAMF_INVALID_PAMF);
+    }
+    (void)file_size;
+    vm::write32(self + R_HEADER, addr);
+    vm::write32(self + R_SEQ, addr + 0x50);
+    vm::write32(self + R_GPI, 0xFFFFFFFFu);
+    vm::write32(self + R_GI, 0xFFFFFFFFu);
+    vm::write32(self + R_SI, 0xFFFFFFFFu);
+    if (!vm::ptr(addr + 0x50)[SEQ_GROUPING_PERIOD_NUM]) {
+        LOG_WARN("cellPamf", "ReaderInitialize: grouping_period_num is 0 -> INVALID_PAMF");
+        return ret(ctx, PAMF_INVALID_PAMF);
+    }
+    vm::write32(self + R_GPI, 0);
+    vm::write32(self + R_PERIOD, addr + 0x50 + SEQ_PERIODS);
+    if (vm::ptr(addr + 0x50 + SEQ_PERIODS)[PERIOD_GROUP_NUM]) {
+        vm::write32(self + R_GI, 0);
+        vm::write32(self + R_GROUP, addr + 0x50 + SEQ_PERIODS + PERIOD_GROUPS);
+        set_stream_with_index(self, 0);   /* the reference ignores its result */
+    }
+    LOG_INFO("cellPamf", "ReaderInitialize: attribute 0x%x, periods at 0x%08x", attribute,
+             addr + 0x50);
+    ret(ctx, 0);
+}
+
+namespace {
+void set_stream_with_index(uint32_t self, uint32_t index) {
+    const uint32_t group = vm::read32(self + R_GROUP);
+    if (!group) return;
+    const uint8_t num = vm::ptr(group)[GROUP_STREAM_NUM];
+    if (index >= num) return;
+    vm::write32(self + R_SI, index);
+    vm::write32(self + R_STREAM, group + GROUP_STREAMS + index * STREAM_SIZE);
+}
+}
+
+/* cellPamfReaderSetStreamWithIndex( pSelf, index ) -> s32, reference :878-901. */
+HLE_FUNC(cellPamf, cellPamfReaderSetStreamWithIndex) {
+    const uint32_t self = a32(ctx, 0), index = a32(ctx, 1);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, PAMF_INVALID_ARG);
+    const uint32_t group = vm::read32(self + R_GROUP);
+    if (!group) return ret(ctx, PAMF_INVALID_PAMF);
+    if (index >= vm::ptr(group)[GROUP_STREAM_NUM]) return ret(ctx, PAMF_INVALID_ARG);
+    set_stream_with_index(self, index);
+    ret(ctx, 0);
+}
+
+/* cellPamfReaderGetNumberOfStreams( pSelf ) -> u8 in r3, NOT a code.
+ * Reference :832-838 reads currentGroup->stream_num with no validation. */
+HLE_FUNC(cellPamf, cellPamfReaderGetNumberOfStreams) {
+    const uint32_t self = a32(ctx, 0);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, 0);
+    const uint32_t group = vm::read32(self + R_GROUP);
+    if (!group || !vm::range_mapped(group, GROUP_STREAMS)) return ret(ctx, 0);
+    ret(ctx, vm::ptr(group)[GROUP_STREAM_NUM]);
+}
+
+/* --- stream type <-> channel, reference :214-296 and :1031-1081 ---------- */
+namespace {
+bool stream_type_and_channel(uint8_t coding, uint8_t stream_id, uint8_t private_id, uint8_t* type,
+                             uint8_t* channel) {
+    auto ch = [&](uint8_t id) { return static_cast<uint8_t>(id & 0x0f); };
+    switch (coding) {
+    case 0x1b: *type = 0; *channel = ch(stream_id); return true;          /* AVC */
+    case 0x02: *type = 1; *channel = ch(stream_id); return true;          /* M2V */
+    case 0xdc: *type = 2; *channel = ch(private_id); return true;         /* ATRAC3+ */
+    case 0x80: *type = 3; *channel = ch(private_id); return true;         /* LPCM */
+    case 0x81: *type = 4; *channel = ch(private_id); return true;         /* AC3 */
+    case 0xdd: *type = 5; *channel = ch(private_id); return true;         /* USER_DATA */
+    case 0xff:                                                            /* PSMF */
+        if (stream_id == 0xe0 || stream_id == 0xbd) {
+            *type = static_cast<uint8_t>(stream_id == 0xe0 ? 6 : 7);
+            *channel = ch(private_id);
+            return true;
+        }
+        return false;
+    default: return false;
+    }
+}
+}
+
+/* cellPamfReaderGetStreamTypeAndChannel( pSelf, pType, pCh ) -> s32, :1065. */
+HLE_FUNC(cellPamf, cellPamfReaderGetStreamTypeAndChannel) {
+    const uint32_t self = a32(ctx, 0), type_ea = a32(ctx, 1), ch_ea = a32(ctx, 2);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, PAMF_INVALID_ARG);
+    const uint32_t stream = vm::read32(self + R_STREAM);
+    if (!stream || !vm::range_mapped(stream, STREAM_SIZE)) return ret(ctx, PAMF_INVALID_PAMF);
+    const uint8_t* p = vm::ptr(stream);
+    uint8_t type = 0, ch = 0;
+    if (!stream_type_and_channel(p[STREAM_CODING_TYPE], p[STREAM_ID], p[STREAM_PRIVATE_ID], &type, &ch))
+        return ret(ctx, PAMF_STREAM_NOT_FOUND);
+    if (type_ea) vm::ptr(type_ea)[0] = type;
+    if (ch_ea) vm::ptr(ch_ea)[0] = ch;
+    ret(ctx, 0);
+}
+
+/* cellPamfStreamTypeToEsFilterId( type, ch, pEsFilterId ) -> s32, :1031-1054.
+ * CellCodecEsFilterId is 16 bytes; the ids are built the console's way. */
+HLE_FUNC(cellPamf, cellPamfStreamTypeToEsFilterId) {
+    const uint32_t type = a32(ctx, 0), ch = a32(ctx, 1), out = a32(ctx, 2);
+    if (!out || !vm::range_mapped(out, 16)) return ret(ctx, PAMF_INVALID_ARG);
+    pgw::fill(out, 0, 16);
+    switch (type) {
+    case 0: vm::ptr(out)[8] = static_cast<uint8_t>(0xe0 | (ch & 0x0f)); break;   /* AVC */
+    case 1: vm::ptr(out)[8] = static_cast<uint8_t>(0xe0 | (ch & 0x0f)); break;   /* M2V */
+    case 2: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(ch & 0x0f); break;
+    case 3: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x40 | (ch & 0x0f)); break;
+    case 4: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x30 | (ch & 0x0f)); break;
+    case 5: vm::ptr(out)[8] = static_cast<uint8_t>(0xbd); vm::ptr(out)[9] = static_cast<uint8_t>(0x20 | (ch & 0x0f)); break;
+    default: return ret(ctx, PAMF_INVALID_ARG);
+    }
+    ret(ctx, 0);
+}
+
+/* cellPamfReaderGetPresentationEndTime( pSelf, pTimeStamp ) -> s32.
+ * Reference :796-816 copies sequenceInfo->end_pts_high/low and always succeeds.
+ * CellCodecTimeStamp is 8 bytes: upper u32 then lower u32. */
+HLE_FUNC(cellPamf, cellPamfReaderGetPresentationEndTime) {
+    const uint32_t self = a32(ctx, 0), ts = a32(ctx, 1);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, PAMF_INVALID_ARG);
+    if (!ts || !vm::range_mapped(ts, 8)) return ret(ctx, PAMF_INVALID_ARG);
+    const uint32_t seq = vm::read32(self + R_SEQ);
+    if (!seq || !vm::range_mapped(seq, 0x14)) return ret(ctx, PAMF_INVALID_PAMF);
+    vm::write32(ts + 0, vm::read16(seq + 0x0C));
+    vm::write32(ts + 4, vm::read32(seq + 0x10));
+    ret(ctx, 0);
+}
+
+/* --- the calls this module does not implement yet -----------------------
+ * GetStreamInfo copies a different structure per stream type (240 lines in the
+ * reference) and the seven remaining NIDs are outside what our four ports
+ * import. Naming them beats the r3 = 0 the unresolved branch produced. */
+namespace {
+constexpr int32_t PAMF_ENOSYS = static_cast<int32_t>(0x80010003);
+}
+
+#define PAMF_REFUSAL(export)                                                   \
+    static void pamf_refuse_##export(ppu::Context& c, uint8_t*) {              \
+        LOG_WARN("cellPamf", #export ": not implemented -> CELL_ENOSYS");      \
+        ret(c, PAMF_ENOSYS);                                                   \
+    }                                                                          \
+    static hle::Reg pamf_reg_##export("cellPamf", #export, pamf_refuse_##export)
+
+PAMF_REFUSAL(cellPamfReaderGetStreamInfo);
+PAMF_REFUSAL(cellPamfVerify);
+PAMF_REFUSAL(cellPamfGetHeaderSize2);
+PAMF_REFUSAL(cellPamfReaderGetNumberOfSpecificStreams);
+PAMF_REFUSAL(cellPamfReaderSetStreamWithTypeAndChannel);
+PAMF_REFUSAL(cellPamfReaderGetEsFilterId);
+PAMF_REFUSAL(cellPamfReaderGetEpWithTimeStamp);
+PAMF_REFUSAL(cellPamfReaderGetEpWithIndex);
+PAMF_REFUSAL(cellPamfGetStreamOffsetAndSize);
+PAMF_REFUSAL(cellPamfReaderGetPresentationStartTime);
+PAMF_REFUSAL(cellPamfReaderGetStreamIndex);
+PAMF_REFUSAL(cellPamfReaderGetMuxRateBound);
+PAMF_REFUSAL(cellPamfReaderGetNumberOfEp);
+PAMF_REFUSAL(cellPamfReaderSetStreamWithTypeAndIndex);
+PAMF_REFUSAL(cellPamfReaderGetEpIteratorWithIndex);
+PAMF_REFUSAL(cellPamfReaderGetEpIteratorWithTimeStamp);
+PAMF_REFUSAL(cellPamfEpIteratorGetEp);
+PAMF_REFUSAL(cellPamfEpIteratorMove);
+
 }  // namespace hle
