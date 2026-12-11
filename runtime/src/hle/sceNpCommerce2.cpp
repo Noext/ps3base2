@@ -427,13 +427,53 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DestroyGetProductInfoListResult) {
     hle::ret(ctx, 0);
 }
 
-COM2_REFUSAL(sceNpCommerce2DoCheckoutFinishAsync);
+/* sceNpCommerce2DoCheckoutFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoCheckoutFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoCheckoutFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
 COM2_REFUSAL(sceNpCommerce2DoCheckoutStartAsync);
-COM2_REFUSAL(sceNpCommerce2DoDlListFinishAsync);
+/* sceNpCommerce2DoDlListFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoDlListFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoDlListFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
 COM2_REFUSAL(sceNpCommerce2DoDlListStartAsync);
-COM2_REFUSAL(sceNpCommerce2DoProductBrowseFinishAsync);
+/* sceNpCommerce2DoProductBrowseFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductBrowseFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoProductBrowseFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
 COM2_REFUSAL(sceNpCommerce2DoProductBrowseStartAsync);
-COM2_REFUSAL(sceNpCommerce2DoProductCodeFinishAsync);
+/* sceNpCommerce2DoProductCodeFinishAsync(ctx_id) -- cellNpCommerce2.cpp:797-811 and its
+ * siblings: init, context, CELL_OK. Nothing is delivered; the Finish half of an
+ * async pair has no store interaction left to do. */
+HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeFinishAsync) {
+    const uint32_t ctx_id = hle::a32(ctx, 0);
+    std::lock_guard lk(hle::g_lock);
+    const int32_t r = hle::g_module.async_finish(ctx_id);
+    COM2_LOG("DoProductCodeFinishAsync", "ctx %u -> 0x%08x", ctx_id, static_cast<uint32_t>(r));
+    hle::ret(ctx, r);
+}
+
 COM2_REFUSAL(sceNpCommerce2DoProductCodeStartAsync);
 /* sceNpCommerce2GetBGDLAvailability(b8* availability) -- :971-986. Init is
  * checked FIRST, then the pointer, and the answer is one byte: false. A console

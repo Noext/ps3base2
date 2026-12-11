@@ -216,7 +216,19 @@ int main() {
      * DestroyGetProductInfoListResult (CELL_OK unconditionally),
      * GetBGDLAvailability (NOT_INITIALIZED out of an Init), SetBGDLAvailability
      * (same). The other 23 are named refusals. */
-    CHECK(refused == 23, "23 are NAMED refusals answering CELL_ENOSYS, and 3 have a real body");
+    /* Four more have a real body since the Finish half of an async pair only
+     * validates the init state and the context (sceNpCommerce2.cpp:797-811). */
+    CHECK(refused == 19, "19 are NAMED refusals answering CELL_ENOSYS, and 7 have a real body");
+    {
+        auto it = hle::test_registry().find("sceNpCommerce2::sceNpCommerce2DoCheckoutFinishAsync");
+        CHECK(it != hle::test_registry().end(), "DoCheckoutFinishAsync is registered");
+        if (it != hle::test_registry().end()) {
+            ctx.gpr[3] = 0x1234;
+            it->second(ctx, nullptr);
+            CHECK(low32(ctx.gpr[3]) != 0x80010003u,
+                  "DoCheckoutFinishAsync has a body: it does not answer CELL_ENOSYS");
+        }
+    }
 
     /* --- 2. Init before the NP manager, then with it --------------------- */
     {

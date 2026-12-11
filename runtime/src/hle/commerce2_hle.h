@@ -232,6 +232,17 @@ public:
         return 0;
     }
 
+    /* sceNpCommerce2DoCheckoutFinishAsync, DoProductBrowseFinishAsync,
+     * DoDlListFinishAsync, DoProductCodeFinishAsync -- sceNpCommerce2.cpp:797-811
+     * and its three siblings. All four have the SAME body: init, then a context
+     * that must exist, then CELL_OK. Nothing is delivered and nothing is read
+     * from the store, so it is a real contract, not a stub. */
+    int32_t async_finish(uint32_t ctx_id) {
+        if (!com2_init_) return ERR_NOT_INITIALIZED;
+        if (!find_ctx(ctx_id)) return ERR_CTX_NOT_FOUND;
+        return 0;
+    }
+
     /* sceNpCommerce2CreateSessionFinish, sceNpCommerce2.cpp:306-357. */
     int32_t create_session_finish(uint32_t ctx_id) {
         if (!com2_init_) return ERR_NOT_INITIALIZED;
