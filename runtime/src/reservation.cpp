@@ -157,7 +157,9 @@ void rsv_prof_log(RsvProf& p) {
     p = RsvProf{};
 }
 
-inline uint64_t rsv_now() { return g_rsv_prof ? host::cycles() : 0; }
+/* __rdtsc directly, not host::cycles(): the reservation tests link this file
+ * without the host timing unit, and a probe may not add a link dependency. */
+inline uint64_t rsv_now() { return g_rsv_prof ? __rdtsc() : 0; }
 
 const bool g_logged = std::getenv("GOWA_RSV_LOG") != nullptr;
 
