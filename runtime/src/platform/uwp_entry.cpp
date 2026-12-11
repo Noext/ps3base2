@@ -400,6 +400,23 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\fps_overlay found, FPS counter ON");
         }
     }
+    /* Same mechanism for the GPU probe: a packaged app cannot be given an
+     * environment variable, so PS3BASE_PROBE_GPU is armed by a sentinel file.
+     * The probes in wgpu_backend.cpp read getenv per call and cap at 24, and
+     * they bracket CreateShaderModule and CreateRenderPipeline on stderr --
+     * the two calls inside the console's 64 s of silence. Drop the file only
+     * when you want a probe run: it perturbs the timing it measures. */
+    if (writable_dir) {
+        wchar_t pg[1024];
+        swprintf(pg, 1024, L"%ls\\probe_gpu", writable_dir);
+        void* h = CreateFileW(pg, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            SetEnvironmentVariableW(L"PS3BASE_PROBE_GPU", L"1");
+            _putenv_s("PS3BASE_PROBE_GPU", "1");
+            say("runtime: LocalState\\probe_gpu found, GPU probe ARMED (stderr)");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
