@@ -3880,6 +3880,22 @@ tampon ring fait partie de la cle (un groupe cree avec un ring A ne sert plus av
 Compteurs justes : `n_obj_buffer` ne compte plus une reprise de pool comme une creation.
 Paquet 0.8.249, DLL 186cb6e8 : image propre validee a la TV par Maxime.
 
+### 5.116 `frontFace` non inverse : sol et personnages repares (0.8.251)
+
+Symptomes TV : personnages transparents (les yeux de CJ visibles a travers le crane vu de dos),
+sol souvent invisible, murs/vegetation corrects. Cause : depuis 0.8.72 le backend WebGPU
+inversait `frontFace` pour « compenser » le flip Y du decompilateur VP. Mais la face avant se
+decide sur l'aire signee en coordonnees **framebuffer** : le flip du shader est exactement
+annule par le viewport WebGPU (y vers le bas), donc les sommets framebuffer et le winding sont
+identiques au chemin Vulkan. L'inversion jetait les faces avant des draws a cull actif -- sol
+horizontal vu du dessus et crane des personnages -- et retournait aussi `gl_FrontFacing`.
+
+Correction : `ps.frontFace = k.cw ? WGPUFrontFace_CW : WGPUFrontFace_CCW` (valeur Vulkan),
+une ligne dans `wgpu_backend.cpp`. Prouve par un test CPU de winding (sommets framebuffer et
+aire signee identiques a Vulkan), par la spec WebGPU/Vulkan (meme formule d'aire framebuffer)
+et par la TV : Maxime ne voit plus de personnage transparent et le sol est visible (0.8.251,
+DLL aab2b8c8). Reste : peau de CJ bleue (R/B), traitee separement.
+
 ### 5.114 Magenta d entree en jeu : le releve texture_offset/main deplace (0.8.207), corrige
 
 Mesure du 11/12 sur la console, une variable a la fois :
