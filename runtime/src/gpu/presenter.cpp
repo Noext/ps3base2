@@ -311,6 +311,13 @@ struct PresentSnap {
     uint32_t w = 0, h = 0;
     bool pending = false;
     bool by_count = false;
+    /* PS3BASE_PRESENT_SNAP_ONCE=<path>: capture exactly one frame at that path.
+     * The requested path is used verbatim (no directory, no present counter) so
+     * a harness can name the capture it wants. It reuses the periodic capture
+     * machinery: the copy is taken after osd::draw(), flushed on a successful
+     * present and discarded when the display did not take the frame. */
+    bool once_pending = false;
+    char once_path[512] = {};
     char path[512] = {};
 };
 
@@ -382,6 +389,19 @@ bool snap_due() {
          * seconds since init. The default stays time-based. */
         const char* names = std::getenv("GOWA_PRESENT_SNAP_NAMES");
         g_snap.by_count = names && (std::strcmp(names, "present") == 0 || std::strcmp(names, "counter") == 0);
+        const char* once = std::getenv("PS3BASE_PRESENT_SNAP_ONCE");
+        if (once && *once) {
+            std::snprintf(g_snap.once_path, sizeof g_snap.once_path, "%s", once);
+            g_snap.once_pending = true;
+        }
+    }
+    /* The one-shot capture is armed by env at init and fires on the next frame,
+     * independently of GOWA_PRESENT_SNAP. Clearing the flag here makes it truly
+     * one-shot: a failed present discards the copy rather than retrying. */
+    if (g_snap.once_pending) {
+        g_snap.once_pending = false;
+        std::snprintf(g_snap.path, sizeof g_snap.path, "%s", g_snap.once_path);
+        return true;
     }
     if (g_snap.every <= 0.0) return false;
     uint64_t now;
