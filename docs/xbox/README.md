@@ -3839,8 +3839,8 @@ Cause : un paquet annonce 0.8.226 contenait en fait la DLL 0.8.206 (md5 identiqu
 pas pouvoir nommer le binaire teste. Regles, desormais appliquees par l outillage :
 
 - la DLL et la coquille sont **construites depuis un commit** ; un worktree sale est refuse ;
-- l identite `<commit> <date>` est compilee dans les deux binaires. Le runtime expose
-  `ps3base_build_id()` et ecrit `I build: id <commit> <date>` en **premiere ligne** de
+- l identite `<commit>-<date>` est compilee dans les deux binaires. Le runtime expose
+  `ps3base_build_id()` et ecrit `I build: id <commit>-<date>` en **premiere ligne** de
   `gowa.log` ; la coquille affiche `DLL <commit8> SH <commit8>` dans l overlay (sous le
   compteur) et l ecrit dans `grove-start.log` ;
 - le paquet contient `MANIFEST.txt` (version, commits, date, md5 DLL/coquille/EBOOT) ;
