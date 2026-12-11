@@ -305,24 +305,27 @@ HLE_FUNC(cellPamf, cellPamfReaderGetStreamInfo) {
         const bool sar = d[3] == 0xff;
         vm::write16(info + 0x06, sar ? vm::read16(stream + 0x10 + 4) : 0);
         vm::write16(info + 0x08, sar ? vm::read16(stream + 0x10 + 6) : 0);
-        vm::write16(info + 0x0A, static_cast<uint16_t>(d[8] * 16));
-        vm::write16(info + 0x0C, static_cast<uint16_t>(d[9] * 16));
-        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 10));
-        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 12));
-        vm::write16(info + 0x12, vm::read16(stream + 0x10 + 14));
-        vm::write16(info + 0x14, vm::read16(stream + 0x10 + 16));
-        const uint8_t x14 = d[14];
+        /* The two reserved bytes at 0x18/0x1A shift the size/crop block: the
+         * sizes are at union+0x09 and +0x0B, not +0x08/+0x09
+         * (scan/pamf-offsets.md, measured with offsetof). */
+        vm::write16(info + 0x0A, static_cast<uint16_t>(d[9] * 16));
+        vm::write16(info + 0x0C, static_cast<uint16_t>(d[11] * 16));
+        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 0x0C));
+        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 0x0E));
+        vm::write16(info + 0x12, vm::read16(stream + 0x10 + 0x10));
+        vm::write16(info + 0x14, vm::read16(stream + 0x10 + 0x12));
+        const uint8_t x14 = d[0x14];
         vm::ptr(info)[0x16] = static_cast<uint8_t>(vsi ? (x14 >> 5) : 0);
         vm::ptr(info)[0x17] = static_cast<uint8_t>(vsi ? ((x14 >> 4) & 1) : 0);
         vm::ptr(info)[0x18] = static_cast<uint8_t>(vsi ? d[15] : 0);
         vm::ptr(info)[0x19] = static_cast<uint8_t>(vsi ? d[16] : 0);
         vm::ptr(info)[0x1A] = static_cast<uint8_t>(vsi ? d[17] : 0);
-        const uint8_t x18 = d[18];
+        const uint8_t x18 = d[0x18];
         vm::ptr(info)[0x1B] = static_cast<uint8_t>(x18 >> 7);
         vm::ptr(info)[0x1C] = static_cast<uint8_t>((x18 >> 6) & 1);
         vm::ptr(info)[0x1D] = static_cast<uint8_t>((x18 >> 4) & 3);
         vm::ptr(info)[0x1E] = static_cast<uint8_t>(x18 & 3);
-        vm::ptr(info)[0x1F] = d[19];
+        vm::ptr(info)[0x1F] = d[0x19];
         break;
     }
     case 1: {   /* M2V: same shape, frameRateInfo WITHOUT the minus one */
@@ -338,11 +341,11 @@ HLE_FUNC(cellPamf, cellPamfReaderGetStreamInfo) {
         const bool sar = d[3] == 0xff;
         vm::write16(info + 0x06, sar ? vm::read16(stream + 0x10 + 4) : 0);
         vm::write16(info + 0x08, sar ? vm::read16(stream + 0x10 + 6) : 0);
-        vm::write16(info + 0x0A, static_cast<uint16_t>(d[8] * 16));
-        vm::write16(info + 0x0C, static_cast<uint16_t>(d[9] * 16));
-        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 10));
-        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 12));
-        const uint8_t x14 = d[14];
+        vm::write16(info + 0x0A, static_cast<uint16_t>(d[9] * 16));
+        vm::write16(info + 0x0C, static_cast<uint16_t>(d[11] * 16));
+        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 0x0C));
+        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 0x0E));
+        const uint8_t x14 = d[0x14];
         vm::ptr(info)[0x12] = static_cast<uint8_t>(vsi ? (x14 >> 5) : 0);
         vm::ptr(info)[0x13] = static_cast<uint8_t>(vsi ? ((x14 >> 4) & 1) : 0);
         vm::ptr(info)[0x14] = static_cast<uint8_t>(vsi ? d[15] : 0);
@@ -355,8 +358,10 @@ HLE_FUNC(cellPamf, cellPamfReaderGetStreamInfo) {
     case 4: {   /* AC3: sampling frequency is a CODE, not Hz */
         if (size < 8) return ret(ctx, PAMF_INVALID_ARG);
         vm::write32(info + 0x00, vm::read32(stream + 0x10) & 0x0f);
-        vm::ptr(info)[0x04] = static_cast<uint8_t>(d[4] & 0x0f);
-        if (type == 3) vm::write16(info + 0x06, static_cast<uint16_t>(vm::read16(stream + 0x10 + 6) >> 6));
+        /* numberOfChannels is data[2]; bitsPerSample is data[4] >> 6
+         * (scan/pamf-offsets.md). Reading data[4] gave the bps as channels. */
+        vm::ptr(info)[0x04] = static_cast<uint8_t>(d[2] & 0x0f);
+        if (type == 3) vm::write16(info + 0x06, static_cast<uint16_t>(d[4] >> 6));
         break;
     }
     case 5:     /* USER_DATA */

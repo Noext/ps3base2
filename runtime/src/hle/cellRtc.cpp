@@ -6,7 +6,7 @@
  * Reference: refs/rpcs3/rpcs3/Emu/Cell/Modules/cellRtc.cpp, cellRtc.h:25.
  *
  * CellRtcDateTime is seven fields, all big-endian:
- *   u16 year, month, day, hour, minute, second; u32 microsecond   (18 bytes)
+ *   u16 year, month, day, hour, minute, second; u32 microsecond   (16 bytes)
  * CellRtcTick is one big-endian u64 counted in microseconds since 0001-01-01.
  */
 
@@ -39,14 +39,14 @@ uint64_t now_ticks() {
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClockLocalTime) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p || !vm::range_mapped(p, 16)) return ret(ctx, static_cast<int32_t>(0x80010508));
     fill_now(p);
     ret(ctx, 0);
 }
 
 HLE_FUNC(cellRtc, cellRtcGetCurrentClock) {
     const uint32_t p = a32(ctx, 0);
-    if (!p || !vm::range_mapped(p, 18)) return ret(ctx, static_cast<int32_t>(0x80010508));
+    if (!p || !vm::range_mapped(p, 16)) return ret(ctx, static_cast<int32_t>(0x80010508));
     fill_now(p);
     ret(ctx, 0);
 }
@@ -61,7 +61,7 @@ HLE_FUNC(cellRtc, cellRtcGetCurrentTick) {
 HLE_FUNC(cellRtc, cellRtcSetTick) {
     const uint32_t p = a32(ctx, 0);
     const uint32_t src = a32(ctx, 1);
-    if (!p || !src || !vm::range_mapped(p, 18) || !vm::range_mapped(src, 8))
+    if (!p || !src || !vm::range_mapped(p, 16) || !vm::range_mapped(src, 8))
         return ret(ctx, static_cast<int32_t>(0x80010508));
     const uint64_t ticks = vm::read64(src);
     const std::time_t secs = static_cast<std::time_t>((ticks - RTC_MAGIC_OFFSET) / 1000000ull);

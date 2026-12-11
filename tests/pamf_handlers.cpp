@@ -170,8 +170,9 @@ int main() {
         std::memset(vm::ptr(info), 0xEE, 0x40);
         vm::ptr(stream)[0x10 + 2] = 0xC5;
         vm::ptr(stream)[0x10 + 3] = 0x01;
-        vm::ptr(stream)[0x10 + 8] = 80;
-        vm::ptr(stream)[0x10 + 9] = 45;
+        /* the sizes sit past the two reserved bytes: union+0x09 and +0x0B */
+        vm::ptr(stream)[0x10 + 9] = 80;
+        vm::ptr(stream)[0x10 + 11] = 45;
         const uint32_t rc = static_cast<uint32_t>(
             call(ctx, hle::hle_cellPamf_cellPamfReaderGetStreamInfo, self, info, 0x20));
         CHECK(rc == 0, "GetStreamInfo(AVC, size 0x20) -> CELL_OK");
