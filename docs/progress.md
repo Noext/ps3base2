@@ -1394,3 +1394,46 @@ avec le graphe des temps de trame en jaune (34 ms ≈ 30 fps).
 
 C'est le premier en-jeu obtenu avec un binaire dont la provenance est un commit de
 `unifie` (`50eeb8da`), et non un ancêtre.
+
+### La suite verte, cette fois sur l'arbre de HEAD
+
+Le premier `ctest` vert avait été obtenu sur un clone ancien (`514bf065`). Refait
+sur le clone de HEAD (`50eeb8da`), avec le nouveau test `fps_overlay`, donc 141
+tests et non 140 :
+
+```
+$ cmake -S /workspace/unifie3 -B /workspace/linux3 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DPS3BASE_GENERATED_DIR=.../out-gta/ppu -DGOWA_SPU_GENERATED_DIR=.../out-gta/spu \
+    -DPS3BASE_SPU_NATIVE_GEN_DIR=.../out-gta/gen/spu
+$ cmake --build /workspace/linux3 -j 8      ->  100% Built target ps3base / spu_live
+$ ctest --test-dir /workspace/linux3 --output-on-failure -j 4
+100% tests passed, 0 tests failed out of 141
+The following tests did not run:
+	  87 - error_codes_ref (Skipped)
+```
+
+Le seul test non lancé reste `error_codes_ref`, qui sort 77 quand `refs/rpcs3`
+est absent — un skip explicite.
+
+### Les données de GTA sont intactes, contrairement à ce qui a été annoncé
+
+Vérifié sur la console, fichier par fichier, par requêtes de plage :
+
+```
+LocalState\disc\PS3_GAME\USRDIR\PS3Data.obb        708 640 703
+LocalState\disc\PS3_GAME\USRDIR\PS3DataMain.obb  1 479 813 213
+LocalState\disc\PS3_GAME\USRDIR\EBOOT.BIN            8 113 656
+LocalState\disc\PS3_GAME\USRDIR\PS3DataText.zip     11 400 486
+LocalState\disc\PS3_GAME\USRDIR\PS3DataText2.zip     9 523 770
++ les 4 .idx, PARAM.SFO, ICON0.PNG
+somme des 9 fichiers USRDIR = 2 217 513 439 octets
+```
+
+Les en-têtes sont ceux des vrais fichiers (`PK\x03\x04` pour les archives, `SCE\0`
+pour EBOOT.BIN, `\x7fELF` pour les ELF) et la lecture de la queue de chaque fichier
+répond 206 : ce ne sont pas des fichiers creux. Rien n'a été supprimé du LocalState
+de GTA unifié.
+
+Le partage, lui, n'a **pas** de `gta-unif\Game` : la lecture depuis le NAS n'est donc
+pas encore ce que fait cette DLL, et c'est sans conséquence pour l'instant puisque
+les données sont locales.
