@@ -4321,12 +4321,12 @@ void draw(const DrawInputs& in) {
         static Ent ring[64];
         static uint64_t head = 0;
         static std::atomic<uint32_t> dumps{0};
-        /* 0.8.259.0: en 0.8.258 les 5 programmes choisis etaient tous des
-         * sprites hors ecran (main 0, cible 256x256) : les ombres du monde
-         * sont sur la cible principale. On ne garde donc que main, tous les
-         * cmp, une entree par programme (budget 24), vp copie exclu. */
+        /* 0.8.260.0: le drapeau main est faux meme pour les cibles 720p du
+         * monde (verifie en 0.8.259: 200 switches, aucun main 1). On filtre
+         * donc sur la taille 1280x720, tous les cmp, une entree par
+         * programme (budget 24), vp copie exclu. */
         static std::set<std::pair<uint64_t, uint64_t>> sh_seen;
-        const bool sh = in.target_main &&
+        const bool sh = in.target_width == 1280 && in.target_height == 720 &&
             in.vp_hash != 0x1123da4b4ae7dbe3ull &&
             in.blend_enable && !in.depth_write && in.index_count > 6 &&
             sh_seen.size() < 24 &&
