@@ -752,7 +752,7 @@ void wgpu_variant(ShaderStage stage, const std::string& glsl, Entry& e) {
     if (!wgpu::enabled() || !e.ok) return;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);  /* 0.8.281.0: tout dumper pour l'analyse des ombres */
     }
     std::vector<uint32_t> w;
     std::string wlog;
@@ -768,7 +768,7 @@ void finish_vp(VpEntry& e, const std::string& glsl) {
     std::string log;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
     }
     e.ok = compile_glsl(ShaderStage::Vertex, glsl, spirv, log);
     if (e.ok) {
@@ -784,7 +784,7 @@ void finish_fp(FpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
     }
     std::string log;
     e.ok = compile_glsl(ShaderStage::Fragment, glsl, spirv, log);
