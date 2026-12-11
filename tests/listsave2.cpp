@@ -370,6 +370,14 @@ int main() {
         CHECK(g_file_calls >= 0, "UserListLoad reached the file stage");
     }
 
+    /* ---- 3c. UserFixedDelete: no selection UI -> CELL_CANCEL ------------ */
+    {
+        /* It answered CELL_OK for a delete that never happened: a caller that
+         * ignores the code believed its data was gone. */
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserFixedDelete, 0, 0);
+        CHECK(low32(r) == 1, "UserFixedDelete -> CELL_CANCEL (1), not a fake CELL_OK");
+    }
+
     /* ---- 4. registration names ------------------------------------------- */
     CHECK(test_registry().count("cellSysutil::cellSaveDataListSave2") == 1,
           "registered under cellSysutil, the module the imports name");

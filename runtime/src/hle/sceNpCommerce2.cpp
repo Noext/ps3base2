@@ -566,7 +566,10 @@ HLE_FUNC(sceNpCommerce2, sceNpCommerce2DoProductCodeStartAsync) {
     /* The reference reads the SIZE field first (:924) and only then compares it,
      * so four mapped bytes are enough to answer INVALID_SIZE. Demanding all 32 up
      * front turned that into INVALID_ARGUMENT for a short but readable buffer. */
-    if (!param || !vm::range_mapped(param, 4))
+    /* EIGHT bytes, not four: the size word is read first, but the mode at +0x04
+     * is read unconditionally when the size is right. A four-byte guard let the
+     * mode read fall outside the mapping (check_range_extents caught it). */
+    if (!param || !vm::range_mapped(param, 8))
         return hle::ret(ctx, hle::com2::ERR_INVALID_ARGUMENT);
     const int32_t pre = hle::g_module.param_size_precheck(true, vm::read32(param),
                                                          hle::com2::CODE_PARAM_SIZE);

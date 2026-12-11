@@ -1751,7 +1751,7 @@ if (Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-range-extents.py
                      ${CMAKE_SOURCE_DIR}/runtime/src)
     set_tests_properties(check_range_extents PROPERTIES
-                         FAIL_REGULAR_EXPRESSION "guard\(s\) too short[^0]*[1-9]")
+                         FAIL_REGULAR_EXPRESSION "[1-9][0-9]* guard\(s\) too short")
 endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/out/conformance/tests.cpp")

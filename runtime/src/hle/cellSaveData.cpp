@@ -1207,12 +1207,18 @@ HLE_FUNC(cellSysutil, cellSaveDataGetEnableOverlay) {
  * cellSaveDataUserFixedDelete stays here: same SAVEDATA_OP_FIXED_DELETE path
  * (refs/.../cellSaveData.cpp:2606-2612), and it is not imported by any title
  * this tree runs yet. */
-/* UNCHANGED, and still a fake success: CELL_OK for a delete that goes through
- * the same select_and_delete path as the two fixed above. It is NOT in this
- * ticket's scope (cellSysutil's 34 imports do not include it) and Minecraft
- * imports it, so changing the value without a run would be a regression risk
- * taken blind. Recorded here so the next pass of this module sees it. */
-HLE_FUNC(cellSysutil, cellSaveDataUserFixedDelete) { ret(ctx, 0); }
+/* This one used to answer CELL_OK for a delete that goes through the SAME
+ * select_and_delete path as cellSaveDataDelete2 and FixedDelete above -- a fake
+ * success, and the comment here said so while nothing changed. None of our four
+ * games imports it (Minecraft does), so the safe, consistent answer is the one
+ * its two siblings already give: CELL_CANCEL (1) with nothing deleted, because
+ * this runtime has no save-data selection UI. A title that ignores the code still
+ * finds its data intact, which is the truth. */
+HLE_FUNC(cellSysutil, cellSaveDataUserFixedDelete) {
+    LOG_INFO("savedata",
+             "UserFixedDelete: no save-data selection UI -> CELL_CANCEL, nothing deleted");
+    ret(ctx, 1);
+}
 
 /* Same nine-argument shape as UserAutoSave, loading instead of saving. */
 HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
