@@ -1432,6 +1432,15 @@ target_include_directories(celp_handlers PRIVATE runtime/include "${CMAKE_SOURCE
 target_compile_options(celp_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(celp_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME celp_handlers COMMAND celp_handlers)
+# bgdl_handlers: cellBGDLGetInfo2, the one cellBGDLUtility import of the four
+# games. The reference body is a todo and cellBgdl.h has no CHECK_SIZE, so the
+# layout of the CellBGDLInfo array it would write is unproven: a named refusal,
+# never a CELL_OK with an unwritten structure.
+add_executable(bgdl_handlers tests/bgdl_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(bgdl_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(bgdl_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(bgdl_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME bgdl_handlers COMMAND bgdl_handlers)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context
