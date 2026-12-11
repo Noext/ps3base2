@@ -205,8 +205,9 @@ struct DrawInputs {
     float blend_constant[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     uint32_t cull = 0;           /* WGPUCullMode */
     bool front_face_cw = false;
-    uint32_t stencil_mask = 0;
-    bool stencil_test = false;
+    /* 0.8.210.0: anciens champs stencil retires (jamais remplis ni lus). */
+    /* Le stencil du miroir vient des desc d attachement du backend;
+     * celui de Vulkan de STENCIL_TEST_ENABLE cote renderer. */
 
     /* Shader identity: the SPIR-V the Vulkan path compiled for this draw. */
     const uint32_t* vs_spirv = nullptr;
