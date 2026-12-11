@@ -66,6 +66,12 @@ Permission& perm() {
 
 void reset_perm() { perm() = Permission{}; }
 
+/* Whether a Check has ever established the content permission. It survives
+ * reset_perm(), which ContentPermit calls: RPCS3's GetSizeKB tests the access
+ * lock (perm.init), not the current mode, so a GetSizeKB after Check->Permit
+ * answers CELL_OK there and FAILURE here (audit/sizekb-review.md). */
+bool g_perm_init = false;
+
 void write_size(uint32_t ea, int32_t free_kb, int32_t size_kb, int32_t sys_kb) {
     /* CellGameContentSize { be s32 hddFreeSizeKB; be s32 sizeKB; be s32 sysSizeKB; }
      * refs/.../cellGame.h:160-165. */
@@ -128,6 +134,7 @@ HLE_FUNC(cellGame, cellGameBootCheck) {
 
     const BootMode m = boot_mode_from_category(cat);
     p.mode = m.mode;
+    g_perm_init = true;
     p.sfo = chosen;
     p.exists = true;
     if (m.from_patch_dir) {
@@ -160,6 +167,7 @@ HLE_FUNC(cellGame, cellGamePatchCheck) {
     }
     Permission& p = perm();
     p.mode = CheckMode::Patch;
+    g_perm_init = true;
     p.dir_name = vfs::patch_sfo().str("TITLE_ID");
     p.guest_dir = vfs::patch_root();
     p.sfo = vfs::patch_sfo();
@@ -203,6 +211,7 @@ HLE_FUNC(cellGame, cellGameDataCheck) {
     p.dir_name = name;
     p.can_create = type == GAMETYPE_GAMEDATA;
     p.mode = CheckMode::GameData;
+    g_perm_init = true;
     p.guest_dir = dir;
 
     if (!have_sfo) {
@@ -355,7 +364,7 @@ HLE_FUNC(cellGame, cellGameGetSizeKB) {
     vm::write32(size_ea, 0);
 
     Permission& p = perm();
-    if (p.mode == CheckMode::NotSet) {
+    if (!g_perm_init) {
         LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
         return ret(ctx, ERR_FAILURE);
     }
