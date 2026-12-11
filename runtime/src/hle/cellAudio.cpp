@@ -441,7 +441,11 @@ void free_port_buffer(uint32_t addr) {
 }
 
 void write_index(uint32_t index_addr, uint64_t value) {
-    if (index_addr) vm::write64(index_addr, value);
+    /* The slot belongs to the guest: it hands the pointer in
+     * cellAudioGetPortConfig and reads it back. A null check is not a guard --
+     * vm::write64 goes through rsv::store_range, which copies through
+     * vm::ptr() with no bounds check. */
+    if (index_addr && vm::range_mapped(index_addr, 8)) vm::write64(index_addr, value);
 }
 
 uint64_t guest_time_us() {

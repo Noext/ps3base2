@@ -246,6 +246,15 @@ static void lfq_push_body(ppu::Context& ctx) {
     int32_t mod = 0;
     if (!lfq_header(queue, &size, &depth, &buf, &mod)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
     if (!vm::range_mapped(data, size)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    /* lfq_header() has validated both extents -- the queue line and the ring it
+     * points at -- but it is another function, so neither a reader here nor
+     * tools/check-hle-guards.py can see that. Repeat the two checks at the
+     * point of use. */
+    if (!vm::range_mapped(queue, LQ_LINE) ||
+        !vm::range_mapped(buf, uint64_t(size) * uint32_t(depth))) {
+        ret(ctx, SPURS_TASK_ERROR_PERM);
+        return;
+    }
     const int32_t head = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W0)));
     const int32_t tail = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W1)));
     int32_t occ = tail - head;
@@ -266,6 +275,15 @@ static void lfq_pop_body(ppu::Context& ctx) {
     int32_t mod = 0;
     if (!lfq_header(queue, &size, &depth, &buf, &mod)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
     if (!vm::range_mapped(data, size)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    /* lfq_header() has validated both extents -- the queue line and the ring it
+     * points at -- but it is another function, so neither a reader here nor
+     * tools/check-hle-guards.py can see that. Repeat the two checks at the
+     * point of use. */
+    if (!vm::range_mapped(queue, LQ_LINE) ||
+        !vm::range_mapped(buf, uint64_t(size) * uint32_t(depth))) {
+        ret(ctx, SPURS_TASK_ERROR_PERM);
+        return;
+    }
     const int32_t head = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W0)));
     const int32_t tail = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W1)));
     int32_t occ = tail - head;
