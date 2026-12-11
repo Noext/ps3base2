@@ -461,7 +461,26 @@ void ring_poll_done_once() {
 }
 /* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
  * terminee (compteur passe). Aucun -> nullptr (l appelant cree). */
+/* 0.8.235.0 ATTENTE GPU RESTAUREE (prouvee necessaire le 11/12): mesure
+ * 0.8.234 (contenu 231, sans attente, stockage propre 2,1 Gio) = magenta
+ * TOTAL des l entree en jeu, alors que 0.8.233 (contenu 226, AVEC cette
+ * attente) affiche la rue. Entre 226 et 231 la SEULE difference runtime est
+ * la suppression de ce bloc. Le spam de journal de 231 masquait la course en
+ * imposant ~1 ms par draw; en 232 (sonde ledger corrigee) le CPU prend de
+ * l avance et la course se voit. On garde donc l attente, bornee pour ne
+ * jamais pendre si le GPU est perdu. Le cout en img/s sera mesure. */
+static std::atomic<uint64_t> g_ring_block_wait_calls{0};
 WGPUBuffer ring_take_pooled() {
+    if (g.device && !g.ring_pool.empty()) {
+        g_ring_block_wait_calls.fetch_add(1, std::memory_order_relaxed);
+        for (int i = 0; i < 4000; ++i) {
+            { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, true, nullptr); }
+            wgpuInstanceProcessEvents(g.instance);
+            uint64_t need = 0;
+            for (const auto& sl : g.ring_pool) if (sl.buf && sl.last_submit > need) need = sl.last_submit;
+            if (!need || g.submits_done.load(std::memory_order_relaxed) >= need) break;
+        }
+    }
     const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
     /* 0.8.118.0: purge les slots vides a chaque prise -- sinon le vecteur
      * grandit d une entree par trame (mesure 0.8.117: pool 2047 -> 2187)
