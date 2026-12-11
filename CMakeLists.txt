@@ -1407,6 +1407,14 @@ target_include_directories(np_restants PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(np_restants PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(np_restants PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME np_restants COMMAND np_restants)
+# np3_handlers: the last three sceNp imports (RequestTicket2, LookupUserProfile-
+# WithAvatarSizeAsync, ManagerSubSignin). All three answer what an offline console
+# answers, write nothing, and SubSignin is honest that its callback never fires.
+add_executable(np3_handlers tests/np3_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(np3_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(np3_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(np3_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME np3_handlers COMMAND np3_handlers)
 # clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
 # reference validates a flag, then the two pointers, then flags != 0, and needs no
 # sceNpInit: conditioning it on our NP state would invent a failure.
