@@ -1335,3 +1335,42 @@ et `runtime: LocalState fps_overlay -> overlay level %d`).
 Le dépôt sur le partage et l'essai de la combinaison manette demandent la console :
 le verrou `/root/Dev/ps3/console.lock` est tenu par `xboxprep` depuis 00:06 avec
 une application en cours (`Grove.exe` pid 1568), donc l'essai attend son tour.
+
+## Milestone: la combinaison manette change le niveau de l'overlay, prouvé en console
+
+**Critère :** sans relancer, `select`+L1+R1 tenus font défiler les niveaux, le
+journal le dit, le fichier est réécrit, et la capture montre le panneau du niveau
+atteint.
+
+```
+$ smbclient … put dll-head-87c793b2.dll ps3base_uwp.dll     # DLL de HEAD 50eeb8da
+$ dépôt LocalState\\fps_overlay = 3 ; lancement 200
+$ dépôt LocalState\\vpad.txt = select@0.5:2.5,l1@0.5:2.5,r1@0.5:2.5
+$ grep -a hotkey gowa.log
+I  43.113944 [ 4440] pad: hotkey: select+L1+R1 held 1s -> overlay level 0 (saved)
+I  57.613169 [ 4440] pad: hotkey: select+L1+R1 held 1s -> overlay level 1 (saved)
+I  64.860021 [ 4440] pad: hotkey: select+L1+R1 held 1s -> overlay level 2 (saved)
+
+$ curl … filename=fps_overlay | od -c
+0000000   2
+```
+
+Trois maintiens ont fait 3 → 0 → 1 → 2 ; chaque bascule a été persistée
+(`(saved)`) et le fichier contient bien `2` à la fin.
+
+Captures ouvertes :
+
+- `/tmp/unif/preuve/console-niveau3.png` (md5 `e282487d…`) — écran légal de San
+  Andreas avec le panneau **niveau 3** complet : `FPS 59 17MS`,
+  `MIN 11 AVG 17 MAX 17 MS`, `CPU 105% THR 16 MEM 48MB`, `DRAW 12 TOT 6392 SINCE L3`,
+  `PIPE 0/3 SHAD 0/6`, `TEX/BUF`, `READ 0F 0KB TOT 2994F 32890KB`,
+  `SLOWSC 16/11748 WORST #141 9990US`, `SPUGRP 0`, la ligne rouge
+  `LVL 3 SPIKE 88MS/2F PIPE 0 SHAD 0 TEX 6826KB READ 0/0KB DRAW 10 SC 47 #141 1673…`
+  et le graphe des temps de trame.
+- `/tmp/unif/preuve/console-niveau2-manette.png` (md5 `54a1b868…`) — le même jeu,
+  au menu `Start Game`, avec le panneau **niveau 2** obtenu par la manette :
+  `FPS 60 17MS`, `MIN 11 AVG 17 MAX 33 MS`, `CPU 109% THR 16 MEM 49MB` et le
+  graphe, sans les lignes du niveau 3.
+
+C'est la preuve que le réglage d'affichage est commun au runtime, changé à chaud
+par la manette, et persisté dans le fichier — pas une condition par jeu.
