@@ -1032,13 +1032,16 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyRegisterContext) {
  *
  *   SceNpTrophyGameDetails: u32 numTrophies, numPlatinum, numGold, numSilver,
  *                           numBronze; char title[128]; char description[1024];
- *                           u8 reserved[4]           (1200 bytes)
+ *                           u8 reserved[4]           (1176 bytes)
  *   SceNpTrophyGameData:    u32 unlocked*5          (20 bytes)
  */
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameInfo) {
     const uint32_t details = a32(ctx, 2);
     const uint32_t data = a32(ctx, 3);
-    if (details) pgw::fill(details, 0, 1200);
+    /* SceNpTrophyGameDetails is 1176 bytes, not 1200: 5*4 + 128 + 1024 + 4
+     * (nptrophy_hle.h:118, static_assert). Writing 1200 put 24 bytes past the
+     * caller's structure -- the exact failure mode AGENTS.md records. */
+    if (details) pgw::fill(details, 0, 1176);
     if (data) pgw::fill(data, 0, 20);
     LOG_INFO("trophy", "GetGameInfo -> 0 trophies (no pack installed)");
     ret(ctx, 0);
