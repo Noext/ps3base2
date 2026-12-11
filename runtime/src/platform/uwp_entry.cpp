@@ -143,9 +143,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
     /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
      * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"200")  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "200");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
@@ -261,9 +261,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
     /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
      * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"200")  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "200");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
