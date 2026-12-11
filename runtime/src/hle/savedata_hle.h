@@ -255,6 +255,45 @@ inline DeleteSelection delete_selection(uint32_t fixed_list_num) {
     return fixed_list_num == 0 ? DeleteSelection::Cancel : DeleteSelection::Delete;
 }
 
+/* A deletion is never implied. `fixedListNum > 0` is a DISPLAY filter on the
+ * console, not an order to delete: delete_save runs only after the browser and
+ * a confirmation (scan/savedata-list-flow.json). Our runtime has neither, so a
+ * deletion must be named explicitly AND enabled:
+ *   PS3BASE_SAVEDATA_DELETE=1  PS3BASE_SAVEDATA_DELETE_ONLY=<dirName>
+ * and the name must be one this call enumerated. */
+inline bool delete_allowed(bool enabled, const std::string& only, const std::string& name) {
+    return enabled && !only.empty() && !name.empty() && only == name;
+}
+
+/* --- the headless policy -------------------------------------------------
+ * Decision docs/conformite/decisions/ui-systeme.md. With no window, the
+ * runtime answers as a player who presses "validate" on the default choice:
+ * the most recent USABLE save, or "new save" when there is none. An entry whose
+ * PARAM.SFO could not be read is not usable and is skipped -- choosing it would
+ * hand the title a save it cannot load.
+ *
+ * PS3BASE_UI=cancel restores the console's headless answer (CELL_CANCEL). */
+enum class UiPolicy { Default, Cancel };
+
+inline UiPolicy ui_policy_from(bool cancel_requested) {
+    return cancel_requested ? UiPolicy::Cancel : UiPolicy::Default;
+}
+
+/* Index of the entry the default choice lands on, or -1 for "new save".
+ * Most recent mtime wins; equal mtimes are broken by dir name, so the answer is
+ * deterministic across runs. */
+inline int newest_usable(const std::vector<Entry>& e) {
+    int best = -1;
+    for (int i = 0; i < static_cast<int>(e.size()); i++) {
+        if (!e[i].has_sfo) continue;
+        if (best < 0 || e[i].mtime > e[best].mtime ||
+            (e[i].mtime == e[best].mtime && e[i].dir_name < e[best].dir_name)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
 /* The CellSaveDataDoneGet the done callback receives, refs/.../cellSaveData.h:320-327:
  *   be s32 excResult; char dirName[32]; be s32 sizeKB; be s32 hddFreeSizeKB;
  *   char reserved[64]; */

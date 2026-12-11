@@ -1156,16 +1156,40 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
      * entry (cellSaveData.cpp:1230-1257). A title that put a fixed list here
      * expects the deletion; answering CELL_CANCEL is the "no browser" answer
      * and is only correct when nothing was selected. */
-    const uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    uint32_t fixed_num = fixed_list_num;
+    /* The default choice, when nothing was preselected. Kept OUT of the
+     * caller's dirList buffer: that buffer is the listing the title may read
+     * again, and overwriting entry 0 with a selection would change what it
+     * sees. */
+    std::string pick_name;
     if (savedata::delete_selection(fixed_list_num) == savedata::DeleteSelection::Cancel) {
-        LOG_WARN("savedata",
-                 "cellSaveDataListDelete: list filled, funcList chose nothing, no browser here to choose "
-                 "-> CELL_CANCEL (1)");
-        return ret(ctx, 1);
+        /* No explicit selection and no window: take the default choice, the
+         * most recent usable save (decision
+         * docs/conformite/decisions/ui-systeme.md). PS3BASE_UI=cancel restores
+         * the console's headless CELL_CANCEL. */
+        const char* ui = std::getenv("PS3BASE_UI");
+        const bool cancel_ui = ui && std::string(ui) == "cancel";
+        if (savedata::ui_policy_from(cancel_ui) == savedata::UiPolicy::Cancel) {
+            LOG_INFO("savedata", "cellSaveDataListDelete: PS3BASE_UI=cancel -> CELL_CANCEL (1)");
+            return ret(ctx, 1);
+        }
+        const int pick = savedata::newest_usable(entries);
+        if (pick < 0) {
+            LOG_INFO("savedata",
+                     "cellSaveDataListDelete: no selection and no usable save -> CELL_CANCEL (1)");
+            return ret(ctx, 1);
+        }
+        LOG_INFO("savedata",
+                 "cellSaveDataListDelete: UI default -> newest '%s' (mtime %lld)",
+                 entries[pick].dir_name.c_str(), static_cast<long long>(entries[pick].mtime));
+        pick_name = entries[pick].dir_name;
+        fixed_num = 1;
     }
-    if (!fixed_list || !vm::range_mapped(fixed_list, fixed_list_num * savedata::DIR_LIST_SIZE)) {
+    if (pick_name.empty() &&
+        (!fixed_list || !vm::range_mapped(fixed_list, fixed_num * savedata::DIR_LIST_SIZE))) {
         LOG_WARN("savedata", "cellSaveDataListDelete -> PARAM (fixedList 0x%08x not readable for %u entries)",
-                 fixed_list, fixed_list_num);
+                 fixed_list, fixed_num);
         return ret(ctx, ERR_PARAM);
     }
 
@@ -1179,6 +1203,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
      * PS3BASE_SAVEDATA_DELETE=1 turns the actual deletion on for a measurement;
      * it is off unless a human asks for it. */
     static const bool delete_enabled = std::getenv("PS3BASE_SAVEDATA_DELETE") != nullptr;
+    const char* delete_only_env = std::getenv("PS3BASE_SAVEDATA_DELETE_ONLY");
+    const std::string delete_only = delete_only_env ? delete_only_env : std::string();
     if (!delete_enabled) {
         LOG_WARN("savedata",
                  "cellSaveDataListDelete: %u preselected save(s), no confirmation dialog in this runtime, "
@@ -1188,8 +1214,10 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     }
 
     uint32_t deleted = 0;
-    for (uint32_t i = 0; i < fixed_list_num; i++) {
-        const std::string dir_name = gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE);
+    for (uint32_t i = 0; i < fixed_num; i++) {
+        const std::string dir_name =
+            pick_name.empty() ? gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE)
+                              : pick_name;
         /* The name comes from guest memory and is about to be appended to a
          * path, so it is validated with the same rule the listing uses: A-Z,
          * 0-9, '-' and '_', 1..31 characters, not starting with '_'
@@ -1200,10 +1228,17 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
                      i, dir_name.c_str());
             continue;
         }
-        /* The name must also be one this call enumerated under its own prefix
-         * and title id; otherwise a title could name another game's save. */
+        /* A deletion is never implied: the name must be the one the operator
+         * named in PS3BASE_SAVEDATA_DELETE_ONLY, AND one this call enumerated
+         * under its own prefix and title id. */
         const bool enumerated = std::any_of(entries.begin(), entries.end(),
                                             [&](const savedata::Entry& e) { return e.dir_name == dir_name; });
+        if (!savedata::delete_allowed(delete_enabled, delete_only, dir_name)) {
+            LOG_INFO("savedata",
+                     "cellSaveDataListDelete: '%s' not deleted -- PS3BASE_SAVEDATA_DELETE_ONLY names '%s'",
+                     dir_name.c_str(), delete_only.c_str());
+            continue;
+        }
         if (!enumerated) {
             LOG_WARN("savedata", "cellSaveDataListDelete: '%s' was not in this list, refused", dir_name.c_str());
             continue;
@@ -1240,7 +1275,7 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
                  present ? (dec ? "delete FAILED" : "deleted") : "was already gone");
     }
     LOG_INFO("savedata", "cellSaveDataListDelete: %u of %u selected save(s) deleted -> CELL_OK", deleted,
-             fixed_list_num);
+             fixed_num);
     ret(ctx, 0);
 }
 
