@@ -445,6 +445,7 @@ bool g_ready = false;
 bool g_trace = false;
 int g_trace_serial = 0;
 uint32_t g_frame_draw = 0;
+uint32_t g_frame_no_rsx = 0;   /* 0.8.285.0 sonde zeta: trame courante (g_frame_draw repart a 0) */
 struct VbCheck {
     uint32_t draw, attr, ea, size;
     uint64_t hash;
@@ -4262,7 +4263,8 @@ bool draw() {
                 {
                     static std::set<std::pair<uint64_t, uint64_t>> z_seen;
                     if (z_seen.size() < 32 && z_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) { }
-                    LOG_INFO("rsx", "zeta vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x pitch 0x%x deepth 0x%x",
+                    LOG_INFO("rsx", "zeta draw %u frame %u vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x pitch 0x%x deepth 0x%x",
+                             unsigned(draw_index), unsigned(g_frame_no_rsx),
                              (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
                              unsigned(win.zeta_offset), unsigned(win.zeta_main ? 1 : 0), unsigned(depth ? depth->pitch : 0),
                              unsigned(R(CONTEXT_DMA_ZETA)));
@@ -4289,6 +4291,27 @@ bool draw() {
         win.target_height = up(h, ps);
         win.target_offset = colors.empty() ? 0 : colors[0]->offset;
         win.target_main = !colors.empty() && colors[0]->main;
+        /* 0.8.285.0 SONDE ZETA OPAQUE: les draws opaques de la scene (CJ)
+         * partagent-ils le zeta des ombres (0x114c000 sur 0xdc8000) ? Une
+         * ligne par couple (vp,fp), re-log si le zeta change. */
+        {
+            static std::map<std::pair<uint64_t, uint64_t>, uint32_t> zo_seen;
+            if (win.depth_write && !win.blend_enable && win.index_count > 40 &&
+                win.target_width == 1280 && win.target_height == 720 &&
+                win.target_offset == 0xdc8000u && win.zeta_offset != 0xFFFFFFFFu) {
+                const std::pair<uint64_t, uint64_t> key{uint64_t(vp->hash), uint64_t(fp->hash)};
+                const auto it = zo_seen.find(key);
+                if ((it == zo_seen.end() && zo_seen.size() < 64) ||
+                    (it != zo_seen.end() && it->second != win.zeta_offset)) {
+                    zo_seen[key] = win.zeta_offset;
+                    LOG_INFO("rsx", "zetaopaque draw %u frame %u vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x tgt 0x%x",
+                             unsigned(draw_index), unsigned(g_frame_no_rsx),
+                             (unsigned long long)vp->hash, (unsigned long long)fp->hash,
+                             unsigned(win.index_count), unsigned(win.zeta_offset),
+                             unsigned(win.zeta_main ? 1 : 0), unsigned(win.target_offset));
+                }
+            }
+        }
         /* 0.8.207.0: les TextureRegs des unites deja lues plus haut (meme
          * draw, meme etat de registres) sont reutilises ici au lieu d un
          * second texture_regs() par unite: un seul relevé de registres par
@@ -5083,6 +5106,7 @@ void frame_complete(bool all) {
 
 void frame_complete_body() {
     g_frame_draw = 0;
+    g_frame_no_rsx++;
     double compile_ms = std::chrono::duration<double, std::milli>(g_compile_frame.time).count();
     if (compile_ms > 4.0) {
         LOG_INFO("rsx", "compile stall %.1f ms (vp %u, fp %u, pipelines %u, %u deferred past the budget)", compile_ms, g_compile_frame.vp, g_compile_frame.fp, g_compile_frame.pipelines, g_compile_frame.deferred);
