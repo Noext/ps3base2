@@ -4178,7 +4178,11 @@ void draw(const DrawInputs& in) {
         if (ledger_probe_on) lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
         static std::atomic<uint64_t> nwin{0};
         const uint64_t n = ledger_probe_on ? (lg_n.fetch_add(1, std::memory_order_relaxed) + 1) : 0;  /* 0.8.217.0 */
-        if (n % 1000 == 0) {
+        /* 0.8.232.0: sans la sonde, n vaut 0 et 0 % 1000 == 0: la condition
+         * imprimait donc DEUX lignes a CHAQUE draw (mesure 0.8.231: ~52 000
+         * lignes/s, 946 Mio de journal en 235 s, un fflush par ligne, deux
+         * flux). La sonde desactivee ne doit rien imprimer ni rien formater. */
+        if (ledger_probe_on && (n % 1000) == 0) {
             static auto win_start = lg_entry;
             const double wall_ms = std::chrono::duration<double, std::milli>(lg_exit - win_start).count();
             const uint64_t pre = lg_pre_us.exchange(0), prof = lg_prof_us.exchange(0), tail = lg_tail_us.exchange(0), post = lg_post_us.exchange(0);
