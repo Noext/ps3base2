@@ -764,17 +764,18 @@ namespace {
 struct VideoMode {
     uint8_t resolution_id;
     uint8_t aspect;
-    uint16_t refresh_bits;   /* bit0 60 Hz, bit1 50 Hz, bit2 59.94 */
+    uint16_t refresh_bits;   /* bit0 59.94 Hz, bit1 50 Hz, bit2 60 Hz
+                              * (cellVideoOut.h:66-72) */
 };
 
 /* 1920x1080 and 1280x720 at 60 Hz, 720x480 and 720x576 for completeness.
  * The ids are the console's, not an enum of ours: a title compares them
  * against constants compiled into it. */
 constexpr VideoMode kModes[] = {
-    {1, 1, 0x0001},   /* 1920x1080, 16:9 */
-    {2, 1, 0x0001},   /* 1280x720,  16:9 */
-    {4, 2, 0x0001},   /* 720x480,   4:3  */
-    {5, 3, 0x0001},   /* 720x576,   4:3  */
+    {1, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_16_9), 0x0005},   /* 1920x1080, 16:9  */
+    {2, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_16_9), 0x0005},   /* 1280x720,  16:9  */
+    {4, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_4_3),  0x0005},   /* 720x480,   4:3   */
+    {5, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_4_3),  0x0005},   /* 720x576,   4:3   */
 };
 
 /* The structure is exactly 0x1C8 bytes:
@@ -816,7 +817,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     p[1] = 1;    /* colorSpace: RGB */
     vm::write16(out + 2, 100);          /* latency, as the reference reports it */
     p[4] = static_cast<uint8_t>(sizeof(kModes) / sizeof(kModes[0]));
-    p[5] = 0;    /* state: 0 means "this device is available" */
+    p[5] = su::VIDEO_OUT_DEVICE_STATE_AVAILABLE;   /* 1; 0 is UNAVAILABLE */
     p[6] = 1;    /* rgbOutputRange: full */
 
     /* colorInfo at +0x0C: the sRGB primaries, scaled by 100000. A title that
@@ -830,7 +831,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     uint32_t mode_ea = out + 0x20;
     for (const VideoMode& m : kModes) {
         pgw::write8(mode_ea + (0), static_cast<uint8_t>(m.resolution_id));
-        pgw::write8(mode_ea + (1), static_cast<uint8_t>(0));        /* scanMode: progressive */
+        pgw::write8(mode_ea + (1), static_cast<uint8_t>(su::VIDEO_OUT_SCAN_MODE_PROGRESSIVE));
         pgw::write8(mode_ea + (2), static_cast<uint8_t>(0));        /* conversion: none */
         pgw::write8(mode_ea + (3), static_cast<uint8_t>(m.aspect));
         vm::write16(mode_ea + 6, m.refresh_bits);

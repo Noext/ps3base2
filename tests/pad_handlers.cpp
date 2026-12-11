@@ -157,6 +157,89 @@ int main() {
               "PeriphGetData(7) is INVALID_PARAMETER (the port rule is 7, not 127)");
     }
 
+    /* ---- 2d-bis. `len == 0`: what a disconnected port answers, and what a
+     * connected one never reports ---------------------------------------------
+     *
+     * docs/conformite/01-ecarts.md 7.1 lists CELL_PAD_LEN_NO_CHANGE (0) among
+     * the lengths a console reports: RPCS3 returns it for a pad whose buttons
+     * did not change (refs/.../cellPad.cpp:556-565), and sysio_hle.h:455-470
+     * says in writing that this runtime does not reproduce it. That deviation
+     * had no test, so nothing stopped the length selection from being "fixed"
+     * into a 0 by the next edit. Both directions are pinned here.
+     *
+     * (a) A PORT WITH NO PAD. cellPadInit(2) reports one pad, on port 0
+     *     (PadState::connected); port 1 is inside the range and has no device,
+     *     so the answer is not_an_error(NO_DEVICE) = 0x80121107 and the caller's
+     *     CellPadData is not written at all -- the reference returns before it
+     *     fills the structure (:721). A caller that seeded len = 0 still reads
+     *     0 afterwards: that is the only sense in which "len is 0" is
+     *     observable here, and it means "nothing was reported", never "nothing
+     *     changed".
+     *
+     * (b) THE PORT WITH THE HOST PAD. A neutral frame reports a well-formed 8,
+     *     never 0, with the header word and the zeroed tail that go with it;
+     *     PRESS_ON gives 20 and SENSOR_ON 24. This is the deliberate deviation
+     *     stated as a property of the handler, not only of PadState. */
+    {
+        const uint32_t gd = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+
+        /* (a) the port with no pad behind it */
+        std::memset(vm::ptr(gd), 0, 0x100);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 1, gd)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_NO_DEVICE),
+              "GetData(port 1, no pad there) -> not_an_error(NO_DEVICE) 0x80121107");
+        CHECK(vm::read32(gd) == 0,
+              "the refused read leaves len at 0: no report was made, nothing changed");
+        std::memset(vm::ptr(gd), 0xEE, 0x100);
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 1, gd)) ==
+                  static_cast<uint32_t>(hle::sysio::PAD_ERROR_NO_DEVICE),
+              "the same NO_DEVICE on a buffer seeded with 0xEE");
+        CHECK(vm::read32(gd) == 0xEEEEEEEEu && vm::read16(gd + 4) == 0xEEEEu,
+              "and not one byte of the CellPadData is written (the reference returns before writing)");
+        CHECK(vm::read32(gd + 4 + 63 * 2) == 0xEEEEEEEEu,
+              "including the last word of the 132-byte structure");
+
+        /* (b) the port with the host pad on it */
+        CHECK(hle::sysio::PadState::data_len(0) == hle::sysio::PAD_LEN_CHANGE_DEFAULT,
+              "no port setting selects CELL_PAD_LEN_CHANGE_DEFAULT (8)");
+        CHECK(hle::sysio::PadState::data_len(0) != hle::sysio::PAD_LEN_NO_CHANGE,
+              "the deliberate deviation: PAD_LEN_NO_CHANGE (0) is defined and never returned");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 0, gd)) == 0,
+              "GetData(port 0) -> CELL_OK");
+        CHECK(vm::read32(gd) == 8, "a neutral frame reports len 8, not 0");
+        CHECK(vm::read16(gd + 4 + 1 * 2) == ((0x7u << 4) | 4u),
+              "button[1] is the header word (0x7 << 4) | min(len / 2, 15) = 0x74");
+        CHECK(vm::read16(gd + 4 + 4 * 2) == 0x80 && vm::read16(gd + 4 + 7 * 2) == 0x80,
+              "the two sticks rest at 0x80 in the words that are reported");
+        CHECK(vm::read16(gd + 4 + 8 * 2) == 0 && vm::read16(gd + 4 + 31 * 2) == 0,
+              "every word past len is zeroed, not the caller's 0xEE");
+
+        /* The length follows the setting, and the header word repeats it;
+         * SENSOR_ON wins when both bits are set. */
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadSetPortSetting, 0,
+                         hle::sysio::PAD_SETTING_PRESS_ON)) == 0,
+              "SetPortSetting(0, PRESS_ON) -> CELL_OK");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 0, gd)) == 0 &&
+                  vm::read32(gd) == 20,
+              "PRESS_ON reports len 20");
+        CHECK(vm::read16(gd + 4 + 1 * 2) == ((0x7u << 4) | 10u),
+              "and the header word becomes 0x7A");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadSetPortSetting, 0,
+                         hle::sysio::PAD_SETTING_PRESS_ON |
+                             hle::sysio::PAD_SETTING_SENSOR_ON)) == 0,
+              "SetPortSetting(0, PRESS_ON | SENSOR_ON) -> CELL_OK");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 0, gd)) == 0 &&
+                  vm::read32(gd) == 24,
+              "SENSOR_ON wins and reports len 24");
+        CHECK(vm::read16(gd + 4 + 1 * 2) == ((0x7u << 4) | 12u),
+              "and the header word becomes 0x7C");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadSetPortSetting, 0, 0)) == 0,
+              "SetPortSetting(0, 0) restores the default");
+        CHECK(low32(call(ctx, hle::hle_sys_io_cellPadGetData, 0, gd)) == 0 &&
+                  vm::read32(gd) == 8,
+              "and the next read is back to len 8");
+    }
+
     /* ---- 2e. RawData validates and writes nothing; the IIR filter clamps -- */
     {
         const uint32_t raw = vm::alloc(vm::Region::Stack, 0x100, 0x10);

@@ -580,6 +580,141 @@ int main() {
               "GetDeviceInfo(NULL info) -> ILLEGAL_PARAMETER (0x8002b222)");
     }
 
+    /* --- cellVideoOutGetDeviceInfo: the 0x1C8 bytes, field by field --------
+     *
+     * CellVideoOutDeviceInfo is 456 bytes (0x1C8), recomposed from
+     * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellVideoOut.h:184-196:
+     *   +0x000 u8 portType, colorSpace; u16 latency; u8 availableModeCount,
+     *          state, rgbOutputRange, reserved[5]                      12
+     *   +0x00C CellVideoOutColorInfo: 8 x u16 primaries + u32 gamma      20
+     *   +0x020 CellVideoOutDisplayMode availableModes[32] @ 8 bytes     256
+     *   +0x120 CellVideoOutKSVList: ksv[160] + reserved[4] + count      168
+     * An earlier version wrote 0x3A0 -- 472 bytes PAST the caller's structure --
+     * so the size is not a detail: the first and the last checks here are that
+     * a whole 0x1C8 is written and that the byte after 0x1C7 is not.
+     *
+     * Two kinds of value are pinned. The layout and the port / colour-space /
+     * latency / count / range / mode fields are the console's contract and are
+     * asserted against the enum constants in sysutil_hle.h, which carry the
+     * reference line for each. The primaries and the gamma are this runtime's
+     * own values -- real sRGB primaries scaled by 100000 and gamma x100 2200 --
+     * where RPCS3 hands out 0xFFFF for the eight primaries and gamma 100
+     * (refs/.../cellVideoOut.cpp:310-318). That divergence is deliberate
+     * (docs/conformite/01-ecarts.md 8.2) and is frozen as such: the test says
+     * what this code does, not what a console does. */
+    {
+        const uint32_t dev = vm::alloc(vm::Region::Stack, 0x400, 0x10);
+        std::memset(vm::ptr(dev), 0xEE, 0x400);
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellVideoOutGetDeviceInfo, 0, 0, dev)) == 0,
+              "GetDeviceInfo(PRIMARY, 0, dev) -> CELL_OK");
+
+        /* +0x000: the 12-byte header */
+        CHECK(vm::ptr(dev)[0] == hle::sysutil::VIDEO_OUT_PORT_HDMI,
+              "portType (+0x000) is CELL_VIDEO_OUT_PORT_HDMI (1)");
+        CHECK(vm::ptr(dev)[1] == hle::sysutil::VIDEO_OUT_COLOR_SPACE_RGB,
+              "colorSpace (+0x001) is CELL_VIDEO_OUT_COLOR_SPACE_RGB (1)");
+        CHECK(vm::read16(dev + 2) == 100, "latency (+0x002) is 100, as the reference reports");
+        CHECK(vm::ptr(dev)[4] == 4,
+              "availableModeCount (+0x004) is 4 -- the modes actually written, no more");
+        CHECK(vm::ptr(dev)[5] == hle::sysutil::VIDEO_OUT_DEVICE_STATE_AVAILABLE,
+              "state (+0x005) is CELL_VIDEO_OUT_DEVICE_STATE_AVAILABLE (1)");
+        CHECK(vm::ptr(dev)[6] == hle::sysutil::VIDEO_OUT_RGB_OUTPUT_RANGE_FULL,
+              "rgbOutputRange (+0x006) is CELL_VIDEO_OUT_RGB_OUTPUT_RANGE_FULL (1)");
+        {
+            bool reserved_zero = true;
+            for (uint32_t i = 7; i < 12; i++)
+                if (vm::ptr(dev)[i] != 0) reserved_zero = false;
+            CHECK(reserved_zero, "reserved[5] (+0x007..+0x00B) is zero");
+        }
+
+        /* +0x00C: CellVideoOutColorInfo -- this runtime's sRGB set, pinned */
+        {
+            const uint16_t want[8] = {64000, 33000, 30000, 60000, 15000, 6000, 31270, 32900};
+            const char* const name[8] = {"redX", "redY", "greenX", "greenY",
+                                         "blueX", "blueY", "whiteX", "whiteY"};
+            for (int i = 0; i < 8; i++) {
+                char msg[112];
+                std::snprintf(msg, sizeof msg, "colorInfo.%s (+0x%03X) is %u",
+                              name[i], 0x0C + i * 2, static_cast<unsigned>(want[i]));
+                CHECK(vm::read16(dev + 0x0C + i * 2) == want[i], msg);
+            }
+        }
+        CHECK(vm::read32(dev + 0x1C) == 2200, "gamma (+0x01C) is 2200, i.e. 2.2 x100");
+
+        /* +0x020: availableModes[0..3]. The ids are the console's, and the
+         * aspect / scan mode / conversion are the enums of cellVideoOut.h: the
+         * 1080 and 720 modes are 16:9 progressive, the 480 and 576 modes are
+         * 4:3 progressive (refs/.../cellVideoOut.cpp:334,339,348,355). */
+        {
+            struct WantMode {
+                uint8_t resolution;
+                uint8_t aspect;
+            };
+            const WantMode want[4] = {
+                {hle::sysutil::VIDEO_OUT_RESOLUTION_1080, hle::sysutil::VIDEO_OUT_ASPECT_16_9},
+                {hle::sysutil::VIDEO_OUT_RESOLUTION_720, hle::sysutil::VIDEO_OUT_ASPECT_16_9},
+                {hle::sysutil::VIDEO_OUT_RESOLUTION_480, hle::sysutil::VIDEO_OUT_ASPECT_4_3},
+                {hle::sysutil::VIDEO_OUT_RESOLUTION_576, hle::sysutil::VIDEO_OUT_ASPECT_4_3},
+            };
+            for (int i = 0; i < 4; i++) {
+                const uint32_t m = dev + 0x20 + static_cast<uint32_t>(i) * 8;
+                char msg[128];
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].resolutionId (+0x%03X) is %u", i,
+                              0x20 + i * 8, static_cast<unsigned>(want[i].resolution));
+                CHECK(vm::ptr(m)[0] == want[i].resolution, msg);
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].scanMode (+0x%03X) is PROGRESSIVE (1)", i,
+                              0x21 + i * 8);
+                CHECK(vm::ptr(m)[1] == hle::sysutil::VIDEO_OUT_SCAN_MODE_PROGRESSIVE, msg);
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].conversion (+0x%03X) is NONE (0)", i,
+                              0x22 + i * 8);
+                CHECK(vm::ptr(m)[2] == hle::sysutil::VIDEO_OUT_DISPLAY_CONVERSION_NONE, msg);
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].aspect (+0x%03X) is %u, not the other aspect",
+                              i, 0x23 + i * 8, static_cast<unsigned>(want[i].aspect));
+                CHECK(vm::ptr(m)[3] == want[i].aspect, msg);
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].reserved (+0x%03X..+0x%03X) is zero", i,
+                              0x24 + i * 8, 0x25 + i * 8);
+                CHECK(vm::ptr(m)[4] == 0 && vm::ptr(m)[5] == 0, msg);
+                /* CELL_VIDEO_OUT_REFRESH_RATE_60HZ (0x4) | _59_94HZ (0x1):
+                 * cellVideoOut.cpp:328, the pair the reference advertises. */
+                std::snprintf(msg, sizeof msg,
+                              "availableModes[%d].refreshRates (+0x%03X) is 0x0005 (60Hz|59.94Hz)",
+                              i, 0x26 + i * 8);
+                CHECK(vm::read16(m + 6) == 0x0005, msg);
+            }
+        }
+        {
+            bool past_count_zero = true;
+            for (uint32_t off = 0x20 + 4 * 8; off < 0x120; off += 4)
+                if (vm::read32(dev + off) != 0) past_count_zero = false;
+            CHECK(past_count_zero, "availableModes[4..31] (+0x040..+0x11F) are zero");
+        }
+
+        /* +0x120: the 168-byte KSV list. Nothing authenticates this display,
+         * so it is zeroed -- and it must be, or a title reads the caller's
+         * stack as a key-selection vector. */
+        {
+            bool ksv_zero = true;
+            for (uint32_t off = 0x120; off < 0x1C8; off += 4)
+                if (vm::read32(dev + off) != 0) ksv_zero = false;
+            CHECK(ksv_zero, "ksvList (+0x120..+0x1C7) is zeroed");
+        }
+
+        /* the structure ends at +0x1C7: the caller's 0xEE after it is proof
+         * that nothing was written past the 0x1C8 the console defines */
+        {
+            bool past_untouched = true;
+            for (uint32_t off = 0x1C8; off < 0x400; off += 4)
+                if (vm::read32(dev + off) != 0xEEEEEEEEu) past_untouched = false;
+            CHECK(past_untouched,
+                  "bytes 0x1C8..0x3FF keep the caller's 0xEE -- the write stops at 0x1C8");
+        }
+    }
+
     /* --- the three web browser calls lego imports ------------------------ */
     {
         CHECK(low32(call(ctx, hle::hle_cellSysutil_cellWebBrowserConfig2, buf, 1)) == 0,
