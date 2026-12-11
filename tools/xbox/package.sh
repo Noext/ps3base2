@@ -57,6 +57,7 @@ BUILD_DIR=${PACK_BUILD_DIR:-build-win}
 # GTA package; a non-gta profile that inherits the GTA EBOOT or prefix would
 # produce a package whose MANIFEST lies and whose --verify refuses the test.
 if [ "$PROFILE" != "gta" ]; then
+    case "$TITLE_ID" in BLES02219|'') die "PACK_TITLE_ID is required for profile '$PROFILE'";; esac
     case "$EBOOT_MD5" in a663f66734d8aa38781213b9ec5a6afa|'') die "PACK_EBOOT_MD5 is required for profile '$PROFILE'";; esac
     [ -n "${PACK_EBOOT_SIZE:-}" ] || die "PACK_EBOOT_SIZE is required for profile '$PROFILE'"
     case "$OUT_PREFIX" in grove|'') die "PACK_OUT_PREFIX is required for profile '$PROFILE'";; esac
