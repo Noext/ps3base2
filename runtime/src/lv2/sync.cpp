@@ -245,7 +245,7 @@ static std::map<AggKey,unsigned long long> g_condagg;
 static std::mutex g_condagg_m;
 static int g_agg_last_sec = -1;
 static void condagg_add(uint32_t id, uint32_t th, int kind) {
-    const double up = uptime();
+    const double up = logging::uptime();
     if (up < 20.0 || up >= 45.0) return;
     const int sec = static_cast<int>(up);
     std::lock_guard lk(g_condagg_m);
