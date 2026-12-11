@@ -53,3 +53,21 @@ trois ne touche au code fusionné ; 94 sur 97 exécutent et passent.
 - Le lift utilisé est celui du port R&C 2, régénéré le 9 décembre : les
   symboles qu'il appelle sont tous présents (vérifié dans
   `analyses2/lift-compat.md`, 77/77 noms résolus).
+
+## Porte 2 — après les trois fusions (hle, lego-xbox, correctifs)
+
+Arbre `unifie` à `df7071a8` (hle-conformite 3e passe, lego-xbox, les deux
+hunks `9629ead7`/`3c2c1753` rétablis, et le `return;` nu de `cellGameBootCheck`
+remplacé par `return ret(ctx, ERR_PARAM)`).
+
+```
+ninja -j16   -> EXIT=0, ps3base et spu_live liés
+ctest -j4 -E '^(crash_stack|commit_if_merge|check_tests)$'
+             -> 100% tests passed, 0 tests failed out of 129
+```
+
+129 tests contre 122 avant les deux fusions : les sept nouveaux viennent de
+hle-conformite (`savedata_sd4`, `rsx_method_audit`, `error_codes_ref`,
+`np3_handlers`, `osk2_handlers`, `fs4_handlers`, `syscb`). `reservation_race`
+n'a pas flanché sur cette passe ; `check_hle_guard_budget` est à 38/21, la
+limite épinglée.
