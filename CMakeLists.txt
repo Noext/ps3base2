@@ -745,6 +745,15 @@ target_include_directories(sync2_deadlk PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(sync2_deadlk PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sync2_deadlk PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
+# savedata_arity: the STACK arguments of cellSaveData. sp+0x70 carries the 9th
+# argument as a big-endian doubleword (low half at +0x74), sp+0x78 the 10th
+# (low half at +0x7c). Three handlers used to read the wrong half or the wrong
+# slot, and no test filled a stack slot.
+add_executable(savedata_arity tests/savedata_arity.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(savedata_arity PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(savedata_arity PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(savedata_arity PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME savedata_arity COMMAND savedata_arity)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
