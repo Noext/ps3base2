@@ -1234,6 +1234,29 @@ static bool unpackgate_probe(ppu::Context& ctx) {
     agg[{sec,bit7}]++;
     return false;
 }
+/* SSX manche 259: entrees de f_00a70e98 (site d insertion lr a6f638 de
+ * f_00a6ed98, manche 253) pour Unpack (0x100000d) seul, fenetre 0-45 s,
+ * agregees par seconde : compte les passages reels au site d insertion.
+ * Env: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool unpackins_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000du) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    static std::map<int,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        auto it = agg.find(last_sec);
+        if (it != agg.end()) LOG_INFO("unpackins", "sec=%d n=%llu", it->first, it->second);
+        agg.erase(last_sec);
+        ++last_sec;
+    }
+    agg[sec]++;
+    return false;
+}
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
  * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
@@ -2023,6 +2046,7 @@ void init() {
         add_guard(0x00a6b96c, taskobj_probe);
         add_guard(0x012eaad8, transwait_probe);
         add_guard(0x00a6ed98, unpackgate_probe);
+        add_guard(0x00a70e98, unpackins_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
