@@ -721,6 +721,15 @@ target_include_directories(osk_event PRIVATE runtime/include "${CMAKE_SOURCE_DIR
 target_compile_options(osk_event PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(osk_event PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME osk_event COMMAND osk_event)
+# cellstorage: the three cellStorage exports, called through the handler. They
+# answer CELL_OK at once and arm ONE funcFinish through the sysutil queue; a
+# null callback is PARAM and arms nothing. Module is cellSysutil, where the
+# exports live.
+add_executable(cellstorage tests/cellstorage.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(cellstorage PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(cellstorage PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(cellstorage PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME cellstorage COMMAND cellstorage)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
