@@ -6,7 +6,7 @@
  * on it, and drives a store through every path the runtime has -- the lifted
  * PPU store, both reservation commits (stcx and putllc), putlluc, the locked
  * store used by SPURS, the bit merge used by the SPU PUT, and dcbz -- then
- * reads gowa.log back and requires one WRITE line naming each path.
+ * reads ps3base.log back and requires one WRITE line naming each path.
  *
  * A path that stops calling cw::block_store makes this fail at the path's
  * name, which is the only shape that can be trusted at a run.
@@ -34,7 +34,7 @@ namespace {
 
 std::string read_log() {
     std::string all;
-    if (FILE* f = std::fopen("gowa.log", "r")) {
+    if (FILE* f = std::fopen("ps3base.log", "r")) {
         char buf[65536];
         size_t n;
         while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
@@ -56,7 +56,7 @@ int main()
     /* The watch is armed from the environment by cw::init(), exactly as the
      * title arms it. 0x0177caa0..0x0177cab0 is the real watched block from the
      * RDR investigation, so this test measures the same code path. */
-    std::remove("gowa.log");
+    std::remove("ps3base.log");
     /* One 4 KiB range, so every path's store can land inside the watch while
      * still having a distinct offset: blockwatch_hit reports the first
      * observation of each distinct (offset, width, value, caller) and counts

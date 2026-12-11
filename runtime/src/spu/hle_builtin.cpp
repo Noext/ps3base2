@@ -397,6 +397,4 @@ void install_builtin() {
     });
 }
 
-}
-
 }  // namespace spu
