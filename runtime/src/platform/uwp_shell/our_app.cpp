@@ -3,6 +3,7 @@
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+#include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
@@ -166,6 +167,19 @@ namespace winrt::Grove::implementation
     void App::OnLaunched(winrt::Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&)
     {
     grove_redirect_stderr();
+        /* 0.8.270.0 PLEIN ECRAN (priorite Maxime: image 1280x720 dans un coin
+         * d'une TV 1080p). TryEnterFullScreenMode appele apres Activate ne
+         * redimensionne pas la fenetre sur cette console (mesure: visible
+         * 960x540 DIPs avant ET apres, "fullscreen ok"). PreferredLaunchWindowingMode
+         * doit etre pose AVANT la creation de la fenetre: c'est lui qui choisit
+         * le mode de lancement plein ecran. */
+        try {
+            winrt::Windows::UI::ViewManagement::ApplicationView::PreferredLaunchWindowingMode(
+                winrt::Windows::UI::ViewManagement::ApplicationViewWindowingMode::FullScreen);
+            grove_log_appdata("view: PreferredLaunchWindowingMode=FullScreen");
+        } catch (...) {
+            grove_log_appdata("view: PreferredLaunchWindowingMode refused");
+        }
 
         /* Xbox scales a XAML app to 200% by default, so a SwapChainPanel covering
          * 1920x1080 physical pixels is composed at 960x540 and every frame is
@@ -249,6 +263,36 @@ namespace winrt::Grove::implementation
             grove_log_appdata(fs ? "view: fullscreen ok" : "view: fullscreen refused");
         } catch (...) {
             grove_log_appdata("view: fullscreen threw");
+        }
+        /* 0.8.270.0 GEOMETRIE (mesure seule, priorite plein ecran): fenetre en
+         * DIPs, ecran en pixels physiques, echelle brute, taille du panneau et
+         * du Grid, CompositionScale du panneau. Ces quatre nombres disent si le
+         * defaut vient de la taille de FENETRE, de la taille du PANNEAU ou de la
+         * mise a l echelle du swapchain. Rejoue a chaque changement de taille. */
+        {
+            auto log_geom = [panel, grid](const char* tag) {
+                char b[288];
+                double ww = 0, wh = 0, sw = 0, sh = 0, raw = 0, csx = 0, csy = 0;
+                try {
+                    const auto wb = winrt::Windows::UI::Xaml::Window::Current().Bounds();
+                    ww = double(wb.Width); wh = double(wb.Height);
+                } catch (...) {}
+                try {
+                    auto di = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
+                    sw = double(di.ScreenWidthInRawPixels());
+                    sh = double(di.ScreenHeightInRawPixels());
+                    raw = double(di.RawPixelsPerViewPixel());
+                } catch (...) {}
+                try { csx = double(panel.CompositionScaleX()); csy = double(panel.CompositionScaleY()); } catch (...) {}
+                snprintf(b, sizeof b,
+                         "geom %s: window %.0fx%.0f dip | screen %.0fx%.0f raw scale %.2f | panel %.0fx%.0f act comp %.2fx%.2f | grid %.0fx%.0f",
+                         tag, ww, wh, sw, sh, raw,
+                         double(panel.ActualWidth()), double(panel.ActualHeight()), csx, csy,
+                         double(grid.ActualWidth()), double(grid.ActualHeight()));
+                grove_log_appdata(b);
+            };
+            log_geom("after-activate");
+            grid.SizeChanged([log_geom](auto const&, auto const&) { log_geom("resized"); });
         }
         /* 0.8.261.0: curseur systeme masque. Le pointeur Xbox n'est pas dans la
          * trame du runtime (les readbacks n'en contiennent pas) : il est compose

@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 #include <d3dcompiler.h>
 #include <cstring>
+#include <cstdlib>
 #include <cstdio>
 #include <chrono>
 
@@ -198,7 +199,17 @@ bool make_swapchain(void* panel_unknown) {
         grove_log_appdata(m);
         return false;
     }
-    grove_log_appdata("dx: composition swapchain created 1920x1080 (no layout scaling)");
+    {
+        /* 0.8.270.0: le texte precedent annoncait 1920x1080 alors que la
+         * creation demande 1280x720. On journalise la valeur REELLE demandee
+         * (taille + mode d echelle) : c est elle qui decide si le compositeur
+         * agrandit l image ou la pose 1:1 dans un coin. */
+        char m[160];
+        snprintf(m, sizeof m, "dx: swapchain created %ux%u scaling %d (STRETCH=%d) buffers %u",
+                 unsigned(d.Width), unsigned(d.Height), int(d.Scaling), int(DXGI_SCALING_STRETCH),
+                 unsigned(d.BufferCount));
+        grove_log_appdata(m);
+    }
 
     /* Hand the swapchain to the panel through the SDK interface. This is the step
      * wgpu was doing for us -- and the one that differs between WinUI 3 and UWP. */
@@ -598,8 +609,13 @@ DWORD WINAPI present_loop(LPVOID param) {
         VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buf) return 0;
     /* 0.8.227.0: anneau RAM de l enregistreur (echoue => enregistreur muet, rendu intact) */
-    g_rec_ring = static_cast<unsigned char*>(VirtualAlloc(nullptr, kRecFrames * kRecBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    grove_log_appdata(g_rec_ring ? "dx: rec ring allocated" : "dx: rec ring REFUSED (recorder off)");
+    /* 0.8.270.0: enregistreur COUPE par defaut (test de preuve annule par
+     * Maxime; la capture ecrivait ~110 Mo/min dans LocalState). GOWA_REC=1
+     * le rallume pour un diagnostic. Aucun effet sur le rendu. */
+    static const bool rec_on = std::getenv("GOWA_REC") != nullptr;
+    if (rec_on)
+        g_rec_ring = static_cast<unsigned char*>(VirtualAlloc(nullptr, kRecFrames * kRecBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    grove_log_appdata(g_rec_ring ? "dx: rec ring allocated" : "dx: recorder off (GOWA_REC unset)");
     grove_log_appdata("dx: loop started");
     static bool have_frame = false;
     int shown = 0;
