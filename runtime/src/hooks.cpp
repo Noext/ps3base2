@@ -1155,6 +1155,40 @@ static bool arg40_probe(ppu::Context& ctx) {
     return false;
 }
 
+/* SSX manche 241: entree du wrapper cond f_00a7e258 pour Translate
+ * (th 0x100000e) seul, fenetre 0-45 s, agregee par (seconde, ecart de
+ * file r29) : r29 = ([[r4arg+24]+4] - [[r4arg+24]+0])>>2 signe, lu
+ * aux registres d entree (r4 = objet file passe par l appelant).
+ * Aucun log par wake : une ligne par (seconde, r29) videe ensuite.
+ * Environment: PS3BASE_TLS_ENTRY_PROBE=1 */
+static bool transwait_probe(ppu::Context& ctx) {
+    if (ctx.thread_id != 0x100000eu) return false;
+    const double up = logging::uptime();
+    if (up >= 45.0) return false;
+    auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
+    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[4]);
+    const uint32_t fq = rd32(a4 + 24);
+    const int32_t gap = static_cast<int32_t>((rd32(fq + 4) - rd32(fq + 0)) >> 2);
+    struct WKey { int sec; int32_t gap; bool operator<(WKey const& o) const { return std::tie(sec,gap) < std::tie(o.sec,o.gap); } };
+    static std::map<WKey,unsigned long long> agg;
+    static std::mutex agg_m;
+    static int last_sec = -1;
+    const int sec = static_cast<int>(up);
+    std::lock_guard lk(agg_m);
+    if (last_sec < 0) last_sec = sec;
+    while (last_sec < sec) {
+        for (auto& [kk,vv] : agg) {
+            if (kk.sec == last_sec)
+                LOG_INFO("transwait", "sec=%d gap=%d n=%llu", kk.sec, kk.gap, vv);
+        }
+        for (auto it = agg.begin(); it != agg.end(); ) {
+            if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
+        }
+        ++last_sec;
+    }
+    agg[{sec,gap}]++;
+    return false;
+}
 /* SSX manche 208: entrees des fonctions qui posent l etat de la tache
  * EA 0x13aa3f18 (f_00a6be54 set-state lr a6be7c, f_00a6b96c set-4 lr
  * a6b9ac), filtrees sur arg==0x13aa3f18, fenetre 0-45 s, agregees par
@@ -1942,6 +1976,7 @@ void init() {
         add_guard(0x00a6b7e0, arg40_probe);
         add_guard(0x00a6be54, taskobj_probe);
         add_guard(0x00a6b96c, taskobj_probe);
+        add_guard(0x00a7e258, transwait_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
