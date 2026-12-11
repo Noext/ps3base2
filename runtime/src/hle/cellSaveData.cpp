@@ -1060,7 +1060,10 @@ HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
     const uint32_t func_list = a32(ctx, 3);
     const uint32_t func_stat = a32(ctx, 4);
     const uint32_t func_file = a32(ctx, 5);
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    /* EIGHT arguments: userdata is r10 (a32 index 7). A stack read at sp+0x70
+     * is the NINTH, which this function does not have -- scan/savedata-variants-impl.md
+     * measured the arity, and the value read there was the caller's own stack. */
+    const uint32_t userdata = a32(ctx, 7);
 
     LOG_INFO("savedata",
              "cellSaveDataListSave2 v 0x%x setList 0x%08x setBuf 0x%08x funcList 0x%08x "
@@ -1164,10 +1167,9 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     const uint32_t func_list = a32(ctx, 2);
     const uint32_t func_done = a32(ctx, 3);
     const uint32_t container = a32(ctx, 4);
-    /* The 7th argument (userdata) is the first stack argument: the PPU ABI puts
-     * it at sp+0x70 (refs/.../PPUThread.cpp:3251 get_stack_arg returns
-     * gpr[1] + 0x30 + 8*(i-1)), never in a register. */
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    /* SIX arguments: userdata is r9 (a32 index 5). Reading sp+0x70 here took the
+     * seventh, which belongs to the caller (scan/savedata-variants-impl.md). */
+    const uint32_t userdata = a32(ctx, 5);
 
     LOG_INFO("savedata",
              "cellSaveDataListDelete(setList 0x%08x setBuf 0x%08x funcList 0x%08x "
