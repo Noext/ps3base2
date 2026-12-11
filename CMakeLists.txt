@@ -1519,6 +1519,17 @@ target_compile_options(sysutil_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sysutil_handlers COMMAND sysutil_handlers)
 
+# syscb: the cellSysutil event QUEUE itself, through cellSysutilCheckCallback.
+# Order, the read counter taken before each callback, CELL_OK on an empty queue,
+# the bound (SYSUTIL_QUEUE_MAX) and the stop are properties of the queue, not of
+# any one handler, so they are driven here rather than through sysutil_hle.h.
+# cellSysutil.cpp is included and its services are stubbed: no game, no threads.
+add_executable(syscb tests/syscb.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(syscb PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(syscb PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(syscb PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME syscb COMMAND syscb)
+
 
 
 # voice: cellVoice (libvoice), the module Red Dead Redemption imports 13
