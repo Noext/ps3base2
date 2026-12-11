@@ -2074,10 +2074,15 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         const int n = nb.fetch_add(1);
         if (n < 8) LOG_WARN("wgpu", "unit %u: format %d %ux%u declares %zu bytes but the decode wrote %llu; reads clamped", unit, t.vk_format, t.width, t.height, src_bytes, static_cast<unsigned long long>(t.bytes));
     }
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < limit; i += 97) {  /* sampled: a full hash per texture per draw is the wrong trade */
-        h ^= t.pixels[i];
-        h *= 1099511628211ull;
+    uint64_t h;
+    if (t.content_hash) {
+        h = t.content_hash;  /* 0.8.193.0: hash source du renderer, pas de re-hash par draw */
+    } else {
+        h = 1469598103934665603ull;
+        for (size_t i = 0; i < limit; i += 97) {  /* sampled: a full hash per texture per draw is the wrong trade */
+            h ^= t.pixels[i];
+            h *= 1099511628211ull;
+        }
     }
     const auto key = std::make_pair(static_cast<const void*>(t.pixels),
                                     h ^ (uint64_t(t.width) << 32) ^ t.height ^ (uint64_t(dim) << 56) ^ (uint64_t(t.mapping[0]) << 48) ^

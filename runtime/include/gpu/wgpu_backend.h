@@ -108,6 +108,12 @@ struct DrawInputs {
          * the same build). 0 means "length unknown" and leaves the old
          * behaviour in place. */
         uint64_t bytes = 0;
+        /* Hash de contenu source calcule par le renderer (fast_hash sur les
+         * octets guest, tex->hash) au moment du decode. 0 = non fourni:
+         * upload_texture retombe sur son hash echantillonne des octets
+         * decode. Sert de composante de cle de cache a la place du re-hash
+         * par draw (meme contenu decode => meme hash source). */
+        uint64_t content_hash = 0;
         /* True when the Vulkan image is an sRGB format: WebGPU linearises on
          * sample only for an *Srgb texture format, so this cannot be ignored. */
         bool srgb = false;

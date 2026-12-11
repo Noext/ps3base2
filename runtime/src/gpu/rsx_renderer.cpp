@@ -4112,6 +4112,7 @@ bool draw() {
              * backend can trust: the declared size (width*height*bytes_per_texel)
              * is wrong by 16x for a block format. */
             win.texture[tu].bytes = ht->host_pixels.size();
+            win.texture[tu].content_hash = ht->hash;  /* 0.8.193.0: hash source deja calcule par le renderer */
             /* The view mapping this draw applies. Vulkan applies it in the
              * image view; wgpu-native has no such feature, so the mirror folds
              * it into the converted texels. Ignoring it cost 17.4% of pixels
