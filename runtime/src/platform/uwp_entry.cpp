@@ -386,26 +386,53 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
-    /* FPS overlay: OFF by default, exactly as in 0.8.282, which set this
+    /* Diagnostic overlay: OFF by default, exactly as in 0.8.282, which set this
      * variable only inside ps3base_uwp_gpu_preinit -- a function the shell never
      * calls (`if (false && preinit)` in our_app.cpp). Setting it here turned the
      * counter back on, which is what Maxime saw return.
      *
-     * Three ways to change it, none of them a rebuild:
-     *   - drop a file named `fps_overlay` in LocalState (checked just below);
-     *   - set PS3BASE_FPS_OVERLAY in a host environment;
-     *   - the gamepad combo, which calls gpu::overlay::fps_toggle() live.
-     * See docs/xbox for the operator procedure. */
+     * The file now carries the LEVEL, which is the whole interface:
+     *   absent or empty  -> 0 (nothing)
+     *   "1"              -> FPS and milliseconds
+     *   "2"              -> + frame min/avg/max, graph, CPU, memory
+     *   "3"              -> + what the runtime did on this frame, spike cause
+     * A file present with no content keeps meaning 1, the behaviour that was
+     * already documented. The content is copied into PS3BASE_FPS_OVERLAY so the
+     * overlay has one source on every platform: the gamepad combination then
+     * steps the level and rewrites this same file. */
     if (writable_dir) {
         wchar_t ov[1024];
         swprintf(ov, 1024, L"%ls\\fps_overlay", writable_dir);
         void* h = CreateFileW(ov, 0x80000000 /* GENERIC_READ */, 3 /* share read|write */, nullptr,
                               3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
         if (h && h != (void*)-1) {
+            char level[8] = {};
+            DWORD got = 0;
+            if (!ReadFile(h, level, sizeof level - 1, &got, nullptr)) got = 0;
             CloseHandle(h);
-            SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
-            _putenv_s("PS3BASE_FPS_OVERLAY", "1");
-            say("runtime: LocalState\\fps_overlay found, FPS counter ON");
+            /* Only a leading digit counts: CRLF, spaces or a stray byte after it
+             * must not turn a level 2 into "unreadable, therefore 1". */
+            int lvl = 1;
+            for (DWORD i = 0; i < got; ++i) {
+                if (level[i] < '0' || level[i] > '9') continue;
+                lvl = level[i] - '0';
+                break;
+            }
+            if (lvl < 0) lvl = 0;
+            if (lvl > 3) lvl = 3;
+            wchar_t wl[8];
+            swprintf(wl, 8, L"%d", lvl);
+            SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", wl);
+            char al[8];
+            swprintf(al, 8, L"%d", lvl);
+            _putenv_s("PS3BASE_FPS_OVERLAY", al);
+            if (lvl) {
+                char msg[96];
+                snprintf(msg, sizeof msg, "runtime: LocalState fps_overlay -> overlay level %d", lvl);
+                say(msg);
+            } else {
+                say("runtime: LocalState\\fps_overlay says 0, overlay off");
+            }
         }
     }
     /* Same mechanism for the GPU probe: a packaged app cannot be given an

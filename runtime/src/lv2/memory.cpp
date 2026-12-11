@@ -288,4 +288,8 @@ LV2_SYSCALL(343, sys_memory_container_get_size) {
     return CELL_OK;
 }
 
+
+/* What the overlay reports as MEM: physical bytes handed to the guest by
+ * sys_memory_allocate, the same number the guest's own statistics see. */
+uint64_t mem_used_bytes() { return g_used; }
 }

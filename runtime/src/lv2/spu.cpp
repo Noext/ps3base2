@@ -510,4 +510,10 @@ LV2_SYSCALL(254, sys_spu_thread_group_log) {
     return cmd == 0 || cmd == 1 ? CELL_OK : CELL_EINVAL;
 }
 
+
+/* SPU groups the guest created, for the overlay's SPUGRP field. */
+uint64_t live_spu_groups() {
+    std::lock_guard lk(g_lock);
+    return g_groups.size();
+}
 }

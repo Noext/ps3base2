@@ -299,6 +299,7 @@ inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+    gpu::overlay::stats::buf_upload(total);
     g_stageu.buf.clear();
     g_stageu.active = false;
 }
@@ -401,6 +402,19 @@ bool poll_until(const bool& done) {
     return done;
 }
 
+/* SLOWCREATE: how long the two wgpu-native calls that can stop the RSX thread
+ * are allowed to take before the run says so. PS3BASE_SLOW_CREATE_MS overrides.
+ * A duration, not a probe switch: on the console the thread simply stops inside
+ * CreateShaderModule / CreateRenderPipeline, and only elapsed time tells
+ * "naga is compiling" from "the call never returned". */
+static double slow_create_ms() {
+    static const double v = [] {
+        const char* e = std::getenv("PS3BASE_SLOW_CREATE_MS");
+        return e ? std::atof(e) : 40.0;
+    }();
+    return v;
+}
+
 WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
     /* wgpu-native PANICS ("Shader not provided.", conv.rs) when it is handed a
      * shader source with no code, and a panic in a no-unwind function aborts the
@@ -447,7 +461,16 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
     /* stderr, not LOG_INFO: the log mutex is one more thing that could be held
      * by another thread, and this probe must only say whether the call returns. */
     if (loud) { std::fprintf(stderr, "PROBE shader_module begin %zu words\n", count); std::fflush(stderr); }
+    const auto t_create = std::chrono::steady_clock::now();
     WGPUShaderModule m = wgpuDeviceCreateShaderModule(g.device, &d);
+    const double create_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_create).count();
+    gpu::overlay::stats::shader_created(count);
+    if (create_ms > slow_create_ms()) {
+        static std::atomic<uint32_t> slow_n{0};
+        if (slow_n.fetch_add(1, std::memory_order_relaxed) < 16)
+            LOG_WARN("wgpu", "SLOWCREATE shader %zu words %.1f ms", count, create_ms);
+    }
     if (loud) { std::fprintf(stderr, "PROBE shader_module end %p\n", (void*)m); std::fflush(stderr); }
     return m;
 }
@@ -1432,7 +1455,16 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     const bool pipe_loud =
         std::getenv("PS3BASE_PROBE_GPU") && pipe_n.fetch_add(1, std::memory_order_relaxed) < 24;
     if (pipe_loud) { std::fprintf(stderr, "PROBE render_pipeline begin\n"); std::fflush(stderr); }
+    const auto tp = std::chrono::steady_clock::now();
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
+    const double pipe_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
+    if (pipe_ms > slow_create_ms()) {
+        static std::atomic<uint32_t> slow_pipe_n{0};
+        if (slow_pipe_n.fetch_add(1, std::memory_order_relaxed) < 16)
+            LOG_WARN("wgpu", "SLOWCREATE pipeline vp %016llx fp %016llx %.1f ms",
+                     (unsigned long long)k.vs, (unsigned long long)k.fs, pipe_ms);
+    }
     if (pipe_loud) {
         std::fprintf(stderr, "PROBE render_pipeline end %p errors %d\n", (void*)p, g.errors);
         std::fflush(stderr);
@@ -1458,6 +1490,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         g.pipelines[k] = p;
         g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
+        gpu::overlay::stats::pipeline_created();
         s.pipelines++;
         static std::atomic<uint32_t> nok{0};
         if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
@@ -2641,6 +2674,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     }
     cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
     cached_bytes += rgba.size();
+    gpu::overlay::stats::tex_upload(uint64_t(rgba.size()));
     g_texture_cache_bytes.store(cached_bytes);
     g_texture_count.fetch_add(1);
     (void)unit;
@@ -3893,6 +3927,7 @@ void draw(const DrawInputs& in) {
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
+    gpu::overlay::stats::draw();
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
     g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
     g_cur_frame.store(g_frame_no.load(std::memory_order_relaxed), std::memory_order_relaxed);

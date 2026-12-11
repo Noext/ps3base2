@@ -1,4 +1,5 @@
 #include "runtime/fs_access.h"
+#include "../gpu/overlay.h"
 #include "object.h"
 #include "runtime/pgwrite.h"
 #include "runtime/vfs.h"
@@ -334,6 +335,7 @@ LV2_SYSCALL(802, sys_fs_read) {
             return e ? std::atof(e) : 8.0;
         }();
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        gpu::overlay::stats::file_read(got, ms);
         if (ms >= slow_ms) {
             static std::atomic<uint32_t> nslow{0};
             if (nslow.fetch_add(1, std::memory_order_relaxed) < 128)

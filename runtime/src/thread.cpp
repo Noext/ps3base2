@@ -40,6 +40,7 @@ namespace guest {
 
 namespace {
 
+
 std::mutex g_lock;
 std::map<uint32_t, std::shared_ptr<Thread>> g_threads;
 uint32_t g_next_id = 0x01000000;
@@ -439,4 +440,11 @@ void call_opd(ppu::Context& ctx, uint8_t* base, uint32_t opd) {
     ppu::call_indirect(ctx, base, code);
 }
 
+/* Live PPU threads, for the overlay's THR field. Counts the registry, which is
+ * what the guest would see as its thread count. */
+uint64_t live_threads() {
+    std::lock_guard lk(g_lock);
+    return g_threads.size();
 }
+
+}  // namespace guest

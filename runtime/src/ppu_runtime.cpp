@@ -1,3 +1,4 @@
+#include "../gpu/overlay.h"
 #include "ppu/ops.h"
 #include <cstdint>
 #include <cstdio>
@@ -1236,7 +1237,18 @@ void syscall(Context& ctx, uint8_t* base) {
             uint64_t us = (trace::now_ns() - t0) / 1000;
             trace::emit(trace::T_SYSCALL, n, a0, a1, a2, ctx.gpr[3], (uint64_t(lr) << 32) | (us > 0xFFFFFFFFull ? 0xFFFFFFFFull : us));
         } else {
-            ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
+            /* Timed only when the diagnostic overlay asks for it: at level 3 the
+             * number answers "which syscall ate the frame". At any lower level
+             * the two clock reads are not taken at all. */
+            if (gpu::overlay::level() >= 3) {
+                const auto s0 = std::chrono::steady_clock::now();
+                ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
+                const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - s0).count());
+                gpu::overlay::stats::syscall_slow(n, us);
+            } else {
+                ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
+            }
         }
         if (t) t->in_syscall.store(0, std::memory_order_relaxed);
         if (cp0) critpath::syscall_done(n, cp0, static_cast<uint32_t>(ctx.lr), cp_arg, static_cast<uint32_t>(ctx.gpr[1]));

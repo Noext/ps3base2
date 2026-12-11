@@ -1,37 +1,65 @@
+/* The diagnostic overlay: levels 0 to 3, common to every title.
+ *
+ * It is a runtime feature, not a game feature. The level is read from the same
+ * source on every platform -- the environment variable PS3BASE_FPS_OVERLAY on
+ * a desktop, the LocalState\fps_overlay file on the console, which the entry
+ * point turns into that variable. The gamepad combination changes it at run
+ * time and writes it back.
+ *
+ *   0  nothing at all, and nothing is collected
+ *   1  FPS and milliseconds
+ *   2  + frame min/avg/max over one second, a frame-time graph, CPU and memory
+ *   3  + what the runtime did on this frame: draws, pipelines and shaders
+ *        created (this frame and total), texture and buffer uploads (count and
+ *        MB), files read, live PPU threads, SPU groups, slow syscalls, and the
+ *        cause of the last frame above 50 ms
+ *
+ * Nothing here is per-game: every number comes from a counter the runtime
+ * already maintains for all titles.
+ */
 #pragma once
 
 #include <cstdint>
 
-/* FPS overlay switch, readable and togglable at runtime.
- *
- * The console draws the counter into the presented surface from
- * wgpu_backend.cpp (the wgpu path, the only one a console reaches). It used to
- * be compiled in by PS3BASE_FPS_OVERLAY, which 0.8.282 set only inside
- * ps3base_uwp_gpu_preinit -- a function the shell never calls -- so the counter
- * was OFF. unifie set the same variable in ps3base_uwp_main, which turned it
- * on, and that is the counter Maxime saw come back.
- *
- * Default is therefore OFF, and it can be changed three ways without a build:
- *   - a file named `fps_overlay` in LocalState, read at startup by uwp_entry;
- *   - the PS3BASE_FPS_OVERLAY environment variable, if a host sets it;
- *   - fps_toggle(), for the gamepad combo handler (see docs/xbox).
- *
- * The state is an atomic so the action can run on the pad thread while the
- * present thread reads it. */
 namespace gpu::overlay {
 
-/* True when the counter must be drawn. Seeds itself from the environment on the
- * first call and never consults it again, so a toggle survives. */
+/* 0 off, 1 counter, 2 medium, 3 everything. Seeded from the environment once,
+ * then owned by set_level()/cycle_level() so it changes without a restart. */
+int level();
+void set_level(int lvl);
+
+/* 0 -> 1 -> 2 -> 3 -> 0. What the gamepad combination calls. */
+void cycle_level();
+
+bool enabled();
+
+/* Write the level to <GOWA_ROOT>\fps_overlay (or remove the file for level 0)
+ * so a relaunch keeps it. False means it was not saved and the caller says so. */
+bool persist();
+
+/* Kept for the callers that predate the levels: the counter is level 1. */
 bool fps_enabled();
-
-/* Flip the counter. Safe from any thread. */
 void fps_toggle();
-
-/* Force it, for a config file or a startup switch. */
 void fps_set(bool on);
+bool fps_persist();
 
-/* Draw the counter into a BGRA8 frame -- the one the shell presents, since a
- * console has no wgpu surface for the older draw site. No-op when off. */
+/* ---- counters fed by the runtime ---------------------------------------
+ *
+ * Every one of these early-outs on a single relaxed load while the level is
+ * below 3, so a level-0 or level-1 run pays that load and nothing else. They
+ * are out of line on purpose: their bodies touch atomics and a shot at the
+ * frame snapshot rules, which must not be inlined into a 1000-draw loop. */
+namespace stats {
+void draw();
+void pipeline_created();
+void shader_created(uint64_t words);
+void tex_upload(uint64_t bytes);
+void buf_upload(uint64_t bytes);
+void file_read(uint64_t bytes, double ms);
+void syscall_slow(uint32_t number, uint64_t us);
+}  // namespace stats
+
+/* Draw the overlay into the BGRA frame the host presents. Cheap when off. */
 void draw_frame(uint8_t* bgra, unsigned w, unsigned h);
 
 }  // namespace gpu::overlay

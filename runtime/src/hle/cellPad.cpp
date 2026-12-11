@@ -30,6 +30,7 @@
  *     nothing and always answered CELL_OK.
  */
 #include "common.h"
+#include "../gpu/overlay.h"
 #include "runtime/pgwrite.h"
 #include "runtime/loader.h"
 #include "runtime/msgdialog.h"
@@ -311,6 +312,41 @@ void fill(uint32_t out) {
         }
         b[p.offset] |= p.mask;
         if (p.pressure) b[p.pressure] = 0xFF;
+    }
+    /* Hotkey: select + L1 + R1 held one second toggles the FPS counter and
+     * writes the state to LocalState, so it survives a relaunch.
+     *
+     * Read here because this is the first point where the pad is final (host,
+     * queued script and vpad all applied), and masked here so the title never
+     * sees a chord it did not ask for. A lone select, L1 or R1 is untouched --
+     * only the three together are consumed, and only while held.
+     *
+     * Wall clock, not the guest timebase: the operator's "one second" is real
+     * time, and the guest clock stops with the guest. */
+    {
+        constexpr uint16_t kSelect = 0x01;   /* b[2] */
+        constexpr uint16_t kL1 = 0x04;       /* b[3] */
+        constexpr uint16_t kR1 = 0x08;       /* b[3] */
+        static std::chrono::steady_clock::time_point since{};
+        static bool held = false, fired = false;
+        const bool chord = (b[2] & kSelect) && (b[3] & (kL1 | kR1)) == (kL1 | kR1);
+        const auto t = std::chrono::steady_clock::now();
+        if (chord && !held) { since = t; held = true; }
+        if (!chord) { held = false; fired = false; }
+        if (chord && !fired && std::chrono::duration<double>(t - since).count() >= 1.0) {
+            fired = true;
+            gpu::overlay::cycle_level();   /* 0 -> 1 -> 2 -> 3 -> 0 */
+            const int lvl = gpu::overlay::level();
+            const bool saved = gpu::overlay::persist();
+            LOG_INFO("pad", "hotkey: select+L1+R1 held 1s -> overlay level %d (%s)",
+                     lvl, saved ? "saved" : "NOT saved");
+        }
+        if (chord) {
+            b[2] = static_cast<uint16_t>(b[2] & ~kSelect);
+            b[3] = static_cast<uint16_t>(b[3] & ~(kL1 | kR1));
+            b[16] = 0;   /* L1 pressure */
+            b[17] = 0;   /* R1 pressure */
+        }
     }
     /* PS3BASE_PAD_LOG: log the button bytes the title will see, so an input can
      * be checked to be active for a bounded number of reads and then released. */
