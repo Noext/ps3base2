@@ -4238,10 +4238,23 @@ bool draw() {
                 win.depth_compare != 8u && vp->hash != 0x1123da4b4ae7dbe3ull &&
                 po_seen.size() < 64 &&
                 po_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) {
-                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u",
+                /* 0.8.280.0: etat qui decide si l'ombre peut recouvrir un
+                 * objet debout -- depth replace du FP (control 0xE), alpha
+                 * test (discard), stencil RSX (non traduit cote WebGPU),
+                 * polygon offset. Journal seul. */
+                const uint32_t fpc = fp_key(fp->textures).control;
+                const uint32_t aref = R(ALPHA_REF);
+                float arf = 0.0f;
+                if (((R(SURFACE_FORMAT) >> 8) & 0xF) == 0xB) arf = half_to_float(uint16_t(aref));
+                else std::memcpy(&arf, &aref, 4);
+                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u | fpc 0x%x drepl %u | alpha %u func %u ref %.3f | stencil %u func 0x%x ref %u mask 0x%x wmask 0x%x | texmask 0x%x",
                          (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
                          unsigned(R(POLY_OFFSET_FILL)), double(RF(POLY_OFFSET_BIAS)), double(RF(POLY_OFFSET_SCALE)),
-                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)));
+                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)),
+                         unsigned(fpc), unsigned((fpc >> 1) & 7u),
+                         unsigned(R(ALPHA_TEST_ENABLE)), unsigned(R(ALPHA_FUNC) & 7u), double(arf),
+                         unsigned(R(STENCIL_TEST_ENABLE)), unsigned(R(STENCIL_FUNC) & 7u), unsigned(R(STENCIL_REF)), unsigned(R(STENCIL_MASK)), unsigned(R(STENCIL_MASK) >> 24),
+                         unsigned(win.texture_mask));
             }
         }
         /* The blend constant, in the same order the Vulkan path passes it to
