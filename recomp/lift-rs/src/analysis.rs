@@ -129,6 +129,8 @@ pub struct ImgExport {
     pub nid: String,
     pub name: Option<String>,
     pub opd: u32,
+    /// image::ExportKind: 0 function, 1 variable, 2 TLS.
+    pub kind: u8,
 }
 
 #[derive(Clone)]
@@ -222,7 +224,7 @@ impl Image {
             if let Some(p) = &prx {
                 for m in elf::exports(&elf, p, nids) {
                     for e in m.entries {
-                        exports.push(ImgExport { module: m.module.clone(), nid: e.nid, name: e.name, opd: e.addr });
+                        exports.push(ImgExport { module: m.module.clone(), nid: e.nid, name: e.name, opd: e.addr, kind: e.kind });
                     }
                 }
             }

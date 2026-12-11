@@ -146,6 +146,9 @@ if(PS3BASE_PLATFORM_ONLY)
     # cellFiber is the one HLE module the platform owns: it starts a guest fibre
     # on a host stack, and that is the part with no POSIX equivalent on Windows.
     ps3base_platform_test(cellfiber_contract tests/cellfiber_contract.cpp runtime/src/hle/cellFiber.cpp)
+    # var_import: an export's kind decides whether opd is an OPD or the data
+    # address. Self-contained: the entries are built in the test, no lift needed.
+    ps3base_platform_test(var_import tests/var_import.cpp)
 
     message(STATUS "PS3BASE_PLATFORM_ONLY: platform core and ${CMAKE_SYSTEM_NAME} tests only")
     return()
@@ -566,6 +569,15 @@ add_executable(hook_flags tests/hook_flags.cpp)
 target_include_directories(hook_flags PRIVATE runtime/include)
 target_compile_options(hook_flags PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME hook_flags COMMAND hook_flags)
+
+# var_import: a function export's opd is an OPD descriptor, a variable export's
+# opd is the address of the data, and an unclassified kind is a named ENOSYS.
+# The entries are built in the test, so it needs no generated table.
+add_executable(var_import tests/var_import.cpp)
+target_include_directories(var_import PRIVATE runtime/include)
+target_compile_options(var_import PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(var_import PRIVATE ps3base_ppu_ops)
+add_test(NAME var_import COMMAND var_import)
 
 # celluserinfo_bounds: the two cellUserInfo constants were far larger than the
 # console values, so the handler wrote 64 and 192 bytes past the caller buffer.

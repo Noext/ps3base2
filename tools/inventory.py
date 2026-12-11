@@ -105,7 +105,10 @@ def exports(elf, prx, nids):
         ents = []
         for i in range(num_func + num_var + num_tls):
             n = elf.u32(nid_p + i * 4)
-            ents.append({"nid": f"{n:08X}", "name": nids.get(name, {}).get(f"{n:08X}"), "addr": hex(elf.u32(addr_p + i * 4))})
+            # The export table states the function/data split itself. A
+            # function's addr is an OPD; a variable's addr IS the data address.
+            kind = 0 if i < num_func else (1 if i < num_func + num_var else 2)
+            ents.append({"nid": f"{n:08X}", "name": nids.get(name, {}).get(f"{n:08X}"), "addr": hex(elf.u32(addr_p + i * 4)), "kind": kind})
         out.append({"module": name, "attr": hex(attr), "entries": ents})
         addr += size
     return out

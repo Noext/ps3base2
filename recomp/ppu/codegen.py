@@ -1462,7 +1462,10 @@ def main(manifest_path, nid_db, out_dir, chunk_bytes="0x19000"):
     t += [f'    {{"{imp["module"]}", 0x{imp["nid"]}u, "{imp["name"] or ""}", {imp["image"]}}},' for imp in imports]
     t += ["};", f"const uint32_t import_count = {len(imports)};", ""]
     t.append("const ExportEntry exports[] = {")
-    t += [f'    {{"{exp["module"]}", 0x{exp["nid"]}u, "{exp["name"] or ""}", {exp["image"]}, 0x{exp["opd"]:x}}},' for exp in exports]
+    # The kind is written only when it is not a function, so a function line is
+    # byte-identical to one generated before the field existed.
+    t += [f'    {{"{exp["module"]}", 0x{exp["nid"]}u, "{exp["name"] or ""}", {exp["image"]}, 0x{exp["opd"]:x}'
+          f'{"" if exp.get("kind", 0) == 0 else ", %d" % exp["kind"]}}},' for exp in exports]
     t += ["};", f"const uint32_t export_count = {len(exports)};", "", "}"]
     open(os.path.join(out_dir, "table.cpp"), "w").write(NL.join(t) + NL)
     # Layout fingerprint: the base each image was LIFTED at, written beside the

@@ -5,8 +5,10 @@
 #include <mutex>
 #include <set>
 #include "runtime/critpath.h"
+#include "runtime/export_link.h"
 #include "runtime/hle.h"
 #include "runtime/image.h"
+#include "runtime/pgwrite.h"
 #include "runtime/kernel.h"
 #include "runtime/loader.h"
 #include "runtime/log.h"
@@ -263,6 +265,139 @@ int32_t resolve(uint32_t index, ImportSlot& slot) {
         LOG_WARN("import", "unresolved %s::%s (0x%08x)", imp.module, *imp.name ? imp.name : "?", imp.nid);
     }
     return kNone;
+}
+
+/* Patch the ref lists of the variable imports whose provider is loaded.
+ *
+ * A data import is not called, so it cannot be resolved lazily by call_import:
+ * the importing image reads the address as a global at an arbitrary later time.
+ * The only correct moment is after the provider image is mapped, and the only
+ * correct value is the provider export's `opd` -- the address of the data, not
+ * the code word that a function export's OPD holds.
+ *
+ * Runs on every load_image pass because a module may be loaded before its
+ * provider and the other way round; the done[] bit makes the write happen once.
+ * A table from a lift that predates data imports has none of these symbols
+ * (they are weak), so this degrades to a no-op.
+ *
+ * The ref encoding is RPCS3's ppu_patch_refs (PPUModule.cpp:607-664):
+ *   1  -> 32-bit address
+ *   4  -> 16-bit low half
+ *   6  -> 16-bit high half
+ *   57 -> 16-bit TOC-relative
+ * On the 4.91 firmware all 28 refs are type 1 in a writable file-backed
+ * segment, so the 16-bit forms are implemented but not measured; an unknown
+ * type is refused by name rather than written. */
+void link_variable_imports() {
+    if (!&image::import_var_count || !&image::import_var_ref_count) return;
+    if (!image::import_vars || !image::import_var_refs) return;
+    const uint32_t count = image::import_var_count;
+    if (!count) return;
+
+    static std::mutex lock;
+    static std::vector<uint8_t> done;
+    std::lock_guard lk(lock);
+    if (done.size() < count) done.resize(count, 0);
+    if (done.size() > count) done.resize(count);
+
+    for (uint32_t i = 0; i < count; i++) {
+        if (done[i]) continue;
+        const image::ImportVarEntry& v = image::import_vars[i];
+        if (v.image >= image::image_count) {
+            LOG_WARN("import", "variable import #%u names image %u of %u; refusing", i, v.image, image::image_count);
+            done[i] = 1;
+            continue;
+        }
+        if (!loader::image_loaded(static_cast<int>(v.image))) continue;
+
+        /* The provider may not be loaded yet: leave the line for the next pass
+         * rather than writing an address into an image that is not mapped. */
+        int32_t st = -1;
+        for (uint32_t j = 0; j < image::export_count; j++) {
+            const image::ExportEntry& e = image::exports[j];
+            if (e.nid == v.vnid && v.module && std::strcmp(e.module, v.module) == 0 &&
+                loader::image_loaded(static_cast<int>(e.image))) {
+                st = static_cast<int32_t>(j);
+                break;
+            }
+        }
+        if (st < 0) continue;
+        const image::ExportEntry& e = image::exports[st];
+        if (static_cast<image::ExportKind>(e.kind) != image::kExportVariable) {
+            /* A NID matched but the provider table says function. Writing its
+             * OPD where the importer expects a data address would hand it the
+             * descriptor's first word as if it were the object. Refuse, name it,
+             * and stop retrying -- the table itself is the thing to fix. */
+            LOG_WARN("import", "variable import %s::%s (0x%08x): provider export is %s, not a variable; refusing",
+                     v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?", v.vnid,
+                     export_kind_name(static_cast<image::ExportKind>(e.kind)));
+            done[i] = 1;
+            continue;
+        }
+        if (!vm::range_mapped(e.opd, 1)) {
+            LOG_WARN("import", "variable import %s::%s (0x%08x): provider address 0x%08x is not mapped; refusing",
+                     v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?", v.vnid, e.opd);
+            done[i] = 1;
+            continue;
+        }
+        if (v.ref_count && (v.ref_first > image::import_var_ref_count ||
+                            v.ref_count > image::import_var_ref_count - v.ref_first)) {
+            LOG_WARN("import", "variable import %s::%s: ref range %u+%u exceeds %u; refusing",
+                     v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?",
+                     v.ref_first, v.ref_count, image::import_var_ref_count);
+            done[i] = 1;
+            continue;
+        }
+
+        uint32_t written = 0;
+        bool refused = false;
+        for (uint32_t r = 0; r < v.ref_count; r++) {
+            const image::ImportVarRef& ref = image::import_var_refs[v.ref_first + r];
+            const uint32_t value = e.opd + ref.addend;
+            switch (ref.type) {
+            case 1: {
+                if (!vm::range_mapped(ref.addr, 4)) { refused = true; break; }
+                const uint32_t be = __builtin_bswap32(value);
+                pgw::write(ref.addr, &be, 4);
+                written++;
+                break;
+            }
+            case 4:
+            case 6:
+            case 57: {
+                if (!vm::range_mapped(ref.addr, 2)) { refused = true; break; }
+                uint16_t half;
+                if (ref.type == 4) {
+                    half = static_cast<uint16_t>(value & 0xFFFF);
+                } else if (ref.type == 6) {
+                    half = static_cast<uint16_t>(value >> 16);
+                } else {
+                    const uint32_t toc = image::images[e.image].toc;
+                    half = static_cast<uint16_t>((value - toc) & 0xFFFF);
+                }
+                const uint16_t be = __builtin_bswap16(half);
+                pgw::write(ref.addr, &be, 2);
+                written++;
+                break;
+            }
+            default:
+                LOG_WARN("import", "variable import %s::%s: ref %u has unknown type %u; refusing",
+                         v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?",
+                         v.ref_first + r, ref.type);
+                refused = true;
+                break;
+            }
+            if (refused) break;
+        }
+        if (refused) {
+            done[i] = 1;
+            continue;
+        }
+        LOG_INFO("import", "%s::%s -> &0x%08x (%u ref%s, image %s)",
+                 v.module ? v.module : "?", (v.name && *v.name) ? v.name : "?", e.opd,
+                 written, written == 1 ? "" : "s", image::images[v.image].name);
+        done[i] = 1;
+    }
 }
 
 }
@@ -943,9 +1078,25 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
     }
     if (st >= 0) {
         const image::ExportEntry& e = image::exports[st];
+        /* A variable's opd is the address of the data, not an OPD. Reading it
+         * would take the object's first word as a code pointer; measured on
+         * libdmuxpamf that word is a valid OPD, so the call would land on a
+         * real function with the wrong signature and report nothing. A data
+         * export reached through a call stub is therefore a named ENOSYS, and
+         * an unclassified one the same. */
+        const ExportLink link = link_export(e, base);
+        if (!link.callable) {
+            LOG_WARN("import", "call to %s::%s resolved to a %s export (0x%08x); "
+                     "not a code address -> CELL_ENOSYS (lr=0x%08x)",
+                     imp.module ? imp.module : "?", (imp.name && *imp.name) ? imp.name : "?",
+                     export_kind_name(static_cast<image::ExportKind>(e.kind)), e.nid,
+                     static_cast<unsigned>(ctx.lr));
+            ctx.gpr[3] = static_cast<uint64_t>(lv2::CELL_ENOSYS);
+            return;
+        }
         uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
         st64(base, sp + 0x28, ctx.gpr[2]);
-        uint32_t code = ld32(base, e.opd);
+        uint32_t code = link.value;
         ctx.gpr[2] = ld32(base, e.opd + 4);
         if (env::lle_trace && imp.name && std::strstr(imp.name, "SpursEventFlagSet")) {
             static std::atomic<int> n{0};

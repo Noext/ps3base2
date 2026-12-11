@@ -58,12 +58,64 @@ struct ImportEntry {
     uint32_t image;
 };
 
+/* What an export's `opd` field means.
+ *
+ * A function export is an OPD descriptor: `opd` is the address of an {code, toc}
+ * pair and the linker must read the first word to reach the code. A variable
+ * export's `opd` IS the address of the data; dereferencing it reads the first
+ * four bytes of the object as if they were a code pointer.
+ *
+ * Measured on libdmuxpamf: g_cell_dmux_core_ops_pamf is exported at 0x1000b8d8
+ * and its first word is 0x1000ba20 -- another OPD inside .data. So ld32(opd)
+ * "works" and calls a real lifted function with the wrong signature. That is
+ * the false success the kind exists to refuse (docs/conformite/audit/
+ * data-import-lifter.md, risk R7).
+ *
+ * The lifter classifies from the export table's num_func/num_var split: the
+ * first num_func entries are functions, the next num_var are data, the rest are
+ * TLS. The value is emitted only for non-functions, so every table generated
+ * before this field existed still compiles and still means "function" for its
+ * 1457 entries. */
+enum ExportKind : uint8_t {
+    kExportFunction = 0,
+    kExportVariable = 1,
+    kExportTls = 2,
+    kExportUnknown = 3,
+};
+
 struct ExportEntry {
     const char* module;
     uint32_t nid;
     const char* name;
     uint32_t image;
     uint32_t opd;
+    /* Last on purpose: an aggregate without it is a function, which is what
+     * every table written before the lifter emitted the field is. Placed after
+     * `nid` it would occupy existing padding and keep sizeof at 32, but it would
+     * then need a value in all 1457 lines of every generated table -- a diff
+     * that says nothing. Here the table diff is exactly the variable lines. */
+    uint8_t kind;
+};
+
+/* One entry of a variable import's ref list. `type` is RPCS3's ppu_patch_refs
+ * encoding: 1 = 32-bit address, 4 = 16-bit low half, 6 = 16-bit high half,
+ * 57 = 16-bit TOC-relative. `addr` is the guest address to patch and `addend`
+ * is added to the provider's address before the write. */
+struct ImportVarRef {
+    uint32_t type;
+    uint32_t addr;
+    uint32_t addend;
+};
+
+/* A variable import as the lifter emits it: (module, VNID) plus the refs that
+ * must receive the provider's data address. `image` is the IMPORTING image. */
+struct ImportVarEntry {
+    const char* module;
+    uint32_t vnid;
+    const char* name;
+    uint32_t image;
+    uint32_t ref_first;
+    uint32_t ref_count;
 };
 
 struct ImageEntry {
@@ -119,5 +171,14 @@ extern const ImportEntry imports[];
 extern const uint32_t import_count;
 extern const ExportEntry exports[];
 extern const uint32_t export_count;
+
+/* Variable imports. Weak for the same reason as images[]: a table from a lift
+ * that predates data imports has neither array, and the loader pass must
+ * degrade to a no-op rather than fail the link. On PE, where this macro is
+ * empty, the empty pair lives in tests/platform_image_table.cpp. */
+extern const ImportVarRef import_var_refs[] PS3BASE_WEAK_TABLE;
+extern const ImportVarEntry import_vars[] PS3BASE_WEAK_TABLE;
+extern const uint32_t import_var_count PS3BASE_WEAK_TABLE;
+extern const uint32_t import_var_ref_count PS3BASE_WEAK_TABLE;
 
 }

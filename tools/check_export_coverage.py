@@ -65,7 +65,10 @@ def parse_table(path):
     # never parsed an unnamed row at all -- the very rows it then skipped with
     # `if not m["module"]: continue`.
     exps = {}
-    for m in re.finditer(r'\{"([^"]*)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)\}', eblk):
+    # An optional trailing kind (runtime/image.h ExportKind) is emitted only on
+    # variable/TLS lines; a function line is unchanged. Non-capturing, so the
+    # opd stays group 5.
+    for m in re.finditer(r'\{"([^"]*)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)(?:, \d+)?\}', eblk):
         exps[(m.group(1), int(m.group(2), 16), int(m.group(4)))] = dict(
             name=m.group(3), opd=int(m.group(5), 16))
     return imgs, funcs, exps

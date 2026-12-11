@@ -709,6 +709,58 @@ inline DrmVerdict drm_verdict_for(uint32_t first_word) {
     return DrmVerdict::Unencrypted;
 }
 
+/* ---- sceNpMatching2, the three handlers that used to be `ret(ctx, 0)` ----
+ * sceNp2.cpp:1826-1849, :864-881, :1419-1431. They are not the same shape,
+ * and treating them as one was the mistake: one writes an output structure,
+ * one writes only when an event exists, one writes nothing at all.
+ *
+ * sceNp2.h:1558-1564 SceNpMatching2SignalingNetInfo is four BE u32:
+ *   size, localAddr, mappedAddr, natStatus   (= 16 bytes)
+ * The caller sets size; a size that is not 16 is INVALID_ARGUMENT, checked
+ * before anything is written. */
+constexpr int32_t E_MATCH2_NOT_INITIALIZED  = static_cast<int32_t>(0x80022303);
+constexpr int32_t E_MATCH2_INVALID_ARGUMENT = static_cast<int32_t>(0x8002230a);
+constexpr uint32_t MATCH2_SIGNALING_NETINFO_SIZE = 16;
+/* sceNp.h:1008 SCE_NP_SIGNALING_NETINFO_NAT_STATUS_TYPE2. RPCS3 calls its own
+ * value "pure speculation" (sceNp2.cpp:1846) and returns it anyway; it is
+ * still a written field, which is the point. */
+constexpr uint32_t MATCH2_NAT_STATUS_TYPE2 = 2;
+
+struct NetInfo {
+    int64_t code = 0;
+    bool write = false;
+    uint32_t local_addr = 0;
+    uint32_t mapped_addr = 0;
+    uint32_t nat_status = 0;
+};
+
+/* Offline the two addresses really are 0: np_handler.h:439-440 default-
+ * initialises local_ip_addr and public_ip_addr, and np_handler.cpp:480/:976
+ * are the only places that set them, both inside the is_connected branch. */
+inline NetInfo signaling_local_net_info(bool match2_init, bool have_netinfo, uint32_t size) {
+    if (!match2_init) return NetInfo{E_MATCH2_NOT_INITIALIZED, false, 0, 0, 0};
+    if (!have_netinfo || size != MATCH2_SIGNALING_NETINFO_SIZE)
+        return NetInfo{E_MATCH2_INVALID_ARGUMENT, false, 0, 0, 0};
+    return NetInfo{0, true, 0, 0, MATCH2_NAT_STATUS_TYPE2};
+}
+
+/* GetEventData's answer is the number of bytes copied, as a non-error value
+ * (sceNp2.cpp:881 -> np_handler.cpp:1022-1044). With nothing queued that is 0
+ * and nothing is copied -- but the two argument checks still run, and 0 is
+ * only reachable once they pass. */
+inline int64_t match2_get_event_data(bool match2_init, bool have_buf) {
+    if (!match2_init) return E_MATCH2_NOT_INITIALIZED;
+    if (!have_buf) return E_MATCH2_INVALID_ARGUMENT;
+    return 0;
+}
+
+/* ClearEventData writes nothing: sceNp2.cpp:1419-1431 checks the init state
+ * and returns CELL_OK. Its answer genuinely is 0. */
+inline int64_t match2_clear_event_data(bool match2_init) {
+    if (!match2_init) return E_MATCH2_NOT_INITIALIZED;
+    return 0;
+}
+
 }  // namespace np
 }  // namespace hle
 

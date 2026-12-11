@@ -1,3 +1,4 @@
+#include "ppu/ops.h"
 #include "runtime/loader.h"
 #include "runtime/pgwrite.h"
 #include "runtime/image.h"
@@ -133,6 +134,11 @@ bool load_image(int index) {
     if (!im.prx) g_process.entry_opd = im.entry;
     g_loaded[index] = true;
     LOG_INFO("loader", "loaded %s (%s) text 0x%08x-0x%08x toc 0x%08x entry 0x%08x", im.name, im.file, im.text_lo, im.text_hi, im.toc, im.entry);
+    /* This is the one funnel every image passes through, including the title,
+     * so a data import whose provider just became loaded is patched here. An
+     * import may also arrive before its provider; the next load_image pass
+     * picks it up, which is why the pass is idempotent. */
+    ppu::link_variable_imports();
     return true;
 }
 

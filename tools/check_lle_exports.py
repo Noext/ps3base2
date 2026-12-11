@@ -38,8 +38,10 @@ def read_table(path):
     exp = t[t.index("const ExportEntry exports[]"):]
     exp = exp[:exp.index("};")]
     exports = {}
+    # The trailing kind is present only on variable/TLS lines (runtime/image.h
+    # ExportKind); functions are unchanged. Non-capturing keeps opd at group 5.
     for m, nid, _name, _img, opd in re.findall(
-            r'\{"([^"]+)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)\}', exp):
+            r'\{"([^"]+)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)(?:, \d+)?\}', exp):
         exports[(m, int(nid, 16))] = int(opd, 16)
     funcs = {int(a, 16) for a in re.findall(r'\{0x([0-9a-fA-F]+), f_', t)}
     # The module text ranges, so a DATA export (sys_prx_version is the integer

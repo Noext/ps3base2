@@ -144,7 +144,7 @@ class Image:
                         self.opd.append((code, toc))
             for m in exports(self.elf, prx, nids or {}):
                 for e in m["entries"]:
-                    self.exports.append({"module": m["module"], "nid": e["nid"], "name": e["name"], "opd": int(e["addr"], 16)})
+                    self.exports.append({"module": m["module"], "nid": e["nid"], "name": e["name"], "opd": int(e["addr"], 16), "kind": e.get("kind", 0)})
 
     def word(self, addr):
         return struct.unpack_from(">I", self.text, addr - self.text_lo)[0]

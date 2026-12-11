@@ -33,6 +33,14 @@ extern const uint32_t landmark_count = 0;
 extern const uint32_t inline_hook_sites[1] = {};
 extern const uint32_t inline_hook_site_count = 0;
 
+/* Variable imports are weak on ELF for the same reason; on PE the declaration
+ * is a required definition, so an empty pair of tables is what a binary with
+ * no lifted code supplies. Never indexed: import_var_count is zero. */
+extern const ImportVarRef import_var_refs[1] = {};
+extern const uint32_t import_var_ref_count = 0;
+extern const ImportVarEntry import_vars[1] = {};
+extern const uint32_t import_var_count = 0;
+
 }  // namespace image
 
 /* The per-image hook-flag arrays are weak for the same reason (ppu/ops.h:56):

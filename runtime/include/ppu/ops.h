@@ -18,6 +18,11 @@ void syscall(Context& ctx, uint8_t* base);
 void call_import(Context& ctx, uint8_t* base, uint32_t index);
 void call_indirect(Context& ctx, uint8_t* base, uint32_t addr);
 
+/* Patch the ref lists of the variable imports whose provider image is loaded.
+ * Called by loader::load_image after each mapping; a no-op on a table with no
+ * variable imports. Defined in ppu_runtime.cpp. */
+void link_variable_imports();
+
 /* The last few indirect calls, oldest first. A crash at rip = 0 is a NULL HOST
  * CODE POINTER: the fault is in the dispatcher, so the crash dump cannot say
  * which guest call produced it. The crash handler prints this ring for exactly

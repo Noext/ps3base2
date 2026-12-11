@@ -277,6 +277,7 @@ struct ExpOut {
     name: String,
     image: usize,
     opd: u32,
+    kind: u8,
 }
 
 struct LandmarkOut {
@@ -661,6 +662,7 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
                 name: exp.name.clone().unwrap_or_default(),
                 image: idx,
                 opd: exp.opd,
+                kind: exp.kind,
             });
         }
         let mut order: Vec<u32> = funcs.keys().copied().collect();
@@ -854,9 +856,14 @@ pub fn codegen_main(args: &[String]) -> Result<(), String> {
     t.push(String::new());
     t.push("const ExportEntry exports[] = {".to_string());
     for exp in &exports {
+        /* The kind is written only when it is not a function. That keeps every
+         * function line byte-identical to a table generated before the field
+         * existed -- 1457 lines on the Lego port -- and makes a table diff show
+         * exactly the variable entries. */
+        let kind = if exp.kind == 0 { String::new() } else { format!(", {}", exp.kind) };
         t.push(format!(
-            "    {{\"{}\", 0x{}u, \"{}\", {}, 0x{:x}}},",
-            exp.module, exp.nid, exp.name, exp.image, exp.opd
+            "    {{\"{}\", 0x{}u, \"{}\", {}, 0x{:x}{}}},",
+            exp.module, exp.nid, exp.name, exp.image, exp.opd, kind
         ));
     }
     t.push("};".to_string());

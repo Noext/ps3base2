@@ -48,7 +48,7 @@ def read_table(path):
     exp = exp[:exp.index("};")]
     exports = {(m, int(n, 16))
                for m, n, _nm, _img, _opd in re.findall(
-                   r'\{"([^"]+)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)\}', exp)}
+                   r'\{"([^"]+)", 0x([0-9a-fA-F]+)u, "([^"]*)", (\d+), 0x([0-9a-fA-F]+)(?:, \d+)?\}', exp)}
     return [i[0] for i in images], imports, exports
 
 

@@ -25,13 +25,20 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
-# Current count, measured on this tree. May not go up.
-BUDGET = 17
+# Current count, measured on this tree. May not go up. 17 -> 13 when the three
+# sceNpMatching2 handlers that were `ret(ctx, 0)` were given their real rules
+# (GetLocalNetInfo writes, GetEventData and ClearEventData only needed their
+# argument checks), and sys_net_finalize_network moved to JUSTIFIED.
+BUDGET = 13
 
 # Handlers whose CORRECT answer is zero, so returning success without touching anything
 # is the implementation and not a gap. Each needs a reason and a reference; the first
 # version of this script counted cellFiberPpuSelf and was wrong about it.
 JUSTIFIED = {
+    ("sys_net", "sys_net_finalize_network"):
+        "zero is the answer: the call takes no argument and the socket layer keeps"
+        " no guest-visible state, so there is nothing to write (RPCS3 sys_net_.cpp:361-366"
+        " logs the call and returns CELL_OK)",
     ("cellFiber", "cellFiberPpuSelf"):
         "zero is the answer for a PPU thread that is not a fiber (RPCS3 cellFiber.cpp:221)",
     # The one below arrived with the hle-conformite merge. It is CELL_OK by the

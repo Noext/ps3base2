@@ -230,6 +230,12 @@ pub struct ExportEnt {
     pub nid: String,
     pub name: Option<String>,
     pub addr: u32,
+    /// 0 = function, 1 = variable, 2 = TLS. The export table states the split
+    /// itself: the first `num_func` entries are OPD descriptors, the next
+    /// `num_var` are addresses of data, the rest are TLS. A variable's `addr`
+    /// IS the address of the object; reading it as an OPD would take the
+    /// object's first word as a code pointer.
+    pub kind: u8,
 }
 
 pub struct ExportMod {
@@ -261,10 +267,18 @@ pub fn exports(elf: &Elf, prx: &Prx, nids: &NidDb) -> Vec<ExportMod> {
         for i in 0..(num_func + num_var + num_tls) {
             let n = elf.u32(nid_p + (i as u64) * 4);
             let key = format!("{:08X}", n);
+            let kind = if i < num_func {
+                0
+            } else if i < num_func + num_var {
+                1
+            } else {
+                2
+            };
             ents.push(ExportEnt {
                 name: table.and_then(|t| t.get(&key).cloned()),
                 nid: key,
                 addr: elf.u32(addr_p + (i as u64) * 4),
+                kind,
             });
         }
         if size == 0 {
