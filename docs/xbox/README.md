@@ -1,5 +1,19 @@
 # Porter un jeu PS3 deja porte sous Linux vers la Xbox Series X
 
+> ## REGLE ABSOLUE (console 192.168.100.6)
+>
+> **`local.privategrove.shell` (affiché « Grove shell »), actuellement en 0.8.282.0, est la
+> RÉFÉRENCE QUI MARCHE. Interdiction totale d'y toucher** : aucune mise à jour, aucune
+> désinstallation, **aucune écriture dans son `LocalState`**, aucun lancement par un agent.
+>
+> Tous les essais se font **uniquement** sur `local.privategrove.unif` (« GTA unifié »),
+> enregistré depuis le partage `\\192.168.100.100\xbox-dev\gta-unif`. Un essai = remplacer
+> `ps3base_uwp.dll` dans ce partage, puis relancer ce paquet-là.
+>
+> Cette règle doit figurer dans **chaque prompt de sous-agent** qui touche la console.
+> Elle est écrite ici, en tête du guide, pour qu'aucun agent ne la découvre trop tard :
+> la 0.8.282 n'est pas un paquet de test, c'est l'étalon de comparaison.
+
 Ce guide s'adresse a quelqu'un -- ou a un agent -- qui n'a jamais fait de portage Xbox et qui
 **part d'un titre deja jouable sous Linux avec ce runtime** (ps3base). L'exemple de bout en
 bout est *GTA San Andreas* (PS3), mais rien ici ne lui est propre : ce qui depend du jeu est

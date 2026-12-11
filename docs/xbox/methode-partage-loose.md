@@ -1,5 +1,13 @@
 # Méthode « partage réseau » : enregistrer Grove depuis SMB
 
+> **RÈGLE ABSOLUE.** `local.privategrove.shell` (« Grove shell », 0.8.282.0) est la
+> référence qui marche : **aucune mise à jour, aucune désinstallation, aucune écriture
+> dans son `LocalState`, aucun lancement par un agent**. Tous les essais se font
+> uniquement sur `local.privategrove.unif` (« GTA unifié »), depuis le partage
+> `\\192.168.100.100\xbox-dev\gta-unif`. Un essai = remplacer `ps3base_uwp.dll` dans ce
+> partage, puis relancer ce paquet-là. Cette règle va en tête de chaque prompt de
+> sous-agent qui touche la console.
+
 But : itérer sur `ps3base_uwp.dll` sans pack, sans signature, sans installation.
 Un essai = remplacer la DLL dans le partage, relancer. Rien d'autre.
 
