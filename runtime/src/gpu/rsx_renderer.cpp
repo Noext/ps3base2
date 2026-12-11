@@ -198,11 +198,6 @@ struct Surface {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     std::map<uint64_t, VkImageView> sample_views;
     uint64_t generation = 0;
-    /* 0.8.269.0: numero de creation de cette surface, incremente a chaque
-     * allocation (sonde GOWA_DEPTH_TRACE). Un VkImage peut etre recycle par le
-     * pool et revenir a la meme adresse; ce compteur, lui, ne recule jamais:
-     * deux draws qui le citent lisent la meme image depth. */
-    uint32_t serial = 0;
     bool main = false;
     uint32_t pitch = 0;
     bool dirty = false;
@@ -327,7 +322,6 @@ uint32_t g_regs[0x4000];
 std::map<std::tuple<uint32_t, VkFormat, uint32_t>, std::unique_ptr<Surface>> g_surfaces;
 uint64_t g_surfaces_version = 0;
 uint64_t g_surface_index_version = ~0ull;
-uint32_t g_surface_serial = 0;
 std::unordered_map<uint32_t, std::vector<Surface*>> g_surface_index;
 
 const std::vector<Surface*>& surfaces_at(uint32_t offset) {
@@ -1297,7 +1291,6 @@ Surface* surface(uint32_t offset, VkFormat format, uint32_t w, uint32_t h, bool 
     uint32_t nw = old ? std::max(old->width, w) : w, nh = old ? std::max(old->height, h) : h;
     auto s = std::make_unique<Surface>();
     s->offset = offset;
-    s->serial = ++g_surface_serial;
     s->main = main;
     s->pitch = pitch;
     s->width = nw;
@@ -4002,75 +3995,6 @@ bool draw() {
     static const bool skip_color_only = std::getenv("GOWA_SKIP_COLOR_ONLY") != nullptr;
     bool skip_draw = g_skip_init && draw_index >= g_skip_lo && draw_index <= g_skip_hi && (!skip_color_only || k.write_masks != 0);
     if (!(g_experiment & 1) && !skip_draw) vkCmdDrawIndexed(cmd, index_count, 1, 0, -static_cast<int32_t>(vmin), 0);
-    /* 0.8.269.0 SONDE OMBRE (l'ombre du taxi traverse le poteau). Muette sans
-     * GOWA_DEPTH_TRACE: seules des lignes de journal sortent, aucun etat de
-     * rendu n'est touche et rien n'est appele sans la variable.
-     *
-     * Sur la cible principale 1280x720, les draws OPAQUES (ecriture couleur +
-     * ecriture depth) sont gardes dans un anneau. Au draw d'ombre vu -- depth
-     * func EQUAL sans ecriture, le cas exact que la reecriture de depth_op
-     * traite, ou blend actif sans ecriture depth -- l'anneau est vide du plus
-     * ancien au plus recent, puis le draw d'ombre lui-meme, avec tout ce qui
-     * decide de la profondeur: func/mask bruts, depth_op APRES reecriture,
-     * offset/pitch/format des surfaces couleur et zeta, l'identifiant de
-     * creation de l'image depth (Surface::serial), viewport, scissor demandes
-     * et POLY_OFFSET_*. Une vidange par frame, 8 au total (log borne a
-     * 8 x 17 lignes). */
-    {
-        static const bool on = std::getenv("GOWA_DEPTH_TRACE") != nullptr;
-        if (on && w == 1280 && h == 720) {
-            struct DepthTraceEntry {
-                uint32_t num, col, zoff, zpitch, zfmt, zimg, func, dmask, zen, ztest, op, fill, blend;
-                uint64_t vp, fp;
-                float bias, scale, vpx, vpy, vpw, vph;
-                int32_t sc[4];
-            };
-            static DepthTraceEntry ring[16];
-            static uint32_t ring_n = 0, dumps = 0;
-            static uint64_t dumped_frame = ~0ull;
-            DepthTraceEntry e{};
-            e.num = draw_index;
-            e.vp = vp->hash;
-            e.fp = fp->hash;
-            e.col = colors.empty() ? 0u : colors[0]->offset;
-            e.zoff = depth ? depth->offset : 0xFFFFFFFFu;
-            e.zpitch = depth ? depth->pitch : 0u;
-            e.zfmt = depth ? static_cast<uint32_t>(depth->format) : 0u;
-            e.zimg = depth ? depth->serial : 0u;
-            e.func = R(DEPTH_FUNC);
-            e.dmask = R(DEPTH_MASK);
-            e.zen = R(DEPTH_TEST_ENABLE) ? 1u : 0u;
-            e.ztest = dtest ? 1u : 0u;
-            e.op = static_cast<uint32_t>(depth_op);
-            e.fill = R(POLY_OFFSET_FILL) ? 1u : 0u;
-            e.bias = RF(POLY_OFFSET_BIAS);
-            e.scale = RF(POLY_OFFSET_SCALE);
-            e.blend = k.blend_mask & 1u;
-            e.vpx = viewport.x; e.vpy = viewport.y; e.vpw = viewport.width; e.vph = viewport.height;
-            e.sc[0] = scissor.offset.x; e.sc[1] = scissor.offset.y;
-            e.sc[2] = static_cast<int32_t>(scissor.extent.width);
-            e.sc[3] = static_cast<int32_t>(scissor.extent.height);
-            const auto emit = [](const char* what, const DepthTraceEntry& x) {
-                LOG_INFO("depthtrace", "%s #%u vp %016llx fp %016llx blend %u | col 0x%x | zeta 0x%x pitch 0x%x fmt %d img %u | zen %u ztest %u func 0x%x mask %u depth_op %u | vp %.0f %.0f %.0f %.0f sc %d %d %d %d | po %u bias %.6f scale %.6f",
-                         what, unsigned(x.num), static_cast<unsigned long long>(x.vp), static_cast<unsigned long long>(x.fp),
-                         unsigned(x.blend), unsigned(x.col), unsigned(x.zoff), unsigned(x.zpitch), int(x.zfmt), unsigned(x.zimg),
-                         unsigned(x.zen), unsigned(x.ztest), unsigned(x.func), unsigned(x.dmask), unsigned(x.op),
-                         double(x.vpx), double(x.vpy), double(x.vpw), double(x.vph),
-                         x.sc[0], x.sc[1], x.sc[2], x.sc[3], unsigned(x.fill), double(x.bias), double(x.scale));
-            };
-            const bool opaque = (k.write_masks & 0xF) != 0 && dtest && R(DEPTH_MASK);
-            const bool shadow = (R(DEPTH_FUNC) & 7u) == 2u ||
-                                ((k.blend_mask & 1u) && (!dtest || !R(DEPTH_MASK)) && index_count > 6);
-            if (opaque) ring[ring_n++ % 16] = e;
-            if (shadow && dumps < 8 && frame_serial() != dumped_frame) {
-                dumped_frame = frame_serial();
-                dumps++;
-                const uint32_t n = ring_n < 16 ? ring_n : 16;
-                for (uint32_t i = 0; i < n; i++) emit("prev", ring[(ring_n - n + i) % 16]);
-                emit("shadow", e);
-            }
-        }
-    }
     /* The WebGPU mirror runs alongside, never instead: it replays the SAME
      * decoded draw to a second device so the two images of one frame can be
      * compared. Inert unless PS3BASE_WGPU is set.

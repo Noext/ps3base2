@@ -15,7 +15,6 @@
 #include <wrl/client.h>
 #include <d3dcompiler.h>
 #include <cstring>
-#include <cstdlib>
 #include <cstdio>
 #include <chrono>
 
@@ -599,15 +598,8 @@ DWORD WINAPI present_loop(LPVOID param) {
         VirtualAlloc(nullptr, size_t(1920) * 1080 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buf) return 0;
     /* 0.8.227.0: anneau RAM de l enregistreur (echoue => enregistreur muet, rendu intact) */
-    /* 0.8.269.0: enregistreur COUPE par defaut. Le test de preuve 10 min est
-     * annule (Maxime) et la capture longue ecrivait ~110 Mo/min dans
-     * LocalState (rec_long.bin + rec_NNN.bin), au risque du quota du paquet.
-     * GOWA_REC=1 le rallume pour un besoin de diagnostic. Rien d'autre ne
-     * change dans le rendu. */
-    static const bool rec_on = std::getenv("GOWA_REC") != nullptr;
-    if (rec_on)
-        g_rec_ring = static_cast<unsigned char*>(VirtualAlloc(nullptr, kRecFrames * kRecBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    grove_log_appdata(g_rec_ring ? "dx: rec ring allocated" : "dx: recorder off (GOWA_REC unset)");
+    g_rec_ring = static_cast<unsigned char*>(VirtualAlloc(nullptr, kRecFrames * kRecBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    grove_log_appdata(g_rec_ring ? "dx: rec ring allocated" : "dx: rec ring REFUSED (recorder off)");
     grove_log_appdata("dx: loop started");
     static bool have_frame = false;
     int shown = 0;

@@ -275,12 +275,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
-    /* 0.8.269.0 SONDE OMBRE: trace depth par draw sur la cible 1280x720
-     * (func/mask bruts, depth_op apres reecriture, offset/pitch/serial de la
-     * surface depth, viewport/scissor, polygon offset). Journal seuleument,
-     * aucun effet de rendu. A RETIRER quand la cause est tranchee. */
-    SetEnvironmentVariableW(L"GOWA_DEPTH_TRACE", L"1");
-    _putenv_s("GOWA_DEPTH_TRACE", "1");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
