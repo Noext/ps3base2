@@ -392,3 +392,39 @@ fenetres de 30 s avec axe maintenu : 892-922 5,50 ; 900-930 6,16 ;
 
 
 
+## 24. Bande latérale : fenêtre temporaire t162-230, cause non tranchee (2026-12-11, arret)
+
+Mesure exacte sur dumps de surface 1280x720 du run menu (bac ps3-port-rc2-gpufilm,
+binaire cd11408268c41eff871078d4e564b6a6, derive XL) : pleine largeur jusqu'a t155,
+bandes noires exactes de 148 px a gauche et a droite (contenu centre 148..1131) de
+t162.7 a t~222, puis pleine largeur a nouveau des t230.7. Les bandes sont dans la
+surface avant composition (tempdump AA identique) et dans l'image presentee.
+Registres reels journalises sur la fenetre : clip/scissor pleins 1280x720, viewport
+scale (640,-360) offset (640,360), draws de composition sains (sommets NDC pleins,
+UV 0..1, texture 0x800000 2560x720). Constantes VP du fond identiques avant/apres
+bascule : c4..c7 = identite, c17 = 0, c467 = (2,0,0,0) ou (0,1,0,0),
+c18 = (256, 208, 332.8, -208). Le VP du fond vp_de1d11340faf8058 normalise
+o0.x = v0.z / c18.z, o0.y = v0.w / c18.w ; 256/332.8 = 0.76923 mesure la demi-
+largeur contenu (0.76875). Upload local conforme a RPCS3 (idx = LOAD*4 + reg-0x1F00,
+swizzles src lus en d2/d3). Scene bande = salon 3D d'attract (« Press START »), pas
+le menu texte : pillarbox 4:3 volontaire possible, non tranche.
+
+Reference RPCS3 du meme moment (fenetre XCB, recette menu : Cross dialogue,
+60 s sans input, Start unique) lancee mais capture non obtenue a l'arret :
+script /workspace/port/run_rpcs3band.sh sur le bac gpufilm, logs
+/tmp/rpcs3-menu.log et /tmp/rpcs3-phases.log ; piege connu : --config pointe
+un repertoire au lieu du fichier de config. Reference existante :
+/tmp/rpcs3-attract.png (1280x688, attract plein cadre, « Press START » horizontal).
+
+Prochaine etape precise : (1) relancer la capture RPCS3 XCB du menu bandé (corriger
+--config = fichier, meme timing que run_band.sh) et comparer a moment egal : si
+RPCS3 montre aussi les bandes 148 px entre t162 et t230, les classer volontaires
+(pillarbox attract) et fermer ; sinon, journaliser les sommets v0 reels des draws
+de fond (gates imv deja elargies sur le bac XL, source en /workspace/rc2build) et
+trancher entre sommets jeu en zone centree et finale VP. (2) Rebuild propre depuis
+47c16476 (source committee) sur XL, reinstallation gpufilm (md5+taille), re-preuve
+menu lisible + etat des bandes, non-regression film, puis fps propre 30 s si le
+binaire de rendu change. Correctifs generiques en attente hors branche : snapshot
+BC (taille blocs) dans schedule_image_snapshot, audit du chemin SCALE 0x1980/0x0A80,
+bit UN du format dans fp_key (neutre sur RC2, non porte).
+
