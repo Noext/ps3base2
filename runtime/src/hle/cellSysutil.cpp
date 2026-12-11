@@ -847,4 +847,35 @@ HLE_FUNC(cellSysutil, cellVideoOutGetNumberOfDevice) {
              static_cast<int32_t>(ctx.gpr[3]));
 }
 
+/* --- the web browser, imported by lego --------------------------------
+ * cellWebBrowser.cpp:31-35, :85-89, :229-237. This runtime has no browser: the
+ * three calls that precede one are configuration and an estimate of the heap,
+ * so they answer what a console answers when the browser is never created --
+ * the config is accepted and Estimate2 reports the 1 MiB the console reserves.
+ *
+ * Estimate2 matters most: it is the one whose OUTPUT the title uses, to size a
+ * buffer it then allocates. Left to the unresolved branch it returned 0 and the
+ * title allocated whatever its own uninitialised word said.
+ */
+HLE_FUNC(cellSysutil, cellWebBrowserConfig2) {
+    LOG_INFO("cellSysutil", "cellWebBrowserConfig2: no browser in this runtime -> accepted");
+    ret(ctx, 0);
+}
+
+HLE_FUNC(cellSysutil, cellWebBrowserConfigSetFunction2) {
+    LOG_INFO("cellSysutil", "cellWebBrowserConfigSetFunction2(0x%x): no browser -> accepted",
+             a32(ctx, 1));
+    ret(ctx, 0);
+}
+
+/* cellWebBrowserEstimate2(config, u32* memSize): writes 1 MiB, the value the
+ * reference reports, and validates the pointer rather than faulting on it. */
+HLE_FUNC(cellSysutil, cellWebBrowserEstimate2) {
+    const uint32_t mem_size = a32(ctx, 1);
+    if (!mem_size || !vm::range_mapped(mem_size, 4)) return ret(ctx, su::SYSUTIL_ERR_VALUE);
+    vm::write32(mem_size, 1024u * 1024u);
+    LOG_INFO("cellSysutil", "cellWebBrowserEstimate2 -> 1 MiB, no browser to launch");
+    ret(ctx, 0);
+}
+
 }  // namespace hle
