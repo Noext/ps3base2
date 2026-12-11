@@ -4288,6 +4288,32 @@ void draw(const DrawInputs& in) {
      * vs ledger in-draw (~13,6 ms/1000 draws). */
     if (ledger_probe_on) lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);  /* 0.8.214.0 */
     s.draws++;
+    /* 0.8.250.0 SONDE ETAT PAR PROGRAMME (diagnostic personnages transparents /
+     * sol invisible): une ligne par (vp,fp) distincte, avec depth test/func/
+     * write, cull, front, blend, masque d ecriture. Comparer l etat RSX au
+     * pipeline WebGPU. Pas de cout mesurable : 40 lignes au plus par run. */
+    {
+        static std::map<std::pair<uint64_t, uint64_t>, int> seen;
+        static std::atomic<uint32_t> budget{0};
+        const auto key = std::make_pair(uint64_t(in.vp_hash), uint64_t(in.fp_hash));
+        static std::atomic<uint32_t> budget_bw{0};
+        if (in.blend_enable && !in.depth_write && budget_bw.load() < 24) {
+            budget_bw.fetch_add(1, std::memory_order_relaxed);
+            LOG_INFO("diag", "BLEND+NOWRITE vp %016llx fp %016llx depth test %u cmp %u cull %u front_cw %u mask 0x%x texmask 0x%x idx %u",
+                     (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                     unsigned(in.depth_test), unsigned(in.depth_compare), unsigned(in.cull),
+                     unsigned(in.front_face_cw), unsigned(in.write_mask), unsigned(in.texture_mask), unsigned(in.index_count));
+        }
+        if (!seen.count(key) && budget.load(std::memory_order_relaxed) < 100) {
+            seen[key] = 1;
+            budget.fetch_add(1, std::memory_order_relaxed);
+            LOG_INFO("diag", "state vp %016llx fp %016llx depth test %u cmp %u write %u | cull %u front_cw %u blend %u | mask 0x%x texmask 0x%x idx %u",
+                     (unsigned long long)in.vp_hash, (unsigned long long)in.fp_hash,
+                     unsigned(in.depth_test), unsigned(in.depth_compare), unsigned(in.depth_write),
+                     unsigned(in.cull), unsigned(in.front_face_cw), unsigned(in.blend_enable),
+                     unsigned(in.write_mask), unsigned(in.texture_mask), unsigned(in.index_count));
+        }
+    }
     s.last_fp = in.fp_hash;
     s.last_mask = in.texture_mask;
     if (s.draws <= 4 || s.draws % 100 == 0) {
