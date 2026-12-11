@@ -247,8 +247,11 @@ rm -rf "$OUT"; mkdir -p "$STAGE"
 cp -a "$BASE_STAGE/." "$STAGE/" || die "cannot copy base stage $BASE_STAGE"
 cp "$DLL" "$STAGE/ps3base_uwp.dll"
 cp "$SHELL" "$STAGE/Grove.exe"
-sed -i "s/Version=\"[0-9.]*\"/Version=\"$VERSION\"/" "$STAGE/AppxManifest.xml"
-grep -q "Version=\"$VERSION\"" "$STAGE/AppxManifest.xml" || die "manifest version not set"
+# Only the Identity line carries the package version: a generic s/Version=/ also
+# rewrote TargetDeviceFamily's MinVersion="10.0.19041.0" (measured on 249/250).
+sed -i "/<Identity /s/Version=\"[^\"]*\"/Version=\"$VERSION\"/" "$STAGE/AppxManifest.xml"
+grep -q "<Identity [^>]*Version=\"$VERSION\"" "$STAGE/AppxManifest.xml" || die "manifest version not set"
+grep -q 'MinVersion="10.0.19041.0"' "$STAGE/AppxManifest.xml" || die "MinVersion was altered by the version bump"
 
 cat > "$STAGE/MANIFEST.txt" <<EOF
 version=$VERSION
