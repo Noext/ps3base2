@@ -1162,6 +1162,16 @@ target_include_directories(savedata PRIVATE runtime/include "${CMAKE_SOURCE_DIR}
 target_compile_options(savedata PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME savedata COMMAND savedata)
 
+# savedata_sd4: the four cellSaveData gaps of fiches/ecarts-1-2.md section 1 --
+# the overlay flag the setter now stores, the free-space value StatGet and
+# DoneGet share, the 200/80 ms and 630 ms lower bounds, and the recorded
+# decision not to answer NOSPACE/SIZEOVER/NOTSUPPORTED (the reference does not).
+# Static on the handler bodies, like savedata_guards: they need a ppu::Context&.
+add_executable(savedata_sd4 tests/savedata_sd4.cpp)
+target_include_directories(savedata_sd4 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+target_compile_options(savedata_sd4 PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME savedata_sd4 COMMAND savedata_sd4 ${CMAKE_SOURCE_DIR})
+
 # sysio: sys_io's keyboard and pad rules (hle/sysio_hle.h), driven through the
 # same header the imports use. Pure host logic -- no guest memory, no PPU runtime
 # -- because the subject is the return codes and the argument-check ORDER, which

@@ -26,7 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 HLE = ROOT / "runtime" / "src" / "hle"
 
 # Current count, measured on this tree. May not go up.
-BUDGET = 18
+BUDGET = 17
 
 # Handlers whose CORRECT answer is zero, so returning success without touching anything
 # is the implementation and not a gap. Each needs a reason and a reference; the first
@@ -34,12 +34,10 @@ BUDGET = 18
 JUSTIFIED = {
     ("cellFiber", "cellFiberPpuSelf"):
         "zero is the answer for a PPU thread that is not a fiber (RPCS3 cellFiber.cpp:221)",
-    # The two below arrived with the hle-conformite merge. Both are CELL_OK by
-    # the reference and both say so at the definition; the second is a known
-    # fake success left in place on purpose, because Minecraft imports it and
-    # changing the value without a run would be a blind regression.
-    ("cellSysutil", "cellSaveDataEnableOverlay"):
-        "toggles the autosave indicator; the reference answers CELL_OK with nothing to draw",
+    # The one below arrived with the hle-conformite merge. It is CELL_OK by the
+    # reference and says so at the definition; it is a known fake success left in
+    # place on purpose, because Minecraft imports it and changing the value
+    # without a run would be a blind regression.
     ("cellSysutil", "cellSaveDataUserFixedDelete"):
         "recorded fake success: the same select_and_delete path as Delete2, out of this ticket's scope, and Minecraft imports it",
 }

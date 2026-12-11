@@ -13,11 +13,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fsys = std::filesystem;
@@ -192,6 +194,21 @@ int64_t file_time(const std::string& path, int which) {
     return which == 0 ? st.st_atime : which == 1 ? st.st_mtime : st.st_ctime;
 }
 
+using Clock = std::chrono::steady_clock;
+
+uint64_t elapsed_us(Clock::time_point start) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
+}
+
+/* Spend what is left of a lower bound the console measures from the start of
+ * the operation. The reference sleeps with lv2_sleep_until(deadline), never for
+ * a fixed duration after the work (cellSaveData.cpp:1690, :2288). */
+void wait_until_elapsed(Clock::time_point start, uint64_t budget_us) {
+    if (const uint64_t left = savedata::delay_remaining_us(budget_us, elapsed_us(start)))
+        std::this_thread::sleep_for(std::chrono::microseconds(left));
+}
+
 struct Op {
     ppu::Context& ctx;
     std::string dir_name;
@@ -209,6 +226,13 @@ struct Op {
      * so zero here is the faithful value, not an omission; the LIST variants
      * carry one and it is delivered by call_done(). */
     uint32_t func_done = 0;
+    /* SAVEDATA_OP_AUTO_SAVE / SAVEDATA_OP_AUTO_LOAD: the two operations the
+     * console times with the 200/80 ms and 630 ms lower bounds
+     * (refs/.../cellSaveData.cpp:1687-1690, :1930-1934 test
+     * `operation <= SAVEDATA_OP_AUTO_LOAD`). The LIST and FIXED variants share
+     * this code but take the untimed path, which is why it is a flag and not a
+     * property of run_op. */
+    bool is_auto = false;
 };
 
 /* Defined below run_op; declared here so the error paths can report through it. */
@@ -226,7 +250,9 @@ void fill_stat(const Op& op, uint32_t sg, bool exists) {
         return;
     }
     pgw::fill(sg, 0, SG_SIZE);
-    vm::write32(sg + SG_FREE_KB, 40 * 1024 * 1024);
+    /* 40 GiB - 256 KiB, the same number DoneGet carries
+     * (refs/.../cellSaveData.cpp:1561 and :1210). */
+    vm::write32(sg + SG_FREE_KB, static_cast<uint32_t>(savedata::HDD_FREE_SIZE_KB));
     vm::write32(sg + SG_IS_NEW, exists ? 0 : 1);
     put_str(sg + SG_DIR + 0x18, op.dir_name, 32);
     uint32_t list_max = vm::read32(op.set_buf + 4);
@@ -450,6 +476,10 @@ void call_done(const Op& op, int32_t override_exc = -1, int32_t known_size_kb = 
 
 int32_t run_op(Op& op) {
     std::lock_guard lk(g_lock);
+    /* The console's delays are lower bounds measured from the CALL, so the
+     * start of this function is the point they are due from
+     * (refs/.../cellSaveData.cpp:720, :1690, :2288). */
+    const Clock::time_point op_start = Clock::now();
     if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
     if (!g_scratch) return ERR_ACCESS;
     uint32_t cb = g_scratch + CB_RESULT, sg = g_scratch + STAT_GET, ss = g_scratch + STAT_SET, fg = g_scratch + FILE_GET, fs = g_scratch + FILE_SET;
@@ -487,6 +517,10 @@ int32_t run_op(Op& op) {
     pgw::fill(cb, 0, 0x10);
     vm::write32(cb + 0x10, op.userdata);
     pgw::fill(ss, 0, 0x10);
+    /* 200 ms from the AutoSave/AutoLoad call to funcStat, 80 ms when the save
+     * does not exist yet: a lower bound the console measures, not a sleep
+     * added after the callback (refs/.../cellSaveData.cpp:1687-1690). */
+    if (op.is_auto) wait_until_elapsed(op_start, savedata::stat_delay_us(!exists));
     call_guest(op.ctx, op.func_stat, cb, sg, ss);
     int32_t result = static_cast<int32_t>(vm::read32(cb));
     if (result < 0) {
@@ -523,13 +557,23 @@ int32_t run_op(Op& op) {
     }
     uint32_t set_param = vm::read32(ss + 0x0);
     uint32_t recreate = vm::read32(ss + 0x4) & 0xFFFF;
+    /* What the 630 ms lower bound depends on: whether the save's content was
+     * modified, and how many file operations ran
+     * (refs/.../cellSaveData.cpp:1534, :1934, :1961-1962). */
+    bool has_modified = false;
+    uint64_t file_ops = 0;
+    uint64_t secure_file_ops = 0;
     if (op.save) {
         if (!exists && !set_param) return ERR_PARAM;
         if (exists && (recreate == 2 || recreate == 3)) {
             for (const auto& de : fsys::directory_iterator(op.dir, ec)) fsys::remove(de.path(), ec);
+            has_modified = true;   /* cellSaveData.cpp:1817 */
         }
         fsys::create_directories(op.dir, ec);
-        if (set_param) write_param(op.dir, op.dir_name, set_param);
+        if (set_param) {
+            write_param(op.dir, op.dir_name, set_param);
+            has_modified = true;   /* cellSaveData.cpp:1770, PARAM.SFO rewritten */
+        }
     }
     LOG_INFO("savedata", "%s '%s' (%s) stat result %d setParam 0x%x recreate 0x%x indicator 0x%x needKB %d progress %u", op.save ? "save" : "load", op.dir_name.c_str(), exists ? "existing" : "new", result,
              set_param, vm::read32(ss + 0x4), vm::read32(ss + 0x8), static_cast<int32_t>(vm::read32(cb + 0x8)), vm::read32(cb + 0x4));
@@ -637,9 +681,30 @@ int32_t run_op(Op& op) {
             return ERR_CBRESULT;
         }
         if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM) break;
+        /* Read before file_op consumes the buffer, and behind the same range
+         * check it makes: vm::read32 does not guard. RPCS3 counts a file
+         * operation for the delay whether it succeeds or not, and marks the
+         * save modified only for a write or a delete
+         * (cellSaveData.cpp:1959-1963, :2131/2149/2182). */
+        const bool fs_readable = vm::range_mapped(fs, 0x40);
+        const uint32_t f_oper = fs_readable ? vm::read32(fs + 0x0) : OP_READ;
+        const uint32_t f_type = fs_readable ? vm::read32(fs + 0x8) : 1u;
         if (int32_t r = file_op(op, fs, fg)) return r;
+        if (f_oper != OP_DELETE) {
+            file_ops++;
+            secure_file_ops += (f_type == 0);   /* CELL_SAVEDATA_FILETYPE_SECUREFILE */
+        }
+        if (f_oper != OP_READ) has_modified = true;
     }
     call_done(op);
+    /* The console's lower bound from the AutoSave/AutoLoad call to its return:
+     * 630 ms, 550 ms more when data was modified, 50 ms per file read or
+     * written, 280 ms more per secure file. Jak II measures it
+     * (refs/.../cellSaveData.cpp:1930-1934, :2288). The reference arms it only
+     * when the file callback ended the operation with OK_LAST or
+     * OK_LAST_NOCONFIRM. */
+    if (op.is_auto && (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM))
+        wait_until_elapsed(op_start, savedata::save_delay_us(has_modified, file_ops, secure_file_ops));
     return 0;
 }
 
@@ -650,6 +715,11 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
      * only). Leave it NONE here. */
     Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), save, 0};
+    /* SAVEDATA_OP_AUTO_SAVE / SAVEDATA_OP_AUTO_LOAD: the two operations with
+     * the console's timed lower bounds. The LIST and FIXED variants reach
+     * run_op without this flag and take the untimed path
+     * (refs/.../cellSaveData.cpp:1687-1690 tests `operation <= SAVEDATA_OP_AUTO_LOAD`). */
+    op.is_auto = true;
     if (name.empty() || !op.set_buf || !op.func_stat || !op.func_file) return ERR_PARAM;
     return run_op(op);
 }
@@ -988,6 +1058,7 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoSave) {
     const std::string folded = name;  /* verbatim: RPCS3 path is savedata/<dirName> */
     Op op{ctx, folded, save_root() + "/" + folded, set_buf, func_stat, func_file,
           userdata, true, err_dialog};
+    op.is_auto = true;   /* SAVEDATA_OP_AUTO_SAVE with a userId: cellSaveData.cpp:2574 */
     {
         const int32_t rc = run_op(op);
         force::notify_save_done();
@@ -1060,9 +1131,28 @@ HLE_FUNC(cellSaveData, cellSaveDataGetListItem) {
     ret(ctx, 0);
 }
 
-/* cellSaveDataEnableOverlay(enable): the autosave indicator. Nothing to draw. */
+/* cellSaveDataEnableOverlay(enable): the autosave indicator flag. There is no
+ * indicator to draw here, but the value is what cellSaveDataGetEnableOverlay
+ * answers, so discarding it made the getter unable to tell the truth. The
+ * setter's answer is CELL_OK with nothing to write back
+ * (refs/.../cellSaveData.cpp:2626-2631 stores it and returns void). */
 HLE_FUNC(cellSysutil, cellSaveDataEnableOverlay) {
+    const uint32_t enable = a32(ctx, 0);
+    savedata::overlay_enabled() = enable != 0;
+    LOG_INFO("savedata", "EnableOverlay(%u) -> overlay %s", enable,
+             savedata::overlay_enabled() ? "enabled" : "disabled");
     ret(ctx, 0);
+}
+
+/* cellSaveDataGetEnableOverlay(): takes no output pointer, so the flag is the
+ * return value -- 0 disabled, 1 enabled. RPCS3's handler is an unfinished TODO
+ * that answers CELL_OK whatever the setter stored
+ * (refs/.../cellSaveData.cpp:2614-2624); docs/conformite/audit/save.md:118 asks
+ * for the stored flag, and 0 is what both answer until a title enables it. */
+HLE_FUNC(cellSysutil, cellSaveDataGetEnableOverlay) {
+    const int32_t on = savedata::overlay_enabled() ? 1 : 0;
+    LOG_INFO("savedata", "GetEnableOverlay -> %d", on);
+    ret(ctx, on);
 }
 
 /* cellSaveDataDelete2 and cellSaveDataFixedDelete used to be registered here
@@ -1131,6 +1221,7 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
     const std::string folded = name;  /* verbatim: RPCS3 path is savedata/<dirName> */
     Op op{ctx, folded, save_root() + "/" + folded, set_buf, func_stat, func_file,
           userdata, false, err_dialog};
+    op.is_auto = true;   /* SAVEDATA_OP_AUTO_LOAD with a userId: cellSaveData.cpp:2580 */
     const int32_t r = run_op(op);
     LOG_INFO("savedata", "UserAutoLoad user %u '%s' userdata=0x%x errDialog %u -> %d", user, folded.c_str(), userdata, err_dialog, r);
     ret(ctx, r);
