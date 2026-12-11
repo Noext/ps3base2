@@ -55,6 +55,12 @@ void on_pad(const uint16_t* b);
 /* Advance time-based transitions (the close delay). Called from on_pad, which
  * already runs once per guest frame. */
 bool is_open();
+
+/* Advance a dialog whose answer is due. cellSysutilCheckCallback calls this once
+ * per frame, so a title that never polls the pad still gets its dialog answered:
+ * the pad poll was the only path before, which left the dialog in Closing for
+ * the whole run while the log claimed it would answer in 33 ms. */
+void tick();
 const char* last_button_name();
 uint32_t last_button_value();
 /* The type of the currently open dialog (0 when none is open). Progress-bar

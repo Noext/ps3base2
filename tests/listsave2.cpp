@@ -203,6 +203,31 @@ int main() {
         CHECK(g_stat_calls == 0 && g_file_calls == 0, "no stat and no file callback ran");
     }
 
+    /* ---- 1b. ListLoad2 on an empty account: funcList, then CANCEL --------- */
+    {
+        /* The handler used to answer CELL_SAVEDATA_ERROR_NODATA as a constant:
+         * no argument read, no callback. NODATA is not produced by any LIST path
+         * in the reference. */
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        g_picked.clear();
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataListLoad2, 0, set_list,
+                               g_set_buf, g_opd_list, g_opd_stat, g_opd_file, 0, 0xFEEDFACEu);
+        CHECK(low32(r) == 1, "ListLoad2 on an empty account -> CELL_CANCEL (1), not NODATA");
+        CHECK(g_list_calls == 1, "and funcList was called once, as the console does");
+        CHECK(g_list_dir_num == 0, "with dirNum 0 in the listing");
+        CHECK(g_list_userdata == 0xFEEDFACEu,
+              "the 8th register (r10) is the userdata: all eight arguments are registers here");
+        CHECK(g_stat_calls == 0 && g_file_calls == 0, "no stat and no file callback ran");
+
+        /* funcFile is OPTIONAL for this operation (unk_op_flags = 2). */
+        g_list_calls = 0;
+        CHECK(low32(call(ctx, hle::hle_cellSysutil_cellSaveDataListLoad2, 0, set_list, g_set_buf,
+                         g_opd_list, g_opd_stat, 0 /* no funcFile */, 0, 0)) !=
+                  static_cast<uint32_t>(hle::savedata::ERR_PARAM),
+              "a null funcFile is legal for ListLoad2, not CELL_SAVEDATA_ERROR_PARAM");
+        CHECK(g_list_calls == 1, "and funcList still runs");
+    }
+
     /* ---- 2. two saves, default policy picks the newest ------------------- */
     {
         make_save(root, "TEST00001-SAVE1", "First");
@@ -309,6 +334,19 @@ int main() {
         CHECK(g_stat_userdata == 0xAAAAAAAAu, "funcStat receives the same userdata");
     }
 
+    /* ---- 3b. ListLoad2 with saves: the "Continue" screen ----------------- */
+    {
+        /* Two saves on disk: the default policy picks the newest and the file
+         * stage runs, the same op UserListLoad uses. */
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        g_picked.clear();
+        const int64_t r2 = call(ctx, hle::hle_cellSysutil_cellSaveDataListLoad2, 0, set_list,
+                                g_set_buf, g_opd_list, g_opd_stat, g_opd_file, 0, 0);
+        CHECK(low32(r2) == 0, "ListLoad2 with two saves -> CELL_OK");
+        CHECK(g_stat_calls == 1, "funcStat ran once for the chosen save");
+        CHECK(g_file_calls >= 1, "funcFile ran, so the title would get its data");
+    }
+
     /* ---- 4b. an account that does not exist is NOUSER, before callbacks --- */
     {
         g_list_calls = g_stat_calls = g_file_calls = 0;
@@ -332,9 +370,20 @@ int main() {
         CHECK(g_file_calls >= 0, "UserListLoad reached the file stage");
     }
 
-    /* ---- 4. registration name -------------------------------------------- */
+    /* ---- 4. registration names ------------------------------------------- */
     CHECK(test_registry().count("cellSysutil::cellSaveDataListSave2") == 1,
           "registered under cellSysutil, the module the imports name");
+    /* The three UserList exports are registered under the SAME module. An export
+     * registered under cellSaveData instead of cellSysutil is never reached: the
+     * dispatcher keys on module::name, and the R&C2 branch reported this one as
+     * missing while the handler existed -- a name mismatch looks exactly like a
+     * missing export in a run. */
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListSave") == 1,
+          "cellSaveDataUserListSave is registered under cellSysutil (NID 0F03CFB0, rc2)");
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListLoad") == 1,
+          "cellSaveDataUserListLoad too (NID 39DD8425)");
+    CHECK(test_registry().count("cellSysutil::cellSaveDataUserListAutoLoad") == 1,
+          "and cellSaveDataUserListAutoLoad (NID 248BD1D8)");
 
     std::printf("listsave2: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

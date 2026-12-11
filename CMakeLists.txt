@@ -1274,6 +1274,14 @@ target_include_directories(sync2_deadlk PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(sync2_deadlk PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sync2_deadlk PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
+# sync_handlers: cellSyncMutexInitialize, the one cellSync export ssx imports
+# (NID A9072DEE). RPCS3 cellSync.cpp:41-58: null -> NULL_POINTER (0x80410111),
+# unaligned -> ALIGN (0x80410110), else the 4-byte ctrl word is zeroed.
+add_executable(sync_handlers tests/sync_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(sync_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(sync_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(sync_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME sync_handlers COMMAND sync_handlers)
 # savedata_arity: the STACK arguments of cellSaveData. sp+0x70 carries the 9th
 # argument as a big-endian doubleword (low half at +0x74), sp+0x78 the 10th
 # (low half at +0x7c). Three handlers used to read the wrong half or the wrong
@@ -1360,6 +1368,24 @@ target_include_directories(mic_handlers PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(mic_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(mic_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME mic_handlers COMMAND mic_handlers)
+# l10n_convert: cellL10n::L10nConvertStr (NID 931FF25A), the converter rc2
+# imports -- the module used to register only l10n_convert_str, so the handler was
+# dead code for that title. Pins the BYTE-count meaning of *dst_len in and out,
+# the four conversion codes, both UTF-16<->UTF-8 directions, and the size query.
+add_executable(l10n_convert tests/l10n_convert.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(l10n_convert PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(l10n_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(l10n_convert PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME l10n_convert COMMAND l10n_convert)
+# msgdialog_policy: a dialog with no interface must still answer, and the answer
+# must be configurable and logged (decisions/ui-systeme.md). PS3BASE_UI unset or
+# "default" answers the affirmative button after 33 ms, "cancel" answers the
+# negative one, "wait" leaves it open (the behaviour before the policy).
+add_executable(msgdialog_policy tests/msgdialog_policy.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(msgdialog_policy PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(msgdialog_policy PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(msgdialog_policy PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME msgdialog_policy COMMAND msgdialog_policy)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
@@ -1372,6 +1398,49 @@ add_executable(np tests/np.cpp)
 target_include_directories(np PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(np PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME np COMMAND np)
+# np_restants: the eleven remaining sceNp imports that have a complete offline
+# contract (friend presence, DRM availability, lookup abort/small storage,
+# entitlements, signin id, sub-signout, profile GUI, score ctx/term). Each answers
+# what an offline console answers, with the code the reference returns.
+add_executable(np_restants tests/np_restants.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(np_restants PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(np_restants PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(np_restants PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME np_restants COMMAND np_restants)
+# clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
+# reference validates a flag, then the two pointers, then flags != 0, and needs no
+# sceNpInit: conditioning it on our NP state would invent a failure.
+add_executable(clans_handlers tests/clans_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(clans_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(clans_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(clans_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME clans_handlers COMMAND clans_handlers)
+# tus_handlers: sceNpTusInit/Term/CreateTitleCtx, the three sceNpTus imports rc2
+# uses. Offline the title context is still allocated locally (the reference does
+# not touch the network there), so the answer is a real id, not a refusal.
+add_executable(tus_handlers tests/tus_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(tus_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(tus_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(tus_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME tus_handlers COMMAND tus_handlers)
+# celp_handlers: the eight cellCelpEnc exports ssx imports, all NAMED refusals.
+# The encoder lives in libcelpdec.sprx, which fw/4.91 holds only encrypted: no
+# decrypted module exports the core-ops pointer libadec imports, so a refusal is
+# the honest answer and a CELL_OK would claim audio was encoded.
+add_executable(celp_handlers tests/celp_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(celp_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(celp_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(celp_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME celp_handlers COMMAND celp_handlers)
+# bgdl_handlers: cellBGDLGetInfo2, the one cellBGDLUtility import of the four
+# games. The reference body is a todo and cellBgdl.h has no CHECK_SIZE, so the
+# layout of the CellBGDLInfo array it would write is unproven: a named refusal,
+# never a CELL_OK with an unwritten structure.
+add_executable(bgdl_handlers tests/bgdl_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(bgdl_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(bgdl_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(bgdl_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME bgdl_handlers COMMAND bgdl_handlers)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context

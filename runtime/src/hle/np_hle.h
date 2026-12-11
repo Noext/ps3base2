@@ -44,6 +44,10 @@ constexpr int32_t E_BASIC_NO_EVENT         = static_cast<int32_t>(0x8002a66a);
 constexpr int32_t E_BASIC_EXCEEDS_MAX      = static_cast<int32_t>(0x8002a66b);
 constexpr int32_t E_BASIC_NOT_REGISTERED   = static_cast<int32_t>(0x8002a66d);
 constexpr int32_t E_BASIC_NOT_CONNECTED    = static_cast<int32_t>(0x8002a678);
+/* sceNp.h:96 -- the code GetFriendListEntry answers offline, while the two
+ * Count functions answer E_ID_NOT_FOUND instead. The asymmetry is the
+ * reference's, not a slip here (sceNp.cpp:1788, :1815, :2131). */
+constexpr int32_t E_BASIC_BUSY            = static_cast<int32_t>(0x8002a66f);
 
 /* sceNp.h:158-188 sceNpCommunityLookup. */
 constexpr int32_t E_COMM_ALREADY_INITIALIZED   = static_cast<int32_t>(0x8002a101);
@@ -411,6 +415,61 @@ inline int64_t basic_unregister_handler(State& s) {
     s.basic_handler_registered = false;
     s.basic_handler = 0;
     s.basic_arg = 0;
+    return 0;
+}
+
+/* This runtime has no PSN session: get_psn_status() is OFFLINE for the whole
+ * process, which is the state every Basic list call branches on. Kept as a named
+ * predicate so the day a session exists, one place changes. */
+inline bool psn_online() { return false; }
+
+/* --- sceNpBasicGetFriendListEntryCount, sceNp.cpp:1769-1793 ---------------
+ * NOT_INITIALIZED, then the pointer, then -- offline -- E_ID_NOT_FOUND, which is
+ * 0x8002aa06 and NOT a Basic code. Writing a count of 0 would claim the title has
+ * no friends when the truth is that nobody asked the network. */
+inline int32_t get_friend_list_entry_count(const State& s, bool has_count) {
+    if (!s.np_init) return E_BASIC_NOT_INITIALIZED;      /* :1775-1778 */
+    if (!has_count) return E_BASIC_INVALID_ARGUMENT;     /* :1780-1783 */
+    if (!psn_online()) return E_ID_NOT_FOUND;            /* :1786-1789 */
+    return 0;
+}
+
+/* --- sceNpBasicGetFriendListEntry, :1796-1825 ----------------------------
+ * Offline the answer is BUSY (0x8002a66f), not ID_NOT_FOUND: the list EXISTS in
+ * this call's contract, it is just not retrievable. */
+inline int32_t get_friend_list_entry(const State& s, bool has_npid) {
+    if (!s.np_init) return E_BASIC_NOT_INITIALIZED;      /* :1802-1805 */
+    if (!has_npid) return E_BASIC_INVALID_ARGUMENT;      /* :1807-1811 */
+    if (!psn_online()) return E_BASIC_BUSY;              /* :1813-1816 */
+    return 0;
+}
+
+/* --- sceNpBasicGetBlockListEntryCount, :2112-2137 ------------------------ */
+inline int32_t get_block_list_entry_count(const State& s, bool has_count) {
+    if (!s.np_init) return E_BASIC_NOT_INITIALIZED;      /* :2118-2121 */
+    if (!has_count) return E_BASIC_INVALID_ARGUMENT;     /* :2123-2126 */
+    if (!psn_online()) return E_ID_NOT_FOUND;            /* :2129-2132 */
+    return 0;
+}
+
+/* --- sceNpBasicGetBlockListEntry, :2140-2167 ----------------------------- */
+inline int32_t get_block_list_entry(const State& s, bool has_npid) {
+    if (!s.np_init) return E_BASIC_NOT_INITIALIZED;      /* :2146-2149 */
+    if (!has_npid) return E_BASIC_INVALID_ARGUMENT;      /* :2151-2155 */
+    if (!psn_online()) return E_ID_NOT_FOUND;            /* :2158-2161 */
+    return 0;
+}
+
+/* --- sceNpBasicAddBlockListEntry, :2083-2110 -----------------------------
+ * This one requires a registered basic handler BEFORE the argument check, and
+ * its offline answer is the POSITIVE NOT_CONNECTED (0x8002a678) wrapped in
+ * not_an_error -- a value, not an error, which is why it is returned as-is and
+ * not through the error path. */
+inline int32_t add_block_list_entry(State& s, bool has_npid, bool np_id_nonempty) {
+    if (!s.np_init) return E_BASIC_NOT_INITIALIZED;      /* :2089-2092 */
+    if (!s.basic_handler_registered) return E_BASIC_NOT_REGISTERED;  /* :2094-2097 */
+    if (!has_npid || !np_id_nonempty) return E_BASIC_INVALID_ARGUMENT; /* :2099-2102 */
+    if (!psn_online()) return E_BASIC_NOT_CONNECTED;     /* :2104-2107 not_an_error */
     return 0;
 }
 

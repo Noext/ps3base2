@@ -1182,11 +1182,15 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
  * then funcFile per file, then funcDone. */
 int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
                           uint32_t set_buf, uint32_t func_choice, uint32_t func_stat,
-                          uint32_t func_file, uint32_t userdata, bool save) {
+                          uint32_t func_file, uint32_t userdata, bool save,
+                          bool func_file_optional = false) {
     const uint32_t func_list = func_choice;
 
 
-    if (!set_list || !set_buf || !func_list || !func_stat || !func_file) return ERR_PARAM;
+    /* LIST_LOAD (cellSaveDataListLoad2) runs with unk_op_flags = 2, which makes
+     * funcFile OPTIONAL (scan/listload2-impl.md); every other operation needs it. */
+    if (!set_list || !set_buf || !func_list || !func_stat) return ERR_PARAM;
+    if (!func_file && !func_file_optional) return ERR_PARAM;
     if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
         return ERR_PARAM;
 
@@ -1233,8 +1237,8 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     vm::write32(cb + 0x10, userdata);
     call_guest(ctx, func_list, cb, list_get, list_set);
     const int32_t list_result = static_cast<int32_t>(vm::read32(cb));
-    LOG_INFO("savedata", "cellSaveDataListSave2: funcList returned %d, %u listed", list_result,
-             listing.dir_list_num);
+    LOG_INFO("savedata", "list %s: funcList returned %d, %u listed", save ? "save2" : "load2",
+             list_result, listing.dir_list_num);
     if (list_result != savedata::CBRESULT_OK_NEXT) {
         if (list_result == savedata::CBRESULT_OK_LAST ||
             list_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
@@ -1262,8 +1266,7 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
     }
     if (dir_name.empty()) {
         LOG_INFO("savedata",
-                 "cellSaveDataListSave2: no selection and no usable save; creating a new entry needs "
-                 "listSet->newData, which this runtime does not do yet -> CELL_CANCEL (1)");
+                 "list %s: no selection and no usable save -> CELL_CANCEL (1)", save ? "save2" : "load2");
         return 1;
     }
 
@@ -1382,6 +1385,27 @@ HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
     if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
     ret(ctx, list_save_load_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3),
                                a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), true));
+}
+
+/* cellSaveDataListLoad2(version, setList, setBuf, funcList, funcStat, funcFile,
+ *                       container, userdata) -- cellSaveData.cpp:2405-2411. EIGHT
+ * arguments, ALL in registers (userdata is r10), unlike UserListLoad whose
+ * userdata is stacked. It is SAVEDATA_OP_LIST_LOAD with errDialog = ALWAYS and
+ * unk_op_flags = 2, and that flag is why funcFile may be null here.
+ *
+ * This used to answer CELL_SAVEDATA_ERROR_NODATA (0x8002b40b) as a constant: no
+ * argument read, no callback, one log line at most. NODATA is not produced by any
+ * LIST path in the reference -- it belongs to GetListItem and to the delete
+ * completion. With no save on disk the console calls funcList with an empty
+ * listing and then answers CELL_CANCEL (1), which is what the shared operation
+ * already does. gta, lego and ssx import this; it is their "Continue" screen. */
+HLE_FUNC(cellSysutil, cellSaveDataListLoad2) {
+    const uint32_t version = a32(ctx, 0);
+    if (version > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata = a32(ctx, 7);   /* r10: the eighth register */
+    ret(ctx, list_save_load_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), userdata, false,
+                               true /* funcFile optional */));
 }
 
 /* cellSaveDataUserListSave(version, userId, errDialog, setList, setBuf, funcList,

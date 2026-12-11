@@ -104,6 +104,10 @@ HLE_FUNC(cellSysutil, cellSysutilUnregisterCallback) {
  * The queue and the delivery are the same ones cellMsgDialog and cellOskDialog
  * use (runtime/src/hle/msgdialog.cpp, cellOskDialog.cpp). */
 HLE_FUNC(cellSysutil, cellSysutilCheckCallback) {
+    /* A dialog with no interface answers itself on a deadline; this is the one
+     * call every title makes once per frame, so the answer does not depend on
+     * the title polling the pad (audit/msgdialog-review.md). */
+    msgdialog::tick();
     for (;;) {
         std::function<void(ppu::Context&)> fn;
         {
@@ -134,6 +138,15 @@ HLE_FUNC(cellSysutil, cellSysutilGetSystemParamInt) {
         return ret(ctx, rc);
     }
     vm::write32(out, static_cast<uint32_t>(value));
+    /* Every answer here is a CHOICE this runtime makes without a user: the
+     * language, the confirm button, the parental level. audit/ui-politique-audit.md
+     * found them chosen with no line in the log, so a run could not tell which
+     * answer a title was given. Logged at INFO, once per id per process. */
+    static std::atomic<uint32_t> logged{0};
+    const uint32_t bit = 1u << (id & 31u);
+    if (!(logged.fetch_or(bit) & bit))
+        LOG_INFO("sysutil", "GetSystemParamInt(0x%x) -> %d (chosen by default, no interface)",
+                 id, value);
     ret(ctx, 0);
 }
 
@@ -579,9 +592,9 @@ HLE_FUNC(cellSysutil, cellMsgDialogProgressBarReset) {
  * save enumeration and funcFixed delivery are. It is registered once, there. */
 
 
-HLE_FUNC(cellSysutil, cellSaveDataListLoad2) {
-    ret(ctx, static_cast<int32_t>(0x8002b40b));   /* CELL_SAVEDATA_ERROR_NODATA */
-}
+/* cellSaveDataListLoad2 moved to runtime/src/hle/cellSaveData.cpp, where the save
+ * enumeration and the funcList/funcStat/funcFile sequence live. Registering it
+ * here as well would be a duplicate key in the dispatcher's table. */
 
 /* cellSaveDataDelete2(container): refs/.../cellSaveData.cpp:2527-2532 hands the
  * call to select_and_delete (:295-340), which shows the save-data list, and

@@ -32,6 +32,10 @@ float g_bar[2] = {0, 0};
 }  // namespace
 int32_t open(uint32_t, const char*, uint32_t, uint32_t) { return 0; }
 int32_t close_dialog(uint32_t) { return 0; }
+/* cellSysutilCheckCallback calls msgdialog::tick() to answer a dialog whose
+ * deadline passed: this test drives no dialog, so it is a no-op here and the
+ * stub is what keeps the linker honest about the call existing. */
+void tick() {}
 int32_t abort() { return 0; }
 bool is_open() { return g_open; }
 uint32_t dialog_type() { return g_type; }

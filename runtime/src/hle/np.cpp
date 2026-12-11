@@ -776,6 +776,58 @@ HLE_FUNC(sceNp, sceNpBasicGetEvent) {
                  n, static_cast<uint32_t>(r.code));
     ret(ctx, r.code);
 }
+/* --- the five Basic list calls rc2 and ssx import -------------------------
+ * All five are "the list exists in the contract, the network does not": each
+ * validates init, then its pointer, then answers the code the reference answers
+ * with get_psn_status() != ONLINE. Two of them answer E_ID_NOT_FOUND (a sceNp
+ * code) and one E_BASIC_BUSY; AddBlockListEntry answers the POSITIVE
+ * NOT_CONNECTED. None of them writes a list of zero entries, which would tell
+ * the title it has no friends when nobody asked. */
+HLE_FUNC(sceNp, sceNpBasicGetFriendListEntryCount) {
+    np::State& s = np_state();
+    const uint32_t count = a32(ctx, 0);
+    const int32_t r = np::get_friend_list_entry_count(s, count != 0 && vm::range_mapped(count, 4));
+    if (!r) vm::write32(count, 0);
+    LOG_DEBUG("sceNp", "BasicGetFriendListEntryCount -> 0x%08x", static_cast<uint32_t>(r));
+    ret(ctx, r);
+}
+
+HLE_FUNC(sceNp, sceNpBasicGetFriendListEntry) {
+    np::State& s = np_state();
+    const uint32_t index = a32(ctx, 0), npid = a32(ctx, 1);
+    const int32_t r = np::get_friend_list_entry(s, npid != 0);
+    LOG_DEBUG("sceNp", "BasicGetFriendListEntry(%u) -> 0x%08x", index, static_cast<uint32_t>(r));
+    ret(ctx, r);
+}
+
+HLE_FUNC(sceNp, sceNpBasicGetBlockListEntryCount) {
+    np::State& s = np_state();
+    const uint32_t count = a32(ctx, 0);
+    const int32_t r = np::get_block_list_entry_count(s, count != 0 && vm::range_mapped(count, 4));
+    if (!r) vm::write32(count, 0);
+    ret(ctx, r);
+}
+
+HLE_FUNC(sceNp, sceNpBasicGetBlockListEntry) {
+    np::State& s = np_state();
+    const uint32_t index = a32(ctx, 0), npid = a32(ctx, 1);
+    const int32_t r = np::get_block_list_entry(s, npid != 0);
+    LOG_DEBUG("sceNp", "BasicGetBlockListEntry(%u) -> 0x%08x", index, static_cast<uint32_t>(r));
+    ret(ctx, r);
+}
+
+/* sceNpBasicAddBlockListEntry(const SceNpId* npid): SceNpOnlineId.data[0] at
+ * offset 0 of the 36-byte id; an empty handle is INVALID_ARGUMENT (:2099-2102). */
+HLE_FUNC(sceNp, sceNpBasicAddBlockListEntry) {
+    np::State& s = np_state();
+    const uint32_t npid = a32(ctx, 0);
+    const bool readable = npid && vm::range_mapped(npid, 1);
+    const bool nonempty = readable && vm::ptr(npid)[0] != 0;
+    const int32_t r = np::add_block_list_entry(s, readable, nonempty);
+    LOG_DEBUG("sceNp", "BasicAddBlockListEntry -> 0x%08x", static_cast<uint32_t>(r));
+    ret(ctx, r);
+}
+
 /* sceNpBasicSetPresence(data, size): local, no online gate (sceNp.cpp:999). */
 HLE_FUNC(sceNp, sceNpBasicSetPresence) {
     const uint32_t data = a32(ctx, 0), size = a32(ctx, 1);

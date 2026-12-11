@@ -1,7 +1,9 @@
-/* ps3base -- the named refusals of cellUsbd and cellAdec, exercised.
+/* ps3base -- the named refusals of cellAdec, and cellUsbd's console answers.
  *
- * audit/etat-preuves.md lists these two modules among the weakest proofs in the
- * branch: 19 refusals with no test that runs them. The refusal itself is the
+ * audit/etat-preuves.md listed these modules among the weakest proofs in the
+ * branch: their refusals had no test that ran them. cellUsbd's nine are no longer
+ * refusals -- scan/usbd-impl.md measured the console's answers with an empty bus
+ * in fw/4.91/libusbd.prx, and the section below pins them. The refusal itself is the
  * contract here -- a title that reaches one must see a defined error AND the
  * name in the log, and must not be handed a half-written structure -- so the
  * test pins three things per export:
@@ -76,15 +78,6 @@ struct Case {
 /* Every export the two modules refuse. A caller with real arguments: the
  * refusal must not depend on them being null. */
 const Case kCases[] = {
-    {"cellUsbd", "cellUsbdOpenPipe", {0x1000, 0x2000, 0, 0}},
-    {"cellUsbd", "cellUsbdClosePipe", {0x1000, 0, 0, 0}},
-    {"cellUsbd", "cellUsbdControlTransfer", {0x1000, 0x2000, 0x3000, 0}},
-    {"cellUsbd", "cellUsbdInterruptTransfer", {0x1000, 0x2000, 0x3000, 8}},
-    {"cellUsbd", "cellUsbdSetPrivateData", {0x1000, 0x2000, 0, 0}},
-    {"cellUsbd", "cellUsbdScanStaticDescriptor", {0x1000, 0x2000, 0x3000, 0}},
-    {"cellUsbd", "cellUsbdRegisterExtraLdd", {0x1000, 0, 0, 0}},
-    {"cellUsbd", "cellUsbdUnregisterExtraLdd", {0x1000, 0, 0, 0}},
-    {"cellUsbd", "cellUsbdSetThreadPriority2", {0x10, 0, 0, 0}},
     {"cellAdec", "cellAdecQueryAttr", {0x1000, 0x2000, 0, 0}},
     {"cellAdec", "cellAdecOpen", {0x1000, 0x2000, 0x3000, 0x4000}},
     {"cellAdec", "cellAdecOpenEx", {0x1000, 0x2000, 0x3000, 0}},
@@ -129,11 +122,50 @@ int main() {
         }
     }
 
-    /* The two halves that ARE implemented: Init/End must not be refusals. */
-    CHECK(call("cellUsbd", "cellUsbdInit", ctx, 0, 0, 0, 0) != TEST_ENOSYS,
-          "cellUsbdInit has a body (it is the module's one real entry)");
-    CHECK(call("cellUsbd", "cellUsbdEnd", ctx, 0, 0, 0, 0) != TEST_ENOSYS,
-          "cellUsbdEnd has a body too");
+    /* --- cellUsbd: the console's answers with an empty bus --------------
+     * scan/usbd-impl.md measured these in fw/4.91/libusbd.prx. None of them is
+     * a refusal any more: an empty device table makes the lookup fail before any
+     * syscall, so the codes are the console's own. */
+    {
+        const uint32_t b = buf;
+        CHECK(call("cellUsbd", "cellUsbdOpenPipe", ctx, b, 0, 0, 0) == 0x80110001u,
+              "every entry point but Scan answers NOT_INITIALIZED before Init");
+        CHECK(call("cellUsbd", "cellUsbdScanStaticDescriptor", ctx, b, b, b, 0) == 0,
+              "ScanStaticDescriptor answers 0 even before Init: it is not gated");
+        CHECK(call("cellUsbd", "cellUsbdInit", ctx, 0, 0, 0, 0) == 0, "cellUsbdInit -> CELL_OK");
+        CHECK(call("cellUsbd", "cellUsbdInit", ctx, 0, 0, 0, 0) == 0x80110002u,
+              "a second Init -> ALREADY_INITIALIZED (0x80110002)");
+
+        CHECK(call("cellUsbd", "cellUsbdOpenPipe", ctx, b, 0, 0, 0) == 0x8011000au,
+              "OpenPipe on an empty bus -> DEVICE_NOT_FOUND (0x8011000a)");
+        CHECK(call("cellUsbd", "cellUsbdSetPrivateData", ctx, b, b, 0, 0) == 0x8011000au,
+              "SetPrivateData -> DEVICE_NOT_FOUND");
+        CHECK(call("cellUsbd", "cellUsbdClosePipe", ctx, b, 0, 0, 0) == 0x8011000du,
+              "ClosePipe -> PIPE_NOT_FOUND (0x8011000d)");
+        /* The pipe is looked up BEFORE the setup buffer. */
+        CHECK(call("cellUsbd", "cellUsbdControlTransfer", ctx, 0, 0, 0, 0) == 0x8011000du,
+              "ControlTransfer with every pointer null is still PIPE_NOT_FOUND");
+        CHECK(call("cellUsbd", "cellUsbdInterruptTransfer", ctx, b, b, b, 8) == 0x8011000du,
+              "InterruptTransfer -> PIPE_NOT_FOUND");
+        /* Scan is the ONE export without the init gate: its stub returns 0 with
+         * the flag clear, measured at 0x380 -> 0x3a8. */
+        CHECK(call("cellUsbd", "cellUsbdScanStaticDescriptor", ctx, b, b, b, 0) == 0,
+              "ScanStaticDescriptor is the one CELL_OK of the lot");
+        CHECK(call("cellUsbd", "cellUsbdUnregisterExtraLdd", ctx, b, 0, 0, 0) == 0x80110009u,
+              "UnregisterExtraLdd -> LDD_NOT_FOUND (0x80110009)");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 2, 1, 3, 0) == 0x80110004u,
+              "SetThreadPriority2(2, 1, 3): arg2 <= arg1 -> INVALID_ARGUMENT (0x80110004)");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 1, 2, 0, 0) == 0x80110004u,
+              "SetThreadPriority2(1, 2, 0): arg2 >= arg3 -> INVALID_ARGUMENT, the second comparison");
+        CHECK(call("cellUsbd", "cellUsbdSetThreadPriority2", ctx, 1, 2, 3, 0) == TEST_ENOSYS,
+              "past both comparisons the target threads do not exist -> CELL_ENOSYS, not 0");
+        CHECK(call("cellUsbd", "cellUsbdRegisterExtraLdd", ctx, b, 0, 0, 0) == TEST_ENOSYS,
+              "RegisterExtraLdd stays a refusal: sc 559 is absent here");
+
+        CHECK(call("cellUsbd", "cellUsbdEnd", ctx, 0, 0, 0, 0) == 0, "cellUsbdEnd -> CELL_OK");
+        CHECK(call("cellUsbd", "cellUsbdOpenPipe", ctx, b, 0, 0, 0) == 0x80110001u,
+              "after End the gate closes again");
+    }
 
     std::printf("refusal_handlers: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
