@@ -200,6 +200,8 @@ struct Device {
         uint32_t sfactor_alpha = 0, dfactor_alpha = 0, equation_alpha = 0;
         uint32_t write_mask = 0;
         uint32_t depth_test = 0, depth_write = 0, depth_compare = 0;
+        int32_t depth_bias = 0;
+        float depth_bias_slope = 0.0f;
         uint32_t cw = 0;
         uint32_t inputs = 0;
         bool operator<(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
@@ -929,6 +931,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     k.depth_test = in.depth_test ? 1u : 0u;
     k.depth_write = in.depth_write ? 1u : 0u;
     k.depth_compare = in.depth_compare;
+    k.depth_bias = in.depth_bias;
+    k.depth_bias_slope = in.depth_bias_slope;
     k.cw = in.front_face_cw ? 1u : 0u;
     /* The declared-input mask, from the shader, NOT inferred from which pointers
      * happen to be non-null: a declared slot with no data still has to appear in
@@ -1242,6 +1246,9 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     ds.format = WGPUTextureFormat(k.depth_format);
     ds.depthWriteEnabled = k.depth_write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
     ds.depthCompare = WGPUCompareFunction(k.depth_compare);
+    /* 0.8.254.0: bias RSX bake (Vulkan le pose en dynamique). */
+    ds.depthBias = k.depth_bias;
+    ds.depthBiasSlopeScale = k.depth_bias_slope;
     /* A "test disabled" draw is expressed as compare Always with no write; the
      * pipeline still DECLARES the depth format because the pass carries the
      * attachment. Baking it per draw is what PipelineKey already does for

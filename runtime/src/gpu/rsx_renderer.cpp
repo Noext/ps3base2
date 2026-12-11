@@ -4202,6 +4202,13 @@ bool draw() {
         win.depth_test = dtest;
         win.depth_write = dtest && R(DEPTH_MASK);
         win.depth_compare = uint32_t(wgpu::compare_for(depth_op));
+        /* 0.8.254.0: meme polygon offset que le vkCmdSetDepthBias Vulkan
+         * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU
+         * prend un entier en unites du format de profondeur. */
+        if (R(POLY_OFFSET_FILL)) {
+            win.depth_bias = int32_t(std::lround(double(RF(POLY_OFFSET_BIAS))));
+            win.depth_bias_slope = RF(POLY_OFFSET_SCALE);
+        }
         win.blend_enable = k.blend_mask & 1;
         /* Convert through the renderer own table first: k.* holds RSX codes, and
          * WebGPU factors/ops are numbered like the Vulkan ones, not like RSX. */

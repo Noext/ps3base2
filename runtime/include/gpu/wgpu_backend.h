@@ -187,6 +187,12 @@ struct DrawInputs {
     bool depth_test = false;
     bool depth_write = false;
     uint32_t depth_compare = 0;  /* WGPUCompareFunction */
+    /* 0.8.254.0: polygon offset RSX (POLY_OFFSET_FILL/BIAS/SCALE), la meme
+     * valeur que le vkCmdSetDepthBias du chemin Vulkan. WebGPU le bake dans
+     * le pipeline ; sans lui, les quads d'ombre coplanaires au sol passent le
+     * depth test sur les objets proches (l'ombre traverse le poteau). */
+    int32_t depth_bias = 0;      /* unites entieres du format de profondeur */
+    float depth_bias_slope = 0.0f;
     uint32_t blend_enable = 0;
     uint32_t sfactor = 0, dfactor = 0, equation = 0;  /* WGPUBlendFactor/Op */
     /* The ALPHA factors are separate in WebGPU and are derived from the upper
