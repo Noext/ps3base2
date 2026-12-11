@@ -4230,12 +4230,14 @@ bool draw() {
          * donne le polygon offset brut. Place APRES le remplissage des champs
          * (blend/eq/vp/fp) pour que la condition et les hash soient reels. */
         {
-            static std::atomic<uint32_t> npo{0};
-            /* Exclut la passe copie (cmp Always=8) qui a sature la sonde 255
-             * des le chargement ; les ombres sont en LessEqual (4). */
+            /* Exclut la passe copie (cmp Always=8) et son vertex shader
+             * 1123da4b qui a sature la sonde 255/256 ; une seule ligne par
+             * couple (vp,fp) pour couvrir les programmes d'ombre du jeu. */
+            static std::set<std::pair<uint64_t, uint64_t>> po_seen;
             if (win.blend_enable && !win.depth_write && win.index_count > 6 &&
-                win.depth_compare != 8u &&
-                npo.fetch_add(1, std::memory_order_relaxed) < 512) {
+                win.depth_compare != 8u && vp->hash != 0x1123da4b4ae7dbe3ull &&
+                po_seen.size() < 64 &&
+                po_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) {
                 LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u",
                          (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
                          unsigned(R(POLY_OFFSET_FILL)), double(RF(POLY_OFFSET_BIAS)), double(RF(POLY_OFFSET_SCALE)),
