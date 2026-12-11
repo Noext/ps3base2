@@ -126,6 +126,7 @@ constexpr AbsentModule kAbsentModules[] = {
      * 28 refs, so names, sizes and error codes cannot be cited
      * (docs/conformite/scan/cxml-sources.md:19-27). */
     {"cxml", "cxml is C++ in cellSysutil; no header in refs, names and sizes unverifiable"},
+    {"cellFont", "no import in our four games; 283 functions, liftable (libfont 85, libfontFT 43, libfreetype 155)"},
 };
 
 constexpr size_t kAbsentModuleCount = sizeof(kAbsentModules) / sizeof(kAbsentModules[0]);
