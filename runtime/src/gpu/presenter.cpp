@@ -338,14 +338,35 @@ void snap_write() {
     LOG_INFO("gpu", "present snapshot %s", g_snap.path);
 }
 
+void snap_discard() { g_snap.pending = false; }
+
 /* The capture is recorded after osd::draw() in blit_to_swapchain(), so what is
  * copied is the composed image and not the game frame underneath it. Writing it
  * on the next begin_frame() used to leave the last capture pending forever when
  * the run ended right after a present; submit_and_present() now flushes the copy
  * as soon as the submission fence signals. */
+constexpr uint64_t kSnapFenceTimeoutNs = 2ull * 1000 * 1000 * 1000;
+
+/* The copy is read on the host, so the submission must have finished. The wait
+ * is bounded: a device that never signals used to hang this call forever behind
+ * UINT64_MAX. A timeout drops the capture and logs it instead -- the frame is
+ * lost, the run and the log are not. */
 void snap_flush() {
     if (!g_snap.pending) return;
-    if (g.device && g.fence) vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, UINT64_MAX);
+    if (g.device && g.fence) {
+        const VkResult r = vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, kSnapFenceTimeoutNs);
+        if (r != VK_SUCCESS) {
+            static int reported = 0;
+            if (reported++ < 5) {
+                if (r == VK_TIMEOUT)
+                    LOG_ERROR("gpu", "present snapshot fence wait timed out after 2 s; dropping capture");
+                else
+                    LOG_ERROR("gpu", "present snapshot fence wait failed %d; dropping capture", int(r));
+            }
+            snap_discard();
+            return;
+        }
+    }
     snap_write();
 }
 
@@ -371,7 +392,10 @@ bool snap_due() {
     const char* d = std::getenv("GOWA_SNAP_DIR");
     if (g_snap.by_count) {
         /* The capture is queued before the present call, so the ordinal of the
-         * frame being copied is the next successful present. */
+         * frame being copied is the next successful present. The counter only
+         * advances when vkQueuePresentKHR accepts the image, and a failed
+         * present discards this capture, so this name never describes a frame
+         * the display did not receive. */
         std::snprintf(g_snap.path, sizeof g_snap.path, "%s/present_%07llu.ppm", d ? d : ".",
                       static_cast<unsigned long long>(bench_events::present_count() + 1));
     } else {
@@ -1019,11 +1043,19 @@ void submit_and_present(uint32_t index) {
     /* Count what the display actually received. A flip is a guest request; the
      * present is the frame that reached the swapchain. VK_SUBOPTIMAL still
      * displayed the image, VK_ERROR_OUT_OF_DATE_KHR did not. */
-    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) bench_events::present(index, g_frame_serial);
-    /* Waiting is only meaningful when the submission was queued; a failed
-     * submit leaves the fence unsignalled and the next begin_frame() reports
-     * it, which is the pre-existing recovery path. */
-    if (sr == VK_SUCCESS) snap_flush();
+    const bool presented = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+    if (presented) bench_events::present(index, g_frame_serial);
+    /* The capture is named after the present it was recorded for. Only write
+     * it once that present succeeded: a failed present leaves the ordinal
+     * unchanged, and writing here would put a never-displayed frame under the
+     * next present's name. A failed submit has no copied image to read either.
+     * Waiting is only meaningful in the success case; a failed submit leaves
+     * the fence unsignalled and the next begin_frame() reports it, which is the
+     * pre-existing recovery path. */
+    if (sr == VK_SUCCESS && presented)
+        snap_flush();
+    else
+        snap_discard();
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g.resized = true;
 }
 
