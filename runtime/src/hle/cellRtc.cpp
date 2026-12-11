@@ -77,6 +77,32 @@ HLE_FUNC(cellRtc, cellRtcSetTick) {
     ret(ctx, 0);
 }
 
+/* cellRtcGetTime_t( const CellRtcTick* tick, time_t* pTime ) and
+ * cellRtcSetTime_t( CellRtcTick* tick, time_t time ).
+ * Fiche scan/rtc-impl.md : 1 tick = 1 microseconde, epoque 0001-01-01, et
+ * MAGIC = 62135596800000000 separate the Unix epoch from it. Both were absent,
+ * so the loader answered r3 = 0 (CELL_OK) without writing the caller's value --
+ * a title asking the time got its own uninitialised word back. */
+HLE_FUNC(cellRtc, cellRtcGetTime_t) {
+    const uint32_t tick_ea = a32(ctx, 0), out = a32(ctx, 1);
+    if (!tick_ea || !out || !vm::range_mapped(tick_ea, 8) || !vm::range_mapped(out, 8))
+        return ret(ctx, static_cast<int32_t>(0x80010601));
+    const uint64_t ticks = vm::read64(tick_ea);
+    /* Before the Unix epoch the difference is negative; clamp at zero rather
+     * than wrap a 64-bit subtraction into a huge time_t. */
+    const uint64_t secs = ticks > RTC_MAGIC_OFFSET ? (ticks - RTC_MAGIC_OFFSET) / 1000000ull : 0;
+    vm::write64(out, secs);
+    ret(ctx, 0);
+}
+
+HLE_FUNC(cellRtc, cellRtcSetTime_t) {
+    const uint32_t tick_ea = a32(ctx, 0);
+    const uint64_t time = a64(ctx, 1);
+    if (!tick_ea || !vm::range_mapped(tick_ea, 8)) return ret(ctx, static_cast<int32_t>(0x80010601));
+    vm::write64(tick_ea, RTC_MAGIC_OFFSET + time * 1000000ull);
+    ret(ctx, 0);
+}
+
 HLE_FUNC(cellRtc, cellRtcGetDayOfWeek) {
     /* Signature: (s32 year, s32 month, s32 day) -> 0..6, Sunday is 0. */
     const int year = static_cast<int32_t>(a32(ctx, 0));
