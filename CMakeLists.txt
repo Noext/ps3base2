@@ -1407,6 +1407,14 @@ target_include_directories(np_restants PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(np_restants PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(np_restants PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME np_restants COMMAND np_restants)
+# clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
+# reference validates a flag, then the two pointers, then flags != 0, and needs no
+# sceNpInit: conditioning it on our NP state would invent a failure.
+add_executable(clans_handlers tests/clans_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(clans_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(clans_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(clans_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME clans_handlers COMMAND clans_handlers)
 
 # nptrophy: sceNpTrophy, the twelve functions Red Dead Redemption imports. The
 # suite includes the module and drives the real handlers with a real ppu::Context
