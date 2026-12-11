@@ -1162,6 +1162,25 @@ target_include_directories(savedata PRIVATE runtime/include "${CMAKE_SOURCE_DIR}
 target_compile_options(savedata PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME savedata COMMAND savedata)
 
+# savedata_sd4: the four cellSaveData gaps of fiches/ecarts-1-2.md section 1 --
+# the overlay flag the setter now stores, the free-space value StatGet and
+# DoneGet share, the 200/80 ms and 630 ms lower bounds, and the recorded
+# decision not to answer NOSPACE/SIZEOVER/NOTSUPPORTED (the reference does not).
+# Static on the handler bodies, like savedata_guards: they need a ppu::Context&.
+add_executable(savedata_sd4 tests/savedata_sd4.cpp)
+target_include_directories(savedata_sd4 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+target_compile_options(savedata_sd4 PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME savedata_sd4 COMMAND savedata_sd4 ${CMAKE_SOURCE_DIR})
+
+# rsx_method_audit: the RSX FIFO walker now audits every method id against the
+# 2762 ids the PS3 actually declares (generated table, regenerable from
+# gcm_enums.h + rsx_methods.cpp). An undeclared id used to be latched silently on
+# the fast path, which shifts the whole packet into registers draw() reads.
+add_executable(rsx_method_audit tests/rsx_method_audit.cpp runtime/src/gpu/rsx_method.cpp runtime/src/log.cpp runtime/src/host.cpp)
+target_include_directories(rsx_method_audit PRIVATE runtime/include runtime/src)
+target_compile_options(rsx_method_audit PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(rsx_method_audit PRIVATE pthread)
+add_test(NAME rsx_method_audit COMMAND rsx_method_audit "${CMAKE_SOURCE_DIR}")
 # sysio: sys_io's keyboard and pad rules (hle/sysio_hle.h), driven through the
 # same header the imports use. Pure host logic -- no guest memory, no PPU runtime
 # -- because the subject is the return codes and the argument-check ORDER, which
@@ -1192,9 +1211,23 @@ target_compile_options(fs_fcntl_e0000017 PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME fs_fcntl_e0000017 COMMAND fs_fcntl_e0000017)
 
 add_executable(error_codes tests/error_codes.cpp)
-target_include_directories(error_codes PRIVATE runtime/include)
+target_include_directories(error_codes PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(error_codes PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME error_codes COMMAND error_codes)
+
+# error_codes_ref: the same name-to-value comparison as the table above, run
+# against refs/rpcs3 instead of a frozen copy, and extended to the constants that
+# live in a .cpp anonymous namespace (runtime/src/lv2/fs.cpp, prx.cpp) which a
+# unit test cannot reach. It is the check that finds a code whose number EXISTS
+# in the reference but belongs to another name -- CELL_EROFS at 0x80010036
+# (CELL_ENOTEMPTY), CELL_PRX_ERROR_NOT_STARTED at 0x8001112E (UNKNOWN_MODULE).
+# Exit 77 when the reference tree is absent: a skip, not a green.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME error_codes_ref
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-error-codes.py)
+    set_tests_properties(error_codes_ref PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 add_executable(commerce2 tests/commerce2.cpp)
 target_include_directories(commerce2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
@@ -1407,6 +1440,33 @@ target_include_directories(np_restants PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(np_restants PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(np_restants PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME np_restants COMMAND np_restants)
+# np3_handlers: the last three sceNp imports (RequestTicket2, LookupUserProfile-
+# WithAvatarSizeAsync, ManagerSubSignin). All three answer what an offline console
+# answers, write nothing, and SubSignin is honest that its callback never fires.
+add_executable(np3_handlers tests/np3_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp)
+target_include_directories(np3_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(np3_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(np3_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME np3_handlers COMMAND np3_handlers)
+# osk2_handlers: the two codes cellOskDialogLoadAsync can answer, in the order the
+# console checks them: PARAM (0x8002b504) before BUSY (0x8002b105). The handler used
+# to answer GET_SIZE_ERROR (0x8002b502) for a dialog already open -- a code the
+# reference never returns -- and accepted a null message.
+add_executable(osk2_handlers tests/osk2_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(osk2_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_definitions(osk2_handlers PRIVATE OSK2_MODULE="${CMAKE_SOURCE_DIR}/runtime/src/hle/cellOskDialog.cpp")
+target_compile_options(osk2_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(osk2_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME osk2_handlers COMMAND osk2_handlers)
+# fs4_handlers: four sys_fs contracts that were wrong, exercised through the
+# handlers themselves (the test includes lv2/fs.cpp): utime applies BOTH fields,
+# chmod answers CELL_OK like the console (it does not chmod), fsync is a real
+# fsync with EBADF for a read-only fd, and 821/822 report the mount's block size.
+add_executable(fs4_handlers tests/fs4_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp runtime/src/vfs.cpp runtime/src/trace.cpp runtime/src/hostsleep.cpp)
+target_include_directories(fs4_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(fs4_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(fs4_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME fs4_handlers COMMAND fs4_handlers)
 # clans_handlers: sceNpClansInit/Term, the two sceNpClans imports rc2 uses. The
 # reference validates a flag, then the two pointers, then flags != 0, and needs no
 # sceNpInit: conditioning it on our NP state would invent a failure.
@@ -1491,6 +1551,17 @@ target_include_directories(sysutil_handlers PRIVATE runtime/include "${CMAKE_SOU
 target_compile_options(sysutil_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sysutil_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sysutil_handlers COMMAND sysutil_handlers)
+
+# syscb: the cellSysutil event QUEUE itself, through cellSysutilCheckCallback.
+# Order, the read counter taken before each callback, CELL_OK on an empty queue,
+# the bound (SYSUTIL_QUEUE_MAX) and the stop are properties of the queue, not of
+# any one handler, so they are driven here rather than through sysutil_hle.h.
+# cellSysutil.cpp is included and its services are stubbed: no game, no threads.
+add_executable(syscb tests/syscb.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(syscb PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(syscb PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(syscb PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME syscb COMMAND syscb)
 
 
 

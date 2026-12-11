@@ -4,9 +4,9 @@
  "rpcs3_functions": 3823,
  "rpcs3_stubs": 2046,
  "rpcs3_hidden": 69,
- "ours_hle": 392,
- "ours_syscalls": 191,
- "ours_syscalls_total": 451,
+ "ours_hle": 561,
+ "ours_syscalls": 193,
+ "ours_syscalls_total": 454,
  "modules": {
   "RPCS3_HLE_LIBRARY": {
    "fns": 1,
@@ -32,8 +32,8 @@
    "fns": 10,
    "stubs": 0,
    "vars": 1,
-   "ours": 0,
-   "ours_absent": 8,
+   "ours": 8,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -1158,8 +1158,8 @@
    "fns": 220,
    "stubs": 48,
    "vars": 1,
-   "ours": 44,
-   "ours_absent": 4,
+   "ours": 48,
+   "ours_absent": 0,
    "games": [
     "gta",
     "lego",
@@ -3154,8 +3154,8 @@
    "fns": 4,
    "stubs": 4,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 1,
+   "ours": 1,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -3640,8 +3640,8 @@
    "fns": 10,
    "stubs": 10,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 8,
+   "ours": 8,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -6598,8 +6598,8 @@
    "fns": 15,
    "stubs": 2,
    "vars": 4,
-   "ours": 10,
-   "ours_absent": 2,
+   "ours": 12,
+   "ours_absent": 0,
    "games": [
     "gta",
     "lego",
@@ -8068,8 +8068,8 @@
    "fns": 123,
    "stubs": 120,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 20,
+   "ours": 20,
+   "ours_absent": 0,
    "games": [
     "lego",
     "rc2",
@@ -9068,8 +9068,8 @@
    "fns": 20,
    "stubs": 14,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 1,
+   "ours": 1,
+   "ours_absent": 0,
    "games": [
     "lego"
    ],
@@ -9790,8 +9790,8 @@
    "fns": 52,
    "stubs": 0,
    "vars": 0,
-   "ours": 14,
-   "ours_absent": 5,
+   "ours": 19,
+   "ours_absent": 0,
    "games": [
     "gta",
     "lego",
@@ -10275,8 +10275,8 @@
    "fns": 165,
    "stubs": 122,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 1,
+   "ours": 1,
+   "ours_absent": 0,
    "games": [
     "rc2"
    ],
@@ -11653,8 +11653,8 @@
    "fns": 42,
    "stubs": 22,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 9,
+   "ours": 9,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -12191,8 +12191,8 @@
    "fns": 20,
    "stubs": 0,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 7,
+   "ours": 7,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -14211,8 +14211,8 @@
    "fns": 40,
    "stubs": 0,
    "vars": 0,
-   "ours": 4,
-   "ours_absent": 4,
+   "ours": 8,
+   "ours_absent": 0,
    "games": [
     "lego",
     "rc2",
@@ -14859,8 +14859,8 @@
    "fns": 124,
    "stubs": 82,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 37,
+   "ours": 37,
+   "ours_absent": 0,
    "games": [
     "lego"
    ],
@@ -16581,8 +16581,8 @@
    "fns": 21,
    "stubs": 0,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 10,
+   "ours": 10,
+   "ours_absent": 0,
    "games": [
     "ssx"
    ],
@@ -18607,8 +18607,8 @@
    "fns": 99,
    "stubs": 96,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 3,
+   "ours": 3,
+   "ours_absent": 0,
    "games": [
     "lego",
     "rc2",
@@ -21104,8 +21104,8 @@
    "fns": 29,
    "stubs": 29,
    "vars": 0,
-   "ours": 2,
-   "ours_absent": 9,
+   "ours": 11,
+   "ours_absent": 0,
    "games": [
     "lego"
    ],
@@ -22030,8 +22030,8 @@
    "fns": 35,
    "stubs": 14,
    "vars": 0,
-   "ours": 13,
-   "ours_absent": 4,
+   "ours": 17,
+   "ours_absent": 0,
    "games": [
     "rc2"
    ],
@@ -25752,8 +25752,8 @@
    "fns": 239,
    "stubs": 77,
    "vars": 0,
-   "ours": 30,
-   "ours_absent": 19,
+   "ours": 49,
+   "ours_absent": 0,
    "games": [
     "lego",
     "rc2",
@@ -28332,8 +28332,8 @@
    "fns": 39,
    "stubs": 0,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 2,
+   "ours": 2,
+   "ours_absent": 0,
    "games": [
     "rc2"
    ],
@@ -28658,8 +28658,8 @@
    "fns": 52,
    "stubs": 44,
    "vars": 0,
-   "ours": 26,
-   "ours_absent": 16,
+   "ours": 42,
+   "ours_absent": 0,
    "games": [
     "lego",
     "ssx"
@@ -29526,8 +29526,8 @@
    "fns": 62,
    "stubs": 0,
    "vars": 0,
-   "ours": 0,
-   "ours_absent": 3,
+   "ours": 3,
+   "ours_absent": 0,
    "games": [
     "rc2"
    ],
@@ -31645,8 +31645,8 @@
    "fns": 95,
    "stubs": 56,
    "vars": 0,
-   "ours": 2,
-   "ours_absent": 23,
+   "ours": 25,
+   "ours_absent": 0,
    "games": [
     "lego",
     "rc2",
@@ -33681,6 +33681,10 @@
    "name": "_sys_rwlock_trywlock",
    "implemented": true
   },
+  "149": {
+   "name": "sys_time_get_system_time",
+   "implemented": true
+  },
   "150": {
    "name": "sys_raw_spu_create_interrupt_tag",
    "implemented": false
@@ -34183,6 +34187,10 @@
   },
   "461": {
    "name": "_sys_prx_get_module_id_by_address",
+   "implemented": false
+  },
+  "462": {
+   "name": "_sys_prx_unknown_462",
    "implemented": false
   },
   "463": {
@@ -35016,6 +35024,10 @@
   "984": {
    "name": "sys_crypto_engine_random_generate",
    "implemented": false
+  },
+  "988": {
+   "name": "sys_dbg_register_ppu_exception_handler",
+   "implemented": true
   }
  },
  "games": {
@@ -35026,36 +35038,36 @@
      "module": "cellHttp",
      "name": "cellHttpInit",
      "nid": "250C386C",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpsInit",
      "nid": "522180BC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslCertificateLoader",
      "nid": "571AFACA",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslInit",
      "nid": "FB02C9D2",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslEnd",
      "nid": "1650AEA4",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSysutilAvconfExt",
@@ -35068,8 +35080,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetFriendListEntry",
      "nid": "04372385",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetFriendListEntry"
     },
     {
      "module": "sceNp",
@@ -35082,15 +35094,15 @@
      "module": "sceNp",
      "name": "sceNpBasicAddBlockListEntry",
      "nid": "1AE8A549",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicAddBlockListEntry"
     },
     {
      "module": "sceNp",
      "name": "sceNpBasicGetFriendPresenceByNpId2",
      "nid": "260CAEDD",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetFriendPresenceByNpId2"
     },
     {
      "module": "sceNp",
@@ -35145,8 +35157,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetBlockListEntryCount",
      "nid": "73931BD0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetBlockListEntryCount"
     },
     {
      "module": "sceNp",
@@ -35159,8 +35171,8 @@
      "module": "sceNp",
      "name": "sceNpManagerRequestTicket2",
      "nid": "8297F1EC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerRequestTicket2"
     },
     {
      "module": "sceNp",
@@ -35173,8 +35185,8 @@
      "module": "sceNp",
      "name": "sceNpScoreTerm",
      "nid": "9851F805",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpScoreTerm"
     },
     {
      "module": "sceNp",
@@ -35194,8 +35206,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetFriendListEntryCount",
      "nid": "AFEF640D",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetFriendListEntryCount"
     },
     {
      "module": "sceNp",
@@ -35208,8 +35220,8 @@
      "module": "sceNp",
      "name": "sceNpScoreCreateTitleCtx",
      "nid": "B9F93BBB",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpScoreCreateTitleCtx"
     },
     {
      "module": "sceNp",
@@ -35264,8 +35276,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetBlockListEntry",
      "nid": "F2B3338A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetBlockListEntry"
     },
     {
      "module": "sceNp",
@@ -35285,22 +35297,22 @@
      "module": "sceNp",
      "name": "sceNpDrmIsAvailable2",
      "nid": "F042B14F",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpDrmIsAvailable2"
     },
     {
      "module": "sceNpClans",
      "name": "sceNpClansTerm",
      "nid": "42332CB7",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpClans::sceNpClansTerm"
     },
     {
      "module": "sceNpClans",
      "name": "sceNpClansInit",
      "nid": "9B820047",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpClans::sceNpClansInit"
     },
     {
      "module": "sys_fs",
@@ -35859,22 +35871,22 @@
      "module": "sceNpTus",
      "name": "sceNpTusTerm",
      "nid": "225AED26",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpTus::sceNpTusTerm"
     },
     {
      "module": "sceNpTus",
      "name": "sceNpTusCreateTitleCtx",
      "nid": "7CAF58EE",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpTus::sceNpTusCreateTitleCtx"
     },
     {
      "module": "sceNpTus",
      "name": "sceNpTusInit",
      "nid": "8F87A06B",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpTus::sceNpTusInit"
     },
     {
      "module": "cellVoice",
@@ -35908,8 +35920,8 @@
      "module": "cellVoice",
      "name": "cellVoiceSetNotifyEventQueue",
      "nid": "35D84910",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellVoice::cellVoiceSetNotifyEventQueue"
     },
     {
      "module": "cellVoice",
@@ -35929,8 +35941,8 @@
      "module": "cellVoice",
      "name": "cellVoiceGetMuteFlag",
      "nid": "474609E2",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellVoice::cellVoiceGetMuteFlag"
     },
     {
      "module": "cellVoice",
@@ -35978,8 +35990,8 @@
      "module": "cellVoice",
      "name": "cellVoiceSetMuteFlag",
      "nid": "DDE35A0C",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellVoice::cellVoiceSetMuteFlag"
     },
     {
      "module": "cellVoice",
@@ -35992,8 +36004,8 @@
      "module": "cellVoice",
      "name": "cellVoiceResetPort",
      "nid": "FF0FA43A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellVoice::cellVoiceResetPort"
     },
     {
      "module": "sys_io",
@@ -36258,155 +36270,155 @@
      "module": "sys_net",
      "name": "sys_net_finalize_network",
      "nid": "B68D5625",
-     "ours": "implemented",
-     "where": "sys_net::sys_net_finalize_network"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socketpoll",
      "nid": "051EE3EE",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_initialize_network_ex",
      "nid": "139A9E9B",
-     "ours": "implemented",
-     "where": "sys_net::sys_net_initialize_network_ex"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getsockname",
      "nid": "13EFE7F5",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recvfrom",
      "nid": "1F953B9F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "listen",
      "nid": "28E208BB",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socketselect",
      "nid": "3F09E20A",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getsockopt",
      "nid": "5A045BD1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "_sys_net_errno_loc",
      "nid": "6005CDE1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "connect",
      "nid": "64F66D35",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socketclose",
      "nid": "6DB6E8CD",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "gethostbyname",
      "nid": "71F4C717",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "setsockopt",
      "nid": "88F03575",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sendto",
      "nid": "9647570B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socket",
      "nid": "9C056962",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "shutdown",
      "nid": "A50777C6",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "inet_aton",
      "nid": "A9A079E0",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "bind",
      "nid": "B0A59804",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "accept",
      "nid": "C94F6939",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "send",
      "nid": "DC751B40",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recv",
      "nid": "FBA04F37",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_free_thread_context",
      "nid": "FDB8F926",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellNetCtl",
@@ -36503,15 +36515,15 @@
      "module": "cellRtc",
      "name": "cellRtcGetCurrentClockLocalTime",
      "nid": "2CCE9CF5",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentClockLocalTime"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellL10n",
      "name": "L10nConvertStr",
      "nid": "931FF25A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellL10n::L10nConvertStr"
     },
     {
      "module": "sysPrxForUser",
@@ -36767,8 +36779,8 @@
      "module": "sceNp",
      "name": "sceNpProfileCallGui",
      "nid": "CEEEBC7A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpProfileCallGui"
     },
     {
      "module": "sceNp",
@@ -36781,15 +36793,15 @@
      "module": "sceNp",
      "name": "sceNpManagerSubSignout",
      "nid": "000E53CC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerSubSignout"
     },
     {
      "module": "sceNp",
      "name": "sceNpBasicGetFriendListEntry",
      "nid": "04372385",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetFriendListEntry"
     },
     {
      "module": "sceNp",
@@ -36802,36 +36814,36 @@
      "module": "sceNp",
      "name": "sceNpBasicAddBlockListEntry",
      "nid": "1AE8A549",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicAddBlockListEntry"
     },
     {
      "module": "sceNp",
      "name": "sceNpLookupUserProfileWithAvatarSizeAsync",
      "nid": "1FDB3EC2",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpLookupUserProfileWithAvatarSizeAsync"
     },
     {
      "module": "sceNp",
      "name": "sceNpLookupAbortTransaction",
      "nid": "3D1760DC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpLookupAbortTransaction"
     },
     {
      "module": "sceNp",
      "name": "sceNpManagerGetSigninId",
      "nid": "4210C462",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerGetSigninId"
     },
     {
      "module": "sceNp",
      "name": "sceNpManagerSubSignin",
      "nid": "442381F7",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerSubSignin"
     },
     {
      "module": "sceNp",
@@ -36872,8 +36884,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetBlockListEntryCount",
      "nid": "73931BD0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetBlockListEntryCount"
     },
     {
      "module": "sceNp",
@@ -36886,8 +36898,8 @@
      "module": "sceNp",
      "name": "sceNpManagerRequestTicket2",
      "nid": "8297F1EC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerRequestTicket2"
     },
     {
      "module": "sceNp",
@@ -36900,8 +36912,8 @@
      "module": "sceNp",
      "name": "sceNpManagerGetEntitlementById",
      "nid": "A1709ABD",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerGetEntitlementById"
     },
     {
      "module": "sceNp",
@@ -36921,15 +36933,15 @@
      "module": "sceNp",
      "name": "sceNpBasicGetFriendListEntryCount",
      "nid": "AFEF640D",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetFriendListEntryCount"
     },
     {
      "module": "sceNp",
      "name": "sceNpManagerGetEntitlementIdList",
      "nid": "B66D1C46",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpManagerGetEntitlementIdList"
     },
     {
      "module": "sceNp",
@@ -36991,8 +37003,8 @@
      "module": "sceNp",
      "name": "sceNpBasicGetBlockListEntry",
      "nid": "F2B3338A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpBasicGetBlockListEntry"
     },
     {
      "module": "sceNp",
@@ -37152,8 +37164,8 @@
      "module": "sys_io",
      "name": "cellMouseClearBuf",
      "nid": "3EF66B95",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sys_io::cellMouseClearBuf"
     },
     {
      "module": "sys_io",
@@ -37187,15 +37199,15 @@
      "module": "sys_io",
      "name": "cellMouseGetInfo",
      "nid": "5BAF30FB",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sys_io::cellMouseGetInfo"
     },
     {
      "module": "sys_io",
      "name": "cellMouseGetDataList",
      "nid": "6BD131F0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sys_io::cellMouseGetDataList"
     },
     {
      "module": "sys_io",
@@ -37222,8 +37234,8 @@
      "module": "sys_io",
      "name": "cellMouseInit",
      "nid": "C9030138",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sys_io::cellMouseInit"
     },
     {
      "module": "sys_io",
@@ -37236,8 +37248,8 @@
      "module": "sys_io",
      "name": "cellMouseEnd",
      "nid": "E10183CE",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sys_io::cellMouseEnd"
     },
     {
      "module": "sys_io",
@@ -37579,57 +37591,57 @@
      "module": "cellRtc",
      "name": "cellRtcGetCurrentTick",
      "nid": "9DAFC0D9",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentTick"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcConvertUtcToLocalTime",
      "nid": "C48D5002",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcGetCurrentClockLocalTime",
      "nid": "2CCE9CF5",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentClockLocalTime"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcGetCurrentClock",
      "nid": "32C941CF",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentClock"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcSetTick",
      "nid": "99B13034",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcSetTick"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcSetTime_t",
      "nid": "BB543189",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcGetTick",
      "nid": "C7BDB7EB",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcGetTime_t",
      "nid": "CB90C761",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellGame",
@@ -37971,127 +37983,127 @@
      "module": "cellAdec",
      "name": "cellAdecDecodeAu",
      "nid": "1529E506",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecDecodeAu"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecStartSeq",
      "nid": "487B613E",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecStartSeq"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecQueryAttr",
      "nid": "7E4A4A49",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecQueryAttr"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecClose",
      "nid": "847D2380",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecClose"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecGetPcm",
      "nid": "97FF2AF1",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecGetPcm"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecGetPcmItem",
      "nid": "BD75F78B",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecGetPcmItem"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecOpen",
      "nid": "D00A6988",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecOpen"
     },
     {
      "module": "cellAdec",
      "name": "cellAdecEndSeq",
      "nid": "E2EA549B",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellAdec::cellAdecEndSeq"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncClose",
      "nid": "15EC0CCA",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncClose"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncGetAu",
      "nid": "3773692F",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncGetAu"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncStart",
      "nid": "55DC23DE",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncStart"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncQueryAttr",
      "nid": "6B148570",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncQueryAttr"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncOpen",
      "nid": "77B3B29A",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncOpen"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncEncodeFrame",
      "nid": "81FE030C",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncEncodeFrame"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncWaitForOutput",
      "nid": "9B244272",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncWaitForOutput"
     },
     {
      "module": "cellCelpEnc",
      "name": "cellCelpEncEnd",
      "nid": "F2B85DFF",
-     "ours": "absent",
-     "where": ""
+     "ours": "refused",
+     "where": "cellCelpEnc::cellCelpEncEnd"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoCheckoutStartAsync",
      "nid": "104551A6",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoCheckoutStartAsync"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2GetProductInfoListGetResult",
      "nid": "146618DF",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2GetProductInfoListGetResult"
     },
     {
      "module": "sceNpCommerce2",
@@ -38118,15 +38130,15 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2GetBGDLAvailability",
      "nid": "3D627D81",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2GetBGDLAvailability"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoDlListFinishAsync",
      "nid": "410D42BE",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoDlListFinishAsync"
     },
     {
      "module": "sceNpCommerce2",
@@ -38146,8 +38158,8 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoDlListStartAsync",
      "nid": "6CA9EFD4",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoDlListStartAsync"
     },
     {
      "module": "sceNpCommerce2",
@@ -38195,15 +38207,15 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductBrowseStartAsync",
      "nid": "9825A0FC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductBrowseStartAsync"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2GetProductInfoListStart",
      "nid": "9CDE07CC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2GetProductInfoListStart"
     },
     {
      "module": "sceNpCommerce2",
@@ -38216,8 +38228,8 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2SetBGDLAvailability",
      "nid": "A5A863FE",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2SetBGDLAvailability"
     },
     {
      "module": "sceNpCommerce2",
@@ -38230,15 +38242,15 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductCodeFinishAsync",
      "nid": "A9F945B3",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductCodeFinishAsync"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductBrowseFinishAsync",
      "nid": "B23E3BD1",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductBrowseFinishAsync"
     },
     {
      "module": "sceNpCommerce2",
@@ -38272,8 +38284,8 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoCheckoutFinishAsync",
      "nid": "D43A130E",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoCheckoutFinishAsync"
     },
     {
      "module": "sceNpCommerce2",
@@ -38286,8 +38298,8 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult",
      "nid": "D9956CE7",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2GetGameProductInfoFromGetProductInfoListResult"
     },
     {
      "module": "sceNpCommerce2",
@@ -38307,22 +38319,22 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductCodeStartAsync",
      "nid": "DE7AB33D",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductCodeStartAsync"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2InitGetProductInfoListResult",
      "nid": "E0F90E44",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2InitGetProductInfoListResult"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2GetProductInfoListCreateReq",
      "nid": "E1E7B5AC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2GetProductInfoListCreateReq"
     },
     {
      "module": "sceNpCommerce2",
@@ -38349,8 +38361,8 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DestroyGetProductInfoListResult",
      "nid": "F6139B58",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DestroyGetProductInfoListResult"
     },
     {
      "module": "sceNpCommerce2",
@@ -38370,64 +38382,64 @@
      "module": "cellHttp",
      "name": "cellHttpInit",
      "nid": "250C386C",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpsInit",
      "nid": "522180BC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpEndCookie",
      "nid": "61B2BADE",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpInitCookie",
      "nid": "9638F766",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpEnd",
      "nid": "D276FF1F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpsEnd",
      "nid": "E6D4202F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslEnd",
      "nid": "1650AEA4",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslCertificateLoader",
      "nid": "571AFACA",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslInit",
      "nid": "FB02C9D2",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSync",
@@ -38440,183 +38452,183 @@
      "module": "cellMic",
      "name": "cellMicRead",
      "nid": "07E1B12C",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicRead"
     },
     {
      "module": "cellMic",
      "name": "cellMicIsAttached",
      "nid": "1B42101B",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicIsAttached"
     },
     {
      "module": "cellMic",
      "name": "cellMicSetSignalAttr",
      "nid": "323DEB41",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicSetSignalAttr"
     },
     {
      "module": "cellMic",
      "name": "cellMicInit",
      "nid": "8325E02D",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicInit"
     },
     {
      "module": "cellMic",
      "name": "cellMicClose",
      "nid": "8D229F8E",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicClose"
     },
     {
      "module": "cellMic",
      "name": "cellMicGetSignalState",
      "nid": "B30780EB",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicGetSignalState"
     },
     {
      "module": "cellMic",
      "name": "cellMicEnd",
      "nid": "C6328CAA",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicEnd"
     },
     {
      "module": "cellMic",
      "name": "cellMicOpen",
      "nid": "DD1B59F0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicOpen"
     },
     {
      "module": "cellMic",
      "name": "cellMicStart",
      "nid": "DD724314",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMic::cellMicStart"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchGetMusicSelectionContext",
      "nid": "025CE169",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchGetMusicSelectionContext"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchStartContentSearch",
      "nid": "0591826F",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchStartContentSearch"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchStartListSearch",
      "nid": "0A4C8295",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchStartListSearch"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchGetContentInfoByOffset",
      "nid": "3B210319",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchGetContentInfoByOffset"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchGetOffsetByContentId",
      "nid": "540D9068",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchGetOffsetByContentId"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchStartContentSearchInList",
      "nid": "64FB0B76",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchStartContentSearchInList"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchEnd",
      "nid": "774033D6",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchEnd"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchGetContentInfoByContentId",
      "nid": "9663A44B",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchGetContentInfoByContentId"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchFinalize",
      "nid": "BFAB7616",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchFinalize"
     },
     {
      "module": "cellSearchUtility",
      "name": "cellSearchInitialize",
      "nid": "C81CCF8A",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSearchUtility::cellSearchInitialize"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeGetDecodeStatus2",
      "nid": "1576E4F2",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeGetDecodeStatus2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeGetContentsId2",
      "nid": "25EA7AC0",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeGetContentsId2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeSetDecodeCommand2",
      "nid": "2EF701EC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeSetDecodeCommand2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeSetSelectionContext2",
      "nid": "491D6BA5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeSetSelectionContext2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeFinalize2",
      "nid": "4AEF2877",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeFinalize2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeRead2",
      "nid": "B2D054DF",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeRead2"
     },
     {
      "module": "cellMusicDecodeUtility",
      "name": "cellMusicDecodeInitialize2",
      "nid": "F80E31E5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellMusicDecodeUtility::cellMusicDecodeInitialize2"
     },
     {
      "module": "cellSaveData",
@@ -38629,162 +38641,162 @@
      "module": "cellBGDLUtility",
      "name": "cellBGDLGetInfo2",
      "nid": "2AB0D183",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellBGDLUtility::cellBGDLGetInfo2"
     },
     {
      "module": "sys_net",
      "name": "socketpoll",
      "nid": "051EE3EE",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_initialize_network_ex",
      "nid": "139A9E9B",
-     "ours": "implemented",
-     "where": "sys_net::sys_net_initialize_network_ex"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getsockname",
      "nid": "13EFE7F5",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recvfrom",
      "nid": "1F953B9F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "listen",
      "nid": "28E208BB",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getsockopt",
      "nid": "5A045BD1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "_sys_net_errno_loc",
      "nid": "6005CDE1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "connect",
      "nid": "64F66D35",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socketclose",
      "nid": "6DB6E8CD",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "gethostbyname",
      "nid": "71F4C717",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "setsockopt",
      "nid": "88F03575",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_abort_resolver",
      "nid": "8CCF05ED",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sendto",
      "nid": "9647570B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socket",
      "nid": "9C056962",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "shutdown",
      "nid": "A50777C6",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "bind",
      "nid": "B0A59804",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_finalize_network",
      "nid": "B68D5625",
-     "ours": "implemented",
-     "where": "sys_net::sys_net_finalize_network"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "accept",
      "nid": "C94F6939",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "send",
      "nid": "DC751B40",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getpeername",
      "nid": "F9EC2DB6",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recv",
      "nid": "FBA04F37",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sys_net_free_thread_context",
      "nid": "FDB8F926",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellAudio",
@@ -39264,22 +39276,22 @@
      "module": "cellUsbd",
      "name": "cellUsbdInterruptTransfer",
      "nid": "0F411262",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdInterruptTransfer"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdOpenPipe",
      "nid": "254289AC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdOpenPipe"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdScanStaticDescriptor",
      "nid": "2FB08E1E",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdScanStaticDescriptor"
     },
     {
      "module": "cellUsbd",
@@ -39292,43 +39304,43 @@
      "module": "cellUsbd",
      "name": "cellUsbdSetThreadPriority2",
      "nid": "5C832BD7",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdSetThreadPriority2"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdSetPrivateData",
      "nid": "63BFDB97",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdSetPrivateData"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdRegisterExtraLdd",
      "nid": "7FE92C54",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdRegisterExtraLdd"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdUnregisterExtraLdd",
      "nid": "90460081",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdUnregisterExtraLdd"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdClosePipe",
      "nid": "9763E962",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdClosePipe"
     },
     {
      "module": "cellUsbd",
      "name": "cellUsbdControlTransfer",
      "nid": "97CF128E",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellUsbd::cellUsbdControlTransfer"
     },
     {
      "module": "cellUsbd",
@@ -39572,8 +39584,8 @@
      "module": "cellSysutil",
      "name": "cellWebBrowserEstimate2",
      "nid": "6D087930",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellWebBrowserEstimate2"
     },
     {
      "module": "cellSysutil",
@@ -39593,8 +39605,8 @@
      "module": "cellSysutil",
      "name": "cellWebBrowserConfig2",
      "nid": "7FB3C6A5",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellWebBrowserConfig2"
     },
     {
      "module": "cellSysutil",
@@ -39642,8 +39654,8 @@
      "module": "cellSysutil",
      "name": "cellWebBrowserConfigSetFunction2",
      "nid": "E22ED55D",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellWebBrowserConfigSetFunction2"
     },
     {
      "module": "cellSysutil",
@@ -39985,120 +39997,120 @@
      "module": "sys_net",
      "name": "sys_net_initialize_network_ex",
      "nid": "139A9E9B",
-     "ours": "implemented",
-     "where": "sys_net::sys_net_initialize_network_ex"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recvfrom",
      "nid": "1F953B9F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "listen",
      "nid": "28E208BB",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "_sys_net_errno_loc",
      "nid": "6005CDE1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "connect",
      "nid": "64F66D35",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socketclose",
      "nid": "6DB6E8CD",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "gethostbyname",
      "nid": "71F4C717",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "setsockopt",
      "nid": "88F03575",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "sendto",
      "nid": "9647570B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "socket",
      "nid": "9C056962",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "shutdown",
      "nid": "A50777C6",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "bind",
      "nid": "B0A59804",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "accept",
      "nid": "C94F6939",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "inet_addr",
      "nid": "DABBC2C0",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "send",
      "nid": "DC751B40",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "getpeername",
      "nid": "F9EC2DB6",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sys_net",
      "name": "recv",
      "nid": "FBA04F37",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellPamf",
@@ -40160,260 +40172,260 @@
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterGetFrame",
      "nid": "0247C69E",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailDescriptorSetEs",
      "nid": "0D0C2F0C",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerSetSoundAdapter",
      "nid": "1139A206",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailDescriptorClose",
      "nid": "15FD6A2A",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerInitialize",
      "nid": "17932B26",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterPtsToTimePosition",
      "nid": "1872331B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerFinalize",
      "nid": "18B4629D",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerSetGraphicsAdapter",
      "nid": "18BCD21B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterInitialize",
      "nid": "1C983864",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterSetPreferredFormat",
      "nid": "1C9D5E5A",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterSetPreferredFormat",
      "nid": "2E3CCB5E",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailMemAllocatorInitialize",
      "nid": "346EBBA3",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerOpenStream",
      "nid": "34ECC1B9",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterInitialize",
      "nid": "3D0D3B72",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterUpdateAvSync",
      "nid": "44A20E79",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSourceNotifyInputEos",
      "nid": "54C53688",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterFinalize",
      "nid": "76488BB1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSourceNotifyCallCompleted",
      "nid": "764EC2D2",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailDescriptorSetAutoSelection",
      "nid": "76B1A425",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerAddDescriptor",
      "nid": "7C8DFF3B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterGetFrame",
      "nid": "7EB8D6B5",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerCloseStream",
      "nid": "85BEFFCC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSourceNotifyStreamOut",
      "nid": "95EE1695",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSourceInitialize",
      "nid": "9D30BDCE",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerBoot",
      "nid": "BDF21B0F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerRegisterSource",
      "nid": "BEDCCC74",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailDescriptorOpen",
      "nid": "C044FAB1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterFinalize",
      "nid": "D1462438",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerCreateDescriptor",
      "nid": "D7938B8D",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerStart",
      "nid": "E535B0D3",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerStop",
      "nid": "EBA8D4EC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSourceFinalize",
      "nid": "EE724C99",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterUpdateAvSync",
      "nid": "EEC22809",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailSoundAdapterGetFormat",
      "nid": "F25F197D",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerSetRepeatMode",
      "nid": "FC5BAF8A",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailPlayerDestroyDescriptor",
      "nid": "FC839BD4",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSail",
      "name": "cellSailGraphicsAdapterGetFormat",
      "nid": "FFD58AA4",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellGame",
@@ -40447,8 +40459,8 @@
      "module": "cellGame",
      "name": "cellGameDeleteGameData",
      "nid": "B367C6E3",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameDeleteGameData"
     },
     {
      "module": "cellGame",
@@ -40482,15 +40494,15 @@
      "module": "cellRtc",
      "name": "cellRtcGetCurrentClockLocalTime",
      "nid": "2CCE9CF5",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentClockLocalTime"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellRtc",
      "name": "cellRtcGetCurrentClock",
      "nid": "32C941CF",
-     "ours": "implemented",
-     "where": "cellRtc::cellRtcGetCurrentClock"
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "sceNpTrophy",
@@ -40573,15 +40585,15 @@
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductBrowseStartAsync",
      "nid": "9825A0FC",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductBrowseStartAsync"
     },
     {
      "module": "sceNpCommerce2",
      "name": "sceNpCommerce2DoProductBrowseFinishAsync",
      "nid": "B23E3BD1",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNpCommerce2::sceNpCommerce2DoProductBrowseFinishAsync"
     },
     {
      "module": "sceNpCommerce2",
@@ -40629,169 +40641,169 @@
      "module": "cellHttp",
      "name": "cellHttpCreateTransaction",
      "nid": "052A80D9",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpResponseGetStatusCode",
      "nid": "10D0D7FC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpClientSetSslCallback",
      "nid": "1395D8D1",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpClientSetAutoRedirect",
      "nid": "211D8BA3",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpInit",
      "nid": "250C386C",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpDestroyTransaction",
      "nid": "32F5CAE2",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpClientSetVersion",
      "nid": "40547D8B",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpResponseGetContentLength",
      "nid": "464FF889",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpCreateClient",
      "nid": "4E4EE53A",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpResponseGetHeader",
      "nid": "4F5D8D20",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpsInit",
      "nid": "522180BC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpEndCookie",
      "nid": "61B2BADE",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpRecvResponse",
      "nid": "61C90691",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpInitCookie",
      "nid": "9638F766",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpDestroyClient",
      "nid": "980855AC",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpSendRequest",
      "nid": "A755B005",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpRequestSetContentLength",
      "nid": "AF73A64E",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpEnd",
      "nid": "D276FF1F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpsEnd",
      "nid": "E6D4202F",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttp",
      "name": "cellHttpRequestAddHeader",
      "nid": "ED993147",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellHttpUtil",
      "name": "cellHttpUtilParseUri",
      "nid": "32FAAF58",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslEnd",
      "nid": "1650AEA4",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslCertificateLoader",
      "nid": "571AFACA",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSsl",
      "name": "cellSslInit",
      "nid": "FB02C9D2",
-     "ours": "absent",
-     "where": ""
+     "ours": "LLE",
+     "where": "image lift\u00e9e"
     },
     {
      "module": "cellSaveData",
@@ -40860,8 +40872,8 @@
      "module": "sceNp",
      "name": "sceNpLookupTitleSmallStorage",
      "nid": "CA39C4B2",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "sceNp::sceNpLookupTitleSmallStorage"
     },
     {
      "module": "sceNp",
@@ -41236,8 +41248,8 @@
      "module": "cellSysutil",
      "name": "cellVideoOutGetNumberOfDevice",
      "nid": "75BBB672",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellSysutil::cellVideoOutGetNumberOfDevice"
     },
     {
      "module": "cellSysutil",
@@ -41642,8 +41654,8 @@
      "module": "cellGame",
      "name": "cellGameGetDiscContentInfoUpdatePath",
      "nid": "2A8E6B92",
-     "ours": "absent",
-     "where": ""
+     "ours": "implemented",
+     "where": "cellGame::cellGameGetDiscContentInfoUpdatePath"
     },
     {
      "module": "cellGame",
@@ -72357,37 +72369,46 @@
    }
   }
  },
- "lle_exports": 750,
+ "lle_exports": 1342,
  "ours_by_module": {
+  "cellAdec": 10,
   "cellAudio": 23,
-  "cellFiber": 28,
-  "cellGame": 10,
+  "cellBGDLUtility": 1,
+  "cellCelpEnc": 11,
+  "cellFiber": 48,
+  "cellGame": 12,
   "cellGameExec": 1,
-  "cellGcmSys": 8,
+  "cellGcmSys": 10,
   "cellPngDec": 7,
   "cellJpgDec": 6,
-  "sys_io": 32,
-  "cellL10n": 4,
+  "sys_io": 37,
+  "cellL10n": 5,
+  "cellMic": 9,
+  "cellMusicDecodeUtility": 7,
   "cellNetCtl": 10,
-  "cellSysutil": 59,
+  "cellSysutil": 64,
   "cellOskExtUtility": 3,
-  "cellPamf": 8,
-  "cellRtc": 5,
+  "cellPamf": 25,
+  "cellRtc": 9,
   "cellSaveData": 2,
+  "cellSearchUtility": 10,
   "cellSpurs": 15,
+  "cellSync": 1,
   "cellSync2": 14,
   "cellSysutilAvconfExt": 2,
-  "cellUsbd": 2,
+  "cellUsbd": 11,
   "cellUserInfo": 3,
   "libvdec": 11,
-  "cellVoice": 21,
+  "cellVoice": 25,
   "cellLibprof": 2,
   "sys_net": 6,
   "sceNp2": 18,
-  "sceNp": 47,
-  "sceNpCommerce2": 26,
+  "sceNp": 66,
+  "sceNpClans": 2,
+  "sceNpCommerce2": 52,
   "sceNpTrophy": 14,
-  "sysPrxForUser": 5
+  "sceNpTus": 3,
+  "sysPrxForUser": 6
  },
  "alias": {
   "hle_patches": "RPCS3_HLE_LIBRARY",

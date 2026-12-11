@@ -11,6 +11,7 @@
  * bytes, and the test checks the guest bytes back.
  */
 #include "runtime/memory.h"
+#include "runtime/reservation.h"
 
 #include <cstdio>
 #include <map>
@@ -85,9 +86,15 @@ int main() {
 
     /* ---- 1. null pointer ------------------------------------------------ */
     {
-        const uint32_t rc = low32(call(ctx, fn, 0));
+        const int64_t raw = call(ctx, fn, 0);
+        const uint32_t rc = low32(raw);
         CHECK(rc == NULL_POINTER,
               "mutex == 0 -> CELL_SYNC_ERROR_NULL_POINTER (0x80410111), not CELL_OK");
+        /* The ABI: a CELL error is a 32-bit value SIGN-EXTENDED into r3. A
+         * handler that leaves the code zero-extended hands the title a positive
+         * value where it tests for a negative one, and the refusal is lost. */
+        CHECK(raw == static_cast<int64_t>(static_cast<int32_t>(NULL_POINTER)),
+              "the error is sign-extended in r3 (0xffffffff80410111)");
     }
 
     /* ---- 2. alignment --------------------------------------------------- */
@@ -122,15 +129,52 @@ int main() {
         CHECK(vm::read32(mutex) == 0, "and it is zeroed again");
     }
 
+    /* ---- 3bis. the required alignment is 4, not 8 and not 16 ------------ */
+    {
+        /* CHECK_SIZE_ALIGN(CellSyncMutex, 4, 4), cellSync.h:39-71, and
+         * vm_ptr.h:109-113 makes aligned() test (addr & 3). A handler that
+         * demanded 8 or 16 would refuse an address the console accepts --
+         * exactly the over-refusal AGENTS.md forbids. */
+        vm::write32(mutex + 4, 0x33333333u);
+        CHECK(low32(call(ctx, fn, mutex + 4)) == 0,
+              "an address congruent to 4 mod 8 is accepted: the requirement is 4");
+        CHECK(vm::read32(mutex + 4) == 0, "and that mutex was zeroed where it stands");
+    }
+
+    /* ---- 3ter. the store goes through the reservation funnel ------------ */
+    {
+        /* Why this matters rather than being a detail of style: the lifted
+         * Lock/Unlock own this word with lwarx/stwcx. A host store that does
+         * not bump the 128-byte line version leaves a live reservation alone,
+         * and the guest then commits a value it never observed --
+         * tests/host_write_invalidation.cpp measures that defect. A raw
+         * memcpy here writes the same zero bytes, so section 3 alone cannot
+         * tell the two apart; the line version can. */
+        const uint32_t line = mutex & ~127u;
+        vm::write32(mutex, 0x0009000bu);
+        const uint64_t v0 = rsv::version(line).load();
+        const uint32_t rc = low32(call(ctx, fn, mutex));
+        const uint64_t v1 = rsv::version(line).load();
+        std::fprintf(stderr, "  line 0x%08x version: %llu -> %llu\n", line,
+                     (unsigned long long)v0, (unsigned long long)v1);
+        CHECK(rc == 0 && vm::read32(mutex) == 0, "an aligned mapped mutex -> CELL_OK, zeroed");
+        CHECK(v1 > v0,
+              "the store advanced the line version: it went through rsv::store_range, "
+              "not through a raw host memcpy");
+    }
+
     /* ---- 4. unmapped destination ---------------------------------------- */
     {
         const uint32_t page = vm::alloc(vm::Region::Stack, 0x100, 0x10);
         CHECK(page != 0, "a second allocation to free");
         CHECK(vm::dealloc(page), "free it");
         CHECK(!vm::range_mapped(page, 4), "the freed range is unmapped");
-        const uint32_t rc = low32(call(ctx, fn, page));
+        const int64_t raw = call(ctx, fn, page);
+        const uint32_t rc = low32(raw);
         CHECK(rc == FAULT,
               "an unmapped destination -> CELL_SYNC_ERROR_FAULT (0x8041010d), never CELL_OK");
+        CHECK(raw == static_cast<int64_t>(static_cast<int32_t>(FAULT)),
+              "FAULT is sign-extended in r3 too, not a plain 0x8041010d");
     }
 
     std::printf("sync_handlers: %d checks, %d failures\n", checks, fails);

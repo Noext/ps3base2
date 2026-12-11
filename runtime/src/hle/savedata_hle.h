@@ -41,6 +41,16 @@ constexpr int32_t ERR_NOUSER = static_cast<int32_t>(0x8002b409);
 constexpr int32_t ERR_SIZEOVER = static_cast<int32_t>(0x8002b40a);
 constexpr int32_t ERR_NODATA = static_cast<int32_t>(0x8002b40b);
 
+/* NOSPACE and SIZEOVER are declared above and answered by nobody, here or in
+ * the reference: refs/.../cellSaveData.cpp names them only in the error-string
+ * switch (:45, :50) and returns them from no path -- no statvfs, no size check
+ * against the free space, no branch that produces either code. NOTSUPPORTED
+ * (0x8002b40c) is in the same switch (:52) and is likewise never returned, and
+ * it is not even declared on this side. So there is nothing reachable to
+ * reproduce, and inventing a free-space check would make this tree answer a
+ * code the console (as far as the reference knows) does not. Kept as a named
+ * open gap instead: audit/save.md:80. */
+
 /* Callback results, refs/.../cellSaveData.h:26-38. */
 constexpr int32_t CBRESULT_OK_LAST_NOCONFIRM = 2;
 constexpr int32_t CBRESULT_OK_LAST = 1;
@@ -294,14 +304,21 @@ inline int newest_usable(const std::vector<Entry>& e) {
     return best;
 }
 
-/* The CellSaveDataDoneGet the done callback receives, refs/.../cellSaveData.h:320-327:
+/* The free space every save structure reports, in KiB: 40 GiB - 256 KiB.
+ * refs/.../cellSaveData.cpp:1561 (CellSaveDataStatGet) and :1210
+ * (CellSaveDataDoneGet), and :1210's comment points at cellHddGameCheck's
+ * explanation. One constant, because a title that compares the two structures
+ * saw a save "use up" 256 KiB of the disk before this. */
+constexpr int32_t HDD_FREE_SIZE_KB = 40 * 1024 * 1024 - 256;
+
+/* CellSaveDataDoneGet the done callback receives, refs/.../cellSaveData.h:320-327:
  *   be s32 excResult; char dirName[32]; be s32 sizeKB; be s32 hddFreeSizeKB;
  *   char reserved[64]; */
 struct DoneGet {
     int32_t exc_result = 0;
     std::string dir_name;
     int32_t size_kb = 0;
-    int32_t hdd_free_size_kb = 40 * 1024 * 1024 - 256;
+    int32_t hdd_free_size_kb = HDD_FREE_SIZE_KB;
 };
 
 /* Size of a save, in KiB, as delete_save computes it: every non-directory
@@ -326,6 +343,52 @@ inline DoneGet done_of(bool had_directory, const std::string& dir_name,
     d.exc_result = 0;
     d.size_kb = size_kb_of(file_sizes);
     return d;
+}
+
+/* cellSaveDataEnableOverlay's flag, which cellSaveDataGetEnableOverlay answers.
+ * The getter takes no output pointer, so the value it returns IS the answer:
+ * 0 disabled, 1 enabled. RPCS3 keeps the flag in savedata_manager and stores it
+ * in the setter (refs/.../cellSaveData.cpp:2626-2631) but its getter is a TODO
+ * that returns CELL_OK whatever was stored (:2614-2624;
+ * docs/conformite/data/console-map.json:1557 classifies it "stub"). The setter
+ * has a definite behaviour and the getter has none, so the flag is kept here --
+ * where the host test can drive it -- and its default is the value RPCS3's
+ * getter always answered. */
+inline bool& overlay_enabled() {
+    static bool on = false;
+    return on;
+}
+
+/* Durations cellSaveData spends, measured on a PS3 and quoted by the reference:
+ *   200 ms from the AutoSave/AutoLoad call to funcStat, 80 ms for a new save
+ *     (refs/.../cellSaveData.cpp:1687-1690);
+ *   630 ms from the call to its return, 550 ms more when data was modified,
+ *     50 ms per file read or written, 280 ms more per secure file
+ *     (refs/.../cellSaveData.cpp:1930-1934, "Some games (Jak II [NPUA80707])
+ *     rely on this delay").
+ * They are LOWER BOUNDS measured from the start of the operation, not a
+ * constant sleep added at the end: the reference reaches them with
+ * lv2_sleep_until(op_start_time + ...), so a host that is already slower than
+ * the console sleeps not at all. */
+constexpr uint64_t STAT_DELAY_US = 200'000;
+constexpr uint64_t STAT_DELAY_NEW_US = 80'000;
+constexpr uint64_t SAVE_DELAY_BASE_US = 630'000;
+constexpr uint64_t SAVE_DELAY_MODIFIED_US = 550'000;
+constexpr uint64_t SAVE_DELAY_PER_FILE_US = 50'000;
+constexpr uint64_t SAVE_DELAY_PER_SECURE_FILE_US = 280'000;
+
+inline uint64_t stat_delay_us(bool is_new) {
+    return is_new ? STAT_DELAY_NEW_US : STAT_DELAY_US;
+}
+
+inline uint64_t save_delay_us(bool modified, uint64_t file_ops, uint64_t secure_file_ops) {
+    return SAVE_DELAY_BASE_US + (modified ? SAVE_DELAY_MODIFIED_US : 0) +
+           file_ops * SAVE_DELAY_PER_FILE_US + secure_file_ops * SAVE_DELAY_PER_SECURE_FILE_US;
+}
+
+/* How much of a lower bound is still to be spent. */
+inline uint64_t delay_remaining_us(uint64_t budget_us, uint64_t elapsed_us) {
+    return elapsed_us < budget_us ? budget_us - elapsed_us : 0;
 }
 
 }  // namespace savedata

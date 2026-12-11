@@ -74,12 +74,12 @@
  *     (import-priority.md:173). There is no call site to read a buffer size off.
  *
  * The tempting shortcut -- write `num` zero-filled entries of 0x18 bytes and
- * answer CELL_OK -- was rejected: it invents both the size (an over-write of
- * up to num*(true_size - 0x18) bytes past the caller's buffer if the guess is
- * high, a short fill read as a valid entry if it is low) AND the state value
- * (CELL_BGDL_STATE_ERROR = 0 is a real state, not "absent"). "No entry" is not
- * a state the header defines, so writing it would be a second fake success with
- * a better disguise.
+ * answer CELL_OK -- was rejected: it invents both the size and the state. If the
+ * real structure is smaller than 0x18, the fill overruns the caller's buffer by
+ * num * (0x18 - real_size) bytes; if it is larger, the caller reads a truncated
+ * entry as a valid one. And CELL_BGDL_STATE_ERROR = 0 is a real state, not
+ * "absent": "no entry" is not a state the header defines, so a zero fill would
+ * be a second fake success with a better disguise.
  *
  * ---------------------------------------------------------------------------
  * 4. No LLE escape, measured
@@ -98,9 +98,9 @@
  *   With no handler registered, resolve() returns kNone and call_import_inner's
  *   last branch (ppu_runtime.cpp:1014-1028) logs "unimplemented <module>::<name>"
  *   once and writes r3 = 0x8001003F. So the code the title is handed today is
- *   NOT CELL_ENOSYS: 0x8001003F is the last member of the error enumeration
- *   (CELL_ENOLICENT = 0x8001003E in refs/rpcs3/.../ErrorCodes.h) and appears
- *   nowhere else -- docs/conformite/audit/resolve-fallback.md:301-308 states it
+ *   NOT CELL_ENOSYS: the enumeration ends at CELL_ENOLICENT = 0x8001003E
+ *   (refs/rpcs3/rpcs3/Emu/Cell/ErrorCodes.h:165), so 0x8001003F is one past the
+ *   last member and names nothing -- resolve-fallback.md:301-308 states it
  *   plainly and adds the rule this file follows: an import refusal must cite a
  *   code from the module's own table or CELL_ENOSYS, "jamais ce littéral".
  *   docs/unification/04-bascule.md:128-131 records the decision for the merged

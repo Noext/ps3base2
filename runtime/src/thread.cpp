@@ -7,6 +7,7 @@
 #include "runtime/loader.h"
 #include "runtime/log.h"
 #include "runtime/memory.h"
+#include "runtime/sysutil_events.h"
 #include "ppu/ops.h"
 #include "lv2/event.h"
 
@@ -140,6 +141,11 @@ void body(std::shared_ptr<Thread> t) {
         LOG_INFO("ppu", "process exit %d from thread 0x%x lr=0x%08x %s", e.status, t->id,
                  static_cast<uint32_t>(t->ctx.lr),
                  lv2::describe_address(static_cast<uint32_t>(t->ctx.lr)).c_str());
+        /* The title has asked to end, so the sysutil queue has no consumer left:
+         * close it before anything below runs, so a producer thread that is
+         * still awake posts into a closed queue instead of into a title that is
+         * on its way out. */
+        hle::sysutil_stop();
         /* quick_exit runs at_quick_exit handlers, NOT atexit ones, so the
          * lwmutex totals have to be printed here or a run that ends by
          * stopping (which is most of them) reports nothing. */

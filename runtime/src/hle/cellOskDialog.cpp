@@ -26,20 +26,50 @@
  *
  * PS3BASE_OSK_TEXT is the answer to supply. The title cannot tell it apart from
  * a player who typed the text at the OSK.
+ *
+ * The return codes are the reference's, and so is the order of the checks.
+ * refs/rpcs3/rpcs3/Emu/Cell/Modules/cellOskDialog.cpp:222-240 answers
+ * CELL_OSKDIALOG_ERROR_PARAM (0x8002b504) for a bad argument and
+ * CELL_SYSUTIL_ERROR_BUSY (0x8002b105) for a second dialog -- and it validates
+ * FIRST, so a bad argument while a dialog is loaded is PARAM, not BUSY. The
+ * same two codes, in the same order, are in
+ * refs/jdc-ps3recomp/libs/misc/cellOskDialog.c:350-358.
+ *
+ * 0x8002b502 (CELL_OSKDIALOG_ERROR_GET_SIZE_ERROR) used to be returned here for
+ * "already open". No function in the reference ever returns it: it appears once,
+ * as a debug string (:30), and the console's "size" error belongs to
+ * cellOskDialogGetSize, which this file does not implement. A caller that
+ * branched on it was told the dialog size was wrong when the dialog was simply
+ * still up.
  */
 
 namespace hle {
+
+namespace su = sysutil;
 
 namespace {
 
 constexpr uint32_t EVENT_OSK_LOADED = 0x0502;
 constexpr uint32_t EVENT_OSK_FINISHED = 0x0503;
-constexpr int32_t ERR_PARAM = static_cast<int32_t>(0x8002b501);
-constexpr int32_t ERR_BUSY = static_cast<int32_t>(0x8002b502);
+/* CellOskDialogError, refs/.../cellOskDialog.h:12-18; names come from
+ * sysutil_hle.h so the value has one owner in the tree. */
+constexpr int32_t ERR_PARAM = su::OSK_ERR_PARAM;                    /* 0x8002b504 */
+constexpr int32_t ERR_BUSY = su::SYSUTIL_ERR_BUSY;                  /* 0x8002b105 */
+constexpr int32_t ERR_NOT_LOADED = su::OSK_ERR_DIALOG_NOT_OPENED;    /* 0x8002b302 */
+/* CELL_OSKDIALOG_STRING_SIZE, refs/.../cellOskDialog.h:109. limit_length can
+ * equal it; only ABOVE it is PARAM (:226). */
 constexpr uint32_t MAX_TEXT = 512;
 
 struct Osk {
     std::mutex m;
+    /* A dialog is LOADED from LoadAsync until UnloadAsync. The reference's
+     * OskDialogState has four values -- Unloaded, Open, Abort, Closed
+     * (refs/.../cellOskDialog.h:262-268) -- and only Unloaded means "no dialog":
+     * after a finish or an abort the dialog still exists to be unloaded
+     * (_get_osk_dialog(false) at :234-240 and :659-664). 'open' therefore means
+     * loaded, and it survives abort() -- that is why a LoadAsync between Abort
+     * and UnloadAsync is BUSY in the reference (:237) and not a fresh dialog.
+     * 'aborted' only selects the input result. */
     bool open = false;
     bool aborted = false;
     std::string text;
@@ -128,22 +158,34 @@ void post_event(uint32_t code) {
 }  // namespace
 
 HLE_FUNC(cellSysutil, cellOskDialogLoadAsync) {
+    /* refs/.../cellOskDialog.cpp:226-229. This is ONE validation group and it
+     * comes BEFORE the busy test (:234-240), so a bad argument while a dialog
+     * is loaded is PARAM, not BUSY -- the order the caller can distinguish. */
     const uint32_t param = a32(ctx, 1);
     const uint32_t info = a32(ctx, 2);
     if (!param || !info) return ret(ctx, ERR_PARAM);
 
-    /* CellOskDialogInputFieldInfo { message*, init_text*, limit_length } */
-    /* info was checked for null only; the three reads below cover 12 bytes. */
+    /* CellOskDialogInputFieldInfo { message*, init_text*, limit_length }.
+     * info was checked for null only; the three reads below cover 12 bytes. */
     if (!vm::range_mapped(info, oskfmt::kInputFieldInfoBytes)) return ret(ctx, ERR_PARAM);
     const uint32_t message_ea = vm::read32(info + oskfmt::kMessageOffset);
     const uint32_t init_ea = vm::read32(info + oskfmt::kInitTextOffset);
     const uint32_t limit = vm::read32(info + oskfmt::kLimitLengthOffset);
-    if (limit > MAX_TEXT) return ret(ctx, ERR_PARAM);
+    /* message and init_text are both MANDATORY in the reference: a null one is
+     * PARAM, not "no prompt" and not "empty text" (:226). The old body accepted
+     * the null and opened a dialog with nothing in it, which is a success for a
+     * call the console refuses. */
+    if (!message_ea || !init_ea || limit > MAX_TEXT) return ret(ctx, ERR_PARAM);
 
     Osk& s = state();
     {
         std::lock_guard lk(s.m);
-        if (s.open) return ret(ctx, ERR_BUSY);
+        if (s.open) {
+            /* :237-240. The console refuses, it does not queue: the caller asks
+             * again when its own FINISHED arrives. */
+            LOG_WARN("cellOsk", "LoadAsync with a dialog already loaded -> CELL_SYSUTIL_ERROR_BUSY");
+            return ret(ctx, ERR_BUSY);
+        }
         s.open = true;
         s.text = from_guest(init_ea, limit ? limit : MAX_TEXT);
     }
@@ -168,6 +210,11 @@ HLE_FUNC(cellSysutil, cellOskDialogLoadAsync) {
 }
 
 HLE_FUNC(cellSysutil, cellOskDialogUnloadAsync) {
+    /* cellOskDialogUnloadAsync -> getText(OutputInfo, true),
+     * refs/.../cellOskDialog.cpp:652-664. Order: the caller's structure is
+     * validated first (PARAM), then the dialog's existence (NOT_OPENED), and in
+     * BOTH cases nothing is written into the caller's structure -- every write
+     * below is after both tests. */
     /* CellOskDialogCallbackReturnParam { result, numCharsResultString, pResultString } */
     const uint32_t result_ea = a32(ctx, 0);
     if (!result_ea) return ret(ctx, ERR_PARAM);
@@ -177,6 +224,14 @@ HLE_FUNC(cellSysutil, cellOskDialogUnloadAsync) {
      * pResultString }, three words, and the body reads all three -- the last one at
      * result_ea + 8. A guard of 8 covered the first two and let the third through. */
     if (!vm::range_mapped(result_ea, 12)) return ret(ctx, -1);
+    /* :659-664: no dialog -> CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED, and not one
+     * byte into the caller's structure. The old body wrote result 0 (OK), a char
+     * count and a NUL into the caller's buffer for a dialog that never existed --
+     * a title could not tell that from an empty confirmation. */
+    if (!s.open) {
+        LOG_WARN("cellOsk", "UnloadAsync with no dialog loaded -> DIALOG_NOT_OPENED, output untouched");
+        return ret(ctx, ERR_NOT_LOADED);
+    }
     const uint32_t capacity = vm::read32(result_ea + 4);
     const uint32_t buf = vm::read32(result_ea + 8);
     const uint32_t n = to_guest(buf, capacity, s.text);
@@ -186,6 +241,7 @@ HLE_FUNC(cellSysutil, cellOskDialogUnloadAsync) {
      * confirmation and took the aborted text as typed input. */
     vm::write32(result_ea + 0, s.aborted ? 2u : 0u);
     vm::write32(result_ea + 4, n);
+    /* :719-733: unloading is what removes the dialog, and only now. */
     s.open = false;
     s.aborted = false;
     LOG_INFO("cellOsk", "UnloadAsync -> '%s' (%u chars)", s.text.c_str(), n);
@@ -225,6 +281,9 @@ HLE_FUNC(cellOskExtUtility, cellOskDialogExtRegisterConfirmWordFilterCallback) {
  * single owner instead of a second copy of the state in another file. */
 namespace osk {
 
+/* True while a dialog is LOADED (not yet unloaded), which is what the reference's
+ * cellOskDialogAbort tests: state != Unloaded (:803-814). A dialog that finished
+ * or was aborted is still loaded, so Abort on it is accepted, as firmware does. */
 bool is_open() {
     Osk& s = state();
     std::lock_guard lk(s.m);
@@ -234,12 +293,16 @@ bool is_open() {
 /* refs/.../cellOskDialog.cpp:816-825: the abort path sets the ABORT input
  * result and raises CELL_SYSUTIL_OSKDIALOG_FINISHED, the same event a normal
  * finish raises; cellOskDialogUnloadAsync then reports result 2 (ABORT,
- * refs/.../cellOskDialog.h:36) so the title can tell them apart. */
+ * refs/.../cellOskDialog.h:36) so the title can tell them apart.
+ *
+ * The dialog is NOT unloaded here (:811 sets state=Abort and :819 closes the
+ * overlay; only getText's is_unload branch sets state=Unloaded, :733). Keeping
+ * it loaded is what makes a LoadAsync between Abort and UnloadAsync answer BUSY
+ * (:237) instead of opening a second dialog the title never unloaded. */
 void abort() {
     Osk& s = state();
     {
         std::lock_guard lk(s.m);
-        s.open = false;
         s.text.clear();
         s.aborted = true;
     }

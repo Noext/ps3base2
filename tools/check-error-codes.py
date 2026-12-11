@@ -1,78 +1,113 @@
 #!/usr/bin/env python3
-"""Error codes used by the HLE tree that appear in no reference.
+"""Error codes used by the runtime, checked against the reference.
 
-The port sometimes has to return an explicit failure without knowing the SDK constant for it, and
-0x80611201 was chosen that way in cellJpgDecReadHeader -- a value that exists in no module. It was
-found and fixed when the reference was read. This tool keeps the list visible so the next person does
-not have to rediscover it: it prints every 0x8XXXXXXX literal in runtime/src/hle that appears in no
-header or source of refs/rpcs3.
+Two questions, and the second is the one that matters:
 
-It does not fail the build. A code can be correct without being in that reference -- the reference is
-incomplete. It reports, and the list is expected to shrink as sources are found.
+1. Does every 0x8XXXXXXX literal in the HLE tree exist anywhere in the
+   reference? A number that exists in no module was chosen by hand at least
+   once (0x80611201 in cellJpgDecReadHeader) and only the reference found it.
 
-Comment handling. Comments are stripped before the scan. cellGame.cpp records
-0x8002cb0e inside a comment that says, in as many words, "which is not a cellGame
-code at all" -- history, not a return value, and the tool was asking the reader to
-justify a value the file had already explained. Stripping comments took the count
-of "codes in the runtime" from 60 to 45: fifteen of them were prose.
+2. Does the constant's VALUE agree with the reference constant of the SAME
+   NAME? This is the failure this tree has paid for three times: 0x8002b40b
+   (NODATA) standing in for 0x8002b40c (NOTSUPPORTED), 0x80020508 for
+   0x80010508, 0x80121300. The same check found, in one pass, CELL_ENOTDIR at
+   CELL_ENXIO's value, CELL_ENOTEMPTY at CELL_ESDKVER's, CELL_EROFS at
+   CELL_ENOTEMPTY's, CELL_ENAMETOOLONG at CELL_EINPROGRESS's and
+   CELL_PRX_ERROR_NOT_STARTED at UNKNOWN_MODULE's. Question 1 answers "yes" for
+   every one of those: the numbers exist, bound to a different name. Only a
+   name-to-value comparison sees it.
 
-One entry is expected to stay, and is not a defect: 0x80760000 in cellFiber.cpp
-is the BASE of FIBER_ERROR(n), a macro that ORs an index into it. The codes a
-caller can actually receive are 0x80760001, ...02, ...04 and so on, all present in
-the reference. The bare base is never returned, so requiring it to exist would be
-asking the reference to list a number nothing returns.
+Question 2 lives in tools/gen-error-code-table.py --check, because that script
+also generates the frozen table in tests/error_codes.cpp: one matcher, so the
+check and the committed table can never disagree. Question 1 is here.
+
+Exit status: 0 clean, 1 a name/value disagreement or an unexplained literal,
+77 no reference tree (a skip, not a green), 2 nothing to check.
 """
 import glob
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REF_CANDIDATES = [ROOT.parent.parent / 'rpcs3', Path('/root/Dev/rpcs3')]
-PAT = re.compile(r'0x8[0-9a-f]{7}')
 
+REF_CANDIDATES = [
+    ROOT / 'refs' / 'rpcs3',
+    ROOT.parent.parent / 'rpcs3',
+    Path('/root/Dev/ps3/refs/rpcs3'),
+    Path('/root/Dev/rpcs3'),
+]
+if os.environ.get('PS3BASE_REFS'):
+    REF_CANDIDATES.insert(0, Path(os.environ['PS3BASE_REFS']))
 
+PAT = re.compile(r'0x8[0-9a-f]{7}', re.I)
 BLOCK = re.compile(r'/\*.*?\*/', re.S)
-LINE = re.compile(r'//[^\n]*')
+LINE_COMMENT = re.compile(r'//[^\n]*')
+
+# Bases, not codes: ORed with an index, never returned bare.
+ALLOWED_ABSENT = {
+    '0x80760000': 'CELL_FIBER_ERROR(n) base, ORed with the error class',
+    '0x80410a00': 'SPURS job error base (refs/.../Emu/Cell/lv2/lv2.cpp:1034)',
+}
 
 
 def strip_comments(text):
     """Drop comments before looking for literals.
 
     cellGame.cpp records 0x8002cb0e in a comment that says, in as many words,
-    "which is not a cellGame code at all" -- it is history, not a return value.
-    Counting it made the tool ask the reader to justify a value the file already
-    explains and does not use. A literal a caller can receive lives in code.
+    "which is not a cellGame code at all" -- history, not a return value.
     """
-    return LINE.sub('', BLOCK.sub('', text))
+    return LINE_COMMENT.sub('', BLOCK.sub('', text))
 
 
 def codes(paths):
     out = set()
     for p in paths:
         try:
-            out.update(PAT.findall(strip_comments(open(p, errors='replace').read())))
+            out.update(c.lower() for c in PAT.findall(strip_comments(open(p, errors='replace').read())))
         except OSError:
             pass
     return out
 
 
 def main():
+    ref = next((c for c in REF_CANDIDATES if (c / 'rpcs3' / 'Emu').is_dir()), None)
+    if ref is None:
+        print('check-error-codes: NO REFERENCE FOUND -- checked nothing.')
+        print('  looked in: %s' % ', '.join(str(c) for c in REF_CANDIDATES))
+        print('  set PS3BASE_REFS to a directory that contains rpcs3/Emu/Cell.')
+        print('  This is a skip (exit 77), not a clean result: the previous version')
+        print('  returned 0 here, so a checkout without refs/ looked green.')
+        return 77
+    print('check-error-codes: reference %s' % ref)
+
     used = codes(glob.glob(str(ROOT / 'runtime' / 'src' / 'hle' / '*.cpp')))
-    REF = next((c for c in REF_CANDIDATES if c.is_dir()), None)
-    if REF is None:
-        print('check-error-codes: aucune reference rpcs3 trouvee, rien a comparer')
-        return 0
-    ref = codes(glob.glob(str(REF / 'rpcs3' / '**' / '*.h'), recursive=True) +
-                glob.glob(str(REF / 'rpcs3' / '**' / '*.cpp'), recursive=True))
-    missing = sorted(c for c in used if c not in ref)
-    print('%d code(s) dans le runtime, %d dans la reference, %d absent(s)'
-          % (len(used), len(ref), len(missing)))
+    ref_codes = codes(glob.glob(str(ref / 'rpcs3' / '**' / '*.h'), recursive=True) +
+                      glob.glob(str(ref / 'rpcs3' / '**' / '*.cpp'), recursive=True))
+    missing = sorted(c for c in used if c not in ref_codes)
+    unexpected = [c for c in missing if c not in ALLOWED_ABSENT]
+    print('literals: %d in the HLE runtime, %d in the reference, %d absent (%d unexplained)'
+          % (len(used), len(ref_codes), len(missing), len(unexpected)))
     for c in missing:
         files = [Path(p).name for p in glob.glob(str(ROOT / 'runtime' / 'src' / 'hle' / '*.cpp'))
-                 if c in open(p, errors='replace').read()]
-        print('  %s  %s' % (c, ', '.join(sorted(set(files))) or '?'))
-    return 0
+                 if c in strip_comments(open(p, errors='replace').read()).lower()]
+        print('  %s  %-20s %s' % (c, ', '.join(sorted(set(files))) or '?',
+                                  ALLOWED_ABSENT.get(c, 'NOT A KNOWN BASE')))
+
+    table = subprocess.run([sys.executable, str(ROOT / 'tools' / 'gen-error-code-table.py'), '--check'],
+                           cwd=str(ROOT), capture_output=True, text=True)
+    problems = [l for l in table.stdout.splitlines() if l.strip()]
+    print('name/value: %s' % ('%d constant(s) disagree' % len(problems) if problems
+                              else 'every pinned constant agrees with its reference name'))
+    for p in problems:
+        print('  ' + p)
+    if table.returncode not in (0, 1):
+        print('check-error-code: the generator failed (rc=%d): %s'
+              % (table.returncode, table.stderr.strip()))
+
+    return 1 if (problems or unexpected or table.returncode not in (0, 1)) else 0
 
 
 if __name__ == '__main__':

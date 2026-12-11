@@ -431,7 +431,13 @@ int main(int argc, char** argv) {
      * periodic system-command notification). The title registers three slots and
      * never calls CheckCallback itself in our environment, so without a producer
      * its callback queue stays empty forever. Field order matches the guest
-     * handler: cb(status, param, userdata). */
+     * handler: cb(status, param, userdata).
+     *
+     * Two things keep the producer from outrunning its consumer. It posts a pair
+     * only when the queue is EMPTY, so a title that stops calling
+     * cellSysutilCheckCallback accumulates one pair instead of 120 entries a
+     * second (the queue's own bound, SYSUTIL_QUEUE_MAX, is the backstop for the
+     * other producers); and it stops when the title does. */
     if (std::getenv("PS3BASE_SYSUTIL_EVENTS")) {
         std::thread([] {
             host::set_thread_name("sysutil events");
@@ -439,6 +445,7 @@ int main(int argc, char** argv) {
             bool posted = false;
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                if (hle::sysutil_stopped()) break;
                 const uint64_t now = lv2::rsx_flip_count();
                 /* The first delivery must not wait for a flip. A title parked in
                  * cellSysutilCheckCallback waiting for DRAWING_BEGIN never draws
@@ -447,6 +454,11 @@ int main(int argc, char** argv) {
                  * zero deliveries in 12 s, no flip in 200 s. Post once
                  * unconditionally, then one pair per flip. */
                 if (posted && now == last) continue;
+                /* Not drained since the last pair: the title is not polling, and
+                 * a second pair would describe a frame it has not seen the first
+                 * one of. The flip is not recorded as delivered, so the pair goes
+                 * out as soon as the queue empties. */
+                if (hle::sysutil_queue_depth() != 0) continue;
                 last = now;
                 posted = true;
                 hle::sysutil_post([](ppu::Context& c) {
@@ -573,6 +585,10 @@ int main(int argc, char** argv) {
         if (main_thread->cv.wait_for(lk, std::chrono::seconds(1), [&] { return main_thread->exited; })) break;
     }
     LOG_INFO("main", "main thread finished");
+    /* Same close as the process-exit path, for the title whose main thread
+     * simply returned: the sysutil producer is a detached host thread and must
+     * not post into a runtime that is past the guest. */
+    hle::sysutil_stop();
     /* The verdict must carry the one number that decides whether "100% compiled"
      * is true. A run that never says this out loud invites the reader to assume
      * it, which is exactly the mistake this campaign kept making. */

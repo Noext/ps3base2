@@ -32,9 +32,31 @@ struct Callback {
 std::mutex g_lock;
 Callback g_callbacks[4];
 std::deque<std::function<void(ppu::Context&)>> g_pending;
+/* Delivery counter: incremented BEFORE each callback, as RPCS3 does
+ * (refs/.../cellSysutil.cpp:697-702), because its process-termination path
+ * reads it to know the title reacted to a command in time. */
+std::atomic<uint64_t> g_read_counter{0};
+/* Set by sysutil_stop() when the title is going away. Read on the post path
+ * and between two deliveries, so neither outlives the title. */
+std::atomic<bool> g_stopped{false};
+/* Refusal counters, so the one line each failure kind gets in the log can say
+ * how many times it happened instead of being repeated 120 times a second. */
+std::atomic<uint32_t> g_dropped_full{0};
+std::atomic<uint32_t> g_dropped_stopped{0};
 
 void post(std::function<void(ppu::Context&)> fn) {
     std::lock_guard lk(g_lock);
+    if (g_stopped.load(std::memory_order_relaxed)) {
+        if (g_dropped_stopped.fetch_add(1) == 0)
+            LOG_WARN("sysutil", "event posted after the title stopped -> dropped (queue closed)");
+        return;
+    }
+    if (g_pending.size() >= SYSUTIL_QUEUE_MAX) {
+        if (g_dropped_full.fetch_add(1) == 0)
+            LOG_WARN("sysutil", "event queue full (%zu entries) -> dropped; the title is not draining it",
+                     SYSUTIL_QUEUE_MAX);
+        return;
+    }
     g_pending.push_back(std::move(fn));
 }
 
@@ -63,6 +85,31 @@ uint32_t callback_arg(int slot) {
 
 void sysutil_post(std::function<void(ppu::Context&)> fn) {
     post(std::move(fn));
+}
+
+std::size_t sysutil_queue_depth() {
+    std::lock_guard lk(g_lock);
+    return g_pending.size();
+}
+
+uint64_t sysutil_read_counter() {
+    return g_read_counter.load(std::memory_order_relaxed);
+}
+
+void sysutil_stop() {
+    std::size_t dropped = 0;
+    {
+        std::lock_guard lk(g_lock);
+        if (g_stopped.exchange(true)) return;
+        dropped = g_pending.size();
+        g_pending.clear();
+    }
+    LOG_INFO("sysutil", "sysutil_stop: %zu queued event(s) dropped, nothing is delivered after this",
+             dropped);
+}
+
+bool sysutil_stopped() {
+    return g_stopped.load(std::memory_order_relaxed);
 }
 
 /* --- cellSysutilRegisterCallback / UnregisterCallback --------------------
@@ -102,7 +149,16 @@ HLE_FUNC(cellSysutil, cellSysutilUnregisterCallback) {
 /* cellSysutilCheckCallback: drain the queue the system posted into, calling
  * each guest callback with its own arguments. refs/.../cellSysutil.cpp:685-717.
  * The queue and the delivery are the same ones cellMsgDialog and cellOskDialog
- * use (runtime/src/hle/msgdialog.cpp, cellOskDialog.cpp). */
+ * use (runtime/src/hle/msgdialog.cpp, cellOskDialog.cpp).
+ *
+ * The reference's contract for this function (refs/.../cellSysutil.cpp:685-717)
+ * and where this loop stands on it: entries leave in the order they were posted
+ * (:691) and an empty queue is CELL_OK, not an error (:716) -- both already
+ * true here. Two things were not there: the read counter, incremented BEFORE
+ * the callback that reacts to the entry (:697-702), so a title that terminates
+ * from inside one is still seen to have reacted; and the check between two
+ * callbacks (:710-713) that stops the rest of the queue being delivered to a
+ * process that has gone. */
 HLE_FUNC(cellSysutil, cellSysutilCheckCallback) {
     /* A dialog with no interface answers itself on a deadline; this is the one
      * call every title makes once per frame, so the answer does not depend on
@@ -116,7 +172,13 @@ HLE_FUNC(cellSysutil, cellSysutilCheckCallback) {
             fn = std::move(g_pending.front());
             g_pending.pop_front();
         }
+        g_read_counter.fetch_add(1, std::memory_order_relaxed);
         fn(ctx);
+        /* RPCS3 returns from the middle of the drain when the calling PPU
+         * thread stopped (a callback that ends the process, a cancelled
+         * callback); here "stopped" is the queue having been closed, which is
+         * what sysutil_stop() does on that same path. */
+        if (g_stopped.load(std::memory_order_relaxed)) break;
     }
     ret(ctx, 0);
 }
@@ -764,17 +826,18 @@ namespace {
 struct VideoMode {
     uint8_t resolution_id;
     uint8_t aspect;
-    uint16_t refresh_bits;   /* bit0 60 Hz, bit1 50 Hz, bit2 59.94 */
+    uint16_t refresh_bits;   /* bit0 59.94 Hz, bit1 50 Hz, bit2 60 Hz
+                              * (cellVideoOut.h:66-72) */
 };
 
 /* 1920x1080 and 1280x720 at 60 Hz, 720x480 and 720x576 for completeness.
  * The ids are the console's, not an enum of ours: a title compares them
  * against constants compiled into it. */
 constexpr VideoMode kModes[] = {
-    {1, 1, 0x0001},   /* 1920x1080, 16:9 */
-    {2, 1, 0x0001},   /* 1280x720,  16:9 */
-    {4, 2, 0x0001},   /* 720x480,   4:3  */
-    {5, 3, 0x0001},   /* 720x576,   4:3  */
+    {1, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_16_9), 0x0005},   /* 1920x1080, 16:9  */
+    {2, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_16_9), 0x0005},   /* 1280x720,  16:9  */
+    {4, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_4_3),  0x0005},   /* 720x480,   4:3   */
+    {5, static_cast<uint8_t>(su::VIDEO_OUT_ASPECT_4_3),  0x0005},   /* 720x576,   4:3   */
 };
 
 /* The structure is exactly 0x1C8 bytes:
@@ -816,7 +879,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     p[1] = 1;    /* colorSpace: RGB */
     vm::write16(out + 2, 100);          /* latency, as the reference reports it */
     p[4] = static_cast<uint8_t>(sizeof(kModes) / sizeof(kModes[0]));
-    p[5] = 0;    /* state: 0 means "this device is available" */
+    p[5] = su::VIDEO_OUT_DEVICE_STATE_AVAILABLE;   /* 1; 0 is UNAVAILABLE */
     p[6] = 1;    /* rgbOutputRange: full */
 
     /* colorInfo at +0x0C: the sRGB primaries, scaled by 100000. A title that
@@ -830,7 +893,7 @@ HLE_FUNC(cellSysutil, cellVideoOutGetDeviceInfo) {
     uint32_t mode_ea = out + 0x20;
     for (const VideoMode& m : kModes) {
         pgw::write8(mode_ea + (0), static_cast<uint8_t>(m.resolution_id));
-        pgw::write8(mode_ea + (1), static_cast<uint8_t>(0));        /* scanMode: progressive */
+        pgw::write8(mode_ea + (1), static_cast<uint8_t>(su::VIDEO_OUT_SCAN_MODE_PROGRESSIVE));
         pgw::write8(mode_ea + (2), static_cast<uint8_t>(0));        /* conversion: none */
         pgw::write8(mode_ea + (3), static_cast<uint8_t>(m.aspect));
         vm::write16(mode_ea + 6, m.refresh_bits);
