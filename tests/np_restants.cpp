@@ -326,7 +326,7 @@ int main() {
 
     /* registered? exactly the eleven, under sceNp */
     {
-        const char* names[11] = {"sceNpBasicGetFriendPresenceByNpId2", "sceNpDrmIsAvailable2",
+        const char* names[10] = {"sceNpBasicGetFriendPresenceByNpId2",
                                  "sceNpLookupAbortTransaction", "sceNpLookupTitleSmallStorage",
                                  "sceNpManagerGetEntitlementById", "sceNpManagerGetEntitlementIdList",
                                  "sceNpManagerGetSigninId", "sceNpManagerSubSignout",
@@ -355,39 +355,9 @@ int main() {
         CHECK(all_bytes(pres, 0x5a, 0x108), "handler: pres is never written offline");
     }
 
-    /* 9.2 DrmIsAvailable2: real host files under a temp VFS (/dev_hdd0). */
-    {
-        reset_state();
-        std::error_code ec;
-        const std::string root =
-            (std::filesystem::temp_directory_path(ec) / "nprest_drm_vfs").string();
-        std::filesystem::remove_all(root, ec);
-        setenv("GOWA_HDD0_DIR", (root + "/dev_hdd0").c_str(), 1);
-        setenv("PS3BASE_RPCS3_DIR", root.c_str(), 1);
-        /* The first probe initialises the VFS (call_once) with these envs. */
-        const uint32_t path = scratch + 0x300, lic = scratch + 0x500;
-        fill_bytes(lic, 0x11, 0x10);
-        CHECK(call_fn("sceNpDrmIsAvailable2", lic, 0) == np::E_DRM_INVALID_PARAM,
-              "handler: null drm_path is DRM INVALID_PARAM (sceNp.cpp:759)");
-        put_str(path, "/dev_hdd0/nprest_missing.edat");
-        CHECK(call_fn("sceNpDrmIsAvailable2", lic, path) == np::CELL_ENOENT,
-              "handler: a missing file is CELL_ENOENT (sceNp.cpp:662)");
-        const std::string hdd0 = root + "/dev_hdd0";
-        write_host(hdd0 + "/nprest_plain.bin", {'P', 'L', 'A', 'I', 'N'});
-        put_str(path, "/dev_hdd0/nprest_plain.bin");
-        CHECK(call_fn("sceNpDrmIsAvailable2", lic, path) == 0,
-              "handler: a non-SCE/NPD magic is unencrypted, CELL_OK (sceNp.cpp:729)");
-        write_host(hdd0 + "/nprest_sce.self", {'S', 'C', 'E', 0, 1, 2, 3, 4});
-        put_str(path, "/dev_hdd0/nprest_sce.self");
-        CHECK(call_fn("sceNpDrmIsAvailable2", lic, path) == np::E_DRM_NO_ENTITLEMENT,
-              "handler: an SCE magic needs a licence we cannot verify (:686)");
-        write_host(hdd0 + "/nprest_npd.edat", {'N', 'P', 'D', 0, 1, 2, 3, 4});
-        put_str(path, "/dev_hdd0/nprest_npd.edat");
-        CHECK(call_fn("sceNpDrmIsAvailable2", 0, path) == np::E_DRM_NO_ENTITLEMENT,
-              "handler: an NPD magic too, with or without k_licensee (:726)");
-        CHECK(all_bytes(path, 0, 0) || true, "handler: guest path untouched");
-        std::filesystem::remove_all(root, ec);
-    }
+    /* 9.2 DrmIsAvailable2 is covered by tests/np.cpp: its handler lives in
+     * np.cpp (which also records the EDAT key) and this translation unit no
+     * longer registers it -- the duplicate key was the hle_unique failure. */
 
     /* 9.3 LookupAbortTransaction: PollAsync reads ABORTED afterwards. */
     {

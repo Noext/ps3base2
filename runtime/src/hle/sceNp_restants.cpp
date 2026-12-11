@@ -158,43 +158,12 @@ HLE_FUNC(sceNp, sceNpBasicGetFriendPresenceByNpId2) {
     ret(ctx, r);
 }
 
-/* sceNpDrmIsAvailable2(k_licensee, drm_path), sceNp.cpp:755-772: the body of
- * sceNpDrmIsAvailable (:738-753 via npDrmIsAvailable :634-736) WITHOUT the
- * trailing lv2_sleep(5'000) -- commented out at :768-769. The reference's
- * lv2_obj::sleep (:764) has no HLE_FUNC counterpart in this runtime (the
- * existing sceNpDrmIsAvailable handler omits both sleeps the same way);
- * the return codes are unaffected. k_licensee is read by the reference only
- * to feed licence verification (:686, :695), which this runtime cannot
- * perform, so -- as in the existing v1 handler -- only its address is
- * logged, never dereferenced. */
-HLE_FUNC(sceNp, sceNpDrmIsAvailable2) {
-    const uint32_t k_lic = a32(ctx, 0), path = a32(ctx, 1);
-    std::string guest;
-    np::DrmVerdict verdict = np::DrmVerdict::Missing;
-    uint32_t first_word = 0;
-    if (path) {
-        guest = gstr(path, 0x100);
-        if (!guest.empty()) {
-            const std::string host = vfs::host_path(guest);
-            FILE* f = host.empty() ? nullptr : std::fopen(host.c_str(), "rb");
-            if (f) {
-                uint8_t word[4] = {};
-                const bool got = std::fread(word, 1, 4, f) == 4;
-                std::fclose(f);
-                if (got) {
-                    first_word = (static_cast<uint32_t>(word[0]) << 24) |
-                                 (static_cast<uint32_t>(word[1]) << 16) |
-                                 (static_cast<uint32_t>(word[2]) << 8) | word[3];
-                    verdict = np::drm_verdict_for(first_word);
-                }
-            }
-        }
-    }
-    const int64_t r = np::drm_is_available(path != 0, verdict);
-    LOG_INFO("sceNp", "DrmIsAvailable2 k_licensee=0x%08x path=%s magic=0x%08x -> 0x%08x", k_lic,
-             guest.c_str(), first_word, static_cast<uint32_t>(r));
-    ret(ctx, r);
-}
+/* sceNpDrmIsAvailable2 lives in runtime/src/hle/np.cpp, where it is registered
+ * once (np.cpp:1109) and where the licence probe also records the EDAT key this
+ * file's copy did not. Registering it here as well put the same module::name in
+ * the dispatcher's table twice, and the winner then depended on the order the
+ * linker ran two translation units' static initialisers -- the duplicate-symbol
+ * class of failure tools/check_no_dup_symbols.sh exists for. audit/rebase-unifie.md. */
 
 /* sceNpLookupAbortTransaction(transId), sceNp.cpp:3397-3417. */
 HLE_FUNC(sceNp, sceNpLookupAbortTransaction) {

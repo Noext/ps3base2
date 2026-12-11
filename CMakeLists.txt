@@ -1372,7 +1372,7 @@ add_test(NAME mic_handlers COMMAND mic_handlers)
 # imports -- the module used to register only l10n_convert_str, so the handler was
 # dead code for that title. Pins the BYTE-count meaning of *dst_len in and out,
 # the four conversion codes, both UTF-16<->UTF-8 directions, and the size query.
-add_executable(l10n_convert tests/l10n_convert.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(l10n_convert tests/l10n_convert.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(l10n_convert PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(l10n_convert PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(l10n_convert PRIVATE ${CMAKE_DL_LIBS} pthread)
@@ -1381,7 +1381,7 @@ add_test(NAME l10n_convert COMMAND l10n_convert)
 # must be configurable and logged (decisions/ui-systeme.md). PS3BASE_UI unset or
 # "default" answers the affirmative button after 33 ms, "cancel" answers the
 # negative one, "wait" leaves it open (the behaviour before the policy).
-add_executable(msgdialog_policy tests/msgdialog_policy.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+add_executable(msgdialog_policy tests/msgdialog_policy.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(msgdialog_policy PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
 target_compile_options(msgdialog_policy PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(msgdialog_policy PRIVATE ${CMAKE_DL_LIBS} pthread)
