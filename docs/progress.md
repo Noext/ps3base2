@@ -1519,3 +1519,26 @@ Deux conflits ont été résolus à la main, et ils valent d'être notés :
 étant voulu par le même commit, le test lit maintenant le nouveau nom. Le run
 `-j 4` échoue parfois sur `reservation_race` (test de course de 1 M de snapshots)
 et sur `check_tests` quand le script n'est pas exécutable ; en série, 142/142.
+
+### Reste du correctif des chutes : le plan de pipelines (conception, non codé)
+
+Le coût mesuré est la création du PSO au **premier usage** d'une clé : 134-157 ms
+par pipeline, 175 clés pendant la marche, 97,7 % du temps des chutes dans
+`draw()`. Ce qui est corrigé aujourd'hui est la fragmentation illégitime de la
+clé (`-0.0f` canonisé) ; ce qui reste ne peut pas être supprimé dans la trame qui
+découvre la clé, mais peut l'être **dès la deuxième exécution** :
+
+1. écrire les `PipeKey` vues dans `shader_cache/wgpu-pipeplan.bin` (hash vp/fp +
+   état complet), à la création réussie ;
+2. au chargement d'un programme (`wgpu_variant`, sur le pool de compilation),
+   créer d'avance les pipelines du plan qui portent ce couple `(vp, fp)` — les
+   modules SPIR-V 1.5 existent à cet instant, donc la création ne dépend plus
+   d'un draw ;
+3. garder `pipeline_for()` inchangé comme chemin de secours pour une clé jamais
+   vue.
+
+Contrainte de fidélité : la clé contient le format de la cible et l'état de
+mélange/profondeur, qui ne sont connus qu'au draw. Le plan ne peut donc pré-créer
+que des états **déjà observés** ; la première exécution paie encore ses 175
+créations, les suivantes non. Un patch qui créerait des états devinés changerait
+le rendu, ce qui est exclu.
