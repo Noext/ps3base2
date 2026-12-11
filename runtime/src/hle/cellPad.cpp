@@ -496,6 +496,34 @@ HLE_FUNC(sys_io, cellPadGetInfo) {
     ret(ctx, 0);
 }
 
+/* cellPadInfoPressMode( u32 port_no ) / cellPadInfoSensorMode( u32 port_no ),
+ * refs/.../cellPad.cpp:1069-1132.
+ *
+ * These two do NOT take an output structure: the answer is the RETURN value,
+ * 1 when the port's pad supports the mode and 0 when it does not, so a caller
+ * that read a return code as "success" would read a supported mode as 1 and an
+ * unsupported one as 0 -- both non-negative, which is why the order of tests
+ * below matters. Errors: no max_connect -> UNINITIALIZED, port >= 127 ->
+ * INVALID_PARAMETER, port >= the clamped max_connect or not reported connected
+ * -> NO_DEVICE. */
+HLE_FUNC(sys_io, cellPadInfoPressMode) {
+    const uint32_t port = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    ret(ctx, (g_pad.capability(port) & sysio::PAD_CAPABILITY_PRESS_MODE) ? 1 : 0);
+}
+
+HLE_FUNC(sys_io, cellPadInfoSensorMode) {
+    const uint32_t port = a32(ctx, 0);
+    if (!g_pad.max_connect) return ret(ctx, sysio::PAD_ERROR_UNINITIALIZED);
+    if (port >= sysio::PAD_MAX_PADS) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+    if (port >= g_pad.get_max_connect() || !g_pad.is_reportedly_connected(port))
+        return ret(ctx, sysio::PAD_ERROR_NO_DEVICE);
+    ret(ctx, (g_pad.capability(port) & sysio::PAD_CAPABILITY_SENSOR_MODE) ? 1 : 0);
+}
+
 /* cellPadGetData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:695.
  *
  * CellPadData (refs/.../pad_types.h:354-358): s32 len, u16 button[64], 132 bytes.

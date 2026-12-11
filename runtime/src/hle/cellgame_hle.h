@@ -152,6 +152,11 @@ inline int32_t get_param_int(uint32_t id, bool has_key, uint32_t value, uint32_t
  * (fiche gamedata.json, cellGameGetSizeKB). */
 inline int32_t kb_of(uint64_t bytes) { return static_cast<int32_t>(bytes / 1024); }
 
+/* cellGameGetSizeKB sums each file ROUNDED UP to a whole KiB, then divides once
+ * (cellGame.cpp:1680, File.cpp:2870). Summing raw bytes first reports 0 KB for
+ * a directory of a hundred one-byte files. */
+inline uint64_t align_file_bytes(uint64_t bytes) { return (bytes + 1023u) & ~uint64_t(1023); }
+
 /* The wait the console spends measuring: 200 ms total, or 1 ms when the
  * measurement failed early. Returned as the remaining sleep. */
 inline uint32_t size_kb_remaining_us(bool measured) {

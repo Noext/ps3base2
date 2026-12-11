@@ -1,104 +1,120 @@
 # Audit — `cellGameGetSizeKB`
 
-**Révision auditée.** `runtime/src/hle/cellGame.cpp` tel que commité en `5693e997`
-(`git diff HEAD -- runtime/src/hle/cellGame.cpp` vide), lignes 352-387.
-Le fichier a bougé pendant l'audit (`fsys::` → `std::filesystem::`, mtime 15:43) :
-les deux formes compilent, l'audit porte sur l'état commité.
+**Code audité.** `runtime/src/hle/cellGame.cpp`, lignes 352-387 (commit `5693e997`,
+`git diff HEAD` vide). En-tête : `runtime/src/hle/cellgame_hle.h:150-159`.
 
-**Référence.** `docs/conformite/scan/gamedata.json`, entrée `cellGameGetSizeKB` :
-`sleep_us: 200000`, `PARAM 0x8002cb07`, `FAILURE 0x8002cb22`, `ACCESS_ERROR 0x8002cb09`,
-« sommeil égal à 200000 us moins le temps déjà consommé (1000 us si la mesure a échoué) ».
+**Référence.** `refs/` n'est pas monté dans ce worktree, mais le dépôt RPCS3 est sur la
+machine : `/root/Dev/ps3/refs/rpcs3/`. Citations ci-dessous =
+`rpcs3/Emu/Cell/Modules/cellGame.cpp` et `rpcs3/Utilities/File.cpp`.
+Fiche : `docs/conformite/scan/gamedata.json` (`sleep_us: 200000`).
 
-`refs/` n'existe pas dans ce worktree : les citations `refs/rpcs3/...` du code ne sont
-pas vérifiables ici. La fiche fait foi, comme demandé.
+## Tableau
 
 | # | Point | Verdict | Ligne | Correctif minimal |
 |---|---|---|---|---|
-| 1 | `*size` remis à 0 avant tout test de verrou | **VERIFIE** | 354-355 | — |
-| 2 | Pointeur nul → `PARAM` 0x8002cb07 | **VERIFIE** | 354 | — (le test `range_mapped` en plus est une garde locale, pas une divergence : la console faulterait) |
-| 3 | Mode jamais établi → `FAILURE` 0x8002cb22, pas `BUSY` | **VERIFIE** | 358-361 | — (aucun `ERR_BUSY` n'existe dans la fiche ni dans l'en-tête) |
-| 4 | Bon dossier : `_GDATA_*` temporaire s'il existe, sinon le dossier de la dernière permission | **FAUX** | 363, 366 | `p.guest_dir` est un chemin **invité** (`/dev_hdd0/game/…`, `/dev_bdvd/PS3_GAME`) : passer les deux cas par `vfs::host_path()` (et `""` → `ACCESS_ERROR`), car `temp_host` est déjà hôte alors que `guest_dir` ne l'est que pour le mode patch. |
-| 5 | Dossier absent → `CELL_OK` + 0 (pas `NODATA`) | **VERIFIE** de forme, **mort** en pratique | 379-386 | Le chemin est correct, mais il est le seul atteignable pour un dossier invité (voir #4) : `exists()` est toujours faux sur `/dev_hdd0`, donc tout dossier game-data réel répond 0 KB. |
-| 6 | Sommeil 1 ms si absent, 200 ms sinon | **FAUX** | 382, 157-159 | `size_kb_remaining_us` rend 200000 constant au lieu de `200000 - écoulé` : mesurer puis dormir 200 ms donne mesure+200 ms ; la fiche dit 200 ms **au total**. |
-| 7 | Mesure impossible alors que le dossier existe → `ACCESS_ERROR` 0x8002cb09 | **FAUX** (branche présente, inatteignable) | 374-378 | Même cause que #4 : `exists()` faux ⇒ on ne rentre jamais dans la boucle, donc `ec` reste vide et la branche `ACCESS_ERROR` ne peut pas être prise pour un dossier invité ; de plus l'`ec` d'`exists()` (366) n'est pas testé — un `EACCES` devient « absent ». |
-| 8 | `de.file_size(fe)` : `fe` est-il celui du fichier et non celui de l'itérateur ? | **VERIFIE** pour l'overload, **FAUX** pour la conséquence | 370-373 | `fe` est bien l'erreur du fichier (overload non-levant), mais il est **jeté** : un fichier non stat-able est silencieusement omis du total. |
-| 9 | Une erreur de parcours est-elle perdue ? | **FAUX** | 370, 374 | `for (auto& de : recursive_directory_iterator(dir, ec))` utilise `operator++()`, qui **lève** `filesystem_error` au lieu d'écrire `ec` : `if (ec)` ne voit que l'erreur du constructeur, et une erreur en cours de marche sort de l'import (`ppu_runtime.cpp:927`, aucun try/catch) au lieu de rendre `ACCESS_ERROR`. |
-| 10 | `sleep_for` bloque le thread PPU du guest, et la console attend | **VERIFIE** quant au principe | 382 | `HLE_FUNC` est appelé en ligne dans `slot.hle(ctx, base)` (`ppu_runtime.cpp:927`) avec le `Context` du thread invité : dormir bloque bien ce thread. La fiche (`sleep_us: 200000`) décrit une attente réelle. Seule la **durée** est fausse (#6) ; c'est par ailleurs le seul handler HLE de l'arbre qui dort (`grep sleep_for runtime/src/hle`). |
-| 11 | Les tests ajoutés testent la règle | **FAUX** | `tests/cellgame.cpp:208-213` | Ils ne couvrent que `kb_of` (division) et les deux constantes de `size_kb_remaining_us` : aucune des règles demandées (choix de dossier, `NotSet`→`FAILURE`, absent→OK+0, `ACCESS_ERROR`, zéro avant verrou) n'est exercée. Extraire la décision en fonction pure dans `cellgame_hle.h` et la tester. |
-| 12 | `*size` zéro avant le verrou tient aussi après `ContentPermit` | **A VERIFIER** | 281 vs 358 | `ContentPermit` appelle `reset_perm()` : après un permit, `mode == NotSet` et `GetSizeKB` rend `FAILURE` alors que la fiche dit « le dossier de la dernière permission ». Sans `refs/`, impossible de trancher ici. |
+| 1 | `*size` = 0 avant tout test de verrou | **VERIFIE** | 354-355 | — (RPCS3:1639-1640, `*size = 0` puis le verrou en 1645) |
+| 2 | Pointeur nul → `PARAM` 0x8002cb07 | **VERIFIE** | 354 | — (RPCS3:1634-1637 ; le test `range_mapped` en plus est une garde locale) |
+| 3 | Verrou indisponible → `FAILURE` 0x8002cb22, pas `BUSY` | **VERIFIE** pour le code, **FAUX** pour la condition | 358-361 | Remplacer `p.mode == NotSet` par un vrai verrou d'accès : RPCS3:1645-1650 teste `acquire_access_lock(perm.init)`, `CELL_GAME_ERROR_BUSY` (0x8002cb23) existe mais n'est pas utilisé ici. |
+| 4 | Dossier choisi : `_GDATA_*` temporaire, sinon celui de la dernière permission | **FAUX** | 363, 366 | RPCS3:1656 = `!perm.temp.empty() ? perm.temp : vfs::get("/dev_hdd0/game/" + perm.dir)` : le repli est **toujours** `/dev_hdd0/game/<dir>`, jamais `guest_dir` (qui vaut `/dev_bdvd/PS3_GAME` en mode disc et un chemin **hôte** en mode patch), et il est traduit par `vfs::get`. |
+| 5 | Dossier absent → `CELL_OK` + 0, pas `NODATA` | **VERIFIE** de forme, **inatteignable** | 379-386 | La forme est juste (RPCS3:1664-1671 : `dirsz == umax` puis `!fs::exists` → `CELL_OK`), mais avec un chemin invité `exists()` est toujours faux : le cas « absent » est le seul qui sorte. Se corrige avec #4. |
+| 6 | Sommeil : 1 ms si échec de mesure, 200 ms sinon | **FAUX** | 382, 157-159 | RPCS3:1662 = `lv2_sleep(sub_saturate(dirsz == umax ? 1000 : 200000, elapsed))` : soustraire le temps déjà consommé, et dormir **aussi** sur le chemin `ACCESS_ERROR` (le sommeil précède le test d'erreur en 1662-1664). |
+| 7 | Mesure impossible alors que le dossier existe → `ACCESS_ERROR` 0x8002cb09 | **FAUX** (branche inatteignable) | 374-378 | Même cause que #4 ; et l'`ec` d'`exists()` (366) n'est pas testé, donc un `EACCES` devient « absent » → `CELL_OK` 0. |
+| 8 | `de.file_size(fe)` : `fe` est celui du fichier, pas de l'itérateur | **VERIFIE** pour l'overload, **FAUX** pour l'usage | 370-373 | `fe` est bien l'erreur du fichier (overload non-levant) mais il est jeté : un fichier non stat-able est omis du total sans trace. |
+| 9 | Une erreur de parcours est-elle perdue ? | **FAUX** | 370, 374 | Le range-for utilise `operator++()`, qui **lève** ; `if (ec)` ne voit que l'erreur du constructeur. RPCS3 ne lève jamais : `fs::get_dir_size` rend `umax` (File.cpp:2851-2853, 2876-2879). |
+| 10 | `sleep_for` bloque le thread PPU, et la console attend bien | **VERIFIE** quant au blocage, **FAUX** quant au moyen | 382 | Le handler est appelé en ligne dans `slot.hle(ctx, base)` (`ppu_runtime.cpp:927`) avec le `Context` du thread invité : dormir bloque ce thread, et RPCS3 dort aussi (1662). Mais passer par `host::sleep_us()` (`hostsleep.cpp:27`, EINTR-safe, `ppu::time_scale()`-aware) comme le fait `sys_timer_usleep` (`process.cpp:147`), pas `std::this_thread::sleep_for`. |
+| 11 | Taille = somme des fichiers / 1024 | **FAUX** | 383, `cellgame_hle.h:153` | RPCS3 aligne **chaque fichier** sur 1024 avant de sommer (File.cpp:2870 `utils::align(entry.size, 1024)`) puis divise (cellGame.cpp:1680) : 100 fichiers de 1 octet font 100 KB chez RPCS3 et 0 KB ici. |
+| 12 | Les tests ajoutés testent la règle | **FAUX** | `tests/cellgame.cpp:208-213` | Ils ne couvrent que `kb_of` (division) et les deux constantes de `size_kb_remaining_us` : aucune des règles ci-dessus n'est exercée. Extraire la décision en fonction pure dans `cellgame_hle.h` et la tester. |
 
 ## Les 3 points les plus sérieux
 
-### 1. Le dossier mesuré est un chemin invité passé à `std::filesystem` (lignes 363 et 366)
+### 1. Le dossier mesuré n'est jamais celui que la console mesure (lignes 363 et 366)
 
-`Permission::guest_dir` contient un chemin **invité** dans tous les cas sauf le patch :
+RPCS3:1656 est sans ambiguïté :
 
-- `cellGameDataCheck` (ligne 186-187) : `"/dev_hdd0/game/" + name`
-- `cellGameBootCheck` (ligne 145) : `"/dev_bdvd/PS3_GAME"`
-- `cellGameBootCheck` patch (ligne 141) : `vfs::patch_root()`, qui est un chemin **hôte**
-  (`vfs.cpp:100`, `rpcs3_hdd0 + "/game/" + TITLE_ID`)
-
-Alors que `temp_host` (ligne 328) est bien un chemin hôte, et que le reste du fichier
-convertit systématiquement (`vfs::host_path` en 254, `load_sfo`, `host_file_exists`).
-`std::filesystem::exists("/dev_hdd0/game/X")` est donc faux sur l'hôte :
-
-```
-$ python3 -c "import os; print(os.path.exists('/dev_hdd0'))"
-False
-$ ls -d vfs*/dev_hdd0/game/*/ | head -3
-vfs-a2/dev_hdd0/game/NPEB01899/
-vfs-i2/dev_hdd0/game/NPEB01899/
-vfs-p10/dev_hdd0/game/NPEB01899/
+```cpp
+const std::string local_dir = !perm.temp.empty() ? perm.temp : vfs::get("/dev_hdd0/game/" + perm.dir);
 ```
 
-Conséquence : hors mode patch, `exists` est toujours `false`, donc `measured=false`,
-donc **`CELL_OK` + 0 KB + 1 ms**, y compris sur un dossier de sauvegarde de plusieurs
-centaines de Mo. C'est le pire des deux mondes au regard de la règle « jamais de faux
-succès » : le code retourne OK avec une valeur fausse, et le journal imprime
-`-> 0 KB (/dev_hdd0/game/…)` sans que rien ne signale l'échec de traduction.
-`ACCESS_ERROR` (#7) devient de ce fait inatteignable.
+Deux écarts dans notre ligne 363, et ils se cumulent :
 
-Correctif : `const std::string host = vfs::host_path(dir); if (host.empty()) return ACCESS_ERROR;`
-puis travailler sur `host`.
+- **le repli n'est pas le bon dossier.** `p.guest_dir` vaut `/dev_bdvd/PS3_GAME` après un
+  `BootCheck` disc (ligne 145) et `vfs::patch_root()` — un chemin **hôte** — après un
+  `BootCheck` patch (ligne 141). RPCS3 construit toujours `/dev_hdd0/game/` + `perm.dir`.
+- **aucune traduction invité → hôte.** `temp_host` est déjà hôte (ligne 328), `guest_dir`
+  ne l'est pas : `std::filesystem::exists("/dev_hdd0/game/X")` est faux sur l'hôte
+  (`/dev_hdd0` n'existe pas ; les données sont sous `vfs-*/dev_hdd0/game/`).
 
-### 2. Une erreur de parcours s'échappe en exception au lieu de rendre `ACCESS_ERROR` (lignes 370-374)
+Conséquence mesurable : hors mode patch, `exists` est toujours `false`, donc la fonction
+répond `CELL_OK` + 0 KB + 1 ms sur un dossier de plusieurs centaines de Mo, et journalise
+`-> 0 KB (/dev_hdd0/game/…)` sans rien signaler. Le seul chemin qui pouvait rendre
+`ACCESS_ERROR` (#7) devient inatteignable. C'est le « faux succès » que les règles du
+dépôt interdisent : le code retourne OK avec une valeur fausse.
 
-`recursive_directory_iterator(dir, ec)` ne lève pas, mais le `++` du range-for utilise
+Correctif : `const std::string dir = p.temp_host.empty() ? "/dev_hdd0/game/" + p.dir_name : p.temp_host;`
+puis `vfs::host_path(dir)`, `""` → `ACCESS_ERROR`.
+
+### 2. La taille n'est pas arrondie par fichier : le nombre est faux même quand le chemin est bon (ligne 383)
+
+`kb_of` divise la somme brute des octets (ligne 372, `bytes += de.file_size(fe)`). RPCS3
+appelle `fs::get_dir_size(local_dir, 1024)` et, pour chaque fichier :
+
+```cpp
+result += utils::align(entry.size, rounding_alignment);   // File.cpp:2870
+```
+
+puis divise une seule fois (cellGame.cpp:1680, `dirsz / 1024`). L'arrondi est **par
+fichier, vers le haut**. Un dossier de 100 fichiers de 1 octet vaut 100 KB sur la console
+et 0 KB ici ; 1000 fichiers de 1,5 Ko valent 2000 KB contre 1500. C'est une erreur
+silencieuse qui ne se voit ni au retour (`CELL_OK`) ni au journal, et elle survit au
+correctif #1 — d'où son rang.
+
+Correctif : sommer `((size + 1023) / 1024) * 1024` par fichier, ou compter directement en
+KiB par fichier et supprimer la division finale.
+
+### 3. Une erreur de parcours s'échappe en exception au lieu de rendre `ACCESS_ERROR` (lignes 370-374)
+
+`recursive_directory_iterator(dir, ec)` ne lève pas, mais le `++` du range-for prend
 l'overload **levant**. `if (ec)` après la boucle ne peut donc capter que l'erreur du
-constructeur. Une erreur en cours de marche (répertoire illisible, lien cassé) lève
-`filesystem_error` depuis `slot.hle(ctx, base)` (`ppu_runtime.cpp:927`), où il n'y a
-aucun `try`/`catch` — les seuls `catch` de `runtime/src` sont `gpu/vp_decompiler.cpp:361`
-et `wasm_entry.cpp:341`. Le thread invité meurt au lieu de recevoir `0x8002cb09`.
+constructeur ; une erreur en cours de marche (répertoire illisible, lien cassé) lève
+`filesystem_error` depuis `slot.hle(ctx, base)` — `ppu_runtime.cpp:927`, aucun `try`/`catch`
+(les seuls `catch` de `runtime/src` sont `gpu/vp_decompiler.cpp:361` et
+`wasm_entry.cpp:341`). Le thread invité meurt au lieu de recevoir `0x8002cb09`.
 
-Le même bloc perd aussi l'erreur par fichier : `fe` (ligne 372) reçoit bien l'erreur du
-fichier — l'overload est le bon — mais il n'est jamais testé, donc un fichier non
-stat-able est omis du total sans trace.
+RPCS3 ne lève à aucun moment : `get_dir_size` propage `umax` par valeur de retour
+(File.cpp:2851-2853 pour la racine, 2876-2879 pour la récursion), ce qui est précisément
+le signal que `cellGameGetSizeKB` traduit en `ACCESS_ERROR` (cellGame.cpp:1664-1675).
 
-Correctif : boucle explicite `for (auto it = …(dir, ec); !ec && it != end; it.increment(ec))`
-et `if (fe) { return ACCESS_ERROR; }` dans le corps.
+Correctif : `for (auto it = recursive_directory_iterator(dir, ec), end; !ec && it != end; it.increment(ec))`
+et `if (fe) ec = fe;` dans le corps.
 
-### 3. Le sommeil ne soustrait pas le temps écoulé et n'a pas lieu sur l'échec (ligne 382, en-tête 155-159)
+## Quatrième point, à ne pas perdre : le sommeil (ligne 382)
 
-La fiche est explicite : « sommeil égal à 200000 us **moins le temps déjà consommé**
-(1000 us si la mesure a échoué) ». `size_kb_remaining_us(bool)` rend 200000 constant :
-son nom annonce un reste, son corps rend la totalité. La durée observée par un titre
-devient `mesure + 200 ms`, ce qui croît avec la taille du dossier — exactement ce qu'un
-titre qui chronomètre distingue. Et la branche `ACCESS_ERROR` (ligne 377) retourne
-**sans dormir du tout**, alors que la fiche place le sommeil de 1000 us sur le chemin
-d'échec.
+La fiche (`sleep_us: 200000`) et RPCS3:1662 disent la même chose :
 
-Correctif : prendre l'horloge au début du handler, et
-`return measured ? 200000u - elapsed_us : 1000u;` (borné à 0), en appelant le sommeil
-aussi avant le `return ACCESS_ERROR`.
+```cpp
+lv2_sleep(utils::sub_saturate<u64>(dirsz == umax ? 1000 : 200000, get_guest_system_time() - start_sleep), &ppu);
+```
 
-## Notes mineures
+Trois écarts : `size_kb_remaining_us` rend la durée **totale** sous un nom qui promet un
+reste (en-tête 155-159) ; la branche `ACCESS_ERROR` (377) retourne **sans dormir**, alors
+que le sommeil précède le test d'erreur ; et le sommeil passe par
+`std::this_thread::sleep_for`, qui ignore `ppu::time_scale()` et n'est pas EINTR-safe,
+alors que l'arbre a déjà sa primitive (`host::sleep_us`, `hostsleep.cpp:27`, utilisée par
+`sys_timer_usleep` en `process.cpp:147`). Bloque le thread invité : oui, et c'est conforme ;
+c'est la durée et le moyen qui ne le sont pas.
 
-- `cellGameDataGetSizeKB` (`0x8002cb…)` et `cellHddGameGetSizeKB` restent absents de
-  `runtime/src` (fiche `absent[10]`, `absent[11]`). Seul `cellGameGetSizeKB` est traité ;
-  trois de nos quatre jeux l'importent.
-- Le commentaire de la ligne 341 cite `cellGame.cpp get_size_kb`, et le commentaire de
-  l'en-tête ligne 151 dit « BEFORE taking the lock » : il n'y a pas de verrou dans ce
-  code, seulement un test de `mode`. C'est acceptable (le mode en tient lieu) mais le
-  commentaire décrit une implémentation qui n'existe pas.
-- `vm::write32(size_ea, 0)` avant le test du mode : correct, et c'est le point qui
-  protège contre la valeur périmée. À conserver tel quel lors du correctif #1.
+## Notes
+
+- **#3** : après `cellGameContentPermit`, RPCS3 appelle `perm.reset()` (cellGame.cpp:1062),
+  donc `perm.dir` est vide et `cellGameGetSizeKB` mesure `/dev_hdd0/game/` et répond
+  `CELL_OK`. Notre `reset_perm()` (ligne 281) met `mode = NotSet`, donc la même séquence
+  répond `FAILURE`. Le code d'erreur est celui de la fiche, mais la condition ne l'est pas.
+- `cellGameDataGetSizeKB` et `cellHddGameGetSizeKB` restent absents de `runtime/src`
+  (fiche `absent[10]`, `absent[11]`). `cellHddGameGetSizeKB` a sa propre règle : il mesure
+  le **dossier du jeu**, dort 200000/2000 us (pas 1000) et rend
+  `CELL_HDDGAME_ERROR_FAILURE` en cas d'échec — ne pas le faire passer par le même corps.
+- Le commentaire de l'en-tête (151, « BEFORE taking the lock ») et celui de la ligne 346
+  décrivent un verrou qui n'existe pas dans le code : seule une comparaison de `mode` en
+  tient lieu. À corriger avec #3.
+- `vm::write32(size_ea, 0)` avant le test du mode est le bon ordre et doit survivre aux
+  correctifs.

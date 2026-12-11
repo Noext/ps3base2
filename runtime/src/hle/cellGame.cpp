@@ -364,7 +364,11 @@ HLE_FUNC(cellGame, cellGameGetSizeKB) {
      * vfs::host_path before any host call, or the answer is always "absent"
      * (measured: /dev_hdd0 does not exist on the host, so this returned 0 KB
      * for every real directory and ACCESS_ERROR was unreachable). */
-    const std::string dir = p.temp_host.empty() ? vfs::host_path(p.guest_dir) : p.temp_host;
+    /* The fallback is always the HDD game directory, translated: perm.guest_dir
+     * is /dev_bdvd/PS3_GAME in disc mode and a HOST path in patch mode, neither
+     * of which is where the game data lives (audit/sizekb-review.md). */
+    const std::string dir = p.temp_host.empty() ? vfs::host_path("/dev_hdd0/game/" + p.dir_name)
+                                                : p.temp_host;
     const auto t0 = std::chrono::steady_clock::now();
     auto elapsed_us = [&]() {
         return static_cast<uint64_t>(
@@ -383,7 +387,13 @@ HLE_FUNC(cellGame, cellGameGetSizeKB) {
         std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
         while (!ec && it != end) {
             std::error_code fe;
-            if (it->is_regular_file(fe)) bytes += it->file_size(fe);
+            /* Each file is rounded UP to a whole KiB before summing, then the
+             * total is divided once (cellGame.cpp:1680, File.cpp:2870). A raw
+             * byte sum reports 0 KB for 100 files of 1 byte. */
+            if (it->is_regular_file(fe)) {
+                const uint64_t sz = it->file_size(fe);
+                bytes += (sz + 1023u) & ~uint64_t(1023);
+            }
             it.increment(ec);
         }
         if (ec) {
