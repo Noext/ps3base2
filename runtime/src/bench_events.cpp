@@ -104,10 +104,13 @@ uint64_t present(uint32_t image_index, uint64_t frame_serial) {
      * read it even when the event stream is off. */
     const uint64_t n = g_count.fetch_add(1, std::memory_order_relaxed) + 1;
     if (!g_on.load(std::memory_order_relaxed)) return n;
-    const uint64_t ts = now_ns();
-    g_last_ns.store(ts, std::memory_order_relaxed);
     const uint64_t every = g_every.load(std::memory_order_relaxed);
     if (every > 1 && (n % every) != 0) return n;
+    /* The timestamp belongs to the line that is about to be written. A present
+     * sampled away leaves the getter at the previous written event instead of
+     * claiming a record the file does not contain. */
+    const uint64_t ts = now_ns();
+    g_last_ns.store(ts, std::memory_order_relaxed);
     char line[192];
     const int len = std::snprintf(line, sizeof line,
                                   "{\"v\":1,\"t\":\"present\",\"ts_ns\":%llu,\"n\":%llu,\"img\":%u,\"frame\":%llu}\n",

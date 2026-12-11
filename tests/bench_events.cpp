@@ -128,11 +128,16 @@ int main() {
         CHECK(bench_events::enabled(), "enabled stream reports enabled");
         bench_events::stage("boot\"x");
         CHECK(bench_events::present(0, 100) == 2, "ordinal continues across init");
+        const uint64_t before = bench_events::last_present_ns();
         CHECK(bench_events::present(1, 101) == 3, "sampled-away present still increments");
+        CHECK(bench_events::last_present_ns() == before,
+              "a sampled-away present leaves the timestamp untouched");
         CHECK(bench_events::present(2, 102) == 4, "ordinal 4");
-        CHECK(bench_events::present(3, 103) == 5, "ordinal 5");
         const uint64_t last = bench_events::last_present_ns();
-        CHECK(last > 0, "enabled run records a timestamp");
+        CHECK(last > 0, "a written present records a timestamp");
+        CHECK(bench_events::present(3, 103) == 5, "ordinal 5");
+        CHECK(bench_events::last_present_ns() == last,
+              "a second sampled-away present leaves the timestamp untouched");
         bench_events::shutdown();
         CHECK(!bench_events::enabled(), "shutdown disables the stream");
 
@@ -151,8 +156,8 @@ int main() {
             CHECK(number_after(lines[2], "frame") == 102, "second written frame serial");
             CHECK(number_after(lines[2], "ts_ns") >= number_after(lines[1], "ts_ns"),
                   "timestamps are non-decreasing");
-            CHECK(static_cast<uint64_t>(number_after(lines[2], "ts_ns")) <= last,
-                  "getter exposes the latest present timestamp");
+            CHECK(static_cast<uint64_t>(number_after(lines[2], "ts_ns")) == last,
+                  "getter matches the last written present line");
         }
         std::remove(path.c_str());
     }

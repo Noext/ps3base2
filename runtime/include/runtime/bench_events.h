@@ -36,8 +36,10 @@ uint64_t present(uint32_t image_index, uint64_t frame_serial);
 
 /* Monotonic and maintained whether or not the stream is enabled. */
 uint64_t present_count();
-/* steady_clock nanoseconds of the last successful present, or 0 while the
- * stream is disabled (the timestamp exists for the event record). */
+/* steady_clock nanoseconds of the last present event actually written, or 0
+ * while the stream is disabled or before the first written event. A present
+ * sampled away by PS3BASE_BENCH_EVENTS_EVERY does not move it, so the value
+ * always matches a line that is in the file. */
 uint64_t last_present_ns();
 
 }  // namespace bench_events
