@@ -103,14 +103,14 @@ constexpr AbsentModule kAbsentModules[] = {
     /* libhttp.prx carries both: 181 cellHttp exports + 20 cellHttpUtil, all
      * pointing into its own text, and the transport is inside the PRX rather
      * than in an HLE layer (docs/conformite/scan/http-decision.md:8-21,36-52). */
-    {"cellHttp", "libhttp.prx not loaded (LLE); 181 exports, the transport is in the PRX"},
+    {"cellHttp", "libhttp.prx not in this port's files.firmware; 181 exports, the transport is in the PRX"},
     {"cellHttpUtil", "libhttp.prx not loaded (LLE); 20 exports in the same PRX as cellHttp"},
     /* libssl.prx: 114 exports, the firmware's own OpenSSL, which libhttp imports
      * (docs/conformite/scan/http-decision.md:14-18,46-52). */
-    {"cellSsl", "libssl.prx not loaded (LLE); 114 exports, the firmware's OpenSSL"},
+    {"cellSsl", "libssl.prx not in this port's files.firmware; 114 exports, the firmware's OpenSSL"},
     /* libsail.prx: 137 exports, and it needs cellPamf, cellDmux and cellVdec
      * before it can run (docs/conformite/scan/sail-decision.md:1-10,20-30). */
-    {"cellSail", "libsail.prx not loaded; 137 exports, needs cellPamf and cellDmux first"},
+    {"cellSail", "libsail.prx absent; needs 48 imports (cellPamf 16 HLE, 21 blocked on data imports)"},
     /* socket/bind/connect are exports of libnet.sprx, not lv2 syscalls; the
      * dispatcher cannot answer them and the title never loaded libnet
      * (docs/conformite/scan/sysnet-resolution.md:6-9). */
