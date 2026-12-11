@@ -1,5 +1,6 @@
 #include "runtime/placement.h"
 #include "runtime/host.h"
+#include "runtime/hle.h"
 #include "runtime/start_gate.h"
 #include "runtime/stacks.h"
 #include "runtime/thread.h"
@@ -151,6 +152,7 @@ void body(std::shared_ptr<Thread> t) {
          * stopping (which is most of them) reports nothing. */
         lv2::lwmutex_probe_report("process exit");
         lv2::syscall_error_report("process exit");
+        hle::unresolved_import_report("process exit");
         lv2::queue_counts_report("process exit");
         std::fflush(nullptr);
 #if defined(_WIN32) && defined(__MINGW32__)
@@ -240,6 +242,7 @@ void status_dump() {
     stacks::dump();
     lv2::lwmutex_probe_report("status dump");
     lv2::syscall_error_report("status dump");
+    hle::unresolved_import_report("status dump");
     std::lock_guard lk(g_lock);
     for (auto& [id, t] : g_threads) {
         if (t->exited) continue;

@@ -1010,22 +1010,23 @@ void call_import_inner(Context& ctx, uint8_t* base, uint32_t index, ImportSlot& 
         if (slot.log_args) LOG_INFO("import", "%s::%s returned 0x%llx", imp.module, imp.name, static_cast<unsigned long long>(ctx.gpr[3]));
         return;
     }
-    if (!slot.warned.exchange(true)) {
-        LOG_WARN("import", "unimplemented %s::%s (0x%08x) r3=0x%llx r4=0x%llx", imp.module, *imp.name ? imp.name : "?", imp.nid,
-                 static_cast<unsigned long long>(ctx.gpr[3]), static_cast<unsigned long long>(ctx.gpr[4]));
-    }
     /* Decision D-002: never a fake success. Returning CELL_OK here told every caller
      * its object had been created when nothing ran -- a mutex existed, a heap was
      * mapped, a thread started -- and the failure surfaced minutes later, far from
      * the cause. The predecessor project lost days to exactly this through
      * sys_ppu_thread_once (docs/decisions.md:23). An unimplemented import returns an
-     * explicit error, and the log above names it.
+     * explicit error, and it is named.
      *
-     * ENOSYS, the same code the syscall dispatch below returns for a number it does
-     * not implement (:1085). Two paths of one dispatcher disagreeing about what "not
-     * implemented" answers is how a caller ends up believing half a lie: the syscall
-     * side was already honest, the import side was not. */
-    ctx.gpr[3] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(0x8001003Fu)));
+     * The error is CELL_ENOSYS 0x80010003, the same code the syscall dispatch below
+     * returns for a number it does not implement (:1101-1112), and it is the SDK's
+     * own "The feature is not yet implemented" (ErrorCodes.h:106). The literal this
+     * line used to write, 0x8001003F, is not in the console's enumeration -- that
+     * one ends at CELL_ENOLICENT = 0x8001003E -- and came from the predecessor's
+     * "generic CELL failure" sentinel. The naming, the once-per-slot rule and the
+     * count live in hle_unresolved.cpp with those citations. */
+    ctx.gpr[3] = static_cast<uint64_t>(static_cast<int64_t>(
+        hle::unresolved_import(slot.warned, imp.module, *imp.name ? imp.name : "?", imp.nid,
+                               static_cast<uint32_t>(ctx.lr), ctx.gpr[3], ctx.gpr[4])));
 }
 
 void syscall(Context& ctx, uint8_t* base) {

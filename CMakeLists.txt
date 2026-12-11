@@ -1215,6 +1215,18 @@ target_include_directories(error_codes PRIVATE runtime/include "${CMAKE_SOURCE_D
 target_compile_options(error_codes PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME error_codes COMMAND error_codes)
 
+# unresolved_import: the import dispatcher's last branch (no lifted export, no
+# handler) through the function it calls, hle::unresolved_import. Pins the code
+# -- CELL_ENOSYS 0x80010003, not the predecessor's 0x8001003F sentinel -- the
+# once-per-slot naming with its module::name, NID and lr, and the count, which
+# must equal the number of log lines. Takes no guest memory on purpose: this
+# branch must not be able to write into a caller structure.
+add_executable(unresolved_import tests/unresolved_import.cpp runtime/src/hle_unresolved.cpp
+               runtime/src/log.cpp runtime/src/host.cpp)
+target_include_directories(unresolved_import PRIVATE runtime/include)
+target_compile_options(unresolved_import PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME unresolved_import COMMAND unresolved_import)
+
 # error_codes_ref: the same name-to-value comparison as the table above, run
 # against refs/rpcs3 instead of a frozen copy, and extended to the constants that
 # live in a .cpp anonymous namespace (runtime/src/lv2/fs.cpp, prx.cpp) which a
