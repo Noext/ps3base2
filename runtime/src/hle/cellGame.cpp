@@ -77,17 +77,11 @@ bool g_perm_init = false;
 void write_size(uint32_t ea, int32_t free_kb, int32_t size_kb, int32_t sys_kb) {
     /* CellGameContentSize { be s32 hddFreeSizeKB; be s32 sizeKB; be s32 sysSizeKB; }
      * refs/.../cellGame.h:160-165. */
-    /* The twelve bytes are written even when the extent guard refuses, and
-     * that is deliberate: the guest reads this structure after every
-     * cellGameBootCheck and branches on it. Measured on R&C 2, the A/B between
-     * the two binaries differs here first -- spurs-rc2 writes {41942656, -1, 4}
-     * unconditionally, and the title then calls cellGameGetParamString three
-     * times; with the guard in place nothing was written and the title took
-     * another path and parked. The console writes the structure; a title that
-     * passes a pointer it owns is not asking to be protected from it. The null
-     * case still returns, and the writes are three word stores at a mapped
-     * 4-aligned address in every configuration measured. */
-    if (!ea) return;
+    /* Both sides write {41942784, -1, 4} here; the value is not what made the
+     * R&C 2 A/B diverge (the naked return below was). The extent guard stays:
+     * it is what the HLE guard budget counts and what keeps a bad pointer from
+     * faulting in the first word store. */
+    if (!ea || !vm::range_mapped(ea, 12)) return;
     vm::write32(ea, static_cast<uint32_t>(free_kb));
     vm::write32(ea + 4, static_cast<uint32_t>(size_kb));
     vm::write32(ea + 8, static_cast<uint32_t>(sys_kb));
@@ -156,7 +150,12 @@ HLE_FUNC(cellGame, cellGameBootCheck) {
         p.guest_dir = "/dev_bdvd/PS3_GAME";
     }
 
-    if (!vm::range_mapped(type_ea, 4) || !vm::range_mapped(attr_ea, 4)) return;
+    /* A naked `return;` here left r3 as the handler's first argument (the
+     * type pointer), and the guest tests r3 == 0 -- measured on R&C 2, the
+     * title called cellGameGetParamString three times on spurs-rc2 and never
+     * on the merged tree, from the same call site (lr 0x010c35b8). */
+    if (!vm::range_mapped(type_ea, 4) || !vm::range_mapped(attr_ea, 4))
+        return ret(ctx, ERR_PARAM);
     vm::write32(type_ea, m.type);
     vm::write32(attr_ea, m.attributes);
     write_size(size_ea, HDD_FREE_SIZE_KB, SIZEKB_NOTCALC, 4);
