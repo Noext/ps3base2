@@ -470,6 +470,32 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
     ret(ctx, 0);
 }
 
+/* cellPadGetInfo( CellPadInfo* info ), refs/.../cellPad.cpp:900.
+ *
+ * Two things separate it from GetInfo2 and both are measured in
+ * scan/pad-remaining.json: the console memsets 648 bytes (GetInfo2 zeroes 124),
+ * and max_connect is the RAW value the title asked for -- 127 stays 127, where
+ * GetInfo2 clamps to 7. A title that loops on now_connect reads a real count now
+ * instead of its own uninitialised memory. */
+HLE_FUNC(sys_io, cellPadGetInfo) {
+    const uint32_t out = a32(ctx, 0);
+    if (!out || !vm::range_mapped(out, sysio::PAD_INFO_SIZE)) return ret(ctx, sysio::PAD_ERROR_INVALID_PARAMETER);
+
+    pgw::fill(out, 0, sysio::PAD_INFO_SIZE);
+    vm::write32(out + sysio::PAD_INFO_MAX_CONNECT, g_pad.max_connect);   /* raw */
+    vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
+    for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
+        vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
+        vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_CAPABILITY + i * 4, g_pad.capability(i));
+        vm::write32(out + sysio::PAD_INFO2_DEVICE_TYPE + i * 4, g_pad.device_type(i));
+    }
+    LOG_INFO("pad", "cellPadGetInfo max_connect %u (raw) now_connect %u", g_pad.max_connect,
+             g_pad.now_connect());
+    ret(ctx, 0);
+}
+
 /* cellPadGetData( u32 port_no, CellPadData* data ), refs/.../cellPad.cpp:695.
  *
  * CellPadData (refs/.../pad_types.h:354-358): s32 len, u16 button[64], 132 bytes.

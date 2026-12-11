@@ -312,6 +312,11 @@ constexpr uint32_t PAD_DATA_SIZE = 132;
 /* CellPadInfo2 (refs/.../cellPad.h:65-74): three u32 then four u32[7] arrays,
  * 12 + 112 = 124 bytes. cellPadGetInfo2 memsets sizeof(CellPadInfo2)
  * (refs/.../cellPad.cpp:974), which is the 124. */
+/* cellPadGetInfo's CellPadInfo is the same header as CellPadInfo2, but the
+ * console memsets 648 bytes for it (scan/pad-remaining.json), and max_connect
+ * is reported RAW there while GetInfo2 clamps it to 7. */
+constexpr uint32_t PAD_INFO_SIZE = 648;
+constexpr uint32_t PAD_INFO_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_MAX_CONNECT = 0;
 constexpr uint32_t PAD_INFO2_NOW_CONNECT = 4;
 constexpr uint32_t PAD_INFO2_SYSTEM_INFO = 8;

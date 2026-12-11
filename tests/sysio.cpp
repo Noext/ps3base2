@@ -244,6 +244,11 @@ int main() {
         CHECK(pad.port_setting[0] == sio::PAD_SETTING_PRESS_ON, "the PRESS bit was stored");
         CHECK(pad.set_port_setting(0, sio::PAD_SETTING_SENSOR_ON) == 0, "a second set succeeds");
         CHECK(pad.port_setting[0] == sio::PAD_SETTING_SENSOR_ON, "the PRESS bit was cleared by omission");
+        /* cellPadGetInfo zeroes 648 bytes and reports max_connect RAW, where
+         * GetInfo2 zeroes 124 and clamps to 7 (scan/pad-remaining.json). */
+        CHECK(sio::PAD_INFO_SIZE == 648, "CellPadInfo is 648 bytes for the memset");
+        CHECK(sio::PAD_INFO_MAX_CONNECT == 0 && sio::PAD_INFO2_MAX_CONNECT == 0,
+              "both structures put max_connect first");
         CHECK(pad.set_port_setting(127, 0) == sio::PAD_ERROR_INVALID_PARAMETER,
               "cellPadSetPortSetting(127,...) is INVALID_PARAMETER");
         CHECK(pad.set_port_setting(100, 0) == 0,
