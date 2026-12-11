@@ -28,18 +28,26 @@ INC="-I$SRC/generated -I$SRC -I$XWIN/crt/include -I$XWIN/sdk/include/ucrt -I$XWI
 INC="$INC -I$XWIN/sdk/include/um -I$XWIN/sdk/include/cppwinrt -I$XWIN/sdk/include/winrt"
 # clang-cl ignores -isystem (GCC syntax) and drops its argument, which then
 # looks like a source file to compile: "/I" is the switch clang-cl understands.
-INC="$INC /I$WGPU_DIR/include"
+INC="$INC -I$WGPU_DIR/include"
 
 mkdir -p "$OUT"
 FLAGS="--driver-mode=cl --target=x86_64-pc-windows-msvc -mcx16 /std:c++20 /EHsc /MT"
 FLAGS="$FLAGS /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /O2 /c"
 
 OBJS=
-for f in main our_app panel_gpu shellerr logfile; do
-    [ -f "$SRC/$f.cpp" ] || continue
-    clang $FLAGS $INC "$SRC/$f.cpp" /Fo:"$OUT/$f.obj"
+# Sources are compiled from PATHS RELATIVE to SRC (clang-cl on a
+# case-sensitive filesystem rejects absolute input paths with
+# "no input files" -- measured in Harbor). panel_dx is REQUIRED since
+# 0.8.130 (CopyResource path); module.g.cpp carries the activation
+# factory. 0.8.186 Grove.exe md5 0845fdddfd6024492440a292495929bb.
+cd "$SRC"
+for f in main our_app panel_gpu panel_dx shellerr logfile; do
+    [ -f "$f.cpp" ] || continue
+    clang $FLAGS $INC "$f.cpp" /Fo"$OUT/$f.obj"
     OBJS="$OBJS $OUT/$f.obj"
 done
+clang $FLAGS $INC generated/module.g.cpp /Fo"$OUT/module.obj"
+OBJS="$OBJS $OUT/module.obj"
 
 lld-link /nologo /SUBSYSTEM:WINDOWS,6.02 /ENTRY:wWinMainCRTStartup /MACHINE:X64 \
     /APPCONTAINER /OUT:"$OUT/Grove.exe" \
