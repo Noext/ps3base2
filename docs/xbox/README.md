@@ -3880,6 +3880,17 @@ tampon ring fait partie de la cle (un groupe cree avec un ring A ne sert plus av
 Compteurs justes : `n_obj_buffer` ne compte plus une reprise de pool comme une creation.
 Paquet 0.8.249, DLL 186cb6e8 : image propre validee a la TV par Maxime.
 
+### 5.117 Peau de CJ bleue : `texel_to_float` B8G8R8A8 (0.8.253)
+
+La peau de CJ etait la seule bleue (R/B mesure 0,62-0,80 ; les autres personnages 2,35-3,06,
+G inchange). Cause : les textures lineaires RSX 0x85 (A8R8G8B8) sont decodees par
+`texture_decode` en B,G,R,A (SWAP32), mais `texel_to_float` les lisait dans l ordre en les
+etiquetant R,G,B,A ; la texture RGBA8 uploadee avait donc R et B echanges. Les textures BC
+passent par `decode_bc`, qui produit deja du R,G,B,A nomme -> seuls les personnages/textures
+lineaires (CJ, compose par player.img) etaient touches. Correction : `out[0]=p[2]`,
+`out[2]=p[0]` (composantes nommees, comme la vue Vulkan B8G8R8A8), une branche, BC intacts.
+Preuve : capture en jeu apres 0.8.253, R/B de la peau 2,20 (brun) contre 0,62-0,80 avant.
+
 ### 5.116 `frontFace` non inverse : sol et personnages repares (0.8.251)
 
 Symptomes TV : personnages transparents (les yeux de CJ visibles a travers le crane vu de dos),
