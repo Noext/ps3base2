@@ -164,6 +164,14 @@ void fill_param(uint32_t param, const vfs::Psf& sfo) {
 
 std::string save_root() { return vfs::host_path("/dev_hdd0/home/00000001/savedata"); }
 
+/* The account directory for a guest user id, as the 8-digit decimal the console
+ * uses (home/00000001). Two accounts must not share one save slot. */
+std::string user_dir(uint32_t user) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%08u", user ? user : 1u);
+    return buf;
+}
+
 int64_t file_time(const std::string& path, int which) {
     struct _stat64 st{};
     if (_stat64(path.c_str(), &st)) return 0;
@@ -316,7 +324,56 @@ int32_t file_op(const Op& op, uint32_t fs, uint32_t fg) {
  * TWO arguments -- cbResult first, doneGet second
  * (refs/.../cellSaveData.h:335) -- and cbResult is cleared except for the
  * caller's userdata (cellSaveData.cpp:1251-1255). */
-void call_done(const Op& op, int32_t override_exc = -1) {
+/* Enumerate the saves this title may see: valid directory name, a readable
+ * PARAM.SFO carrying a valid SAVEDATA_DIRECTORY, the prefix filter, then the
+ * sort the caller asked for. Shared by LIST_DELETE and LIST_SAVE so the two
+ * cannot drift apart. */
+void enumerate_saves(const std::string& root, const std::vector<std::string>& prefixes,
+                     uint32_t sort_type, uint32_t sort_order, std::vector<savedata::Entry>& entries) {
+    std::error_code ec;
+    for (const auto& de : fsys::directory_iterator(root, ec)) {
+        if (!de.is_directory()) continue;
+        const std::string name = de.path().filename().string();
+        if (!savedata::is_valid_dir_name(name)) continue;
+        if (!savedata::name_matches(name, prefixes)) continue;
+
+        /* RPCS3 reads SAVEDATA_DIRECTORY / SAVEDATA_LIST_PARAM out of the
+         * entry's own PARAM.SFO and skips it when the SFO is empty or the
+         * directory field is invalid (cellSaveData.cpp:872-899), instead of
+         * listing whatever name the directory happens to have. */
+        vfs::Psf sfo;
+        if (!sfo.load(de.path().string() + "/PARAM.SFO") || sfo.strings.empty()) {
+            LOG_WARN("savedata", "list: '%s' has no readable PARAM.SFO, skipped", name.c_str());
+            continue;
+        }
+        const std::string dir_name = sfo.str("SAVEDATA_DIRECTORY");
+        if (!savedata::is_valid_dir_name(dir_name)) {
+            LOG_WARN("savedata", "list: '%s' has invalid SAVEDATA_DIRECTORY '%s', skipped",
+                     name.c_str(), dir_name.c_str());
+            continue;
+        }
+        savedata::Entry e;
+        e.dir_name = dir_name;
+        e.has_sfo = true;   /* the policy picks only entries a title can load */
+        e.escaped = name;
+        e.list_param = sfo.str("SAVEDATA_LIST_PARAM");
+        e.title = sfo.str("TITLE");
+        e.subtitle = sfo.str("SUB_TITLE");
+        for (const auto& f : fsys::directory_iterator(de.path(), ec)) {
+            if (!f.is_regular_file()) continue;
+            if (savedata::is_system_file(f.path().filename().string())) continue;
+            e.size += f.file_size(ec);
+        }
+        /* RPCS3 uses the directory's own mtime for sorting
+         * (cellSaveData.cpp:908-910). */
+        struct _stat64 st {};
+        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
+        entries.push_back(std::move(e));
+    }
+    savedata::sort_entries(entries, sort_type, sort_order);
+}
+
+void call_done(const Op& op, int32_t override_exc = -1, int32_t known_size_kb = -1) {
     if (!op.func_done) return;
     if (!g_scratch || !vm::range_mapped(op.func_done, 4)) {
         LOG_WARN("savedata", "'%s' funcDone 0x%08x is not callable", op.dir_name.c_str(), op.func_done);
@@ -333,6 +390,9 @@ void call_done(const Op& op, int32_t override_exc = -1) {
     }
     savedata::DoneGet d = savedata::done_of(had_dir, op.dir_name, sizes);
     if (override_exc >= 0) d.exc_result = override_exc;
+    /* A caller that removed the directory has already measured it; the scan
+     * above would see nothing and report sizeKB 0. */
+    if (known_size_kb >= 0) d.size_kb = known_size_kb;
 
     const uint32_t dg = g_scratch + DONE_GET;
     const uint32_t cb = g_scratch + CB_RESULT;
@@ -385,11 +445,22 @@ int32_t run_op(Op& op) {
      * file callback must NOT run. The old body carried on regardless, which is
      * the other half of the LEGO boot discrepancy -- the title said "done" and
      * we called funcFile anyway. Measured on the title: funcStat returns 1. */
-    if (!savedata::stat_continues(result)) {
+    switch (savedata::stat_outcome(result)) {
+    case savedata::StatOutcome::Last:
         LOG_INFO("savedata", "'%s' stat callback ended the operation (result %d) -> OK",
                  op.dir_name.c_str(), result);
         call_done(op);
         return 0;
+    case savedata::StatOutcome::Error:
+        /* 2 is the file callback's OK_LAST_NOCONFIRM, not the stat callback's
+         * "last" (cellSaveData.cpp:1697-1707); a negative result is an error.
+         * Both must reach the title as CBRESULT, with the errDialog path. */
+        LOG_WARN("savedata", "'%s' stat callback result %d is not OK_NEXT/OK_LAST", op.dir_name.c_str(),
+                 result);
+        report_cbresult(op, ERR_CBRESULT);
+        return ERR_CBRESULT;
+    case savedata::StatOutcome::Next:
+        break;
     }
     /* Now that the title has been consulted, an absent save is the answer
      * refs/.../cellSaveData.cpp:2340 gives too -- but only for a LOAD. */
@@ -680,6 +751,11 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
 
     call_guest(ctx, func_fixed, cb, list_get, fixed_set);
     const int32_t fixed_result = static_cast<int32_t>(vm::read32(cb));
+    LOG_INFO("savedata", "ListAutoLoad: funcFixed returned %d with %zu savedata", fixed_result,
+             names.size());
+    /* funcFixed returning OK_NEXT plus a chosen dirName means "the user picked
+     * one"; with no saves there is nothing to pick and the firmware reports
+     * NODATA. */
     std::string chosen_name;
     if (fixed_result == CB_OK_NEXT) {
         const uint32_t chosen = vm::read32(fixed_set + 0x0);
@@ -689,13 +765,15 @@ int32_t list_auto_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
              fixed_result, names.size(), chosen_name.c_str());
 
     /* The stat callback belongs to this operation exactly as it does to the
-     * single-save load (refs/.../cellSaveData.cpp:1694): with no save on disk
-     * the firmware still hands the title a statGet marked isNew, and a title
-     * that answers OK_LAST means "nothing to load, done" -- the call then
-     * returns CELL_OK, not NODATA. Measured on this title: skipping the
-     * callback sent the game down the NODATA path, and one frame later it used
-     * a transition registry its own UI init had never created (SIGSEGV at
-     * guest 0x8 in f_0089fd80, docs/dev/0005). */
+     * single-save load (refs/.../cellSaveData.cpp:1694): with no save on disk the
+     * firmware still hands the title a statGet marked isNew, and a title that
+     * answers OK_LAST means "nothing to load, done" -- the call then returns
+     * CELL_OK, not NODATA. Fiche scan/savedata-variants-impl.md.
+     *
+     * Measured on LEGO Marvel's Avengers (lego-rt, commit 22e4f768): skipping
+     * this callback sent the title down the NODATA path and, one frame later, it
+     * used a transition registry its own UI init had never created -- SIGSEGV at
+     * guest 0x8. The behaviour is the console's, not that title's. */
     const uint32_t sg = g_scratch + STAT_GET;
     const uint32_t ss = g_scratch + STAT_SET;
     Op stat_op{ctx, chosen_name.empty() ? prefix : chosen_name, std::string(), set_buf, func_stat,
@@ -750,9 +828,9 @@ HLE_FUNC(cellSysutil, cellSaveDataListAutoLoad) {
              "ListAutoLoad version 0x%x errDialog 0x%x setList 0x%08x setBuf 0x%08x "
              "funcFixed 0x%08x funcStat 0x%08x funcFile 0x%08x userdata 0x%x",
              version, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file, stack_userdata);
-    if (!set_list || !set_buf || !func_fixed || !func_stat)
-        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
-    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file, stack_userdata));
+    if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file,
+                               stack_userdata));
 }
 HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
     const uint32_t version = a32(ctx, 0);
@@ -763,7 +841,11 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
     const uint32_t func_fixed = a32(ctx, 5);
     const uint32_t func_stat = a32(ctx, 6);
     const uint32_t func_file = a32(ctx, 7);
-    const uint32_t container = a32(ctx, 8);
+    /* TEN arguments: container is the 9th (stack sp+0x70) and userdata the
+     * 10th (sp+0x78), both as big-endian doublewords. a32(ctx,8) is r11, which
+     * is not an argument at all (scan/savedata-variants-impl.md:100). */
+    const uint32_t sp_now = static_cast<uint32_t>(ctx.gpr[1]);
+    const uint32_t container = static_cast<uint32_t>(vm::read64(sp_now + 0x70) & 0xffffffffu);
     (void)err_dialog;
     (void)container;
     /* The tenth argument is a STACK argument under the PPU ABI, not a register
@@ -772,17 +854,16 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListAutoLoad) {
      * not an argument at all, and reading 32 bits at slot+0 returns the HIGH
      * half of the doubleword the title stores on big-endian POWER. RPCS3 reads
      * the whole be_t<u64> and keeps the low bits. */
-    const uint32_t sp_now = static_cast<uint32_t>(ctx.gpr[1]);
     const uint32_t stack_userdata =
-        static_cast<uint32_t>(vm::read64(sp_now + 0x70) & 0xffffffffu);
+        static_cast<uint32_t>(vm::read64(sp_now + 0x78) & 0xffffffffu);
     LOG_INFO("savedata",
              "UserListAutoLoad version 0x%x user %u errDialog 0x%x setList 0x%08x setBuf 0x%08x "
              "funcFixed 0x%08x funcStat 0x%08x funcFile 0x%08x userdata 0x%x",
              version, user, err_dialog, set_list, set_buf, func_fixed, func_stat, func_file,
              stack_userdata);
-    if (!set_list || !set_buf || !func_fixed || !func_stat)
-        return ret(ctx, static_cast<int32_t>(ERR_PARAM));
-    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file, stack_userdata));
+    if (!set_list || !set_buf || !func_fixed) return ret(ctx, static_cast<int32_t>(ERR_PARAM));
+    ret(ctx, list_auto_load_op(ctx, save_root(), set_list, set_buf, func_fixed, func_stat, func_file,
+                               stack_userdata));
 }
 
 /* cellSaveDataUserAutoSave(version, userId, dirName, errDialog, setBuf,
@@ -805,10 +886,12 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoSave) {
     const uint32_t func_stat = a32(ctx, 5);
     const uint32_t func_file = a32(ctx, 6);
     const uint32_t container = a32(ctx, 7);
-    /* Argument 9 onward lives on the caller's stack, above the frame header. */
-    /* 9th argument (userdata) is at sp+0x70, not sp+0x60: see the note in
-     * cellSaveDataUserAutoLoad. */
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    /* 9th argument (userdata) is on the stack at sp+0x70, and the title stores
+     * it as a big-endian doubleword: read32(sp+0x70) took the HIGH half (always
+     * 0), so funcList/funcStat/funcDone received a null userdata
+     * (scan/savedata-variants-impl.md:99). Read the doubleword, keep the low. */
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
 
     std::string name = gstr(dir_name_ea, 32);
     LOG_INFO("savedata",
@@ -999,16 +1082,277 @@ HLE_FUNC(cellSysutil, cellSaveDataUserAutoLoad) {
  *      available and returns CELL_CANCEL (:1283-1286). That is what happens
  *      here -- CELL_CANCEL, named in the log, never CELL_OK, because no
  *      directory was removed. */
+/* cellSaveDataListSave2(version, setList, setBuf, funcList, funcStat,
+ *                       funcFile, container, userdata)
+ * Fiche docs/conformite/scan/savedata-listsave.json et
+ * scan/savedata-variants.json.
+ *
+ * The console shows the list, asks which entry to overwrite, confirms, then runs
+ * the stat/file callbacks. This runtime has no browser, so it takes the default
+ * choice of docs/conformite/decisions/ui-systeme.md: the entry the title put in
+ * fixedList, otherwise the most recent usable save. With no save at all the
+ * console would offer "new save" (listSet->newData); that path needs the newData
+ * layout, so it answers CELL_CANCEL (1) -- the console's own answer with no
+ * dialogue -- instead of inventing a directory name.
+ *
+ * The stat/file sequence is run_op's, unchanged: funcStat first (it may refuse),
+ * then funcFile per file, then funcDone. */
+int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
+                          uint32_t set_buf, uint32_t func_choice, uint32_t func_stat,
+                          uint32_t func_file, uint32_t userdata, bool save) {
+    const uint32_t func_list = func_choice;
+
+
+    if (!set_list || !set_buf || !func_list || !func_stat || !func_file) return ERR_PARAM;
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
+        return ERR_PARAM;
+
+    std::unique_lock<std::mutex> lk(g_lock);
+    if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
+    if (!g_scratch) return ERR_ACCESS;
+
+    const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    const uint32_t sort_type = vm::read32(set_list + 0x0);
+    const uint32_t sort_order = vm::read32(set_list + 0x4);
+    const uint32_t prefix_ea = vm::read32(set_list + 0x8);
+    const std::string raw_prefix = prefix_ea ? gstr(prefix_ea, savedata::PREFIX_SIZE) : std::string();
+    const std::vector<std::string> prefixes =
+        savedata::effective_prefixes(raw_prefix, false /* the asterisk rule is LIST_DELETE only */,
+                                     title_id);
+
+    std::vector<savedata::Entry> entries;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
+
+    const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
+    const uint32_t buf_size = vm::read32(set_buf + 0x20);
+    const uint32_t buf = vm::read32(set_buf + 0x24);
+    const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
+    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    for (uint32_t i = 0; i < listing.dir_list_num; i++) {
+        const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
+        if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
+        pgw::fill(at, 0, savedata::DIR_LIST_SIZE);
+        put_str(at + 0x00, entries[i].dir_name, savedata::DIRNAME_SIZE);
+        pgw::write(at + 0x20, entries[i].list_param.data(),
+                   std::min<size_t>(entries[i].list_param.size(), 8));
+    }
+
+    const uint32_t cb = g_scratch + CB_RESULT;
+    const uint32_t list_get = cb + 0x40;
+    const uint32_t list_set = list_get + 0x60;
+    pgw::fill(list_get, 0, 0x60);
+    pgw::fill(list_set, 0, 0x18);
+    vm::write32(list_get + 0x0, listing.dir_num);
+    vm::write32(list_get + 0x4, listing.dir_list_num);
+    vm::write32(list_get + 0x8, buf);
+    vm::write32(list_set + 0x0, 0);   /* focusPosition: first row */
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, userdata);
+    call_guest(ctx, func_list, cb, list_get, list_set);
+    const int32_t list_result = static_cast<int32_t>(vm::read32(cb));
+    LOG_INFO("savedata", "cellSaveDataListSave2: funcList returned %d, %u listed", list_result,
+             listing.dir_list_num);
+    if (list_result != savedata::CBRESULT_OK_NEXT) {
+        if (list_result == savedata::CBRESULT_OK_LAST ||
+            list_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
+            return 0;
+        return ERR_CBRESULT;
+    }
+
+    /* The title's selection, else the default choice. */
+    std::string dir_name;
+    const uint32_t fixed_num = vm::read32(list_set + 0x08);
+    const uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    if (fixed_num > 0 && fixed_list && vm::range_mapped(fixed_list, savedata::DIR_LIST_SIZE)) {
+        const std::string n = gstr(fixed_list, savedata::DIRNAME_SIZE);
+        if (savedata::is_valid_dir_name(n)) dir_name = n;
+    }
+    const char* ui = std::getenv("PS3BASE_UI");
+    const bool cancel_ui = ui && std::string(ui) == "cancel";
+    if (dir_name.empty() && savedata::ui_policy_from(cancel_ui) == savedata::UiPolicy::Default) {
+        const int pick = savedata::newest_usable(entries);
+        if (pick >= 0) {
+            dir_name = entries[pick].dir_name;
+            LOG_INFO("savedata", "cellSaveDataListSave2: UI default -> newest '%s' (mtime %lld)",
+                     dir_name.c_str(), static_cast<long long>(entries[pick].mtime));
+        }
+    }
+    if (dir_name.empty()) {
+        LOG_INFO("savedata",
+                 "cellSaveDataListSave2: no selection and no usable save; creating a new entry needs "
+                 "listSet->newData, which this runtime does not do yet -> CELL_CANCEL (1)");
+        return 1;
+    }
+
+    Op op{ctx, dir_name, root + "/" + dir_name, set_buf, func_stat, func_file, userdata, save, 0};
+    lk.unlock();   /* run_op takes the same lock */
+    const int32_t rc = run_op(op);
+    LOG_INFO("savedata", "list %s '%s' -> 0x%08x", save ? "save" : "load", dir_name.c_str(),
+             static_cast<uint32_t>(rc));
+    return rc;
+}
+
+/* FIXED / AUTO save: the title's funcFixed names the entry itself, so there is
+ * no browser and no default pick -- the console writes it straight.
+ * Fiche docs/conformite/scan/savedata-fixed-impl.md:
+ *   funcFixed(cbResult, CellSaveDataListGet*, CellSaveDataFixedSet*)
+ *   FixedSet: dirName 0x00 (pointer, the TITLE writes it), newIcon 0x04,
+ *             option 0x08, size 0x0C.
+ * dirName NULL -> PARAM 26, empty -> 28, invalid characters or a leading '_' ->
+ * 27. A valid name that is not on disk is CREATED (isNewData comes from the SFO,
+ * not from the listing). */
+int32_t fixed_save_op(ppu::Context& ctx, const std::string& root, uint32_t set_list,
+                      uint32_t set_buf, uint32_t func_fixed, uint32_t func_stat,
+                      uint32_t func_file, uint32_t userdata) {
+    if (!set_list || !set_buf || !func_fixed || !func_stat || !func_file) return ERR_PARAM;
+    if (!vm::range_mapped(set_list, savedata::SET_LIST_SIZE) || !vm::range_mapped(set_buf, 0x28))
+        return ERR_PARAM;
+
+    std::unique_lock<std::mutex> lk(g_lock);
+    if (!g_scratch) g_scratch = vm::alloc(vm::Region::Stack, SCRATCH_SIZE, 0x100);
+    if (!g_scratch) return ERR_ACCESS;
+
+    const std::string title_id = vfs::disc_sfo().str("TITLE_ID");
+    const uint32_t sort_type = vm::read32(set_list + 0x0);
+    const uint32_t sort_order = vm::read32(set_list + 0x4);
+    const uint32_t prefix_ea = vm::read32(set_list + 0x8);
+    const std::string raw_prefix = prefix_ea ? gstr(prefix_ea, savedata::PREFIX_SIZE) : std::string();
+    const std::vector<std::string> prefixes =
+        savedata::effective_prefixes(raw_prefix, false, title_id);
+    std::vector<savedata::Entry> entries;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
+
+    const uint32_t dir_list_max = vm::read32(set_buf + 0x0);
+    const uint32_t buf_size = vm::read32(set_buf + 0x20);
+    const uint32_t buf = vm::read32(set_buf + 0x24);
+    const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
+    if (listing.clear_buffer && buf && buf_size) pgw::fill(buf, 0, buf_size);
+    for (uint32_t i = 0; i < listing.dir_list_num; i++) {
+        const uint32_t at = buf + i * savedata::DIR_LIST_SIZE;
+        if (!vm::range_mapped(at, savedata::DIR_LIST_SIZE)) break;
+        pgw::fill(at, 0, savedata::DIR_LIST_SIZE);
+        put_str(at + 0x00, entries[i].dir_name, savedata::DIRNAME_SIZE);
+    }
+
+    const uint32_t cb = g_scratch + CB_RESULT;
+    const uint32_t list_get = cb + 0x40;
+    const uint32_t fixed_set = list_get + 0x60;
+    pgw::fill(list_get, 0, 0x60);
+    pgw::fill(fixed_set, 0, 0x0C);
+    vm::write32(list_get + 0x0, listing.dir_num);
+    vm::write32(list_get + 0x4, listing.dir_list_num);
+    vm::write32(list_get + 0x8, buf);
+    pgw::fill(cb, 0, 0x20);
+    vm::write32(cb + 0x10, userdata);
+    call_guest(ctx, func_fixed, cb, list_get, fixed_set);
+    const int32_t fixed_result = static_cast<int32_t>(vm::read32(cb));
+    if (fixed_result != savedata::CBRESULT_OK_NEXT) {
+        if (fixed_result == savedata::CBRESULT_OK_LAST ||
+            fixed_result == savedata::CBRESULT_OK_LAST_NOCONFIRM)
+            return 0;
+        return ERR_CBRESULT;
+    }
+
+    const uint32_t name_ea = vm::read32(fixed_set + 0x00);
+    if (!name_ea) {
+        LOG_WARN("savedata", "fixed: funcFixed wrote no dirName -> PARAM 26");
+        return ERR_PARAM;
+    }
+    const std::string name = gstr(name_ea, savedata::DIRNAME_SIZE);
+    if (name.empty()) {
+        LOG_WARN("savedata", "fixed: funcFixed wrote an empty dirName -> PARAM 28");
+        return ERR_PARAM;
+    }
+    if (!savedata::is_valid_dir_name(name)) {
+        LOG_WARN("savedata", "fixed: '%s' is not a valid dir name -> PARAM 27", name.c_str());
+        return ERR_PARAM;
+    }
+
+    Op op{ctx, name, root + "/" + name, set_buf, func_stat, func_file, userdata, true, 0};
+    lk.unlock();
+    const int32_t rc = run_op(op);
+    LOG_INFO("savedata", "fixed save '%s' -> 0x%08x", name.c_str(), static_cast<uint32_t>(rc));
+    return rc;
+}
+
+/* cellSaveDataFixedSave2: EIGHT arguments, userdata in r10. */
+HLE_FUNC(cellSysutil, cellSaveDataFixedSave2) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    ret(ctx, fixed_save_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
+                           a32(ctx, 5), a32(ctx, 7)));
+}
+
+/* cellSaveDataListAutoSave(version, errDialog, setList, setBuf, funcFixed,
+ *                          funcStat, funcFile, container, userdata): NINE
+ * arguments, userdata is the low half of the doubleword at sp+0x70. */
+HLE_FUNC(cellSysutil, cellSaveDataListAutoSave) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    ret(ctx, fixed_save_op(ctx, save_root(), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
+                           a32(ctx, 6), userdata));
+}
+
+/* cellSaveDataListSave2(version, setList, setBuf, funcList, funcStat, funcFile,
+ *                       container, userdata): EIGHT arguments, userdata in r10. */
+HLE_FUNC(cellSysutil, cellSaveDataListSave2) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    ret(ctx, list_save_load_op(ctx, save_root(), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), true));
+}
+
+/* cellSaveDataUserListSave(version, userId, errDialog, setList, setBuf, funcList,
+ *                          funcStat, funcFile, userdata): NINE arguments. userId in
+ * r4, so every later argument shifts by one, and userdata is the 9th -- the low
+ * half of the big-endian doubleword at sp+0x70 (scan/savedata-variants-impl.md). */
+HLE_FUNC(cellSysutil, cellSaveDataUserListSave) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    const uint32_t user = a32(ctx, 1);
+    const std::string guest_home = std::string("/dev_hdd0/home/") + user_dir(user);
+    /* A non-zero user id names an account that must EXIST: the console answers
+     * NOUSER before any callback (audit/userlist-review.md, RPCS3 :836-839).
+     * With no account directory we used to call funcList with an empty list and
+     * then CELL_CANCEL, which a title reads as "the player cancelled". */
+    if (user != 0) {
+        std::error_code ec;
+        if (!fsys::exists(vfs::host_path(guest_home), ec)) {
+            LOG_WARN("savedata", "UserListSave: user 0x%x has no account -> NOUSER", user);
+            return ret(ctx, savedata::ERR_NOUSER);
+        }
+    }
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(guest_home + "/savedata"), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 6), userdata, true));
+}
+
+/* cellSaveDataUserListLoad: same shape, the LOAD path. */
+HLE_FUNC(cellSysutil, cellSaveDataUserListLoad) {
+    if (a32(ctx, 0) > 1) return ret(ctx, ERR_PARAM);
+    const uint32_t userdata =
+        static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
+    const uint32_t user = a32(ctx, 1);
+    const std::string guest_home = std::string("/dev_hdd0/home/") + user_dir(user);
+    if (user != 0) {
+        std::error_code ec;
+        if (!fsys::exists(vfs::host_path(guest_home), ec)) {
+            LOG_WARN("savedata", "UserListLoad: user 0x%x has no account -> NOUSER", user);
+            return ret(ctx, savedata::ERR_NOUSER);
+        }
+    }
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(guest_home + "/savedata"), a32(ctx, 2), a32(ctx, 3),
+                               a32(ctx, 4), a32(ctx, 5), a32(ctx, 6), userdata, false));
+}
+
 HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     const uint32_t set_list = a32(ctx, 0);
     const uint32_t set_buf = a32(ctx, 1);
     const uint32_t func_list = a32(ctx, 2);
     const uint32_t func_done = a32(ctx, 3);
     const uint32_t container = a32(ctx, 4);
-    /* The 7th argument (userdata) is the first stack argument: the PPU ABI puts
-     * it at sp+0x70 (refs/.../PPUThread.cpp:3251 get_stack_arg returns
-     * gpr[1] + 0x30 + 8*(i-1)), never in a register. */
-    const uint32_t userdata = vm::read32(static_cast<uint32_t>(ctx.gpr[1]) + 0x70);
+    /* SIX arguments: userdata is r9 (a32 index 5). Reading sp+0x70 here took the
+     * seventh, which belongs to the caller (scan/savedata-variants-impl.md). */
+    const uint32_t userdata = a32(ctx, 5);
 
     LOG_INFO("savedata",
              "cellSaveDataListDelete(setList 0x%08x setBuf 0x%08x funcList 0x%08x "
@@ -1066,46 +1410,8 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
         savedata::effective_prefixes(raw_prefix, true /* asterisk rule: LIST_DELETE only */, title_id);
 
     std::vector<savedata::Entry> entries;
-    std::error_code ec;
-    for (const auto& de : fsys::directory_iterator(root, ec)) {
-        if (!de.is_directory()) continue;
-        const std::string name = de.path().filename().string();
-        if (!savedata::is_valid_dir_name(name)) continue;
-        if (!savedata::name_matches(name, prefixes)) continue;
+    enumerate_saves(root, prefixes, sort_type, sort_order, entries);
 
-        /* RPCS3 reads SAVEDATA_DIRECTORY / SAVEDATA_LIST_PARAM out of the
-         * entry's own PARAM.SFO and skips it when the SFO is empty or the
-         * directory field is invalid (cellSaveData.cpp:872-899), instead of
-         * listing whatever name the directory happens to have. */
-        vfs::Psf sfo;
-        if (!sfo.load(de.path().string() + "/PARAM.SFO") || sfo.strings.empty()) {
-            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' has no readable PARAM.SFO, skipped", name.c_str());
-            continue;
-        }
-        const std::string dir_name = sfo.str("SAVEDATA_DIRECTORY");
-        if (!savedata::is_valid_dir_name(dir_name)) {
-            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' has invalid SAVEDATA_DIRECTORY '%s', skipped",
-                     name.c_str(), dir_name.c_str());
-            continue;
-        }
-        savedata::Entry e;
-        e.dir_name = dir_name;
-        e.escaped = name;
-        e.list_param = sfo.str("SAVEDATA_LIST_PARAM");
-        e.title = sfo.str("TITLE");
-        e.subtitle = sfo.str("SUB_TITLE");
-        for (const auto& f : fsys::directory_iterator(de.path(), ec)) {
-            if (!f.is_regular_file()) continue;
-            if (savedata::is_system_file(f.path().filename().string())) continue;
-            e.size += f.file_size(ec);
-        }
-        /* RPCS3 uses the directory's own mtime for sorting
-         * (cellSaveData.cpp:908-910). */
-        struct _stat64 st {};
-        if (_stat64(de.path().c_str(), &st) == 0) e.mtime = static_cast<int64_t>(st.st_mtime);
-        entries.push_back(std::move(e));
-    }
-    savedata::sort_entries(entries, sort_type, sort_order);
 
     const savedata::Listing listing = savedata::count_listing(entries, dir_list_max);
     LOG_INFO("savedata",
@@ -1166,36 +1472,126 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
      * entry (cellSaveData.cpp:1230-1257). A title that put a fixed list here
      * expects the deletion; answering CELL_CANCEL is the "no browser" answer
      * and is only correct when nothing was selected. */
-    const uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    uint32_t fixed_list = vm::read32(list_set + 0x0C);
+    uint32_t fixed_num = fixed_list_num;
+    /* The default choice, when nothing was preselected. Kept OUT of the
+     * caller's dirList buffer: that buffer is the listing the title may read
+     * again, and overwriting entry 0 with a selection would change what it
+     * sees. */
+    std::string pick_name;
     if (savedata::delete_selection(fixed_list_num) == savedata::DeleteSelection::Cancel) {
-        LOG_WARN("savedata",
-                 "cellSaveDataListDelete: list filled, funcList chose nothing, no browser here to choose "
-                 "-> CELL_CANCEL (1)");
-        return ret(ctx, 1);
+        /* No explicit selection and no window: take the default choice, the
+         * most recent usable save (decision
+         * docs/conformite/decisions/ui-systeme.md). PS3BASE_UI=cancel restores
+         * the console's headless CELL_CANCEL. */
+        const char* ui = std::getenv("PS3BASE_UI");
+        const bool cancel_ui = ui && std::string(ui) == "cancel";
+        if (savedata::ui_policy_from(cancel_ui) == savedata::UiPolicy::Cancel) {
+            LOG_INFO("savedata", "cellSaveDataListDelete: PS3BASE_UI=cancel -> CELL_CANCEL (1)");
+            return ret(ctx, 1);
+        }
+        const int pick = savedata::newest_usable(entries);
+        if (pick < 0) {
+            LOG_INFO("savedata",
+                     "cellSaveDataListDelete: no selection and no usable save -> CELL_CANCEL (1)");
+            return ret(ctx, 1);
+        }
+        LOG_INFO("savedata",
+                 "cellSaveDataListDelete: UI default -> newest '%s' (mtime %lld)",
+                 entries[pick].dir_name.c_str(), static_cast<long long>(entries[pick].mtime));
+        pick_name = entries[pick].dir_name;
+        fixed_num = 1;
     }
-    if (!fixed_list || !vm::range_mapped(fixed_list, fixed_list_num * savedata::DIR_LIST_SIZE)) {
+    if (pick_name.empty() &&
+        (!fixed_list || !vm::range_mapped(fixed_list, fixed_num * savedata::DIR_LIST_SIZE))) {
         LOG_WARN("savedata", "cellSaveDataListDelete -> PARAM (fixedList 0x%08x not readable for %u entries)",
-                 fixed_list, fixed_list_num);
+                 fixed_list, fixed_num);
         return ret(ctx, ERR_PARAM);
     }
 
+    /* fixedList is a PRESELECTION, not a deletion order: the console filters
+     * the list with it, then shows the browser, then asks for confirmation
+     * (cellSaveData.cpp:1230-1257 -- delete_save runs after the dialog, not
+     * before). This runtime has no browser and no modal confirm, so deleting
+     * here would destroy saves nobody agreed to delete, and answering CELL_OK
+     * for it would be the fake success the depot forbids. The default answer is
+     * therefore the same as with no selection: CELL_CANCEL, nothing removed.
+     * PS3BASE_SAVEDATA_DELETE=1 turns the actual deletion on for a measurement;
+     * it is off unless a human asks for it. */
+    static const bool delete_enabled = std::getenv("PS3BASE_SAVEDATA_DELETE") != nullptr;
+    const char* delete_only_env = std::getenv("PS3BASE_SAVEDATA_DELETE_ONLY");
+    const std::string delete_only = delete_only_env ? delete_only_env : std::string();
+    if (!delete_enabled) {
+        LOG_WARN("savedata",
+                 "cellSaveDataListDelete: %u preselected save(s), no confirmation dialog in this runtime, "
+                 "nothing deleted -> CELL_CANCEL (1). Set PS3BASE_SAVEDATA_DELETE=1 to delete them.",
+                 fixed_list_num);
+        return ret(ctx, 1);
+    }
+
     uint32_t deleted = 0;
-    for (uint32_t i = 0; i < fixed_list_num; i++) {
-        const std::string dir_name = gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE);
-        if (dir_name.empty()) continue;
+    for (uint32_t i = 0; i < fixed_num; i++) {
+        const std::string dir_name =
+            pick_name.empty() ? gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE)
+                              : pick_name;
+        /* The name comes from guest memory and is about to be appended to a
+         * path, so it is validated with the same rule the listing uses: A-Z,
+         * 0-9, '-' and '_', 1..31 characters, not starting with '_'
+         * (savedata_hle.h is_valid_dir_name). Without this, ".." or "A/B"
+         * would let a title delete outside its own save directory. */
+        if (!savedata::is_valid_dir_name(dir_name)) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: fixedList entry %u '%s' is not a valid dir name",
+                     i, dir_name.c_str());
+            continue;
+        }
+        /* A deletion is never implied: the name must be the one the operator
+         * named in PS3BASE_SAVEDATA_DELETE_ONLY, AND one this call enumerated
+         * under its own prefix and title id. */
+        const bool enumerated = std::any_of(entries.begin(), entries.end(),
+                                            [&](const savedata::Entry& e) { return e.dir_name == dir_name; });
+        if (!savedata::delete_allowed(delete_enabled, delete_only, dir_name)) {
+            LOG_INFO("savedata",
+                     "cellSaveDataListDelete: '%s' not deleted -- PS3BASE_SAVEDATA_DELETE_ONLY names '%s'",
+                     dir_name.c_str(), delete_only.c_str());
+            continue;
+        }
+        if (!enumerated) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' was not in this list, refused", dir_name.c_str());
+            continue;
+        }
         const std::string dir = root + "/" + dir_name;
         std::error_code dec;
         const bool present = fsys::exists(dir, dec);
-        if (present) fsys::remove_all(dir, dec);
+
+        /* The done structure reports the size of what was deleted, so it is
+         * measured BEFORE remove_all -- read after it, done_of sees no
+         * directory and reports NODATA with sizeKB 0. */
+        std::vector<uint64_t> sizes;
+        if (present) {
+            for (const auto& de : fsys::directory_iterator(dir, dec)) {
+                std::error_code fe;
+                if (de.is_regular_file(fe)) sizes.push_back(de.file_size(fe));
+            }
+        }
+        const int32_t size_kb = savedata::size_kb_of(sizes);
         Op dop{ctx, dir_name, dir, 0, 0, 0, userdata, false, 0};
         dop.func_done = func_done;
-        call_done(dop, present ? 0 : ERR_NODATA);
-        if (present && !dec) deleted++;
+        if (present) fsys::remove_all(dir, dec);
+        if (!present) {
+            call_done(dop, ERR_NODATA);
+        } else if (dec) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: '%s' could not be removed: %s", dir_name.c_str(),
+                     dec.message().c_str());
+            call_done(dop, ERR_CBRESULT, size_kb);
+        } else {
+            call_done(dop, 0, size_kb);
+            deleted++;
+        }
         LOG_INFO("savedata", "cellSaveDataListDelete: '%s' %s", dir_name.c_str(),
                  present ? (dec ? "delete FAILED" : "deleted") : "was already gone");
     }
     LOG_INFO("savedata", "cellSaveDataListDelete: %u of %u selected save(s) deleted -> CELL_OK", deleted,
-             fixed_list_num);
+             fixed_num);
     ret(ctx, 0);
 }
 
