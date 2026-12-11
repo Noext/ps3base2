@@ -40,16 +40,22 @@ constexpr int32_t ERR_BUSY = static_cast<int32_t>(0x8002b408);
 constexpr int32_t ERR_NOUSER = static_cast<int32_t>(0x8002b409);
 constexpr int32_t ERR_SIZEOVER = static_cast<int32_t>(0x8002b40a);
 constexpr int32_t ERR_NODATA = static_cast<int32_t>(0x8002b40b);
+constexpr int32_t ERR_NOTSUPPORTED = static_cast<int32_t>(0x8002b40c);
 
 /* NOSPACE and SIZEOVER are declared above and answered by nobody, here or in
- * the reference: refs/.../cellSaveData.cpp names them only in the error-string
- * switch (:45, :50) and returns them from no path -- no statvfs, no size check
- * against the free space, no branch that produces either code. NOTSUPPORTED
- * (0x8002b40c) is in the same switch (:52) and is likewise never returned, and
- * it is not even declared on this side. So there is nothing reachable to
- * reproduce, and inventing a free-space check would make this tree answer a
- * code the console (as far as the reference knows) does not. Kept as a named
- * open gap instead: audit/save.md:80. */
+ * the reference: refs/.../cellSaveData.cpp names the three codes only in its
+ * error-string switch (:45 NOSPACE, :50 SIZEOVER, :52 NOTSUPPORTED) and returns
+ * them from no path -- no statvfs, no size check against the free space, no
+ * branch that produces any of them. The one NOSPACE at :415 is the dialog TEXT
+ * for a CBRESULT the title's own callback returned; it is not a code the import
+ * answers. So there is nothing reachable to reproduce, and inventing a
+ * free-space check would make this tree answer a code the console (as far as the
+ * reference knows) does not. Kept as a named open gap instead: audit/save.md:80.
+ *
+ * NOTSUPPORTED (0x8002b40c, refs/.../cellSaveData.h:22) used to be missing from
+ * this table, which made an audit of "what can this import answer" read one
+ * short; it is declared here now, still answered by nobody, as on the other
+ * side. */
 
 /* Callback results, refs/.../cellSaveData.h:26-38. */
 constexpr int32_t CBRESULT_OK_LAST_NOCONFIRM = 2;
@@ -384,6 +390,21 @@ inline uint64_t stat_delay_us(bool is_new) {
 inline uint64_t save_delay_us(bool modified, uint64_t file_ops, uint64_t secure_file_ops) {
     return SAVE_DELAY_BASE_US + (modified ? SAVE_DELAY_MODIFIED_US : 0) +
            file_ops * SAVE_DELAY_PER_FILE_US + secure_file_ops * SAVE_DELAY_PER_SECURE_FILE_US;
+}
+
+/* The other half of the same delay block, refs/.../cellSaveData.cpp:1930-1938.
+ * An operation that is NOT AutoSave/AutoLoad -- the LIST and FIXED variants,
+ * LIST_AUTO_* included, which is `operation <= SAVEDATA_OP_AUTO_LOAD` being
+ * false -- waits 500 ms when the data was modified and 100 ms otherwise. This
+ * one is NOT a lower bound from the call: the reference assigns
+ * delay_save_until = get_guest_system_time() + ... at :1938, i.e. from the
+ * moment funcFile ended with OK_LAST, and sleeps until it before returning
+ * (:2288). Spending it from op_start would make a slow host skip it. */
+constexpr uint64_t LIST_DELAY_US = 100'000;
+constexpr uint64_t LIST_DELAY_MODIFIED_US = 500'000;
+
+inline uint64_t list_delay_us(bool modified) {
+    return modified ? LIST_DELAY_MODIFIED_US : LIST_DELAY_US;
 }
 
 /* How much of a lower bound is still to be spent. */

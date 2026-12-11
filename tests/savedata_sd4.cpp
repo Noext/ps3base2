@@ -195,9 +195,12 @@ int main(int argc, char** argv) {
         CHECK(save_wait != std::string::npos && done_at != std::string::npos && done_at < save_wait,
               "the return bound follows the done path (AUTO ops carry no funcDone, so call_done"
               " returns at once)");
-        CHECK(body.find("if (op.is_auto && (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM))")
-                  != std::string::npos,
-              "the return bound is armed only for the AUTO variants that ended with OK_LAST");
+        CHECK(body.find("if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM)") !=
+                  std::string::npos,
+              "both return bounds are armed only when the file callback ended with OK_LAST");
+        CHECK(body.find("wait_until_elapsed(ok_last_at, savedata::list_delay_us(has_modified))") !=
+                  std::string::npos,
+              "the non-AUTO variants take the 100/500 ms rule from the end of funcFile (:1938)");
     }
 
     /* --- 4. NOSPACE / SIZEOVER / NOTSUPPORTED: recorded, not invented ------- */
@@ -209,7 +212,8 @@ int main(int argc, char** argv) {
                   std::string::npos,
               "the decision not to answer NOSPACE/SIZEOVER is recorded at the constants");
         CHECK(header.find("0x8002b40c") != std::string::npos,
-              "the record names NOTSUPPORTED, 0x8002b40c, which this header does not declare");
+              "the record names NOTSUPPORTED, 0x8002b40c -- now declared in this header, still"
+              " answered by nobody");
     }
     /* No handler may start answering the two codes the reference never returns:
      * that would be the invented behaviour the fiche asks us not to add. */

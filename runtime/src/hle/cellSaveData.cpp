@@ -227,11 +227,12 @@ struct Op {
      * carry one and it is delivered by call_done(). */
     uint32_t func_done = 0;
     /* SAVEDATA_OP_AUTO_SAVE / SAVEDATA_OP_AUTO_LOAD: the two operations the
-     * console times with the 200/80 ms and 630 ms lower bounds
+     * console times from the CALL with the 200/80 ms and 630 ms lower bounds
      * (refs/.../cellSaveData.cpp:1687-1690, :1930-1934 test
      * `operation <= SAVEDATA_OP_AUTO_LOAD`). The LIST and FIXED variants share
-     * this code but take the untimed path, which is why it is a flag and not a
-     * property of run_op. */
+     * this code with a different delay rule -- 100/500 ms from the end of
+     * funcFile, :1938 -- which is why this is a flag and not a property of
+     * run_op. */
     bool is_auto = false;
 };
 
@@ -563,6 +564,10 @@ int32_t run_op(Op& op) {
     bool has_modified = false;
     uint64_t file_ops = 0;
     uint64_t secure_file_ops = 0;
+    /* Where the non-AUTO delay is measured from: the reference reads the clock
+     * when funcFile ends the operation with OK_LAST (refs/.../cellSaveData.cpp
+     * :1938), not at the call. */
+    Clock::time_point ok_last_at = op_start;
     if (op.save) {
         if (!exists && !set_param) return ERR_PARAM;
         if (exists && (recreate == 2 || recreate == 3)) {
@@ -680,7 +685,10 @@ int32_t run_op(Op& op) {
             report_cbresult(op, result);
             return ERR_CBRESULT;
         }
-        if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM) break;
+        if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM) {
+            ok_last_at = Clock::now();
+            break;
+        }
         /* Read before file_op consumes the buffer, and behind the same range
          * check it makes: vm::read32 does not guard. RPCS3 counts a file
          * operation for the delay whether it succeeds or not, and marks the
@@ -697,14 +705,23 @@ int32_t run_op(Op& op) {
         if (f_oper != OP_READ) has_modified = true;
     }
     call_done(op);
-    /* The console's lower bound from the AutoSave/AutoLoad call to its return:
-     * 630 ms, 550 ms more when data was modified, 50 ms per file read or
-     * written, 280 ms more per secure file. Jak II measures it
-     * (refs/.../cellSaveData.cpp:1930-1934, :2288). The reference arms it only
-     * when the file callback ended the operation with OK_LAST or
-     * OK_LAST_NOCONFIRM. */
-    if (op.is_auto && (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM))
-        wait_until_elapsed(op_start, savedata::save_delay_us(has_modified, file_ops, secure_file_ops));
+    /* Both delay rules of refs/.../cellSaveData.cpp:1930-1938, spent before the
+     * return as the reference does at :2288, and armed only for the two results
+     * that end the operation:
+     *   - AutoSave/AutoLoad: a lower bound from the CALL -- 630 ms, +550 ms when
+     *     data was modified, +50 ms per file read or written, +280 ms more per
+     *     secure file. Jak II measures it (:1930-1934).
+     *   - every other variant (LIST_*, FIXED_*, LIST_AUTO_*): 500 ms when data
+     *     was modified, 100 ms otherwise, from the moment funcFile ended (:1938).
+     * The LIST and FIXED variants used to take no delay at all, so a title that
+     * timed a ListSave returned to its own code an order of magnitude faster
+     * than the console. */
+    if (result == CB_OK_LAST || result == CB_OK_LAST_NOCONFIRM) {
+        if (op.is_auto)
+            wait_until_elapsed(op_start, savedata::save_delay_us(has_modified, file_ops, secure_file_ops));
+        else
+            wait_until_elapsed(ok_last_at, savedata::list_delay_us(has_modified));
+    }
     return 0;
 }
 
@@ -715,10 +732,11 @@ int32_t auto_op(ppu::Context& ctx, bool save) {
      * passes CELL_SAVEDATA_ERRDIALOG_ALWAYS internally for the USER variants
      * only). Leave it NONE here. */
     Op op{ctx, name, save_root() + "/" + name, a32(ctx, 3), a32(ctx, 4), a32(ctx, 5), a32(ctx, 7), save, 0};
-    /* SAVEDATA_OP_AUTO_SAVE / SAVEDATA_OP_AUTO_LOAD: the two operations with
-     * the console's timed lower bounds. The LIST and FIXED variants reach
-     * run_op without this flag and take the untimed path
-     * (refs/.../cellSaveData.cpp:1687-1690 tests `operation <= SAVEDATA_OP_AUTO_LOAD`). */
+    /* SAVEDATA_OP_AUTO_SAVE / SAVEDATA_OP_AUTO_LOAD: the two operations whose
+     * funcStat is due 200/80 ms after the call (refs/.../cellSaveData.cpp
+     * :1687-1690 tests `operation <= SAVEDATA_OP_AUTO_LOAD`). The LIST and FIXED
+     * variants reach run_op without this flag: they have no stat bound, and they
+     * take the other delay rule, 100/500 ms before the return (:1938). */
     op.is_auto = true;
     if (name.empty() || !op.set_buf || !op.func_stat || !op.func_file) return ERR_PARAM;
     return run_op(op);
