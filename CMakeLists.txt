@@ -340,6 +340,18 @@ add_executable(cellfiber_contract tests/cellfiber_contract.cpp
 target_include_directories(cellfiber_contract PRIVATE runtime/include runtime/src)
 target_compile_options(cellfiber_contract PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME cellfiber_contract COMMAND cellfiber_contract)
+# cellfiber_handlers: every cellFiber handler and the 19 named refusals, exercised.
+# The refusal block is only reachable through the registry, so this is the only
+# thing that runs it. Also pins the four initialisers' 256/256/128/384-byte writes,
+# the ALIGN/PERM/NULL order, and a real fibre cycle with a guest thread.
+add_executable(cellfiber_handlers tests/cellfiber_handlers.cpp
+               runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp
+               runtime/src/reservation.cpp runtime/src/codewatch.cpp
+               runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(cellfiber_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(cellfiber_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(cellfiber_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME cellfiber_handlers COMMAND cellfiber_handlers)
 
 # lift_stamp: the lift's staleness check and seed fingerprint, on a synthetic
 # tree. A lift is a pure function of (ELF, seeds, switch tables, images.json); if

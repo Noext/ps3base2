@@ -583,7 +583,8 @@ HLE_FUNC(cellFiber, cellFiberPpuJoinFiber) {
             return ret(ctx, 0);
         }
     }
-    if (vm::range_mapped(status_ea, 4)) vm::write32(status_ea, 0);
+    /* No write before the refusal: a caller that ignores the code would read a
+     * status of 0 and take it for success (audit/fiber-tests.md E5). */
     LOG_WARN("cellFiber", "JoinFiber on an unknown handle (fiber=0x%08x)", fiber_ea);
     ret(ctx, CELL_FIBER_ERROR_INVAL);
 }
@@ -680,6 +681,9 @@ HLE_FUNC(cellFiber, cellFiberPpuGetScheduler) {
     const uint32_t fiber_ea = a32(ctx, 0);
     const uint32_t out = a32(ctx, 1);
     if (!fiber_ea || !out) return ret(ctx, CELL_FIBER_ERROR_NULL_POINTER);
+    /* CellFiberPpu is alignas(128): an unaligned handle is ALIGN, and nothing is
+     * written (cellFiber.cpp:272-275). */
+    if (fiber_ea & 0x7f) return ret(ctx, CELL_FIBER_ERROR_ALIGN);
     if (!vm::range_mapped(out, 4)) return ret(ctx, CELL_FIBER_ERROR_PERM);
     vm::write32(out, st ? st->scheduler_ea : 0);
     ret(ctx, 0);
@@ -700,20 +704,32 @@ HLE_FUNC(cellFiber, cellFiberPpuCheckStackLimit) {
     ret(ctx, CELL_FIBER_ERROR_INVAL);
 }
 
+/* cellFiberPpuSendSignal(fiber, numWorker) -- cellFiber.cpp:227-243. Null is
+ * NULL_POINTER, an unaligned CellFiberPpu is ALIGN (its alignas is 128), and
+ * otherwise CELL_OK. It was refused with INVAL, which is a code this call does
+ * not produce: it told the caller its argument was malformed. */
 HLE_FUNC(cellFiber, cellFiberPpuSendSignal) {
-    LOG_WARN("cellFiber", "SendSignal is not implemented");
-    ret(ctx, CELL_FIBER_ERROR_INVAL);
-}
-HLE_FUNC(cellFiber, cellFiberPpuWaitSignal) {
-    LOG_WARN("cellFiber", "WaitSignal is not implemented");
-    ret(ctx, CELL_FIBER_ERROR_INVAL);
+    const uint32_t fiber_ea = a32(ctx, 0);
+    if (!fiber_ea) return ret(ctx, CELL_FIBER_ERROR_NULL_POINTER);
+    if (fiber_ea & 0x7f) return ret(ctx, CELL_FIBER_ERROR_ALIGN);
+    ret(ctx, 0);
 }
 
+/* cellFiberPpuWaitSignal() -- :244-249: CELL_OK. This is the ONE refusal of the
+ * block that libspurs_jq (embedded by rc2 and gta) imports, so a title branching
+ * on CELL_FIBER_ERROR_* was taking its error path (audit/fiber-tests.md E2). */
+HLE_FUNC(cellFiber, cellFiberPpuWaitSignal) {
+    LOG_INFO("cellFiber", "WaitSignal -> CELL_OK (no signal to wait for)");
+    ret(ctx, 0);
+}
+
+/* cellFiberPpuWaitFlag(flag, value) -- :251-261: NULL_POINTER on a null flag,
+ * CELL_OK otherwise. The flag is read by the console's scheduler; ours has
+ * nothing to block on, and CELL_OK is what the reference answers. */
 HLE_FUNC(cellFiber, cellFiberPpuWaitFlag) {
     const uint32_t flag = a32(ctx, 0);
     if (!flag) return ret(ctx, CELL_FIBER_ERROR_NULL_POINTER);
-    LOG_WARN("cellFiber", "WaitFlag is not implemented");
-    ret(ctx, CELL_FIBER_ERROR_INVAL);
+    ret(ctx, 0);
 }
 
 /* The context-scheduler surface. These are the entries the title never called in
@@ -735,9 +751,12 @@ HLE_FUNC(cellFiber, cellFiberPpuContextSwitch) {
     LOG_WARN("cellFiber", "ContextSwitch is not implemented");
     ret(ctx, CELL_FIBER_ERROR_INVAL);
 }
+/* cellFiberPpuContextSelf() -- :387-392 returns vm::null, and the export's
+ * return type is a POINTER: answering an error code made the caller dereference
+ * 0xFFFFFFFF80760002 (audit/fiber-tests.md E4). cellFiberPpuSelf already does
+ * this correctly. */
 HLE_FUNC(cellFiber, cellFiberPpuContextSelf) {
-    LOG_WARN("cellFiber", "ContextSelf is not implemented");
-    ret(ctx, CELL_FIBER_ERROR_INVAL);
+    ret(ctx, 0);
 }
 HLE_FUNC(cellFiber, cellFiberPpuContextReturnToThread) {
     LOG_WARN("cellFiber", "ContextReturnToThread is not implemented");
@@ -768,8 +787,11 @@ static ModuleOverride g_fiber_override("libfiber.sprx", hle_enabled);
  * a member of the fiber error space: inventing one would be the E4 mistake the
  * cellSpurs audit already recorded. ONE export is NOT refused:
  * _cellFiberPpuUtilWorkerControlAttributeInitialize writes the 384-byte
- * defaults, and refusing it would be a lie where the body already exists three
- * times. cellFiberPpuHasRunnableFiber IS refused here: it is computable on our
+ * defaults -- and it now has a body: the earlier version of this comment said the
+ * body "already exists three times" while the export actually fell through to
+ * the unresolved branch, which is the fake success this block was written to
+ * remove (audit/fiber-tests.md E1). cellFiberPpuHasRunnableFiber IS refused
+ * here: it is computable on our
  * own table (State::Ready/Suspended), and implementing it is the next step --
  * not a correction of this block (audit/fiber-refusals.md). */
 namespace {
@@ -782,6 +804,21 @@ constexpr int32_t FIBER_ENOSYS = static_cast<int32_t>(0x80010003);
         hle::ret(c, FIBER_ENOSYS);                                                  \
     }                                                                          \
     static hle::Reg fiber_reg_##export("cellFiber", #export, fiber_refuse_##export)
+
+/* _cellFiberPpuUtilWorkerControlAttributeInitialize(attr, sdkVersion) --
+ * cellFiber.cpp:500-520. The block below used to say this body "already exists
+ * three times"; it existed zero times, so the export fell through to the
+ * unresolved branch and answered CELL_OK with the 384-byte attribute untouched
+ * (audit/fiber-tests.md E1). CellFiberPpuUtilWorkerControlAttribute is 384 bytes
+ * with alignas(8) (cellFiber.h:109-116), and every field it defaults is zero. */
+HLE_FUNC(cellFiber, _cellFiberPpuUtilWorkerControlAttributeInitialize) {
+    const uint32_t attr = hle::a32(ctx, 0);
+    if (!attr) return hle::ret(ctx, hle::CELL_FIBER_ERROR_NULL_POINTER);
+    if (attr & 0x7) return hle::ret(ctx, hle::CELL_FIBER_ERROR_ALIGN);
+    if (!vm::range_mapped(attr, 384)) return hle::ret(ctx, hle::CELL_FIBER_ERROR_PERM);
+    pgw::fill(attr, 0, 384);
+    hle::ret(ctx, 0);
+}
 
 FIBER_REFUSAL(cellFiberPpuUtilWorkerControlRunFibers);
 FIBER_REFUSAL(cellFiberPpuUtilWorkerControlInitialize);
