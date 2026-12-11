@@ -296,7 +296,11 @@ void fill(uint32_t out) {
     uint16_t b[24] = {};
     b[1] = 0x70 | 12;
     b[4] = b[5] = b[6] = b[7] = 0x80;
-    b[20] = b[21] = b[22] = 0x200;
+    /* Rest values, fiche input.json: 512 / 399 / 512 / 512. The second
+     * sensor axis rests at 399, not 512 (audit/pad.md). */
+    b[20] = 0x200;
+    b[21] = 399;
+    b[22] = 0x200;
     b[23] = 0x200;
     host::poll_pad(b);
     /* Queued commands: the whole menu sequence is written at once and played
@@ -403,6 +407,10 @@ void fill(uint32_t out) {
     }
     vm::write32(out, static_cast<uint32_t>(len));
     for (uint32_t i = 0; i < len; i++) vm::write16(out + 4 + i * 2, b[i]);
+    /* The caller's tail is zeroed too, not only the local buffer: with
+     * PRESS_OFF len is 8, and a title that reads the pressure/sensor words
+     * anyway must see zeros rather than its own stale memory (audit/pad.md). */
+    for (uint32_t i = len; i < 32; i++) vm::write16(out + 4 + i * 2, 0);
 }
 
 }
@@ -449,7 +457,8 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
      * :974) -- get_max_connect(), not the raw 127-scale argument. */
     vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.get_max_connect());
     vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
-    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 0);
+    /* 0x1: the console reports "system info present" (audit/pad.md, 452). */
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
     for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
         vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
         vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
