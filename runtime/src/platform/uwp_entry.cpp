@@ -262,6 +262,14 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env_crt("PS3BASE_PROFILE", L"", wide_profile());
         set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
+        /* ESSAI 0.1.0.1 : le port PC qui atteint le menu tourne avec
+         * GOWA_AUDIO=0, et la console s'arrete juste apres l'ouverture du port
+         * audio sur un MULTISTREAM ASSERT que Linux n'imprime pas. Aucun
+         * peripherique audio n'est de toute facon prouve dans le conteneur :
+         * on desactive l'audio pour isoler la cause. A retirer/parametrer une
+         * fois le menu atteint. */
+        set_env(L"GOWA_AUDIO", L"", L"0");
+        set_env_crt("GOWA_AUDIO", L"", L"0");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
         /* An installed (PSN) title has no disc: its data is the VFS folder
