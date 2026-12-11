@@ -1454,9 +1454,36 @@ static bool taskobj_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
     if (up >= 45.0) return false;
     const uint32_t obj = static_cast<uint32_t>(ctx.gpr[3]);
-    if (obj != 0x13aa3f18u) return false;
     const uint32_t pc = static_cast<uint32_t>(ctx.cia);
     const uint32_t val = (pc == 0x00a6be54u) ? static_cast<uint32_t>(ctx.gpr[4]) : static_cast<uint32_t>(ctx.gpr[5]);
+    /* SSX manche 284: debit global des poses d etat (plusieurs adresses
+     * d objet, pas seulement 0x13aa3f18) pour Load/Unpack/Translate/main.
+     * add_guard n accepte qu une garde par adresse : la sonde setstate est
+     * fusionnee ici car taskobj_probe est enregistree apres elle. */
+    if (pc == 0x00a6be54u) {
+        const uint32_t th = ctx.thread_id;
+        if (th == 0x100000cu || th == 0x100000du || th == 0x100000eu || th == 0x1000000u) {
+            struct SKey { int sec; uint32_t th; uint32_t val; bool operator<(SKey const& o) const { return std::tie(sec,th,val) < std::tie(o.sec,o.th,o.val); } };
+            static std::map<SKey,unsigned long long> sagg;
+            static std::mutex sagg_m;
+            static int slast_sec = -1;
+            const int sec = static_cast<int>(up);
+            std::lock_guard slk(sagg_m);
+            if (slast_sec < 0) slast_sec = sec;
+            while (slast_sec < sec) {
+                for (auto& [kk,vv] : sagg) {
+                    if (kk.sec == slast_sec)
+                        LOG_INFO("setstate", "sec=%d th=0x%x val=%u n=%llu", kk.sec, kk.th, kk.val, vv);
+                }
+                for (auto it = sagg.begin(); it != sagg.end(); ) {
+                    if (it->first.sec <= slast_sec) it = sagg.erase(it); else ++it;
+                }
+                ++slast_sec;
+            }
+            sagg[{sec,th,val & 0xfu}]++;
+        }
+    }
+    if (obj != 0x13aa3f18u) return false;
     struct TKey { int sec; uint32_t th; uint32_t fn; uint32_t val; bool operator<(TKey const& o) const { return std::tie(sec,th,fn,val) < std::tie(o.sec,o.th,o.fn,o.val); } };
     static std::map<TKey,unsigned long long> agg;
     static std::mutex agg_m;
