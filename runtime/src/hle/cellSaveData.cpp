@@ -1158,7 +1158,16 @@ HLE_FUNC(cellSaveData, cellSaveDataListDelete) {
     uint32_t deleted = 0;
     for (uint32_t i = 0; i < fixed_list_num; i++) {
         const std::string dir_name = gstr(fixed_list + i * savedata::DIR_LIST_SIZE, savedata::DIRNAME_SIZE);
-        if (dir_name.empty()) continue;
+        /* The name comes from guest memory and is about to be appended to a
+         * path, so it is validated with the same rule the listing uses: A-Z,
+         * 0-9, '-' and '_', 1..31 characters, not starting with '_'
+         * (savedata_hle.h is_valid_dir_name). Without this, ".." or "A/B"
+         * would let a title delete outside its own save directory. */
+        if (!savedata::is_valid_dir_name(dir_name)) {
+            LOG_WARN("savedata", "cellSaveDataListDelete: fixedList entry %u '%s' is not a valid dir name",
+                     i, dir_name.c_str());
+            continue;
+        }
         const std::string dir = root + "/" + dir_name;
         std::error_code dec;
         const bool present = fsys::exists(dir, dec);

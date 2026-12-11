@@ -260,6 +260,15 @@ int main() {
     CHECK(sd::delete_selection(3) == sd::DeleteSelection::Delete,
           "three fixed entries still mean deletion");
 
+    /* --- 10. a fixedList name is untrusted guest data --------------------
+     * It is appended to a path before remove_all, so it must pass the same
+     * rule as a listed directory: ".." or "A/B" would escape the save root. */
+    CHECK(sd::is_valid_dir_name("BLES00680-SAVE1"), "a normal save directory name is valid");
+    CHECK(!sd::is_valid_dir_name(".."), "'..' is not a save directory name");
+    CHECK(!sd::is_valid_dir_name("../USRDIR"), "a path traversal is not a save directory name");
+    CHECK(!sd::is_valid_dir_name("A/B"), "a name containing '/' is not a save directory name");
+    CHECK(!sd::is_valid_dir_name(""), "an empty name is not a save directory name");
+
     std::printf("savedata: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
