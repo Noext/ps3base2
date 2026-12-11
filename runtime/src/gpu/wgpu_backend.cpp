@@ -63,32 +63,11 @@ void* native_window();
 }  // namespace gpu
 #endif
 #include <thread>
+#include <atomic>
 #include <string>
 #include <vector>
 
 namespace lv2 { uint64_t rsx_flip_count(); }
-
-/* FPS overlay switch. -1 = not seeded yet, 0 = off, 1 = on. Seeded once from
- * PS3BASE_FPS_OVERLAY, then owned by fps_toggle()/fps_set() so a gamepad combo
- * can change it without a restart. See gpu/overlay.h. */
-namespace gpu::overlay {
-namespace {
-std::atomic<int> g_fps{-1};
-}
-bool fps_enabled() {
-    int s = g_fps.load(std::memory_order_relaxed);
-    if (s < 0) {
-        s = std::getenv("PS3BASE_FPS_OVERLAY") ? 1 : 0;
-        g_fps.store(s, std::memory_order_relaxed);
-    }
-    return s != 0;
-}
-void fps_toggle() {
-    const bool on = fps_enabled();
-    g_fps.store(on ? 0 : 1, std::memory_order_relaxed);
-}
-void fps_set(bool on) { g_fps.store(on ? 1 : 0, std::memory_order_relaxed); }
-}  // namespace gpu::overlay
 
 namespace gpu {
 namespace wgpu {

@@ -200,9 +200,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
     _putenv_s("PS3BASE_WGPU_BG_CACHE", "1");
-    /* 0.8.119.0: compteur FPS console (presentations surface/s, lisible TV). */
-    SetEnvironmentVariableW(L"PS3BASE_FPS_OVERLAY", L"1");
-    _putenv_s("PS3BASE_FPS_OVERLAY", "1");
+    /* 0.8.119.0 had the FPS counter forced on here. Removed: this function is
+     * currently called with `if (false && preinit)` in the shell, so the line
+     * was dead -- but dead is not safe. The moment preinit is re-enabled it
+     * would set the variable before ps3base_uwp_main, main has no else-branch
+     * to clear it, and the counter would come back ON whatever the LocalState
+     * file says. The switch now lives in main() alone (see the fps_overlay
+     * block), so there is exactly one place that can turn it on. */
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
