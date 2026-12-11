@@ -42,10 +42,10 @@ TITLE_IDS = [
     "NPUA80644",    # Ratchet & Clank 2 (HG)
 ]
 
-GAME = (r"\b(?:gta|gowa|lego|ssx|rdr|minecraft|red\s+dead|god\s+of\s+war"
+GAME = (r"\b(?:gta|gowa|lego|rc2|ssx|rdr|minecraft|red\s+dead|god\s+of\s+war"
         r"|san\s+andreas|ascension)\b")
-GAME_FLAT = r"\b(?:gta|gowa|lego|ssx|rdr|minecraft|ascension)\b"
-IMAGE = r"\b(?:gta|gowa|lego|ssx|rdr|mc|minecraft)\b"
+GAME_FLAT = r"\b(?:gta|gowa|lego|rc2|ssx|rdr|minecraft|ascension)\b"
+IMAGE = r"\b(?:gta|gowa|lego|rc2|ssx|rdr|mc|minecraft)\b"
 
 RULES = [
     ("profile macro", re.compile(r"\bPS3BASE_PROFILE_[A-Z0-9_]+\b")),
@@ -58,7 +58,7 @@ RULES = [
     ("game name literal",
      re.compile(r"\"[^\"\n]*(?:%s)[^\"\n]*\"" % GAME, re.I)),
 ]
-BARE = re.compile(r"\b(?:gta|gowa|lego|ssx|rdr|minecraft)\b", re.I)
+BARE = re.compile(r"\b(?:gta|gowa|lego|rc2|ssx|rdr|minecraft)\b", re.I)
 LITERAL = re.compile(r'"[^"\n]*"')
 FLAT = re.compile(r"\"[^\"\n]*(?:%s)[^\"\n]*\"" % GAME_FLAT, re.I)
 
