@@ -20,6 +20,8 @@ Ordre de lecture : ce qui touche le boot et les sauvegardes d'abord.
 | `ca880504` | cellGame | `cellGameGetParamInt` absent (id invalide rendait OK) : ids 102/103/104, INVALID_ID 0x8002cb25, cle absente -> 0 + OK, pas de Check -> FAILURE | `tests/cellgame.cpp`, 76 checks |
 | `ce5c63c3` | cellNetCtl | le slot de callback etait fige au post : un titre qui s'enregistre apres `NetStartDialogLoadAsync` ne recevait ni LOADED ni FINISHED | `tests/cellNetCtl.cpp`, 141 checks |
 | `3939a9c6` + `89ad6f6e` + `c488281a` | cellSaveData | `funcStat` : le `result` ecrit par le callback etait ignore (`OK_LAST` n'arretait pas la boucle fichier) ; `funcDone` n'etait jamais appele ; `ListDelete` ignorait `fixedList`. La revue (`audit/save-review.md`) a refute la suppression directe : `fixedList` est une preselection, la console confirme par dialogue. Suppression desormais **desactivee par defaut** (`PS3BASE_SAVEDATA_DELETE=1`), `sizeKB` mesure avant `remove_all`, `stat_outcome` n'accepte que 1 comme fin | `tests/savedata.cpp`, 80 checks |
+| `6a031dcc` | cellGame | `cellGameGetSizeKB` absente (import par 3 jeux) : `*size` zero avant tout test, PARAM, FAILURE, dossier temporaire prioritaire, OK+0 si absent, ACCESS_ERROR, 200 ms / 1 ms | `tests/cellgame.cpp`, 82 checks |
+| `86b090d1` | cellStorage | les 3 exports absents : l'import non resolu rendait 0 **sans** callback. Desormais `CELL_OK` + un `funcFinish(CELL_OK)` differe, `PARAM` si callback nul | `tests/cellstorage.cpp`, 21 checks |
 | `6a95b351` | cellOskDialog | `call_guest(code, arg)` envoyait le userdata du titre dans `param` et NULL dans `userdata` ; slot resolu au vidage | `tests/osk_event.cpp`, 14 checks |
 
 Les trois passent dans le sandbox dedie `hle-conformite-xl` (g++, sources du
@@ -58,7 +60,7 @@ Fiche : `scan/boot-cellgame.json` (13 stubs, 0 absente). Audit : `audit/game.md`
 
 | ecart | classe | etat |
 | --- | --- | --- |
-| `cellStorageDataImport/ImportMove/Export` rendent `CELL_OK` et rappellent `funcFinish(CELL_OK)` **sans aucune I/O** : le titre croit sa sauvegarde importee puis lit un fichier inexistant. | bloquant probable | verifie |
+| `cellStorageDataImport/ImportMove/Export` rendent `CELL_OK` et rappellent `funcFinish(CELL_OK)` **sans aucune I/O** : le titre croit sa sauvegarde importee puis lit un fichier inexistant. Chez nous, avant `86b090d1`, le cas etait pire : succes rendu **et** callback jamais arme. La copie reelle reste non documentee (milestone separe). | douteux | corrige (comportement de reference) |
 | `cellHddGameCheck` rend `CBRESULT_OK` alors que le PARAM.SFO n'est jamais ecrit. Au premier boot HDD, le game data n'est pas persiste et apparait casse au boot suivant. | bloquant probable | verifie |
 | `cellGameGetDiscContentInfoUpdatePath` et `cellGameGetLocalWebContentPath` rendent `CELL_OK` sans ecrire le chemin : le titre construit une chaine de boot sur un buffer non initialise. | bloquant probable | verifie |
 | `cellGameGetParamInt` ne sert que les ids 102/103/104 ; les autres ids valides rendent la valeur par defaut au lieu du PARAM.SFO. | douteux | verifie |
