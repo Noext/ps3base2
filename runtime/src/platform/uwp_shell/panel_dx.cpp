@@ -539,6 +539,21 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                     cx2 += cw;
                 }
             }
+            /* 0.8.273.0: delier la SRV avant d ecrire la texture (une SRV
+             * encore liee au frame precedent peut faire ignorer l upload sur
+             * le pilote console). On la relie juste apres, avant le Draw. */
+            { ID3D11ShaderResourceView* none = nullptr; g_ctx->PSSetShaderResources(0, 1, &none); }
+            {
+                static bool once = false;
+                if (!once) {
+                    once = true;
+                    char dbg[200];
+                    snprintf(dbg, sizeof dbg, "dx: quad first frame %dx%d up px %u %u %u %u | srv %p vb %p lay %p",
+                             src_w, src_h, unsigned(up[0]), unsigned(up[1]), unsigned(up[2]), unsigned(up[3]),
+                             (void*)g_src_srv.Get(), (void*)g_fs_vb.Get(), (void*)g_fs_layout.Get());
+                    grove_log_appdata(dbg);
+                }
+            }
             g_ctx->UpdateSubresource(g_src_tex.Get(), 0, nullptr, up, UINT(src_w) * 4, 0);  /* 0.8.124.0 DEFAULT */
             ComPtr<ID3D11Texture2D> back;
             if (SUCCEEDED(g_swap->GetBuffer(0, __uuidof(ID3D11Texture2D), &back)) && back) {
@@ -576,6 +591,10 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                     ID3D11SamplerState* smp = g_fs_samp.Get();
                     g_ctx->PSSetSamplers(0, 1, &smp);
                     g_ctx->Draw(3, 0);
+                    {
+                        static bool once2 = false;
+                        if (!once2) { once2 = true; grove_log_appdata("dx: quad drawn (3 verts)"); }
+                    }
                     /* B1: detacher le RTV AVANT Present1 (un RTV lie pendant
                      * Present, ou libere alors qu il est lie, est une source
                      * connue d ecran noir sur le pilote console). */
