@@ -26,6 +26,7 @@ static const char* g_runtime_id = "unversioned";
 extern "C" const char* grove_runtime_build_id(void) { return g_runtime_id; }
 extern "C" void grove_redirect_stderr();
 extern "C" int grove_dx_start(void* panel_unknown);
+extern "C" void grove_dx_set_physical_size(int w, int h);
 extern "C" int grove_dx_present_loop(void* read_frame);
 extern "C" void grove_gpu_start(void* panel_unknown);
 extern "C" unsigned long __stdcall Sleep(unsigned long);
@@ -334,6 +335,25 @@ namespace winrt::Grove::implementation
             * configure a SwapChainPanel without aborting inside wgpu, and the
             * runtime frames are copied into it. */
             if (err == 0) { /* no wgpu surface on the panel: DXGI owns it */
+                /* 0.8.271.0: taille PHYSIQUE du panneau avant de creer le
+                 * swapchain (1920x1080 sur la TV de Maxime). Priorite a
+                 * l ecran annonce par le systeme, puis au panneau x
+                 * CompositionScale, puis 1920x1080 par defaut. */
+                {
+                    int pw = 0, ph = 0;
+                    try {
+                        auto di = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
+                        pw = int(di.ScreenWidthInRawPixels());
+                        ph = int(di.ScreenHeightInRawPixels());
+                    } catch (...) {}
+                    if (pw <= 0 || ph <= 0) {
+                        try {
+                            pw = int(panel.ActualWidth() * panel.CompositionScaleX());
+                            ph = int(panel.ActualHeight() * panel.CompositionScaleY());
+                        } catch (...) {}
+                    }
+                    grove_dx_set_physical_size(pw, ph);
+                }
                 const int dxrc = grove_dx_start(winrt::get_unknown(panel));
                 char mb[64]; snprintf(mb, sizeof mb, "dx: start -> %d", dxrc); grove_log_appdata(mb); }
         }
