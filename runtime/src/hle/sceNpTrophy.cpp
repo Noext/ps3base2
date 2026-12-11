@@ -665,6 +665,81 @@ HLE_FUNC(sceNpTrophy, sceNpTrophyUnlockTrophy) {
 
 /* sceNpTrophyGetTrophyInfo(context, handle, trophyId, details, data)
  * refs/.../sceNpTrophy.cpp:1372-1398, then NpTrophyGetTrophyInfo :1259-1370. */
+/* sceNpTrophyGetTrophyUnlockState(context, handle, SceNpTrophyFlagArray* flags,
+ *                               u32* count)
+ * Fiche docs/conformite/scan/trophy-state.md : flags = 16 bytes, four big-endian
+ * u32, bit id set when trophy id is unlocked (LSB first per word); count is the
+ * TOTAL number of trophies, not the unlocked ones -- the two were confused in
+ * the stub this replaces, which wrote zero to both. */
+HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
+    const uint32_t context = a32(ctx, 0);
+    const uint32_t handle = a32(ctx, 1);
+    const uint32_t flags_ea = a32(ctx, 2);
+    const uint32_t count_ea = a32(ctx, 3);
+    if (!flags_ea || !count_ea) return ret(ctx, ERR_INVALID_ARGUMENT);
+
+    Context* c = nullptr;
+    {
+        std::lock_guard lk(mtx());
+        if (!manager().initialized()) return ret(ctx, ERR_NOT_INITIALIZED);
+        const int32_t rc = manager().get_context_ex(context, handle, false, &c);
+        if (rc) return ret(ctx, rc);
+    }
+    Tropusr tropusr;
+    bool registered = false;
+    {
+        std::lock_guard lk(mtx());
+        registered = c->registered;
+        tropusr = c->tropusr;
+    }
+    if (!registered) return ret(ctx, ERR_CONTEXT_NOT_REGISTERED);
+
+    const uint32_t n = tropusr.count();
+    FlagArray flags{};
+    const uint32_t nbits = n < 128 ? n : 128;
+    for (uint32_t id = 0; id < nbits; id++) {
+        if (!tropusr.unlock_state(id)) continue;
+        flags.flag_bits[id / 32] |= (1u << (id % 32));
+    }
+    for (uint32_t w = 0; w < 4; w++) vm::write32(flags_ea + w * 4, flags.flag_bits[w]);
+    vm::write32(count_ea, n);
+    LOG_INFO("sceNpTrophy", "GetTrophyUnlockState: %u trophies, %u unlocked", n, tropusr.unlocked_count());
+    ret(ctx, 0);
+}
+
+/* sceNpTrophyGetGameProgress(context, handle, s32* percentage)
+ * round(unlocked * 100 / total), halves down (trophy-state.md); 0 % when the
+ * context has no trophies. Truncating loses a point on 2/3, 1/6 and 5/6. */
+HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
+    const uint32_t context = a32(ctx, 0);
+    const uint32_t handle = a32(ctx, 1);
+    const uint32_t pct_ea = a32(ctx, 2);
+    if (!pct_ea) return ret(ctx, ERR_INVALID_ARGUMENT);
+
+    Context* c = nullptr;
+    {
+        std::lock_guard lk(mtx());
+        if (!manager().initialized()) return ret(ctx, ERR_NOT_INITIALIZED);
+        const int32_t rc = manager().get_context_ex(context, handle, false, &c);
+        if (rc) return ret(ctx, rc);
+    }
+    Tropusr tropusr;
+    bool registered = false;
+    {
+        std::lock_guard lk(mtx());
+        registered = c->registered;
+        tropusr = c->tropusr;
+    }
+    if (!registered) return ret(ctx, ERR_CONTEXT_NOT_REGISTERED);
+
+    const uint32_t n = tropusr.count();
+    const uint32_t u = tropusr.unlocked_count();
+    const uint32_t pct = n ? static_cast<uint32_t>((u * 200u + n) / (2u * n)) : 0u;
+    vm::write32(pct_ea, pct);
+    LOG_INFO("sceNpTrophy", "GetGameProgress: %u/%u -> %u%%", u, n, pct);
+    ret(ctx, 0);
+}
+
 HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyInfo) {
     const uint32_t context = a32(ctx, 0);
     const uint32_t handle = a32(ctx, 1);

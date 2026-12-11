@@ -1007,15 +1007,9 @@ HLE_FUNC(sceNp, sceNpDrmIsAvailable) {
  * The two below exist ONLY here, and both answer zero; they are the next
  * subject, not removed duplicates. */
 
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetTrophyUnlockState) {
-    if (uint32_t p = a32(ctx, 2)) pgw::fill(p, 0, 16);
-    if (uint32_t p = a32(ctx, 3)) vm::write32(p, 0);
-    ret(ctx, 0);
-}
-HLE_FUNC(sceNpTrophy, sceNpTrophyGetGameProgress) {
-    if (uint32_t p = a32(ctx, 2)) vm::write32(p, 0);
-    ret(ctx, 0);
-}
+/* GetTrophyUnlockState and GetGameProgress now live in sceNpTrophy.cpp, where the
+ * TROPUSR state is: they used to answer zero here, which told every title it had
+ * unlocked nothing and made progress read 0 %. */
 
 /* sceNpCommerce2 lives in runtime/src/hle/sceNpCommerce2.cpp.
  *
