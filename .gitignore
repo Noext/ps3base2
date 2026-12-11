@@ -21,6 +21,13 @@
 *.SELF
 *.pkg
 *.pup
+# Licence material: a .rap is 16 bytes of key, a .rif is its console-bound
+# envelope. Neither is ever tracked, same rule as the firmware above.
+*.rap
+*.RAP
+*.rif
+*.act
+*.idps
 
 # Run artefacts: SPU local-store dumps, logs, captures, scratch scripts.
 *.ls
