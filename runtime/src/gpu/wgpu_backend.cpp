@@ -3699,7 +3699,8 @@ void draw(const DrawInputs& in) {
             }
         }
     }
-    {
+    static const bool ring_enabled = std::getenv("PS3BASE_WGPU_RING_DUMP") != nullptr;  /* 0.8.194.0: anneau watchdog seulement si demande */
+    if (ring_enabled) {
         DrawRec r;
         r.prim = in.topology;
         r.indices = in.index_count;
