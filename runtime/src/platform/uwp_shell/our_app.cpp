@@ -234,6 +234,19 @@ namespace winrt::Grove::implementation
         winrt::Windows::UI::Xaml::Window::Current().Content(grid);
         winrt::Windows::UI::Xaml::Window::Current().Activate();
         grove_log_appdata("window activated with the labelled grid");
+        /* 0.8.261.0: curseur systeme masque. Le pointeur Xbox n'est pas dans la
+         * trame du runtime (les readbacks n'en contiennent pas) : il est compose
+         * au-dessus du panneau, donc invisible aux captures de pixels et bien
+         * visible a la TV. PointerCursor(nullptr) le retire ; try/catch car les
+         * API CoreWindow sont fragiles sur Xbox (un refus doit seulement loguer,
+         * jamais tuer l app). Reversible en une ligne (CoreCursorType::Arrow). */
+        try {
+            winrt::Windows::UI::Xaml::Window::Current().CoreWindow()
+                .PointerCursor(winrt::Windows::UI::Core::CoreCursor{nullptr});
+            grove_log_appdata("cursor: CoreWindow PointerCursor=null");
+        } catch (...) {
+            grove_log_appdata("cursor: PointerCursor refused");
+        }
 
         watch_pads();
         {
