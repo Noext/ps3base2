@@ -1,0 +1,56 @@
+# DLL Xbox UWP depuis `unifie`
+
+## La couture : un profil par paquet, aucun réglage de jeu dans le code commun
+
+`CMakeLists.txt` (lignes 1830-1850) :
+
+```cmake
+set(PS3BASE_UWP_PROFILE "gta" CACHE STRING "Game profile compiled into the UWP DLL (gta|lego)")
+set(PS3BASE_UWP_TITLE_ID "BLES02219" CACHE STRING "Title id of the game packaged as UWP")
+target_compile_definitions(ps3base_uwp PRIVATE PS3BASE_UWP=1
+    PS3BASE_UWP_PROFILE="${PS3BASE_UWP_PROFILE}"
+    PS3BASE_UWP_TITLE_ID="${PS3BASE_UWP_TITLE_ID}")
+if(PS3BASE_UWP_PROFILE STREQUAL "gta")
+    target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_gta.cpp)   # + PS3BASE_PROFILE_GTA=1
+elseif(PS3BASE_UWP_PROFILE STREQUAL "lego")
+    target_sources(ps3base_uwp PRIVATE runtime/src/game/profile_lego.cpp)  # + PS3BASE_PROFILE_LEGO=1
+else()
+    message(FATAL_ERROR "PS3BASE_UWP_PROFILE must be gta or lego")
+endif()
+```
+
+et ligne 206, les deux profils sont retirés du GLOB partagé :
+
+```cmake
+list(REMOVE_ITEM GOWA_RUNTIME_SOURCES ".../runtime/src/game/profile_gta.cpp" ".../runtime/src/game/profile_lego.cpp")
+```
+
+Preuve sur les deux configurations, dans `unif-xl` :
+
+```
+$ grep -c 'profile_gta.cpp' /workspace/uwp-build/build.ninja     -> 3
+$ grep -c 'profile_lego.cpp' /workspace/uwp-build/build.ninja    -> 0
+$ grep -o 'PS3BASE_UWP_PROFILE=[^ ]*' /workspace/uwp-build/build.ninja | head -1  -> PS3BASE_UWP_PROFILE=\"gta\"
+$ grep -o 'PS3BASE_UWP_TITLE_ID=[^ ]*' ... | head -1              -> PS3BASE_UWP_TITLE_ID=\"BLES02219\"
+$ grep -c 'profile_gta.cpp\|profile_lego.cpp' /workspace/build-rc2/build.ninja    -> 0
+```
+
+Le build PC ne compile donc aucun profil, et le paquet UWP en compile exactement
+un, choisi par `PS3BASE_UWP_PROFILE`. C'est ce que « un réglage de jeu passe par
+son profil » veut dire ici : rien de GTA n'est appliqué à LEGO ni au PC.
+
+## Ce qui manquait, et qui est réglé
+
+Le lien vers wgpu n'avait pas de bibliothèque d'importation Windows : le drop du
+dépôt (`third_party/wgpu-native/lib/libwgpu_native.a` / `.so`) est de l'ELF
+Linux. La DLL `wgpu_native.dll` du Windows VM a servi de source :
+
+```
+x86_64-w64-mingw32-gendef wgpu_native.dll -o wgpu_native.def
+x86_64-w64-mingw32-dlltool -d wgpu_native.def -l libwgpu_native.dll.a -D wgpu_native.dll
+```
+
+avec les en-têtes de `gta-xbox-runtime/third_party/wgpu-native/include/`.
+`PS3BASE_UWP_PROFILE`/`PS3BASE_UWP_TITLE_ID` sont lus par
+`runtime/src/platform/uwp_entry.cpp`, qui s'en sert pour nommer l'image invitée
+et pour trouver `/dev_hdd0/game/<id>`.
