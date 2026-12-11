@@ -1153,7 +1153,7 @@ int32_t list_save_load_op(ppu::Context& ctx, const std::string& root, uint32_t s
         return 1;
     }
 
-    Op op{ctx, dir_name, root + "/" + dir_name, set_buf, func_stat, func_file, userdata, true, 0};
+    Op op{ctx, dir_name, root + "/" + dir_name, set_buf, func_stat, func_file, userdata, save, 0};
     lk.unlock();   /* run_op takes the same lock */
     const int32_t rc = run_op(op);
     LOG_INFO("savedata", "list %s '%s' -> 0x%08x", save ? "save" : "load", dir_name.c_str(),
@@ -1279,8 +1279,8 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListSave) {
     const uint32_t userdata =
         static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
     const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
-    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
-                               a32(ctx, 6), a32(ctx, 7), userdata, true));
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
+                               a32(ctx, 5), a32(ctx, 6), userdata, true));
 }
 
 /* cellSaveDataUserListLoad: same shape, the LOAD path. */
@@ -1289,8 +1289,8 @@ HLE_FUNC(cellSysutil, cellSaveDataUserListLoad) {
     const uint32_t userdata =
         static_cast<uint32_t>(vm::read64(static_cast<uint32_t>(ctx.gpr[1]) + 0x70) & 0xffffffffu);
     const std::string root = std::string("/dev_hdd0/home/") + user_dir(a32(ctx, 1)) + "/savedata";
-    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 3), a32(ctx, 4), a32(ctx, 5),
-                               a32(ctx, 6), a32(ctx, 7), userdata, false));
+    ret(ctx, list_save_load_op(ctx, vfs::host_path(root), a32(ctx, 2), a32(ctx, 3), a32(ctx, 4),
+                               a32(ctx, 5), a32(ctx, 6), userdata, false));
 }
 
 HLE_FUNC(cellSaveData, cellSaveDataListDelete) {

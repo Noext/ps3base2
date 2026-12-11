@@ -259,8 +259,8 @@ int main() {
         g_picked.clear();
         g_list_userdata = g_stat_userdata = 0;
         g_list_calls = g_stat_calls = g_file_calls = 0;
-        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListSave, 0, user, 0,
-                               set_list, g_set_buf, g_opd_list, g_opd_stat, g_opd_file);
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListSave, 0, user,
+                               set_list, g_set_buf, g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "UserListSave -> CELL_OK");
         CHECK(g_list_calls == 1, "UserListSave calls funcList once");
         CHECK(g_list_userdata == 0xAAAAAAAAu,
@@ -275,8 +275,8 @@ int main() {
         g_picked.clear();
         g_list_userdata = g_stat_userdata = 0;
         g_list_calls = g_stat_calls = g_file_calls = 0;
-        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListLoad, 0, 2, 0, set_list,
-                               g_set_buf, g_opd_list, g_opd_stat, g_opd_file);
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListLoad, 0, 2, set_list,
+                               g_set_buf, g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "UserListLoad -> CELL_OK");
         CHECK(g_list_userdata == 0xAAAAAAAAu, "UserListLoad passes the stacked userdata");
         CHECK(g_file_calls >= 0, "UserListLoad reached the file stage");
