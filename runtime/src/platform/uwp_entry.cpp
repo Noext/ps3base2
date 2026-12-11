@@ -274,6 +274,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
          * cellMSCoreRoutingInit (0x1673f64) parce que l'octet « MultiStream
          * initialise » a 0x2235998 vaut 0. On surveille les ecritures de cette
          * ligne et l'etat des threads. A retirer une fois la cause nommee. */
+        set_env(L"PS3BASE_SYSUTIL_EVENTS", L"", L"1");
+        set_env_crt("PS3BASE_SYSUTIL_EVENTS", L"", L"1");
         set_env(L"PS3BASE_SYSCALL_LOG", L"", L"300");
         set_env_crt("PS3BASE_SYSCALL_LOG", L"", L"300");
         set_env(L"PS3BASE_SYSCALL_AFTER", L"", L"0.4");
