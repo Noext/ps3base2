@@ -1,5 +1,18 @@
 # 01 -- Ecarts de comportement, module par module
 
+> **Mis a jour le 2026-12-11** : plusieurs lignes de cette table sont fermees et
+> ne doivent plus etre lues comme des ecarts ouverts. L'ecart overlay
+> (`cellSaveDataGetEnableOverlay`) a un handler et rend le drapeau
+> (`cellSaveData.cpp:1188`) ; `LIST_SAVE`/`LIST_LOAD` ont un handler (`:1540`,
+> `:1558`) ; `cellNetCtlAddHandler` ecrit `*hid` et enregistre
+> (`cellNetCtl.cpp:143`) ; `cellHttp`/`cellSsl`/`cellHttpUtil` sont servis en LLE
+> (`libhttp`, `libssl`), donc « 123 squelettes » ne decrit plus le chemin ;
+> `cellVdec` ne traite que MPEG-2 et les autres codecs rendent `CELL_ENOSYS`
+> nomme (`cellVdec.cpp:436-482`), l'override `libsmvd2` est supprime. Le reste
+> (cxml, sys_fs StRead/Aio, spurs Queue/LFQueue, MFC) tient.
+> Source : `runtime/src/hle/`, `runtime/src/lv2/`, commits `d3802eb1`,
+> `98a0fb2f`, `d0d73f71`, `d59122e4`, `deb43d5d`.
+
 Chaque ligne vient d'une fiche de comportement ecrite par un lecteur RPCS3
 (`docs/conformite/scan/*.json`) et, quand il existe, d'un audit de notre
 implementation (`docs/conformite/audit/*.md`). La colonne `classe` suit la

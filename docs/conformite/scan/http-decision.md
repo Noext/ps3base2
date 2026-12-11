@@ -1,5 +1,13 @@
 # cellHttp / cellSsl / cellHttps : ecrire des handlers, ou passer en LLE ?
 
+> **Mis a jour le 2026-12-11** : la recommandation est appliquee. `libnet`,
+> `librtc`, `libssl` et `libhttp` sont dechiffres, declares dans
+> `files.firmware` et charges par les ports ; `cellHttp` (20/20), `cellSsl`
+> (3/3) et `cellHttpUtil` (1/1) repondent en LLE. Les phrases « `r3 = 0` est
+> exactement `CELL_OK` aujourd'hui » et « `CreateClient` doit ecrire
+> `*clientId` » decrivent l'etat d'avant les lifts.
+> Source : `ports/ps3-port-*/Game/fw/`, `console-map.json`.
+
 Lecture seule. Aucun build, aucun lancement, aucune donnee de jeu lue. Les
 chiffres ci-dessous sont mesures sur les PRX deja dechiffres de cette machine
 (`fw/4.91/`), avec `tools/inventory.py`, et sur des journaux de run deja

@@ -1,5 +1,13 @@
 # Correspondance finale — `docs/conformite/01-ecarts.md`
 
+> **Mis a jour le 2026-12-11** : ces comptes sont ceux de `2c8f23ce`. Depuis,
+> `ecarts-etat-final.md` (HEAD `d4a62e5d`) ramene les ouverts de 18 a 5, et
+> `d0d73f71`/`d59122e4` en ferment deux de plus : il reste **3** ouverts (3.1
+> cxml, 9.1 MFC/SPU, 10.4 cellFont). Les colonnes « OUVERT » de cette table ne
+> sont donc plus la liste courante ; `01-ecarts.md` et `ecarts-etat-final.md`
+> font foi.
+> Source : `ecarts-etat-final.md`, `git log`.
+
 Fusion des cinq fiches de verification (`ecarts-1-2`, `3-4`, `5-6`, `7-8`, `9-10`).
 Arbre : `.agents/worktrees/hle-conformite`, HEAD `2c8f23ce` (2026-12-11).
 Aucun build, aucun run : les etats viennent du code lu et des commits cites par les fiches.

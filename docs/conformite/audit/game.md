@@ -1,5 +1,15 @@
 # Audit de conformité — `boot/cellGame`
 
+> **Mis a jour le 2026-12-11** : les trois entrees marquees « manquant » dans la
+> table — `cellGameGetParamInt`, `cellGameGetSizeKB`, `cellGameDeleteGameData` —
+> existent aujourd'hui ; `cellGame.cpp` porte **12 handlers** et les **12/12**
+> imports `cellGame` des quatre jeux sont servis. `GetParamInt` suit la fiche
+> (ids 102/103/104, `0x8002cb25` sinon), `GetSizeKB` a son contrat mesure
+> (`sizekb-review.md`), `DeleteGameData` est un refus nomme (`0x80010003`) la ou
+> la console supprime. Les autres lignes « absent » de la table
+> (`cellGameDataCheckCreate2`, `cellGameThemeInstall`, ...) restent ouvertes.
+> Source : `runtime/src/hle/cellGame.cpp`, `console-map.json` (cellGame 12/12).
+
 Fiche : `docs/conformite/scan/boot-cellgame.json`
 Nous : `runtime/src/hle/cellGame.cpp`, `cellGameExec.cpp`, `cellgame_hle.h`,
 `cellSysutil.cpp:486-537`, `sysutil_hle.h:255-275,780-840`

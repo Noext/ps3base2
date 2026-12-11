@@ -1,5 +1,15 @@
 # Audit de conformité — `fs` (LV2 `sys_fs_*`)
 
+> **Mis a jour le 2026-12-11** : les ecarts 4 (`sys_fs_chmod`), 5 et 6
+> (`sys_fs_utime`) et 29 (821/822 `block_size`) sont corriges par `deb43d5d` :
+> chmod ne rend plus `CELL_EACCES` sur un refus d'hote, utime passe les deux
+> champs, et 821/822 sont definis dans `runtime/src/lv2/fs.cpp:708-735`. Les
+> autres lignes (17 `access`, 18 `disk_free`, 31 les 14 numeros non ecrits)
+> restent ouvertes. A signaler : `syscall_table.h:425-426` porte encore le
+> drapeau `0` pour 821/822 alors que `LV2_SYSCALL(821/822)` est enregistre — la
+> table de specification est en retard, pas le code.
+> Source : `runtime/src/lv2/fs.cpp:482-560,699-735`, commit `deb43d5d`.
+
 Fiche : `docs/conformite/scan/fs.json`
 Nous : `runtime/src/lv2/fs.cpp` (753 lignes), `runtime/src/lv2/syscall_table.h:402-446`,
 `tests/fs_fcntl_e0000017.cpp`

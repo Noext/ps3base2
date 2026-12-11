@@ -1,5 +1,12 @@
 # `cellSaveDataListLoad2` — de stub a ecran « Continuer »
 
+> **Mis a jour le 2026-12-11** : le plan de cette fiche est applique.
+> `cellSaveDataListLoad2` est un vrai handler (`cellSaveData.cpp:1558`), pas un
+> stub ; il partage `list_save_load_op` avec `ListSave2` (`:1540`) et
+> `UserListLoad` (`:1593`). Le corps stub de `cellSysutil.cpp:595-597` a ete
+> deplace, comme le document le demandait.
+> Source : `runtime/src/hle/cellSaveData.cpp:1306-1600`, `cellSysutil.cpp:657`.
+
 Lecteur (clean room) : comportement seulement, aucun code recopie.
 Sources lues : `refs/rpcs3/rpcs3/Emu/Cell/Modules/cellSaveData.cpp` (2854 l.),
 `refs/.../cellSaveData.h`, `runtime/src/hle/cellSaveData.cpp` (1598 l.),

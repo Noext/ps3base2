@@ -1,5 +1,15 @@
 # Audit net — cellNetCtl / cellHttp / cellSsl
 
+> **Mis a jour le 2026-12-11** : deux ecarts de la table ont ete fermes.
+> E4 ne tient plus : `cellNetCtlAddHandler` ecrit `*hid` et enregistre le
+> handler (`runtime/src/hle/cellNetCtl.cpp:143-178`, `HANDLER_ID`), et
+> `cellNetCtl` a **8/8** imports servis. E10 ne decrit plus l'arbre :
+> `cellHttp` (20/20) et `cellSsl` (3/3) sont servis par `libhttp.elf` et
+> `libssl.elf` en LLE — plus de `r3 = 0`. E5 (les `*GameInt` et
+> `cellGameUpdate*`) reste ouvert.
+> Source : `runtime/src/hle/cellNetCtl.cpp`, `console-map.json` (`games`),
+> `ports/ps3-port-*/Game/fw/`.
+
 Rôle : auditeur. Aucune lecture de RPCS3 hors de la fiche
 `docs/conformite/scan/net.json`, aucun code modifié, aucun build, aucun test lancé.
 Toutes les références « fiche » ci-dessous sont les clés `extra.cellNetCtl`,

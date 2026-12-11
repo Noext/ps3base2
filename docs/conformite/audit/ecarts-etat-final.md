@@ -1,5 +1,15 @@
 # Écarts : état final après les lots
 
+> **Mis a jour le 2026-12-11 (HEAD `2bca3e0a`)** : deux des cinq ouverts listes
+> ci-dessous sont fermes depuis ce releve, qui est celui de `d4a62e5d` (19:42).
+> 10.1 ne tient plus : `d59122e4` (20:11) supprime l'override `libsmvd2`
+> (`cellVdec.cpp:580-597`), le PRX repasse en LLE. 10.2 non plus : `d0d73f71`
+> (20:01) refuse les codecs non implementes en `CELL_ENOSYS` sans ecrire `attr`
+> (`cellVdec.cpp:436-482`), la ou la ligne decrit `VDEC_ERROR_ARG` et
+> `attr[0]=0`. Il reste **trois** ouverts : 3.1 (cxml), 9.1 (commandes MFC/SPU),
+> 10.4 (cellFont/cellFontFT/cell_FreeType2).
+> Source : `git log --oneline d0d73f71 d59122e4`, `runtime/src/hle/cellVdec.cpp`.
+
 Rôle : vérificateur. Document seulement — aucun code modifié, aucun build, aucun jeu lancé.
 Arbre : `/root/Dev/ps3/moteur/ps3base2/.agents/worktrees/hle-conformite`.
 

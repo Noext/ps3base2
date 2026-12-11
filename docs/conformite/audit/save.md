@@ -1,5 +1,15 @@
 # Audit de conformité — `save` (`cellSaveData` / `cellSysutil` save)
 
+> **Mis a jour le 2026-12-11** : `cellSaveDataGetEnableOverlay` a un handler
+> (`cellSaveData.cpp:1188-1196`) qui rend le drapeau memorise par
+> `cellSaveDataEnableOverlay` (`:1175-1185`) ; la ligne « aucun handler dans le
+> fichier audite » ne decrit plus l'arbre. Les variantes LIST/AUTO existent
+> (`ListSave2` `:1540`, `ListLoad2` `:1558`, `UserListLoad` `:1593`). En
+> revanche `cellSaveDataUserGetListItem` et `cellSaveDataUserListDelete` restent
+> absents, et `hddFreeSizeKB` reste la constante `HDD_FREE_SIZE_KB`
+> (`savedata_hle.h:318`).
+> Source : `runtime/src/hle/cellSaveData.cpp`, `savedata_hle.h`.
+
 Fiche de référence : `docs/conformite/scan/save-cellsavedata.json` (citée « fiche l.N »).
 Code audité : `runtime/src/hle/cellSaveData.cpp` (1085 l.), `runtime/src/hle/savedata_hle.h` (261 l.),
 `tests/savedata.cpp` (247 l.).

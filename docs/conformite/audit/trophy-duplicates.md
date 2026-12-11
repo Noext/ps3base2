@@ -1,5 +1,13 @@
 # `sceNpTrophy` — les doublons d'enregistrement, clé par clé
 
+> **Mis a jour le 2026-12-11** : le doublon n'existe plus. `np.cpp` ne contient
+> **aucune** occurrence de `sceNpTrophy` (`grep -c` = 0) ; les 22 enregistrements
+> sont ceux de `sceNpTrophy.cpp`. Les lignes qui decrivent « 8 cles enregistrees
+> deux fois » et un gagnant decide par l'ordre de link sont donc perimees ; la
+> table garde sa valeur comme releve de ce qui a ete supprime.
+> Source : `runtime/src/hle/np.cpp`, `sceNpTrophy.cpp`, commits `f8eaf7be`,
+> `845458ce`.
+
 Complément de `docs/conformite/audit/trophy.md` (§A), limité à la question du registre :
 **quelles clés `sceNpTrophy::*` sont enregistrées deux fois, laquelle est la bonne, et que fait
 la mauvaise.**

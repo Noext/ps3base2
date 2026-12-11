@@ -1,5 +1,13 @@
 # cellCelpEnc — 8 imports ssx, aucun handler : justification du refus, et ce qui le lève
 
+> **Mis a jour le 2026-12-11** : le refus nomme decrit ici est en place.
+> `runtime/src/hle/cellCelpEnc.cpp` enregistre les **10 exports** du module en
+> `CELL_ENOSYS` (macro `CELP_REFUSAL`), dont les 8 imports de ssx ; il n'y a donc
+> plus « aucun handler ». Le PRX se dechiffre bien (`tools/unself.py`, ELF de
+> 93 632 o) : la ligne de `reasons-rapport.md` qui le dit encore chiffre est
+> l'erreur a corriger, pas celle-ci.
+> Source : `runtime/src/hle/cellCelpEnc.cpp:77-150`, commit `24c0015a`.
+
 Mesuré sur `.agents/worktrees/hle-conformite`, rien écrit dans le dépôt. Sources lues :
 `refs/rpcs3/rpcs3/Emu/Cell/Modules/cellCelpEnc.{cpp,h}`, le PRX déchiffré de
 `/root/Dev/ps3/donnees/devflash-out/dev_flash/sys/external/libcelpenc.sprx`,

@@ -1,5 +1,11 @@
 # Décision — `cellStorage` (`DataImport`, `DataImportMove`, `DataExport`)
 
+> **Mis a jour le 2026-12-11** : le compte « 48 importees, 39 chez nous » est
+> perime : `console-map.json` donne `cellSysutil` 48 importees et **48 servies**
+> (dont les 3 `cellStorageData*`, inchangees). Le reste de la decision — aucun
+> des quatre titres n'importe `cellStorage`, 0 ligne sur 975 — n'a pas bouge.
+> Source : `console-map.json` (`modules.cellSysutil`), `games`.
+
 Rôle : auditeur. Aucun code modifié, aucun build, aucun test lancé.
 Sources lues : `docs/conformite/scan/storage.json`, `docs/conformite/data/console-map.json`,
 `runtime/src/hle/cellGame.cpp`, `runtime/src/hle/cellSysutil.cpp`, `runtime/include/runtime/sysutil_events.h`,

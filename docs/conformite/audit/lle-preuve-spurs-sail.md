@@ -1,5 +1,15 @@
 # LLE — preuve `cellSpurs` / `cellSail` (les 75 imports sans handler HLE)
 
+> **Mis a jour le 2026-12-11** : la moitie `cellSail` du titre est perimee.
+> `libsail.elf` est dechiffre, declare dans `files.firmware` et charge par le
+> port lego (`lift/ppu/table.cpp:69`, image 12) : ses **37/37** imports
+> repondent en LLE. Les chiffres `cellSpurs` restent exacts — 47 imports, 9 avec
+> un handler, 38 sans handler HLE, tous servis par `libsre` (47/47 LLE). Le
+> « 75 imports sans handler HLE » vaut donc encore pour spurs (38) et plus pour
+> sail (0).
+> Source : `ports/ps3-port-lego-avengers/{port.json,lift/ppu/table.cpp}`,
+> `console-map.json`.
+
 Rôle : vérificateur. Aucune modification du dépôt, aucun build, aucun lancement de jeu.
 Toutes les mesures ci-dessous sont des lectures et des commandes reproductibles, données
 avec leur sortie. Worktree examiné : `/root/Dev/ps3/moteur/ps3base2/.agents/worktrees/hle-conformite`

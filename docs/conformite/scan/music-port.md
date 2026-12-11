@@ -1,5 +1,12 @@
 # `cellMusicDecodeUtility` — porter le correctif de `ssx-rt` vers `hle-conformite`
 
+> **Mis a jour le 2026-12-11** : la carte a ete regeneree (19:35) et n'est plus
+> « perimee des le port » : `console-map.json` donne
+> `cellMusicDecodeUtility` 7/7 imports servis et 7 handlers, et
+> `00-inventaire.md:58` porte `7/7` et non plus `absent`. Les 7 handlers sont dans
+> `runtime/src/hle/cellMusicDecode.cpp`.
+> Source : `console-map.json`, `00-inventaire.md:58`, `cellMusicDecode.cpp`.
+
 Rôle : analyste. Aucun code modifié, aucun build, aucun jeu lancé.
 Commandes exécutées : `git -C <worktree> log/show/format-patch/apply --check`,
 `diff`, `rg`, `python3` en lecture sur `tools/nid_db.py`. Aucune écriture hors de

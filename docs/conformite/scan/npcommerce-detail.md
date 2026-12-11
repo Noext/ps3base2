@@ -1,5 +1,12 @@
 # sceNpCommerce2 — détail d'implémentation des 9 fonctions restantes
 
+> **Mis a jour le 2026-12-11** : les 9 fonctions de ce perimetre ont un corps
+> reel dans `runtime/src/hle/sceNpCommerce2.cpp` (42/42 imports du module
+> servis). Les 10 refus qui restent dans le fichier sont d'autres NIDs
+> (`EmptyStoreCheck*`, `GetPrice`, `GetContentRating*`, `DoServiceList*`,
+> `GetStoreBrowseUserdata`), aucun n'etant importe par les quatre jeux.
+> Source : `runtime/src/hle/sceNpCommerce2.cpp:683-692`, `console-map.json`.
+
 Lecteur : clean room. Aucun code copié, aucune modification du dépôt, aucun build.
 Source : `/root/Dev/ps3/refs/rpcs3/rpcs3/Emu/Cell/Modules/sceNpCommerce2.cpp` (1126 l.)
 et `.h` (335 l.), `/root/Dev/ps3/refs/rpcs3/rpcs3/Emu/NP/np_contexts.{h,cpp}`,

@@ -1,5 +1,13 @@
 # Audit — la branche « import non implémenté » de `resolve()`
 
+> **Mis a jour le 2026-12-11** : la branche ne pose plus `r3 = 0` et ne rend pas
+> `0x8001003F`. Depuis `d4a62e5d`, un import non resolu rend **`CELL_ENOSYS`
+> 0x80010003**, nomme une fois par slot, avec le compteur par module dans
+> `runtime/src/hle_unresolved.cpp` (`ppu_runtime.cpp:1017-1030`). Le litteral
+> `0x8001003F` recommande en §6 n'est pas dans l'enumeration de la console
+> (`CELL_ENOLICENT` = 0x8001003E) et n'a pas ete retenu.
+> Source : `runtime/src/ppu_runtime.cpp:1017-1030`, `hle_unresolved.cpp`.
+
 Rôle : auditeur. Aucun code modifié, aucun build, aucun test, aucun jeu lancé.
 Les seules commandes exécutées sont `rg`, `sed`, `awk` et un `python3` de lecture
 sur `console-map.json` (pas de build de la carte, lecture du fichier existant).

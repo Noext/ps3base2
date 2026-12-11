@@ -1,5 +1,13 @@
 # Audit — politique UI par défaut sans interface système
 
+> **Mis a jour le 2026-12-11** : D1 et D5 sont perimes. `LIST_SAVE` et
+> `LIST_LOAD` ont un handler : `cellSaveDataListSave2` (`cellSaveData.cpp:1540`)
+> et `cellSaveDataListLoad2` (`:1558`), plus `UserListSave` (`:1571`) et
+> `UserListLoad` (`:1593`) ; `ListLoad2` ne rend plus `NODATA` en stub, il passe
+> par `list_save_load_op` (choix par defaut, `CELL_CANCEL` si rien). D2-D4
+> (semantique du delete) restent ouverts.
+> Source : `runtime/src/hle/cellSaveData.cpp:1306-1600`.
+
 **Rôle** : auditeur, aucun code modifié. **Date** : 2026-12-11.
 
 **Décision auditée** : sans interface système, le runtime répond comme un utilisateur qui prend

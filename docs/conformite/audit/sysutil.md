@@ -1,5 +1,15 @@
 # Audit sysutil — cellSysutil, dialogs, OSK, cxml/Packet
 
+> **Mis a jour le 2026-12-11** : `cellSysutil` compte aujourd'hui **64 handlers**
+> (`HLE_FUNC`), et **48/48** des imports des quatre jeux sont servis : les 45
+> entrees `stubs[]` de la fiche ne sont plus toutes absentes — dialogues, OSK et
+> savedata sont en place. Les lignes de cet audit qui datent l'etat a « 10
+> fonctions enregistrees » et « aucune des 45 stubs » sont perimees ; la
+> description des slots 0..3 et de la file FIFO reste valable. Aucun handler
+> `cellSysutilRegisterCallbackDispatcher` n'existe toujours.
+> Source : `runtime/src/hle/cellSysutil.cpp` (+ `cellSaveData.cpp`),
+> `console-map.json` (`cellSysutil` 48/48).
+
 Rôle : auditeur. Aucune lecture de RPCS3 hors de la fiche
 `docs/conformite/scan/sysutil.json`, aucun code modifié, aucun build, aucun test
 lancé, aucune recherche hors des six chemins imposés.

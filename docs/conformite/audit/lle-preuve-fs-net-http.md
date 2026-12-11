@@ -1,5 +1,12 @@
 # Preuve LLE — `sys_fs`, `sys_net`, `cellHttp`, `cellSysmodule`, `cellSsl`, `cellHttpUtil`
 
+> **Mis a jour le 2026-12-11** : la conclusion « cellHttp (20), cellSsl (3) et
+> cellHttpUtil (1) ne sont en LLE nulle part » est perimee : les trois ports
+> chargent `libhttp.elf` et `libssl.elf` (`Game/fw/`), et les 20/20, 3/3, 1/1
+> imports des quatre jeux repondent par l'image liftee (`console-map.json`,
+> `ours = LLE`). `sys_fs` (25/25) et `sys_net` (25/25) sont dans le meme cas.
+> Source : `ports/ps3-port-*/Game/fw/`, `lift/ppu/table.cpp`, `console-map.json`.
+
 Rôle : vérificateur. **Aucun build, aucun lancement, aucune modification du dépôt.**
 Tout ce qui suit est mesuré sur les fichiers présents : tables de lift générées,
 `port.json`, EBOOT des trois ports, journaux de run déjà écrits, et les PRX de

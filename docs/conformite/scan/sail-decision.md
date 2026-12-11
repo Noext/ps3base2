@@ -231,6 +231,22 @@ L'ensemble réel est la table d'imports du PRX, mesurée :
 | `cellMp4` | 1 | **aucun** (module « absent ») | 0 (`:97`) |
 | `cellSailAvi` | 1 | **aucun** (module « absent ») | 0 (`:109`) |
 
+> **Mis a jour le 2026-12-11** : les modules donnes dans ce tableau comme
+> « absents, pas de PRX » sont dans `dev_flash/sys/external/` et, pour cinq
+> d'entre eux, deja dechiffres et charges par le port lego : `port.json` liste
+> `libpamf`, `libapostsrc_mini`, `libvpost`, `libmp4`, `libsail_avi` dans
+> `files.firmware`, et `lift/ppu/table.cpp:56-77` declare 19 images dont
+> `libpamf.elf` (16 exports `cellPamf`), `libvpost.elf`,
+> `libapostsrc_mini.elf`, `libmp4.elf`, `libsail_avi.elf` et `libsail.elf`.
+> `libdmux.sprx` existe aussi dans dev_flash, mais n'est lifte par aucun port.
+> Cote HLE, `cellPamf` n'a plus « 0 handler » mais 18 corps, et `cellAdec` n'est
+> pas vide non plus : 10 refus nommes (`runtime/src/hle/cellAdec.cpp`), 0 corps.
+> La colonne « fournisseur » et le total « 42/90 » de cette section ne decrivent
+> donc plus l'arbre.
+> Source : `ls /root/Dev/ps3/donnees/devflash-out/dev_flash/sys/external`,
+> `ports/ps3-port-lego-avengers/{port.json,Game/fw/,lift/ppu/table.cpp}`,
+> `runtime/src/hle/`.
+
 **42 des 90 imports ont un fournisseur, 48 n'en ont aucun** — et les 48 sont
 exactement les familles média : pamf, dmux, adec, vpost, apost, mp4, avi. Les 7 NID
 que `ref/nid_db.json` ne nomme pas sont tous dans `cellMp4`, `cellSailAvi` et

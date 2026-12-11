@@ -1,5 +1,14 @@
 # Audit de conformité — `sceNpTrophy` (trophées)
 
+> **Mis a jour le 2026-12-11** : les deux jeux de handlers ne coexistent plus.
+> `np.cpp` n'enregistre plus aucun `sceNpTrophy` (`grep -c` = 0) ; les 14 noms
+> sont dans `sceNpTrophy.cpp`, tous avec un corps, y compris
+> `GetTrophyUnlockState` (`:710`) et `GetGameProgress` (`:756`) qui lisent
+> `TROPUSR.DAT`. Les comptes « 22 enregistrements pour 14 noms, 8 cles en
+> double » et l'action « supprimer `np.cpp:997-1064` » decrivent l'arbre d'avant
+> `f8eaf7be`/`845458ce`.
+> Source : `runtime/src/hle/np.cpp`, `sceNpTrophy.cpp`.
+
 Fiche de référence : `docs/conformite/scan/np.json`, clé `modules.sceNpTrophy` (l.49-53),
 `extra.sceNpTrophy` (l.983-1052), `stubs` (l.602-645), `_registration` (l.1148).
 Code audité : `runtime/src/hle/sceNpTrophy.cpp` (739 l.), `runtime/src/hle/np.cpp` (1087 l.,

@@ -1,5 +1,14 @@
 # Audit de conformité — `cellPad` (`sys_io`, moitié « pad »)
 
+> **Mis a jour le 2026-12-11** : les deux lignes « absent » de la table ont
+> change. `cellPadGetDataExtra` est enregistre (`cellPad.cpp:585`). `cellMouse`
+> n'est plus un fichier inexistant : `runtime/src/hle/cellMouse.cpp` porte 5
+> handlers et les 5 imports `cellMouse` de ssx (`Init`, `End`, `GetInfo`,
+> `ClearBuf`, `GetDataList`) sont servis — le « 10 importations a r3=0 » et le
+> module « a ecrire » ne sont plus l'etat.
+> Source : `runtime/src/hle/cellPad.cpp:585`, `cellMouse.cpp`,
+> `console-map.json` (ssx, module `sys_io`).
+
 Fiche : `docs/conformite/scan/input.json`, `modules.cellPad` + `extra.cellPad`
 (27 entrées de comportement).
 Nous : `runtime/src/hle/cellPad.cpp` (525 lignes, 7 handlers),

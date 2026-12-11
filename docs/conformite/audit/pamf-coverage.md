@@ -1,5 +1,16 @@
 # cellPamf / cellPsmf — couverture reelle
 
+> **Mis a jour le 2026-12-11** : le perimetre est couvert **18/18**. `cellPamf.cpp`
+> porte 18 corps `HLE_FUNC` — les 8 NIDs de lego et les 10 NIDs de libsail — et
+> **0 refus** parmi ces 18 ; les 7 `PAMF_REFUSAL` restants sont les 7 NIDs hors
+> perimetre (25 NIDs du module au total). Les comptes de ce document (« 8 reels /
+> 10 refus », « 17 refus ») et ses numeros de ligne (411-427) datent d'avant
+> `1507fff9` : le fichier fait 682 lignes et les 7 refus sont a 674-680. Le port
+> lego charge en plus `libpamf.elf` en LLE (16 exports `cellPamf`,
+> `lift/ppu/table.cpp`), donc ces 18 corps sont un repli, pas le chemin nominal.
+> Source : `runtime/src/hle/cellPamf.cpp:49-680` (`grep -c 'HLE_FUNC'` = 18,
+> `PAMF_REFUSAL(` = 7), `console-map.json` (`ours_by_module.cellPamf` = 25).
+
 Verifie sur `.agents/worktrees/hle-conformite`, `runtime/src/hle/cellPamf.cpp` (429 lignes,
 lu en entier) et `docs/conformite/data/console-map.json`. Aucun build, aucune ecriture
 dans le depot.

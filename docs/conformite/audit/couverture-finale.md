@@ -1,5 +1,16 @@
 # Couverture HLE des imports des quatre jeux -- chiffre final
 
+> **Mis a jour le 2026-12-11** : ces chiffres sont ceux de `ddc6a5db` (18h13).
+> Depuis, la carte a ete regeneree (19:35) et sa cle `games` ne contient plus une
+> seule ligne `absent` : les 558 imports distincts ont tous une reponse (image
+> liftee ou handler). Le releve des sources donne **56 refus par macro** et
+> **561 cles au comptage du generateur** (dont la pseudo-cle
+> `cellCelpEnc::export` lue dans un gabarit). Les colonnes A/B/C de §2
+> (287 / 22 / 249) ne s'appliquent plus : **C = 0**. Les refus nommes qui
+> subsistent sur des imports sont `cellAdec` (8), `cellCelpEnc` (8) et
+> `cellBGDLUtility` (1).
+> Source : `runtime/src/hle/*.cpp` recompte, `docs/conformite/data/console-map.json`.
+
 Document de verification. Aucun fichier du depot n'a ete modifie.
 
 | | |

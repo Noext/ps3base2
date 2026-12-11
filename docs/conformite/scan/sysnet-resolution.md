@@ -1,5 +1,14 @@
 # `sys_net` : LLE, syscall ou handler ? -- resolution des 25 imports
 
+> **Mis a jour le 2026-12-11** : le trou n'est plus reel. `libnet.elf` est
+> dechiffre, declare dans `files.firmware` et charge par les trois ports ; les
+> **25/25** imports `sys_net` repondent en LLE (`console-map.json`,
+> `ours = LLE`), et `sys_net` ne garde que 6 handlers HLE. La carte n'attribue
+> plus `absent` a ces 23 NIDs. Le raisonnement de cette fiche — ce sont des
+> exports de `libnet`, pas des syscalls — reste la raison pour laquelle la ligne
+> LLE, et non un handler, est la reponse.
+> Source : `ports/ps3-port-*/Game/fw/libnet.elf`, `console-map.json`.
+
 Question posee : les imports `sys_net` marques « absent » dans
 `docs/conformite/00-inventaire.md` sont-ils un vrai trou, ou un artefact de
 resolution (nom d'import different du nom du handler) ?

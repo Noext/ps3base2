@@ -1,5 +1,14 @@
 # Priorité — les imports de jeu sans handler HLE
 
+> **Mis a jour le 2026-12-11** : **aucun import ne reste sans reponse**. Sur les
+> 558 paires distinctes, la cle `games` de la carte ne porte plus aucune ligne
+> `absent` ; les refus nommes qui subsistent sur des imports sont `cellAdec` (8),
+> `cellCelpEnc` (8) et `cellBGDLUtility` (1). Les comptes de §0 (« 273 sans
+> handler », « 223 LLE », « 44 a coder », « 68 charge utile ») et de §1.3
+> (« 418 `HLE_FUNC` », « 76 refus », « 498 enregistrements, 31 modules ») sont
+> perimes : les sources comptent 505 `HLE_FUNC` et 56 refus par macro.
+> Source : `runtime/src/hle/*.cpp`, `console-map.json` cle `games`.
+
 Rôle : analyste. Aucune modification du dépôt, aucun build, aucun test, aucun
 jeu lancé. Seules commandes exécutées : `timeout 60 rg` sur `runtime/src/hle/`
 et `ulimit -v 2000000 && timeout 60 python3` en lecture sur

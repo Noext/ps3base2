@@ -1,5 +1,14 @@
 # Correspondance 01-ecarts.md -> etat du code
 
+> **Mis a jour le 2026-12-11** : la colonne « etat code » est celle du registre a
+> la generation ; plusieurs lignes ont change depuis — `GetEnableOverlay` a un
+> handler, `ListSave2`/`ListLoad2` existent, les doublons `sceNpTrophy` de
+> `np.cpp` sont supprimes, `cellHttp`/`cellSsl` passent en LLE, les codecs non
+> MPEG-2 de `cellVdec` refusent en `CELL_ENOSYS`. Regenerer le script plutot que
+> lire cette table comme l'etat courant.
+> Source : `runtime/src/hle/`, `console-map.json`, commits `d3802eb1`,
+> `98a0fb2f`, `f8eaf7be`, `d0d73f71`.
+
 Genere par script depuis `01-ecarts.md` (lignes de tableau) et le registre
 `runtime/src/hle/**` ; la colonne « jeux » vient de `console-map.json`.
 `importe` = au moins un des 4 jeux importe une fonction citee dans la ligne.

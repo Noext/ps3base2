@@ -1,5 +1,16 @@
 # Ordre de travail — les imports non résolus qui restent
 
+> **Mis a jour le 2026-12-11** : l'ecart decrit en §0 n'existe plus. La carte a
+> ete regeneree (19:35) et **0 import n'est absent** sur les 558 paires des
+> quatre jeux ; les seuls imports encore refuses sont `cellAdec` (8),
+> `cellCelpEnc` (8) et `cellBGDLUtility` (1). En §2, la ligne `cellAdec` dit
+> « 13 refus » et « codec en LLE » : c'est 10 refus, et le codec n'est pas en LLE
+> (`libcelpdec` n'est pas dechiffre, cf. `scan/adec-justification.md`). Les
+> comptes « 463 entrees », « 52 lignes de retard », « 216 lignes encore
+> absentes », « 165 ouvert » ne decrivent plus l'arbre ; l'ordre de travail
+> qu'en tire ce document est sans objet.
+> Source : `docs/conformite/data/console-map.json`, `runtime/src/hle/*.cpp`.
+
 Rôle : analyste. Aucun code modifié, aucun build, aucun jeu lancé.
 Commandes exécutées : `python3` en lecture sur `console-map.json`, `rg` sur
 `runtime/src/hle`, `stat`, `git log -S`. Aucun `kill`, aucun run.

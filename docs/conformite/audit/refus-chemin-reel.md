@@ -1,5 +1,17 @@
 # Les refus nommés (`CELL_ENOSYS`) sont-ils sur le chemin réel ?
 
+> **Mis a jour le 2026-12-11** : il y a **57 refus nommes** et non 68. Par
+> fichier : `cellAdec` 10, `cellCelpEnc` 10 (nouveau), `cellFiber` 19,
+> `cellPamf` 7, `sceNpCommerce2` 10 (les 16 sont devenus des corps reels), et
+> `cellUsbd` **0** (les 9 refus sont remplaces par les reponses « bus vide »).
+> Classes : **17** atteignables par un EBOOT (`cellAdec` 8, `cellCelpEnc` 8,
+> `cellBGDLUtility` 1), **0** par un PRX seul, **40** par personne (adec 2,
+> celp 2, fiber 19, pamf 7, com2 10). Le PRX `libpamf.sprx` existe dans
+> `dev_flash` et le port lego charge `libpamf.elf` en LLE : « aucun PRX ne
+> l'exporte » vaut pour `fw/4.91`, pas pour la console ni pour le port.
+> Source : `runtime/src/hle/*.cpp` (`grep -c` par macro), `console-map.json`,
+> `ports/ps3-port-lego-avengers/lift/ppu/table.cpp`.
+
 Audit en lecture seule. Aucun fichier du dépôt modifié, aucun build, aucun jeu lancé.
 Worktree audité : `/root/Dev/ps3/moteur/ps3base2/.agents/worktrees/hle-conformite`.
 

@@ -1,5 +1,13 @@
 # sceNpCommerce2 — les 16 refus, confrontés à la référence
 
+> **Mis a jour le 2026-12-11** : les 16 refus ont ete remplaces. `console-map`
+> donne **42/42** imports `sceNpCommerce2` servis par des corps reels ; il reste
+> 10 refus nommes, sur des NIDs qu'aucun des quatre jeux n'importe
+> (`EmptyStoreCheck*`, `GetPrice`, `GetContentRating*`, `DoServiceList*`,
+> `GetStoreBrowseUserdata`). Les tableaux (a)/(b)/(c) restent la justification
+> des contrats, mais « 16 refus » n'est plus l'etat.
+> Source : `runtime/src/hle/sceNpCommerce2.cpp:683-692`, `console-map.json`.
+
 Lecteur : `runtime/src/hle/sceNpCommerce2.cpp` (worktree `hle-conformite`, commit `0f120562`)
 contre `/root/Dev/ps3/refs/rpcs3/rpcs3/Emu/Cell/Modules/sceNpCommerce2.cpp` + `.h`.
 Aucun code copié, aucune modification du dépôt.

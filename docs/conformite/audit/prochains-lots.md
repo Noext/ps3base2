@@ -1,5 +1,15 @@
 # Prochains lots HLE — ordonnés par faisabilité mesurée
 
+> **Mis a jour le 2026-12-11** : les six modules de la liste sont fermes.
+> `sceNp` (49/49 imports), `sceNpTus` (3/3), `sceNpClans` (2/2), `cellUsbd`
+> (11/11 : `cellUsbd.cpp` repond l'etat « bus vide », plus de refus) et
+> `cellBGDLUtility` (1 refus nomme, en place) sont servis ; `cellAdec` reste
+> 8 refus. Il n'y a donc plus « 42 paires actionnables » : les seuls imports
+> encore refuses sont `cellAdec` 8 et `cellCelpEnc` 8, bloques par un codec non
+> dechiffre, plus `cellBGDLUtility` 1 (refus nomme en place).
+> Source : `console-map.json` (cle `games`), `runtime/src/hle/`, commits
+> `24c0015a`, `2a3b3dd2`, `3d24fff7`.
+
 Rôle : analyste. Aucun fichier du dépôt modifié, aucun build, aucun test, aucun jeu
 lancé. Seules commandes : `timeout 60 rg`, `timeout 30 sed -n`, et
 `ulimit -v 2000000 && timeout 60 python3` en lecture. Le script de jointure est

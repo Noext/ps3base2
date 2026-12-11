@@ -1,5 +1,14 @@
 # raisons des modules absents — table lue par hle_unresolved.cpp
 
+> **Mis a jour le 2026-12-11** : deux raisons de la table ont ete corrigees
+> depuis. `cellSail` n'est plus dit « pas charge » (`2bca3e0a` : le PRX n'est
+> pas dans `files.firmware` de *ce* port, et libsail est lifte dans lego) ;
+> `cellHttp`/`cellHttpUtil` non plus. Reste une erreur : `cellCelpEnc` est dit
+> « libcelpenc.sprx not decrypted; nothing to lift yet »
+> (`hle_unresolved.cpp:124`) alors que `scan/celp-justification.md` le dechiffre
+> avec `tools/unself.py` (ELF 93 632 o, 10 exports). C'est la ligne a corriger.
+> Source : `runtime/src/hle_unresolved.cpp:103-124`, `scan/celp-justification.md`.
+
 Portée : `runtime/src/hle_unresolved.cpp` (branche finale du répartiteur d'imports,
 `d4a62e5d`) et le recensement qu'elle produit. Lecture du worktree
 `.agents/worktrees/hle-conformite` (HEAD `3d13dd2a`), écriture dans

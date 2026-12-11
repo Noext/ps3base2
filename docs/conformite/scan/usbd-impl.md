@@ -1,5 +1,13 @@
 # cellUsbd — les 9 refus de lego, contrat réel de la console
 
+> **Mis a jour le 2026-12-11** : les neuf refus ne sont plus des refus. Le
+> contrat mesure ici a ete implemente : `cellUsbd.cpp` porte 11 handlers reels
+> (bus vide, table de devices/pipes), les **11/11** imports de lego repondent, et
+> `grep REFUSAL cellUsbd.cpp` = 0. Le document reste la reference du contrat ; sa
+> presentation « les 9 refus de lego » est l'etat d'avant.
+> Source : `runtime/src/hle/cellUsbd.cpp`, `console-map.json` (cellUsbd 11/11),
+> commits `3d24fff7`, `f05b5325`.
+
 Lecture seule. Aucun fichier du dépôt modifié, aucun build, aucun jeu lancé.
 Sources : `refs/rpcs3/rpcs3/Emu/Cell/Modules/cellUsbd.{cpp,h}` (lecture),
 `refs/rpcs3/rpcs3/Emu/Cell/lv2/sys_usbd.{cpp,h}` (lecture),
