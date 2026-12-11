@@ -355,6 +355,13 @@ private:
         return "cctest(CC[" + std::to_string(sel) + "]" + sw + ", " + std::to_string(bits) + ")";
     }
 
+    /* 0.8.279.0: le mode "depth replace" (FP_CONTROL bits 0xE) n'ecrit
+     * gl_FragDepth que si le programme ecrit reellement r1 ; sinon le
+     * materiel RSX garde la profondeur interpolee. Ecrire r1.z=0 (registre
+     * declare a zero) posait une profondeur 0 : les ombres passaient devant
+     * toute la scene (LessEqual vrai partout). */
+    bool writes_r1_ = false;
+
     void emit_op(std::ostream& o, const Slot& sl, uint32_t op, const std::string& ind) {
         uint32_t bits = (sl.w[1] >> 18) & 7;
         if (bits == 0) return;
@@ -386,6 +393,7 @@ private:
         uint32_t mask = (d >> 9) & 0xF;
         bool no_dest = (d >> 30) & 1;
         uint32_t dst_idx = (d >> 1) & 0x3F;
+        if (!no_dest && (dst_idx >> 1) == 1) writes_r1_ = true;
         bool alias_dst = !no_dest && aliased(fp16, dst_idx);
         std::string dst = alias_dst ? "hv" : reg_name(fp16, dst_idx);
         if (alias_dst) o << in << "vec4 hv = " << reg_name(true, dst_idx) << ";\n";
@@ -558,7 +566,7 @@ private:
             else if (std::strcmp(dbg, "color") == 0)
                 s << "    out_color0 = texture(tex7, in_tex0.zwzz.x);\n";
         }
-        if (key_.control & 0xE) s << "    gl_FragDepth = r1.z;\n";
+        if ((key_.control & 0xE) && writes_r1_) s << "    gl_FragDepth = r1.z;\n";
         s << "}\n";
         return s.str();
     }
