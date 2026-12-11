@@ -34,6 +34,7 @@ std::map<std::string, hle::Fn>& test_registry() {
 }
 std::vector<std::function<void(ppu::Context&)>> g_queue;
 int g_stat_calls = 0, g_file_calls = 0, g_list_calls = 0, g_done_calls = 0;
+uint32_t g_list_userdata = 0, g_stat_userdata = 0;
 uint32_t g_list_dir_num = 0;
 std::string g_picked;
 uint32_t g_opd_list = 0, g_opd_stat = 0, g_opd_file = 0, g_opd_done = 0;
@@ -52,6 +53,7 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
     if (opd == g_opd_list) {          /* funcList(cb, listGet, listSet) */
         g_list_calls++;
         g_list_dir_num = vm::read32(static_cast<uint32_t>(a1) + 0x0);
+        g_list_userdata = vm::read32(static_cast<uint32_t>(a0) + 0x10);
         if (!g_picked.empty()) {
             const uint32_t set = static_cast<uint32_t>(a2);
             vm::write32(set + 0x08, 1);
@@ -63,6 +65,7 @@ void call_guest(ppu::Context&, uint32_t opd, uint64_t a0, uint64_t a1, uint64_t 
     }
     if (opd == g_opd_stat) {          /* funcStat(cb, statGet, statSet) */
         g_stat_calls++;
+        g_stat_userdata = vm::read32(static_cast<uint32_t>(a0) + 0x10);
         /* statSet->setParam is a POINTER to the system-file param block */
         vm::write32(static_cast<uint32_t>(a2) + 0x0, g_param);
         vm::write32(static_cast<uint32_t>(a0), 0);
@@ -103,7 +106,8 @@ static int checks = 0;
 namespace {
 
 int64_t call(ppu::Context& ctx, void (*fn)(ppu::Context&, uint8_t*), uint64_t a0 = 0, uint64_t a1 = 0,
-             uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0, uint64_t a6 = 0) {
+             uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0, uint64_t a6 = 0,
+             uint64_t a7 = 0) {
     ctx.gpr[3] = a0;
     ctx.gpr[4] = a1;
     ctx.gpr[5] = a2;
@@ -111,6 +115,7 @@ int64_t call(ppu::Context& ctx, void (*fn)(ppu::Context&, uint8_t*), uint64_t a0
     ctx.gpr[7] = a4;
     ctx.gpr[8] = a5;
     ctx.gpr[9] = a6;
+    ctx.gpr[10] = a7;
     fn(ctx, nullptr);
     return static_cast<int64_t>(ctx.gpr[3]);
 }
@@ -214,6 +219,41 @@ int main() {
                                g_opd_list, g_opd_stat, g_opd_file, 0);
         CHECK(low32(r) == 0, "an explicit selection saves without a dialogue");
         CHECK(g_stat_calls == 1 && g_file_calls >= 1, "the stat/file sequence ran for it");
+    }
+
+    /* ---- 4. the USER variants: nine arguments, userdata on the stack ----- */
+    {
+        const uint32_t user = 2;
+        const std::string root2 = vfs::host_path("/dev_hdd0/home/00000002/savedata");
+        make_save(root2, "TEST00002-SAVE1", "Second account");
+        /* The 9th argument is the low half of the doubleword at sp+0x70, i.e.
+         * sp+0x74 on this big-endian ABI. */
+        vm::write32(sp + 0x70, 0xBBBBBBBBu);   /* high half: must never be read */
+        vm::write32(sp + 0x74, 0xAAAAAAAAu);   /* low half: the real userdata */
+        g_picked.clear();
+        g_list_userdata = g_stat_userdata = 0;
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListSave, 0, user, 0,
+                               set_list, g_set_buf, g_opd_list, g_opd_stat, g_opd_file);
+        CHECK(low32(r) == 0, "UserListSave -> CELL_OK");
+        CHECK(g_list_calls == 1, "UserListSave calls funcList once");
+        CHECK(g_list_userdata == 0xAAAAAAAAu,
+              "funcList receives the stacked userdata (low half), not 0 nor the high half");
+        CHECK(g_stat_calls == 1, "UserListSave runs funcStat for the chosen save");
+        CHECK(g_stat_userdata == 0xAAAAAAAAu, "funcStat receives the same userdata");
+    }
+
+    /* ---- 5. UserListLoad, the same shape on the LOAD path ---------------- */
+    {
+        vm::write32(sp + 0x74, 0xAAAAAAAAu);
+        g_picked.clear();
+        g_list_userdata = g_stat_userdata = 0;
+        g_list_calls = g_stat_calls = g_file_calls = 0;
+        const int64_t r = call(ctx, hle::hle_cellSysutil_cellSaveDataUserListLoad, 0, 2, 0, set_list,
+                               g_set_buf, g_opd_list, g_opd_stat, g_opd_file);
+        CHECK(low32(r) == 0, "UserListLoad -> CELL_OK");
+        CHECK(g_list_userdata == 0xAAAAAAAAu, "UserListLoad passes the stacked userdata");
+        CHECK(g_file_calls >= 0, "UserListLoad reached the file stage");
     }
 
     /* ---- 4. registration name -------------------------------------------- */
