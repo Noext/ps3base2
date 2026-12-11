@@ -780,6 +780,14 @@ target_include_directories(pamf_handlers PRIVATE runtime/include "${CMAKE_SOURCE
 target_compile_options(pamf_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(pamf_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME pamf_handlers COMMAND pamf_handlers)
+# mouse_handlers: the five cellMouse exports ssx imports, option (A) of
+# scan/mouse-impl.md -- no device: Init/End OK, GetInfo 648 zeroed bytes with
+# max_connect capped at 7, and the buffer calls NO_DEVICE before any memset.
+add_executable(mouse_handlers tests/mouse_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(mouse_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(mouse_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(mouse_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME mouse_handlers COMMAND mouse_handlers)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs
