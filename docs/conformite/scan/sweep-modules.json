@@ -1,0 +1,912 @@
+{
+  "family": "sweep",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/ (les 143 .cpp du repertoire, lus un par un: DECLARE, REG_FUNC, REG_FNID, REG_HIDDEN_FUNC, REG_VNID, UNIMPLEMENTED_FUNC, .todo)"
+  ],
+  "modules": {
+    "RPCS3_HLE_LIBRARY": {
+      "state": "implemented",
+      "notes": "patch HLE hors jeu: une seule fonction exposee (attente que les SNR des SPU soient vides, contournement de course sur Sonic), pas une lib du firmware."
+    },
+    "cellAdec": {
+      "state": "partial",
+      "notes": "coeur Adec reel (QueryAttr/Open/OpenEx/OpenExt/Close/StartSeq/EndSeq/DecodeAu/GetPcm/GetPcmItem, 17 hidden core ops); 22 libs decodeurs ne declarent qu'un VNID; les 18 _SceAdecCorrectPtsValue_* sont UNIMPLEMENTED."
+    },
+    "cellAtrac": {
+      "state": "partial",
+      "notes": "decodeur ATRAC reel (open/decode/get info); une entree, GetSamplingRate, reste UNIMPLEMENTED."
+    },
+    "cellAtrac3dec": {
+      "state": "implemented",
+      "notes": "aucun REG_FUNC: un seul REG_VNID vers g_cell_adec_core_ops_atrac3, le decodage est fait par le coeur cellAdec."
+    },
+    "cellAtrac3multidec": {
+      "state": "implemented",
+      "notes": "idem: un REG_VNID vers g_cell_adec_core_ops_atrac3multi, pas de fonction propre."
+    },
+    "cellAtracMulti": {
+      "state": "partial",
+      "notes": "idem ATRAC multi-flux, 25 entrees reelles sauf GetSamplingRate UNIMPLEMENTED."
+    },
+    "cellAtracXdec": {
+      "state": "implemented",
+      "notes": "4 REG_VNID (2, 6, 8 canaux et atracx) plus 15 hidden core ops; aucun stub."
+    },
+    "cellAudio": {
+      "state": "implemented",
+      "notes": "backend audio reel (ring buffer PCM, sortie hote, etat par port); 14 entrees loggent encore todo pour des options non traitees."
+    },
+    "cellAuthDialogUtility": {
+      "state": "stub",
+      "notes": "3 entrees seulement, dialogue d authentification PSN non rendu: etat et callback poses, aucun ecran."
+    },
+    "cellBGDLUtility": {
+      "state": "stub",
+      "notes": "4 entrees, arriere-plan de telechargement PSN: etat et callback, transfert absent."
+    },
+    "cellCamera": {
+      "state": "partial",
+      "notes": "camera USB/PS Eye reelle (enumeration, formats, frames) mais 13 entrees UNIMPLEMENTED et 3 stubs."
+    },
+    "cellCelp8Dec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus un REG_FUNC; la fonction de correction PTS Celp8 est UNIMPLEMENTED."
+    },
+    "cellCelp8Enc": {
+      "state": "stub",
+      "notes": "9 entrees, encodeur Celp8 absent: todo et retour constant."
+    },
+    "cellCelpDec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus un REG_FUNC; la correction PTS Celp est UNIMPLEMENTED."
+    },
+    "cellCelpEnc": {
+      "state": "stub",
+      "notes": "10 entrees, encodeur Celp absent: todo et retour constant."
+    },
+    "cellCrossController": {
+      "state": "partial",
+      "notes": "Initialize reel (etat, callback, memorisation des noms de package) mais marque todo, pas de session croisee PS Vita."
+    },
+    "cellDDPdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus la correction PTS DDP qui est UNIMPLEMENTED."
+    },
+    "cellDTSHDCOREdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus la correction PTS DTS-HD core UNIMPLEMENTED."
+    },
+    "cellDTSHDdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus la correction PTS DTS-HD UNIMPLEMENTED."
+    },
+    "cellDTSLBRdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus la correction PTS DTS-LBR UNIMPLEMENTED."
+    },
+    "cellDTSdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus la correction PTS DTS UNIMPLEMENTED."
+    },
+    "cellDaisy": {
+      "state": "partial",
+      "notes": "52 FNID: lecteur Daisy (livres interactifs) avec gestion de livre et de pages; 17 entrees todo."
+    },
+    "cellDmux": {
+      "state": "implemented",
+      "notes": "demuxeur generique reel (open/stream/es/au, 5 hidden handlers), aucun stub."
+    },
+    "cellDmuxPamf": {
+      "state": "implemented",
+      "notes": "aucun REG_FUNC: 2 REG_VNID vers les core ops PAMF et raw ES plus 23 hidden core ops, tout est reel."
+    },
+    "cellDtcpIpUtility": {
+      "state": "stub",
+      "notes": "13 entrees toutes UNIMPLEMENTED: DTCP-IP (chiffrement de flux) absent."
+    },
+    "cellFiber": {
+      "state": "partial",
+      "notes": "scheduler de fibres reel (creation, switch, etat) mais 10 entrees stub."
+    },
+    "cellFont": {
+      "state": "implemented",
+      "notes": "rendu de police reel (FreeType, glyphes, cache); 7 entrees stub seulement."
+    },
+    "cellFontFT": {
+      "state": "partial",
+      "notes": "43 entrees, 39 UNIMPLEMENTED: la couche FontFT (FreeType bas niveau) est presque entierement refusee."
+    },
+    "cellGame": {
+      "state": "partial",
+      "notes": "15 entrees dans le DECLARE (le reste de la lib passe par cellSysutil); achat/verification de disque partiels."
+    },
+    "cellGameExec": {
+      "state": "partial",
+      "notes": "10 entrees (execution de jeu depuis le HDD), 4 stubs."
+    },
+    "cellGcmSys": {
+      "state": "partial",
+      "notes": "RSX reel (commandes, memoire, tile, reports) mais 21 stubs et 9 UNIMPLEMENTED sur la surface de debug."
+    },
+    "cellGifDec": {
+      "state": "implemented",
+      "notes": "decodeur GIF reel (open/decode/get picture), aucun stub."
+    },
+    "cellHttp": {
+      "state": "implemented",
+      "notes": "client HTTP reel (sockets hote, transactions, en-tetes, corps) sur 123 entrees; les helpers AuthCache restent en todo."
+    },
+    "cellHttpUtil": {
+      "state": "implemented",
+      "notes": "utilitaires d URL et de champs reels (20 entrees), aucun stub."
+    },
+    "cellHttps": {
+      "state": "absent",
+      "notes": "module declare avec un corps vide: aucune fonction, cellHttpsInit est logee dans cellHttp."
+    },
+    "cellImeJpUtility": {
+      "state": "implemented",
+      "notes": "IME japonais reel (conversion, dictionnaire, candidats); 3 entrees stub sur 42."
+    },
+    "cellJpgDec": {
+      "state": "partial",
+      "notes": "decodeur JPEG reel mais 7 entrees stub (attributs de scan et progres)."
+    },
+    "cellJpgEnc": {
+      "state": "stub",
+      "notes": "10 entrees toutes UNIMPLEMENTED: encodeur JPEG absent."
+    },
+    "cellKey2char": {
+      "state": "implemented",
+      "notes": "conversion touche vers caractere reelle (5 entrees), aucun stub."
+    },
+    "cellL10n": {
+      "state": "partial",
+      "notes": "165 entrees dont 120 en todo et retour constant: seules les conversions principales sont reelles, le reste (EUC-JP, GB18030, kuten) est stub."
+    },
+    "cellLibprof": {
+      "state": "stub",
+      "notes": "4 entrees UNIMPLEMENTED: profilage utilisateur (cellUserTrace*) absent."
+    },
+    "cellM2AACdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS M2AAC UNIMPLEMENTED."
+    },
+    "cellM2BCdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS M2BC UNIMPLEMENTED."
+    },
+    "cellM4AacDec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS M4AAC UNIMPLEMENTED."
+    },
+    "cellM4AacDec2ch": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS M4AAC 2 canaux UNIMPLEMENTED."
+    },
+    "cellM4AacDec2chmod": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS M4AAC 2 canaux modulaire UNIMPLEMENTED."
+    },
+    "cellMP3Sdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS MP3 surround UNIMPLEMENTED."
+    },
+    "cellMP3dec": {
+      "state": "implemented",
+      "notes": "aucun REG_FUNC: un seul REG_VNID vers g_cell_adec_core_ops_mp3."
+    },
+    "cellMPL1dec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS MPL1 UNIMPLEMENTED."
+    },
+    "cellMic": {
+      "state": "partial",
+      "notes": "micro reel (ouverture, formats, ring buffer, callback) mais 8 UNIMPLEMENTED et 13 entrees todo sur 42."
+    },
+    "cellMinisSaveData": {
+      "state": "implemented",
+      "notes": "sauvegarde Minis reelle (9 entrees) adossee au gestionnaire de cellSaveData."
+    },
+    "cellMusicDecodeUtility": {
+      "state": "partial",
+      "notes": "decodeur BGM reel (20 entrees) avec 12 stubs sur les cas exotiques."
+    },
+    "cellMusicExportUtility": {
+      "state": "partial",
+      "notes": "5 entrees, export vers fichier partiel: 2 stubs."
+    },
+    "cellMusicUtility": {
+      "state": "partial",
+      "notes": "lecteur BGM reel (22 entrees) avec 18 entrees encore en todo."
+    },
+    "cellNetAoi": {
+      "state": "stub",
+      "notes": "9 entrees toutes UNIMPLEMENTED: Always-On Internet (salons AdHoc) absent."
+    },
+    "cellNetCtl": {
+      "state": "partial",
+      "notes": "etat reseau reel (info, scan Wi-Fi, dial) mais 11 stubs."
+    },
+    "cellOskExtUtility": {
+      "state": "partial",
+      "notes": "clavier virtuel reel (31 entrees) avec 11 stubs."
+    },
+    "cellOvis": {
+      "state": "partial",
+      "notes": "4 entrees, 2 stubs: overlay SPU (table, segments) partiellement traite."
+    },
+    "cellPamf": {
+      "state": "implemented",
+      "notes": "lecteur PAMF/MPEG-PS reel (open, stream, ep tables), aucun stub."
+    },
+    "cellPesmUtility": {
+      "state": "stub",
+      "notes": "15 entrees toutes UNIMPLEMENTED: enregistrement chiffre PESM absent."
+    },
+    "cellPhotoDecodeUtil": {
+      "state": "implemented",
+      "notes": "decodeur photo vers texture reel (4 entrees), aucun stub."
+    },
+    "cellPhotoImportUtil": {
+      "state": "partial",
+      "notes": "import depuis support externe: machine a etats et callback sysutil reels, transfert marque todo."
+    },
+    "cellPhotoUtility": {
+      "state": "implemented",
+      "notes": "export photo reel (9 entrees, JPEG/PNG vers HDD), 3 stubs."
+    },
+    "cellPngDec": {
+      "state": "partial",
+      "notes": "decodeur PNG reel (open/decode/picture) mais 17 stubs sur les chunks annexes (pHYs, sCAL, pCAL, cHRM)."
+    },
+    "cellPngEnc": {
+      "state": "partial",
+      "notes": "validation et etat reels, encodage marque todo: aucune image produite, retour CELL_OK."
+    },
+    "cellPrintUtility": {
+      "state": "partial",
+      "notes": "14 entrees, 8 stubs: impression (PRINT) partielle."
+    },
+    "cellRec": {
+      "state": "partial",
+      "notes": "enregistreur video reel (machine a etats, FIFO, callback) avec 6 entrees todo."
+    },
+    "cellRemotePlay": {
+      "state": "stub",
+      "notes": "8 entrees, toutes todo et retour constant: Remote Play PS Vita absent."
+    },
+    "cellResc": {
+      "state": "implemented",
+      "notes": "conversion de resolution a l echelle (22 entrees, 4 stubs), surface reelle."
+    },
+    "cellRtc": {
+      "state": "implemented",
+      "notes": "horloge temps reel reelle (40 entrees), aucun stub."
+    },
+    "cellRtcAlarm": {
+      "state": "stub",
+      "notes": "5 entrees toutes UNIMPLEMENTED: reveil RTC absent."
+    },
+    "cellRudp": {
+      "state": "partial",
+      "notes": "4 entrees reelles (Init, End, SetEventHandler, SetMaxSegmentSize), 27 UNIMPLEMENTED: transport R-UDP absent."
+    },
+    "cellSail": {
+      "state": "stub",
+      "notes": "124 entrees dont 82 UNIMPLEMENTED et 16 todo; 42 reelles: player, descriptor, future et graphics adapter."
+    },
+    "cellSailRec": {
+      "state": "stub",
+      "notes": "58 entrees toutes UNIMPLEMENTED: enregistrement Sail absent."
+    },
+    "cellSaveData": {
+      "state": "implemented",
+      "notes": "HLE complet (12 entrees + 9 pour cellMinisSaveData), callbacks via sysutil."
+    },
+    "cellScreenShotUtility": {
+      "state": "implemented",
+      "notes": "capture d ecran reelle (4 entrees) vers fichier image."
+    },
+    "cellSearchUtility": {
+      "state": "partial",
+      "notes": "21 entrees: catalogue de contenu reel (prepare file, content info, offsets) mais la recherche elle-meme reste marquee todo sur 17 entrees."
+    },
+    "cellSheap": {
+      "state": "stub",
+      "notes": "18 entrees toutes UNIMPLEMENTED: heap a cles (barrier, queue, rwm, semaphore) absent."
+    },
+    "cellSpudll": {
+      "state": "partial",
+      "notes": "2 entrees, 1 stub: chargement de .so SPU partiel."
+    },
+    "cellSpurs": {
+      "state": "partial",
+      "notes": "SPURS reel (taches, workloads, evenements, 141 entrees) mais 7 stubs et 37 UNIMPLEMENTED sur les coins."
+    },
+    "cellSpursJq": {
+      "state": "stub",
+      "notes": "63 entrees: la file de jobs SPURS est en grande partie refusee, aucun travail de job reel."
+    },
+    "cellSsl": {
+      "state": "partial",
+      "notes": "SSL/TLS partiel: 15 entrees reelles (Init, End, CertificateLoader, CertGet*), 85 UNIMPLEMENTED (BIO_*, R_time*, SSLCERT_*)."
+    },
+    "cellSubDisplay": {
+      "state": "partial",
+      "notes": "11 entrees avec machine a etats reelle (init/start/stop/status) mais 10 loggent todo: aucun flux video vers la PSP."
+    },
+    "cellSync": {
+      "state": "implemented",
+      "notes": "primitives de synchronisation reelles (42 entrees, 6 stubs)."
+    },
+    "cellSync2": {
+      "state": "implemented",
+      "notes": "synchronisation v2 reelle (32 entrees), aucun stub."
+    },
+    "cellSysconfExtUtility": {
+      "state": "stub",
+      "notes": "1 seule entree (liste de peripheriques Bluetooth) en todo et retour CELL_OK."
+    },
+    "cellSysmodule": {
+      "state": "implemented",
+      "notes": "chargement/dechargement de modules LLE reel (18 entrees, 2 hidden), aucun stub."
+    },
+    "cellSysutil": {
+      "state": "partial",
+      "notes": "220 entrees: agregateur (SaveData, GameData, MsgDialog, OskDialog, Storage, Sysconf, Avc, WebBrowser, AudioOut, VideoOut, SysCache) plus callbacks; 32 UNIMPLEMENTED."
+    },
+    "cellSysutilAp": {
+      "state": "partial",
+      "notes": "3 entrees, 2 stubs: mode AP partiel, etat pose sans bascule reelle."
+    },
+    "cellSysutilAvc2": {
+      "state": "partial",
+      "notes": "54 entrees, 17 stubs: codec AVC2 partiel (session, flux) sans traitement complet."
+    },
+    "cellSysutilAvcExt": {
+      "state": "partial",
+      "notes": "30 entrees, 14 stubs: extension AVC partielle."
+    },
+    "cellSysutilAvconfExt": {
+      "state": "partial",
+      "notes": "21 entrees, 2 stubs: configuration audio/video (format, sortie) principalement reelle."
+    },
+    "cellSysutilMisc": {
+      "state": "implemented",
+      "notes": "1 entree reelle: renvoie la zone de licence configuree."
+    },
+    "cellSysutilNpEula": {
+      "state": "implemented",
+      "notes": "3 entrees: affichage EULA PSN et callbacks, aucun stub."
+    },
+    "cellTRHDdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS TrueHD UNIMPLEMENTED."
+    },
+    "cellUsbPspcm": {
+      "state": "stub",
+      "notes": "27 entrees toutes UNIMPLEMENTED: adaptateur PSP (USB) absent."
+    },
+    "cellUsbd": {
+      "state": "partial",
+      "notes": "29 entrees, 27 UNIMPLEMENTED: seuls Init et End sont reels, tout le transfert USB est refuse."
+    },
+    "cellUserInfo": {
+      "state": "implemented",
+      "notes": "5 entrees reelles: utilisateur courant et liste des utilisateurs."
+    },
+    "cellVideoExportUtility": {
+      "state": "partial",
+      "notes": "6 entrees, 3 stubs: export vers MP4 partiel (machine a etats seulement)."
+    },
+    "cellVideoPlayerUtility": {
+      "state": "stub",
+      "notes": "17 entrees toutes UNIMPLEMENTED: lecteur video PSN absent."
+    },
+    "cellVideoUpload": {
+      "state": "stub",
+      "notes": "1 entree: le callback est appele immediatement INITIALIZED puis FINALIZED avec une URL vide, aucun envoi."
+    },
+    "cellVoice": {
+      "state": "partial",
+      "notes": "voix reelle (35 entrees, ports, RTP) avec 1 UNIMPLEMENTED (DebugTopology) et 17 stubs."
+    },
+    "cellVpost": {
+      "state": "stub",
+      "notes": "6 entrees, 7 todo: post-traitement video (filtres) non traite."
+    },
+    "cellWMALSLdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS WMA LSL UNIMPLEMENTED."
+    },
+    "cellWMAPROdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS WMA Pro UNIMPLEMENTED."
+    },
+    "cellWMAdec": {
+      "state": "partial",
+      "notes": "un REG_VNID plus correction PTS WMA UNIMPLEMENTED."
+    },
+    "cell_FreeType2": {
+      "state": "stub",
+      "notes": "155 entrees toutes UNIMPLEMENTED: la surface FreeType exportee par le firmware n est pas reproduite (le rendu passe par cellFont)."
+    },
+    "cell_libac3dec": {
+      "state": "implemented",
+      "notes": "aucun REG_FUNC: un seul REG_VNID 0xc58bb170 vers g_cell_adec_core_ops_ac3."
+    },
+    "fs_utility_init": {
+      "state": "partial",
+      "notes": "8 entrees, 5 stubs: fin d initialisation du systeme de fichiers, redirection des chemins partielle."
+    },
+    "libad_async": {
+      "state": "stub",
+      "notes": "6 entrees UNIMPLEMENTED: publicite asynchrone absente."
+    },
+    "libad_core": {
+      "state": "stub",
+      "notes": "7 entrees UNIMPLEMENTED: publicite (sceAd*) absente."
+    },
+    "libavcdec": {
+      "state": "partial",
+      "notes": "10 entrees, 7 UNIMPLEMENTED: decodeur AVC bas niveau partiel."
+    },
+    "libdivx311dec": {
+      "state": "stub",
+      "notes": "9 entrees, 8 UNIMPLEMENTED: decodeur DivX 3.11 absent."
+    },
+    "libdivxdec": {
+      "state": "stub",
+      "notes": "9 entrees, 8 UNIMPLEMENTED: decodeur DivX absent."
+    },
+    "libgem": {
+      "state": "implemented",
+      "notes": "accessoire PlayStation Move reel (38 entrees) avec suivi de position."
+    },
+    "libmedi": {
+      "state": "stub",
+      "notes": "10 entrees, toutes todo et retour constant: mediateur de rapports (cellMediator*) absent."
+    },
+    "libmixer": {
+      "state": "partial",
+      "notes": "mixeur audio reel (27 entrees) avec 4 stubs."
+    },
+    "libmvcdec": {
+      "state": "partial",
+      "notes": "9 entrees, 6 UNIMPLEMENTED: decodeur MVC partiel."
+    },
+    "libsjvtd": {
+      "state": "stub",
+      "notes": "19 entrees, 16 UNIMPLEMENTED: decodeur S-JVT absent."
+    },
+    "libsmvd2": {
+      "state": "stub",
+      "notes": "21 entrees, 18 UNIMPLEMENTED: decodeur SMVD2 absent."
+    },
+    "libsmvd4": {
+      "state": "stub",
+      "notes": "18 entrees, 15 UNIMPLEMENTED: decodeur SMVD4 absent."
+    },
+    "libsnd3": {
+      "state": "stub",
+      "notes": "50 entrees toutes todo: synthese sonore SND3 absente."
+    },
+    "libsvc1d": {
+      "state": "stub",
+      "notes": "22 entrees, 19 UNIMPLEMENTED: decodeur SVC1 absent."
+    },
+    "libsynth2": {
+      "state": "stub",
+      "notes": "17 entrees, 14 stubs: synthese SYNTH2 absente."
+    },
+    "libvdec": {
+      "state": "partial",
+      "notes": "20 entrees: decodeur video reel (open/decode/au) mais 5 UNIMPLEMENTED sur les extensions."
+    },
+    "sceNp": {
+      "state": "partial",
+      "notes": "239 entrees: gestion de compte, DRM, matching, manager reel mais 12 stubs et 7 UNIMPLEMENTED."
+    },
+    "sceNp2": {
+      "state": "partial",
+      "notes": "80 entrees: matching2 reel (salons, monde, signalisation) avec 1 stub et 1 UNIMPLEMENTED."
+    },
+    "sceNpBasicLimited": {
+      "state": "absent",
+      "notes": "declare mais aucune entree REG_FUNC/REG_FNID: une seule fonction statique enregistree a la main par register_static_function."
+    },
+    "sceNpClans": {
+      "state": "stub",
+      "notes": "39 entrees, toutes marquees todo: gestion de clans PSN absente."
+    },
+    "sceNpCommerce2": {
+      "state": "partial",
+      "notes": "52 entrees: catalogue et session partiels, 3 stubs, aucune transaction reelle."
+    },
+    "sceNpMatchingInt": {
+      "state": "partial",
+      "notes": "14 entrees (11 REG_FUNC + 3 REG_FNID) avec 3 UNIMPLEMENTED."
+    },
+    "sceNpPlus": {
+      "state": "implemented",
+      "notes": "1 entree reelle (initialisation du service Plus)."
+    },
+    "sceNpSns": {
+      "state": "partial",
+      "notes": "11 entrees: liaison SNS partielle, aucun envoi reel."
+    },
+    "sceNpTrophy": {
+      "state": "partial",
+      "notes": "22 entrees: trophies (contexte, progression, platine) reels mais 5 UNIMPLEMENTED."
+    },
+    "sceNpTus": {
+      "state": "partial",
+      "notes": "62 entrees: stockage trophies par titre, 0 stub mais appels reseau simules."
+    },
+    "sceNpUtil": {
+      "state": "implemented",
+      "notes": "4 entrees reelles (activation, code de triche, bande passante)."
+    },
+    "static_hle": {
+      "state": "absent",
+      "notes": "DECLARE vide, reserve pour usage futur; le Static HLE reel de ce fichier est un scanner de patterns, pas ce module."
+    },
+    "sysPrxForUser": {
+      "state": "implemented",
+      "notes": "129 entrees agregees (threads PPU, prx, heap, spinlock, mmapper, mempool, spu, game, libc, rsxaudio, lwmutex, lwcond) toutes reelles; les 6 sous-modules PS1/PS2 declares dans ce fichier sont des stubs a part."
+    },
+    "sys_crashdump": {
+      "state": "partial",
+      "notes": "2 entrees: generation de vidage memoire partielle (2 todo)."
+    },
+    "sys_fs": {
+      "state": "partial",
+      "notes": "82 entrees: systeme de fichiers reel (open, read, write, dirent) mais 6 stubs et 28 UNIMPLEMENTED (atributs, disque)."
+    },
+    "sys_io": {
+      "state": "implemented",
+      "notes": "52 entrees agregees: manettes (cellPad 24), clavier (cellKb 10), souris (cellMouse 10) et sys_io propre, toutes reelles."
+    },
+    "sys_libc": {
+      "state": "implemented",
+      "notes": "4 entrees (memcpy, memset, memcmp, strlen) forwarding vers l hote."
+    },
+    "sys_lv2dbg": {
+      "state": "stub",
+      "notes": "35 entrees toutes todo: debug LV2 absent."
+    },
+    "sys_net": {
+      "state": "partial",
+      "notes": "95 entrees: sockets et net reels (65) mais 30 FNID et 29 stubs, 63 UNIMPLEMENTED."
+    },
+    "cellSailAvi": {
+      "state": "absent",
+      "notes": "declare dans le DECLARE de cellSail comme static ppu_static_module sans corps: aucune fonction, module AVI inexistant."
+    },
+    "cellMp4": {
+      "state": "absent",
+      "notes": "declare dans le DECLARE de cellSailRec comme static ppu_static_module sans corps: aucune fonction."
+    },
+    "cellApostSrcMini": {
+      "state": "absent",
+      "notes": "declare dans le DECLARE de cellSailRec comme static ppu_static_module sans corps: aucune fonction."
+    },
+    "cellGamePs1Emu": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 FNID (0x61CE2BCD), UNIMPLEMENTED, emulateur PS1 du firmware absent."
+    },
+    "cellSysconfPs1emu": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 4 FNID de configuration PS1, tous UNIMPLEMENTED."
+    },
+    "sys_lv2coredump": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 FNID qui logge fatal et retourne CELL_OK."
+    },
+    "sysBdMediaId": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 entree UNIMPLEMENTED (identifiant de disque Blu-ray)."
+    },
+    "sysConsoleId": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 entree UNIMPLEMENTED (identifiant de console)."
+    },
+    "sysPs2Disc": {
+      "state": "stub",
+      "notes": "declare en static ppu_static_module dans sysPrxForUser: 2 FNID UNIMPLEMENTED (disque PS2)."
+    }
+  },
+  "stubs": [
+    {"module": "cellAuthDialogUtility", "name": "toutes les entrees", "why": "3 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellBGDLUtility", "name": "toutes les entrees", "why": "4 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellCelp8Enc", "name": "toutes les entrees", "why": "9 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellCelpEnc", "name": "toutes les entrees", "why": "10 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellDtcpIpUtility", "name": "toutes les entrees", "why": "13 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellJpgEnc", "name": "toutes les entrees", "why": "10 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellLibprof", "name": "toutes les entrees", "why": "4 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellNetAoi", "name": "toutes les entrees", "why": "9 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellPesmUtility", "name": "toutes les entrees", "why": "15 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellRemotePlay", "name": "toutes les entrees", "why": "8 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellRtcAlarm", "name": "toutes les entrees", "why": "5 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSail", "name": "toutes les entrees", "why": "124 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSailRec", "name": "toutes les entrees", "why": "58 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSheap", "name": "toutes les entrees", "why": "18 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSpursJq", "name": "toutes les entrees", "why": "63 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSysconfExtUtility", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellUsbPspcm", "name": "toutes les entrees", "why": "27 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellVideoPlayerUtility", "name": "toutes les entrees", "why": "17 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellVideoUpload", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellVpost", "name": "toutes les entrees", "why": "6 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cell_FreeType2", "name": "toutes les entrees", "why": "155 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libad_async", "name": "toutes les entrees", "why": "6 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libad_core", "name": "toutes les entrees", "why": "7 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libdivx311dec", "name": "toutes les entrees", "why": "9 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libdivxdec", "name": "toutes les entrees", "why": "9 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libmedi", "name": "toutes les entrees", "why": "10 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsjvtd", "name": "toutes les entrees", "why": "19 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsmvd2", "name": "toutes les entrees", "why": "21 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsmvd4", "name": "toutes les entrees", "why": "18 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsnd3", "name": "toutes les entrees", "why": "50 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsvc1d", "name": "toutes les entrees", "why": "22 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "libsynth2", "name": "toutes les entrees", "why": "17 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sceNpClans", "name": "toutes les entrees", "why": "39 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sys_lv2dbg", "name": "toutes les entrees", "why": "35 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellGamePs1Emu", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellSysconfPs1emu", "name": "toutes les entrees", "why": "4 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sys_lv2coredump", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sysBdMediaId", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sysConsoleId", "name": "toutes les entrees", "why": "1 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "sysPs2Disc", "name": "toutes les entrees", "why": "2 entree(s) en place: UNIMPLEMENTED_FUNC ou todo + retour constant"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_*", "why": "18 fonctions, une par codec (Celp8, Celp, Ddp, DtsCore, DtsHd_Core, DtsHd, DtsLbr, Aac, mpmc, M4Aac, M4Aac2ch, M4Aac2chmod, Mp3s, mpmcl1, truehd, wma, WmaLsl, WmaPro): UNIMPLEMENTED"},
+    {"module": "cellAtrac", "name": "cellAtracGetSamplingRate", "why": "UNIMPLEMENTED"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetSamplingRate", "why": "UNIMPLEMENTED"},
+    {"module": "cellCelp8Dec", "name": "_SceAdecCorrectPtsValue_Celp8", "why": "UNIMPLEMENTED"},
+    {"module": "cellCelpDec", "name": "_SceAdecCorrectPtsValue_Celp", "why": "UNIMPLEMENTED"},
+    {"module": "cellDDPdec", "name": "_SceAdecCorrectPtsValue_Ddp", "why": "UNIMPLEMENTED"},
+    {"module": "cellDTSdec", "name": "_SceAdecCorrectPtsValue_DtsCore", "why": "UNIMPLEMENTED"},
+    {"module": "cellDTSHDCOREdec", "name": "_SceAdecCorrectPtsValue_DtsHd_Core", "why": "UNIMPLEMENTED"},
+    {"module": "cellDTSHDdec", "name": "_SceAdecCorrectPtsValue_DtsHd", "why": "UNIMPLEMENTED"},
+    {"module": "cellDTSLBRdec", "name": "_SceAdecCorrectPtsValue_DtsLbr", "why": "UNIMPLEMENTED"},
+    {"module": "cellM2AACdec", "name": "_SceAdecCorrectPtsValue_Aac", "why": "UNIMPLEMENTED"},
+    {"module": "cellM2BCdec", "name": "_SceAdecCorrectPtsValue_mpmc", "why": "UNIMPLEMENTED"},
+    {"module": "cellM4AacDec", "name": "_SceAdecCorrectPtsValue_M4Aac", "why": "UNIMPLEMENTED"},
+    {"module": "cellM4AacDec2ch", "name": "_SceAdecCorrectPtsValue_M4Aac2ch", "why": "UNIMPLEMENTED"},
+    {"module": "cellM4AacDec2chmod", "name": "_SceAdecCorrectPtsValue_M4Aac2chmod", "why": "UNIMPLEMENTED"},
+    {"module": "cellMP3Sdec", "name": "_SceAdecCorrectPtsValue_Mp3s", "why": "UNIMPLEMENTED"},
+    {"module": "cellMPL1dec", "name": "_SceAdecCorrectPtsValue_mpmcl1", "why": "UNIMPLEMENTED"},
+    {"module": "cellTRHDdec", "name": "_SceAdecCorrectPtsValue_truehd", "why": "UNIMPLEMENTED"},
+    {"module": "cellWMAdec", "name": "_SceAdecCorrectPtsValue_wma", "why": "UNIMPLEMENTED"},
+    {"module": "cellWMALSLdec", "name": "_SceAdecCorrectPtsValue_WmaLsl", "why": "UNIMPLEMENTED"},
+    {"module": "cellWMAPROdec", "name": "_SceAdecCorrectPtsValue_WmaPro", "why": "UNIMPLEMENTED"},
+    {"module": "cellUsbd", "name": "27 entrees sur 29", "why": "UNIMPLEMENTED: seul cellUsbdInit et cellUsbdEnd sont reels, tout le transfert et l allocation memoire sont refuses"},
+    {"module": "cellRudp", "name": "27 entrees sur 31", "why": "UNIMPLEMENTED: Init, End, SetEventHandler et SetMaxSegmentSize sont les seules reelles"},
+    {"module": "cellSsl", "name": "85 entrees sur 99", "why": "UNIMPLEMENTED: BIO_*, R_time*, SSLCERT_*, EVP_PKEY_free; Init, End, CertificateLoader et CertGet* sont reels"},
+    {"module": "cellSail", "name": "82 entrees sur 124", "why": "UNIMPLEMENTED (AuReceiver, Avi*, Descriptor*, Source*, VideoConverter) et 16 todo; player, future et graphics adapter sont reels"},
+    {"module": "cellVdec", "name": "5 entrees", "why": "UNIMPLEMENTED: cellVdecGetInputStatus, GetPicItemEx, GetPicItemExt, SetFrameRateExt, StartSeqExt"},
+    {"module": "cellVoice", "name": "cellVoiceDebugTopology", "why": "UNIMPLEMENTED"},
+    {"module": "cellPngDec", "name": "17 entrees", "why": "todo + retour CELL_OK: les accesseurs de chunks (pHYs, sCAL, pCAL, cHRM, tEXt, unknown chunks) ne lisent rien"},
+    {"module": "cellPngEnc", "name": "9 entrees", "why": "todo + retour CELL_OK apres validation: aucune image n est encodee"},
+    {"module": "cellL10n", "name": "120 entrees sur 165", "why": "todo + retour constant: conversions EUC-JP, GB18030, kuten, jis2kuten et tables locales"},
+    {"module": "sys_fs", "name": "28 UNIMPLEMENTED + 6 todo", "why": "attributs etendus, disque et quelques operations de repertoire"},
+    {"module": "sys_net", "name": "63 UNIMPLEMENTED + 29 todo", "why": "30 FNID de compatibilite et les options socket exotiques"},
+    {"module": "cellFs", "name": "voir sys_fs", "why": "meme fichier, le DECLARE s appelle sys_fs"},
+    {"module": "cellSysutil", "name": "32 UNIMPLEMENTED", "why": "principalement les dispatchers de paquets et les callbacks de dialogue avances"},
+    {"module": "cellGcmSys", "name": "9 UNIMPLEMENTED + 21 todo", "why": "surface de debug et de trace RSX"},
+    {"module": "cellSpurs", "name": "37 UNIMPLEMENTED + 7 todo", "why": "travail de job et evenements SPURS non couverts"},
+    {"module": "cellMic", "name": "8 UNIMPLEMENTED + 13 todo", "why": "formats et signaux audio avances"},
+    {"module": "cellCamera", "name": "13 UNIMPLEMENTED + 3 todo", "why": "formats de capture et controles avances"},
+    {"module": "cellCrossController", "name": "cellCrossControllerInitialize", "why": "todo: etat et callback poses, aucune session avec la PS Vita"},
+    {"module": "cellPhotoImportUtil", "name": "cellPhotoImport, cellPhotoImport2", "why": "todo: machine a etats et callback reels, transfert des photos absent"},
+    {"module": "cellVideoUpload", "name": "cellVideoUploadInitialize", "why": "appelle le callback INITIALIZED puis FINALIZED avec CELL_OK et une URL vide: aucun envoi"},
+    {"module": "cellVideoExportUtility", "name": "3 entrees sur 6", "why": "todo: machine a etats d export seulement"},
+    {"module": "cellMusicExportUtility", "name": "2 entrees sur 5", "why": "todo: export vers fichier non effectue"},
+    {"module": "cellMusicUtility", "name": "18 entrees sur 22", "why": "todo: lecture BGM par flux externe"},
+    {"module": "cellMusicDecodeUtility", "name": "12 entrees sur 20", "why": "todo: decodage de formats non couverts"},
+    {"module": "cellOskExtUtility", "name": "11 entrees sur 31", "why": "todo: options d affichage et d entree avancees"},
+    {"module": "cellOvis", "name": "2 entrees sur 4", "why": "todo: segments SPU superposes"},
+    {"module": "cellGameExec", "name": "4 entrees sur 10", "why": "todo: execution depuis le disque"},
+    {"module": "cellDaisy", "name": "17 entrees sur 52", "why": "todo: navigation de livre et rendu de pages"},
+    {"module": "cellFiber", "name": "10 entrees sur 47", "why": "todo: attributs de fibre non utilises"},
+    {"module": "cellFont", "name": "7 entrees sur 85", "why": "todo: options de rendu exotiques"},
+    {"module": "cellJpgDec", "name": "7 entrees sur 12", "why": "todo: attributs de scan et decodage progressif"},
+    {"module": "cellPrintUtility", "name": "8 entrees sur 14", "why": "todo: impression effective"},
+    {"module": "cellRec", "name": "6 entrees sur 7", "why": "todo: encodage video de l enregistreur"},
+    {"module": "cellResc", "name": "4 entrees sur 22", "why": "todo: modes de conversion non utilises"},
+    {"module": "cellSearchUtility", "name": "17 entrees sur 21", "why": "todo: la recherche elle-meme, le catalogue de contenu est reel"},
+    {"module": "cellSubDisplay", "name": "10 entrees sur 11", "why": "todo: aucun flux video vers la PSP"},
+    {"module": "cellSync", "name": "6 entrees sur 42", "why": "todo: variantes de signal cote PPU"},
+    {"module": "cellSysutilAp", "name": "2 entrees sur 3", "why": "todo: bascule de mode AP"},
+    {"module": "cellSysutilAvc", "name": "4 entrees sur 20", "why": "todo: session AVC"},
+    {"module": "cellSysutilAvc2", "name": "17 entrees sur 54", "why": "todo: flux et commandes AVC2"},
+    {"module": "cellSysutilAvcExt", "name": "14 entrees sur 30", "why": "todo: extension AVC"},
+    {"module": "cellSpudll", "name": "cellSpudllGetImageSize", "why": "todo + retour CELL_OK apres validation"},
+    {"module": "fs_utility_init", "name": "5 entrees sur 8", "why": "todo: redirections de chemins non appliquees"},
+    {"module": "libmixer", "name": "4 entrees sur 27", "why": "todo: effets et sorties secondaires"},
+    {"module": "libavcdec", "name": "7 entrees sur 10", "why": "UNIMPLEMENTED: open, close, flush, access unit, status"},
+    {"module": "libmvcdec", "name": "6 entrees sur 9", "why": "UNIMPLEMENTED"},
+    {"module": "sceNp", "name": "12 todo + 7 UNIMPLEMENTED", "why": "commerce, SNS et quelques appels DRM"},
+    {"module": "sceNp2", "name": "1 todo + 1 UNIMPLEMENTED", "why": "signalisation de salons"},
+    {"module": "sceNpCommerce2", "name": "3 entrees", "why": "todo: achat et telechargement"},
+    {"module": "sceNpMatchingInt", "name": "3 entrees", "why": "UNIMPLEMENTED"},
+    {"module": "sceNpTrophy", "name": "5 entrees", "why": "UNIMPLEMENTED: platine et synchronisation"},
+    {"module": "cellAudio", "name": "14 entrees", "why": "todo au point d entree mais sortie reelle: options de format non traitees"},
+    {"module": "cellHttp", "name": "helpers AuthCache et SetProxy", "why": "todo: cache d authentification et proxy non implementes, le transport lui-meme est reel"}
+  ],
+  "absent": [
+    {"module": "cellHttps", "name": "toutes", "why": "DECLARE present avec un corps vide: aucune fonction; cellHttpsInit et cellHttpsEnd sont enregistrees dans cellHttp"},
+    {"module": "static_hle", "name": "toutes", "why": "DECLARE vide, commentaire 'for future use'; le Static HLE reel du fichier est un scanner de patterns hors module"},
+    {"module": "sceNpBasicLimited", "name": "sceNpBasicLimited_0xEB42E2E6", "why": "aucun REG_FUNC/REG_FNID: une seule fonction statique posee par register_static_function, sans nom HLE"},
+    {"module": "cellSailAvi", "name": "toutes", "why": "static ppu_static_module sans corps dans le DECLARE de cellSail"},
+    {"module": "cellMp4", "name": "toutes", "why": "static ppu_static_module sans corps dans le DECLARE de cellSailRec"},
+    {"module": "cellApostSrcMini", "name": "toutes", "why": "static ppu_static_module sans corps dans le DECLARE de cellSailRec"}
+  ],
+  "extra": {
+    "method": "scan texte des 143 .cpp de rpcs3/Emu/Cell/Modules: DECLARE(ppu_module_manager::X)(\"nom\", ...) pour les noms, REG_FUNC+REG_FNID par premier argument pour les comptes, UNIMPLEMENTED_FUNC et '.todo' suivi d'un retour constant pour l'etat. Les comptes de REG_FUNC agreges (cellSysutil, sys_io, sysPrxForUser) somment les fichiers qui contribuent par une fonction *_init(). Le total par nom (3817) et le total des DECLARE (3807) different de 10, qui sont les 6 sous-modules declares en static ppu_static_module.",
+    "declaration_forms": "Deux formes coexistent dans le repertoire: DECLARE(ppu_module_manager::X)(\"nom\", lambda) pour 144 modules, et static ppu_static_module nom(\"nom\", lambda) pour 9 modules (dans cellSail.cpp, cellSailRec.cpp et sysPrxForUser.cpp). Les secondes n'apparaissent dans aucun DECLARE du repertoire et sont listees ici pour que l'inventaire ne les perde pas.",
+    "state_method": "Un '.todo' en tete de fonction n'est pas une preuve de stub chez RPCS3 (il sert aussi de log d'entree). L'etat vient du corps: validation et machine a etats reelles = partial ou implemented; todo suivi d'un retour constant = stub. Les modules traces par une autre fiche sont marques couvert ailleurs dans leur note, mais leur etat est mesure de la meme facon.",
+    "coverage_warning": "cellL10n, cellPngDec et cellSearch passent pour implementes dans les fiches voisines; le scan montre 120 stubs sur 165 pour cellL10n, 17 sur 29 pour cellPngDec et 17 sur 21 marquees todo pour cellSearch. A verifier avant de conclure.",
+    "counts": {
+      "modules_total": 153,
+      "declared_by_DECLARE": 144,
+      "declared_as_static_ppu_static_module": 9,
+      "cpp_scanned": 143,
+      "reg_func_and_fnid_total": 3817
+    },
+    "all_modules": [
+      {"module": "RPCS3_HLE_LIBRARY", "file": "HLE_PATCHES.cpp", "reg_funcs": 1, "state": "implemented", "notes": "patch HLE hors jeu: une seule fonction exposee (attente que les SNR des SPU soient vides, contournement de course sur Sonic), pas une lib du firmware."},
+      {"module": "cellAdec", "file": "cellAdec.cpp", "reg_funcs": 10, "hidden_funcs": 17, "state": "partial", "notes": "coeur Adec reel (QueryAttr/Open/OpenEx/OpenExt/Close/StartSeq/EndSeq/DecodeAu/GetPcm/GetPcmItem, 17 hidden core ops); 22 libs decodeurs ne declarent qu'un VNID; les 18 _SceAdecCorrectPtsValue_* sont UNIMPLEMENTED."},
+      {"module": "cellAtrac", "file": "cellAtrac.cpp", "reg_funcs": 24, "state": "partial", "notes": "decodeur ATRAC reel (open/decode/get info); une entree, GetSamplingRate, reste UNIMPLEMENTED."},
+      {"module": "cellAtrac3dec", "file": "cellAdec.cpp", "reg_funcs": 0, "vnid": 1, "state": "implemented", "notes": "aucun REG_FUNC: un seul REG_VNID vers g_cell_adec_core_ops_atrac3, le decodage est fait par le coeur cellAdec."},
+      {"module": "cellAtrac3multidec", "file": "cellAdec.cpp", "reg_funcs": 0, "vnid": 1, "state": "implemented", "notes": "idem: un REG_VNID vers g_cell_adec_core_ops_atrac3multi, pas de fonction propre."},
+      {"module": "cellAtracMulti", "file": "cellAtracMulti.cpp", "reg_funcs": 25, "state": "partial", "notes": "idem ATRAC multi-flux, 25 entrees reelles sauf GetSamplingRate UNIMPLEMENTED."},
+      {"module": "cellAtracXdec", "file": "cellAtracXdec.cpp", "reg_funcs": 0, "hidden_funcs": 15, "vnid": 4, "state": "implemented", "notes": "4 REG_VNID (2, 6, 8 canaux et atracx) plus 15 hidden core ops; aucun stub."},
+      {"module": "cellAudio", "file": "cellAudio.cpp", "reg_funcs": 23, "state": "implemented", "notes": "backend audio reel (ring buffer PCM, sortie hote, etat par port); 14 entrees loggent encore todo pour des options non traitees."},
+      {"module": "cellAuthDialogUtility", "file": "cellAuthDialog.cpp", "reg_funcs": 3, "state": "stub", "notes": "3 entrees seulement, dialogue d authentification PSN non rendu: etat et callback poses, aucun ecran."},
+      {"module": "cellBGDLUtility", "file": "cellBgdl.cpp", "reg_funcs": 4, "state": "stub", "notes": "4 entrees, arriere-plan de telechargement PSN: etat et callback, transfert absent."},
+      {"module": "cellCamera", "file": "cellCamera.cpp", "reg_funcs": 43, "state": "partial", "notes": "camera USB/PS Eye reelle (enumeration, formats, frames) mais 13 entrees UNIMPLEMENTED et 3 stubs."},
+      {"module": "cellCelp8Dec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus un REG_FUNC; la fonction de correction PTS Celp8 est UNIMPLEMENTED."},
+      {"module": "cellCelp8Enc", "file": "cellCelp8Enc.cpp", "reg_funcs": 9, "state": "stub", "notes": "9 entrees, encodeur Celp8 absent: todo et retour constant."},
+      {"module": "cellCelpDec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus un REG_FUNC; la correction PTS Celp est UNIMPLEMENTED."},
+      {"module": "cellCelpEnc", "file": "cellCelpEnc.cpp", "reg_funcs": 10, "state": "stub", "notes": "10 entrees, encodeur Celp absent: todo et retour constant."},
+      {"module": "cellCrossController", "file": "cellCrossController.cpp", "reg_funcs": 1, "hidden_funcs": 1, "state": "partial", "notes": "Initialize reel (etat, callback, memorisation des noms de package) mais marque todo, pas de session croisee PS Vita."},
+      {"module": "cellDDPdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus la correction PTS DDP qui est UNIMPLEMENTED."},
+      {"module": "cellDTSHDCOREdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus la correction PTS DTS-HD core UNIMPLEMENTED."},
+      {"module": "cellDTSHDdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus la correction PTS DTS-HD UNIMPLEMENTED."},
+      {"module": "cellDTSLBRdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus la correction PTS DTS-LBR UNIMPLEMENTED."},
+      {"module": "cellDTSdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus la correction PTS DTS UNIMPLEMENTED."},
+      {"module": "cellDaisy", "file": "cellDaisy.cpp", "reg_funcs": 52, "state": "partial", "notes": "52 FNID: lecteur Daisy (livres interactifs) avec gestion de livre et de pages; 17 entrees todo."},
+      {"module": "cellDmux", "file": "cellDmux.cpp", "reg_funcs": 21, "hidden_funcs": 5, "state": "implemented", "notes": "demuxeur generique reel (open/stream/es/au, 5 hidden handlers), aucun stub."},
+      {"module": "cellDmuxPamf", "file": "cellDmuxPamf.cpp", "reg_funcs": 0, "hidden_funcs": 23, "vnid": 2, "state": "implemented", "notes": "aucun REG_FUNC: 2 REG_VNID vers les core ops PAMF et raw ES plus 23 hidden core ops, tout est reel."},
+      {"module": "cellDtcpIpUtility", "file": "cellDtcpIpUtility.cpp", "reg_funcs": 13, "state": "stub", "notes": "13 entrees toutes UNIMPLEMENTED: DTCP-IP (chiffrement de flux) absent."},
+      {"module": "cellFiber", "file": "cellFiber.cpp", "reg_funcs": 47, "state": "partial", "notes": "scheduler de fibres reel (creation, switch, etat) mais 10 entrees stub."},
+      {"module": "cellFont", "file": "cellFont.cpp", "reg_funcs": 85, "state": "implemented", "notes": "rendu de police reel (FreeType, glyphes, cache); 7 entrees stub seulement."},
+      {"module": "cellFontFT", "file": "cellFontFT.cpp", "reg_funcs": 43, "state": "partial", "notes": "43 entrees, 39 UNIMPLEMENTED: la couche FontFT (FreeType bas niveau) est presque entierement refusee."},
+      {"module": "cellGame", "file": "cellGame.cpp", "reg_funcs": 15, "state": "partial", "notes": "15 entrees dans le DECLARE (le reste de la lib passe par cellSysutil); achat/verification de disque partiels."},
+      {"module": "cellGameExec", "file": "cellGameExec.cpp", "reg_funcs": 10, "state": "partial", "notes": "10 entrees (execution de jeu depuis le HDD), 4 stubs."},
+      {"module": "cellGcmSys", "file": "cellGcmSys.cpp", "reg_funcs": 100, "hidden_funcs": 1, "state": "partial", "notes": "RSX reel (commandes, memoire, tile, reports) mais 21 stubs et 9 UNIMPLEMENTED sur la surface de debug."},
+      {"module": "cellGifDec", "file": "cellGifDec.cpp", "reg_funcs": 12, "state": "implemented", "notes": "decodeur GIF reel (open/decode/get picture), aucun stub."},
+      {"module": "cellHttp", "file": "cellHttp.cpp", "reg_funcs": 123, "state": "implemented", "notes": "client HTTP reel (sockets hote, transactions, en-tetes, corps) sur 123 entrees; les helpers AuthCache restent en todo."},
+      {"module": "cellHttpUtil", "file": "cellHttpUtil.cpp", "reg_funcs": 20, "state": "implemented", "notes": "utilitaires d URL et de champs reels (20 entrees), aucun stub."},
+      {"module": "cellHttps", "file": "cellHttp.cpp", "reg_funcs": 0, "state": "absent", "notes": "module declare avec un corps vide: aucune fonction, cellHttpsInit est logee dans cellHttp."},
+      {"module": "cellImeJpUtility", "file": "cellImeJp.cpp", "reg_funcs": 42, "state": "implemented", "notes": "IME japonais reel (conversion, dictionnaire, candidats); 3 entrees stub sur 42."},
+      {"module": "cellJpgDec", "file": "cellJpgDec.cpp", "reg_funcs": 12, "state": "partial", "notes": "decodeur JPEG reel mais 7 entrees stub (attributs de scan et progres)."},
+      {"module": "cellJpgEnc", "file": "cellJpgEnc.cpp", "reg_funcs": 10, "state": "stub", "notes": "10 entrees toutes UNIMPLEMENTED: encodeur JPEG absent."},
+      {"module": "cellKey2char", "file": "cellKey2char.cpp", "reg_funcs": 5, "state": "implemented", "notes": "conversion touche vers caractere reelle (5 entrees), aucun stub."},
+      {"module": "cellL10n", "file": "cellL10n.cpp", "reg_funcs": 165, "state": "partial", "notes": "165 entrees dont 120 en todo et retour constant: seules les conversions principales sont reelles, le reste (EUC-JP, GB18030, kuten) est stub."},
+      {"module": "cellLibprof", "file": "cellLibprof.cpp", "reg_funcs": 4, "state": "stub", "notes": "4 entrees UNIMPLEMENTED: profilage utilisateur (cellUserTrace*) absent."},
+      {"module": "cellM2AACdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS M2AAC UNIMPLEMENTED."},
+      {"module": "cellM2BCdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS M2BC UNIMPLEMENTED."},
+      {"module": "cellM4AacDec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS M4AAC UNIMPLEMENTED."},
+      {"module": "cellM4AacDec2ch", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS M4AAC 2 canaux UNIMPLEMENTED."},
+      {"module": "cellM4AacDec2chmod", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS M4AAC 2 canaux modulaire UNIMPLEMENTED."},
+      {"module": "cellMP3Sdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS MP3 surround UNIMPLEMENTED."},
+      {"module": "cellMP3dec", "file": "cellAdec.cpp", "reg_funcs": 0, "vnid": 1, "state": "implemented", "notes": "aucun REG_FUNC: un seul REG_VNID vers g_cell_adec_core_ops_mp3."},
+      {"module": "cellMPL1dec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS MPL1 UNIMPLEMENTED."},
+      {"module": "cellMic", "file": "cellMic.cpp", "reg_funcs": 42, "state": "partial", "notes": "micro reel (ouverture, formats, ring buffer, callback) mais 8 UNIMPLEMENTED et 13 entrees todo sur 42."},
+      {"module": "cellMinisSaveData", "file": "cellSaveData.cpp", "reg_funcs": 9, "state": "implemented", "notes": "sauvegarde Minis reelle (9 entrees) adossee au gestionnaire de cellSaveData."},
+      {"module": "cellMusicDecodeUtility", "file": "cellMusicDecode.cpp", "reg_funcs": 20, "state": "partial", "notes": "decodeur BGM reel (20 entrees) avec 12 stubs sur les cas exotiques."},
+      {"module": "cellMusicExportUtility", "file": "cellMusicExport.cpp", "reg_funcs": 5, "state": "partial", "notes": "5 entrees, export vers fichier partiel: 2 stubs."},
+      {"module": "cellMusicUtility", "file": "cellMusic.cpp", "reg_funcs": 22, "state": "partial", "notes": "lecteur BGM reel (22 entrees) avec 18 entrees encore en todo."},
+      {"module": "cellNetAoi", "file": "cellNetAoi.cpp", "reg_funcs": 9, "state": "stub", "notes": "9 entrees toutes UNIMPLEMENTED: Always-On Internet (salons AdHoc) absent."},
+      {"module": "cellNetCtl", "file": "cellNetCtl.cpp", "reg_funcs": 27, "state": "partial", "notes": "etat reseau reel (info, scan Wi-Fi, dial) mais 11 stubs."},
+      {"module": "cellOskExtUtility", "file": "cellOskDialog.cpp", "reg_funcs": 17, "state": "partial", "notes": "clavier virtuel reel (31 entrees) avec 11 stubs."},
+      {"module": "cellOvis", "file": "cellOvis.cpp", "reg_funcs": 4, "state": "partial", "notes": "4 entrees, 2 stubs: overlay SPU (table, segments) partiellement traite."},
+      {"module": "cellPamf", "file": "cellPamf.cpp", "reg_funcs": 25, "state": "implemented", "notes": "lecteur PAMF/MPEG-PS reel (open, stream, ep tables), aucun stub."},
+      {"module": "cellPesmUtility", "file": "cellPesmUtility.cpp", "reg_funcs": 15, "state": "stub", "notes": "15 entrees toutes UNIMPLEMENTED: enregistrement chiffre PESM absent."},
+      {"module": "cellPhotoDecodeUtil", "file": "cellPhotoDecode.cpp", "reg_funcs": 4, "state": "implemented", "notes": "decodeur photo vers texture reel (4 entrees), aucun stub."},
+      {"module": "cellPhotoImportUtil", "file": "cellPhotoImport.cpp", "reg_funcs": 2, "state": "partial", "notes": "import depuis support externe: machine a etats et callback sysutil reels, transfert marque todo."},
+      {"module": "cellPhotoUtility", "file": "cellPhotoExport.cpp", "reg_funcs": 9, "state": "implemented", "notes": "export photo reel (9 entrees, JPEG/PNG vers HDD), 3 stubs."},
+      {"module": "cellPngDec", "file": "cellPngDec.cpp", "reg_funcs": 29, "state": "partial", "notes": "decodeur PNG reel (open/decode/picture) mais 17 stubs sur les chunks annexes (pHYs, sCAL, pCAL, cHRM)."},
+      {"module": "cellPngEnc", "file": "cellPngEnc.cpp", "reg_funcs": 9, "state": "partial", "notes": "validation et etat reels, encodage marque todo: aucune image produite, retour CELL_OK."},
+      {"module": "cellPrintUtility", "file": "cellPrint.cpp", "reg_funcs": 14, "state": "partial", "notes": "14 entrees, 8 stubs: impression (PRINT) partielle."},
+      {"module": "cellRec", "file": "cellRec.cpp", "reg_funcs": 7, "state": "partial", "notes": "enregistreur video reel (machine a etats, FIFO, callback) avec 6 entrees todo."},
+      {"module": "cellRemotePlay", "file": "cellRemotePlay.cpp", "reg_funcs": 8, "state": "stub", "notes": "8 entrees, toutes todo et retour constant: Remote Play PS Vita absent."},
+      {"module": "cellResc", "file": "cellResc.cpp", "reg_funcs": 22, "state": "implemented", "notes": "conversion de resolution a l echelle (22 entrees, 4 stubs), surface reelle."},
+      {"module": "cellRtc", "file": "cellRtc.cpp", "reg_funcs": 40, "state": "implemented", "notes": "horloge temps reel reelle (40 entrees), aucun stub."},
+      {"module": "cellRtcAlarm", "file": "cellRtcAlarm.cpp", "reg_funcs": 5, "state": "stub", "notes": "5 entrees toutes UNIMPLEMENTED: reveil RTC absent."},
+      {"module": "cellRudp", "file": "cellRudp.cpp", "reg_funcs": 31, "state": "partial", "notes": "4 entrees reelles (Init, End, SetEventHandler, SetMaxSegmentSize), 27 UNIMPLEMENTED: transport R-UDP absent."},
+      {"module": "cellSail", "file": "cellSail.cpp", "reg_funcs": 124, "state": "stub", "notes": "124 entrees dont 82 UNIMPLEMENTED et 16 todo; 42 reelles: player, descriptor, future et graphics adapter."},
+      {"module": "cellSailRec", "file": "cellSailRec.cpp", "reg_funcs": 58, "state": "stub", "notes": "58 entrees toutes UNIMPLEMENTED: enregistrement Sail absent."},
+      {"module": "cellSaveData", "file": "cellSaveData.cpp", "reg_funcs": 12, "state": "implemented", "notes": "HLE complet (12 entrees + 9 pour cellMinisSaveData), callbacks via sysutil."},
+      {"module": "cellScreenShotUtility", "file": "cellScreenshot.cpp", "reg_funcs": 4, "state": "implemented", "notes": "capture d ecran reelle (4 entrees) vers fichier image."},
+      {"module": "cellSearchUtility", "file": "cellSearch.cpp", "reg_funcs": 21, "state": "partial", "notes": "21 entrees: catalogue de contenu reel (prepare file, content info, offsets) mais la recherche elle-meme reste marquee todo sur 17 entrees."},
+      {"module": "cellSheap", "file": "cellSheap.cpp", "reg_funcs": 18, "state": "stub", "notes": "18 entrees toutes UNIMPLEMENTED: heap a cles (barrier, queue, rwm, semaphore) absent."},
+      {"module": "cellSpudll", "file": "cellSpudll.cpp", "reg_funcs": 2, "state": "partial", "notes": "2 entrees, 1 stub: chargement de .so SPU partiel."},
+      {"module": "cellSpurs", "file": "cellSpurs.cpp", "reg_funcs": 141, "state": "partial", "notes": "SPURS reel (taches, workloads, evenements, 141 entrees) mais 7 stubs et 37 UNIMPLEMENTED sur les coins."},
+      {"module": "cellSpursJq", "file": "cellSpursJq.cpp", "reg_funcs": 63, "state": "stub", "notes": "63 entrees: la file de jobs SPURS est en grande partie refusee, aucun travail de job reel."},
+      {"module": "cellSsl", "file": "cellSsl.cpp", "reg_funcs": 99, "state": "partial", "notes": "SSL/TLS partiel: 15 entrees reelles (Init, End, CertificateLoader, CertGet*), 85 UNIMPLEMENTED (BIO_*, R_time*, SSLCERT_*)."},
+      {"module": "cellSubDisplay", "file": "cellSubDisplay.cpp", "reg_funcs": 11, "state": "partial", "notes": "11 entrees avec machine a etats reelle (init/start/stop/status) mais 10 loggent todo: aucun flux video vers la PSP."},
+      {"module": "cellSync", "file": "cellSync.cpp", "reg_funcs": 42, "state": "implemented", "notes": "primitives de synchronisation reelles (42 entrees, 6 stubs)."},
+      {"module": "cellSync2", "file": "cellSync2.cpp", "reg_funcs": 32, "state": "implemented", "notes": "synchronisation v2 reelle (32 entrees), aucun stub."},
+      {"module": "cellSysconfExtUtility", "file": "cellSysconf.cpp", "reg_funcs": 1, "state": "stub", "notes": "1 seule entree (liste de peripheriques Bluetooth) en todo et retour CELL_OK."},
+      {"module": "cellSysmodule", "file": "cellSysmodule.cpp", "reg_funcs": 18, "hidden_funcs": 2, "state": "implemented", "notes": "chargement/dechargement de modules LLE reel (18 entrees, 2 hidden), aucun stub."},
+      {"module": "cellSysutil", "file": "cellSysutil.cpp", "reg_funcs": 220, "hidden_funcs": 2, "state": "partial", "notes": "220 entrees: agregateur (SaveData, GameData, MsgDialog, OskDialog, Storage, Sysconf, Avc, WebBrowser, AudioOut, VideoOut, SysCache) plus callbacks; 32 UNIMPLEMENTED."},
+      {"module": "cellSysutilAp", "file": "cellSysutilAp.cpp", "reg_funcs": 3, "state": "partial", "notes": "3 entrees, 2 stubs: mode AP partiel, etat pose sans bascule reelle."},
+      {"module": "cellSysutilAvc2", "file": "cellSysutilAvc2.cpp", "reg_funcs": 54, "state": "partial", "notes": "54 entrees, 17 stubs: codec AVC2 partiel (session, flux) sans traitement complet."},
+      {"module": "cellSysutilAvcExt", "file": "cellSysutilAvcExt.cpp", "reg_funcs": 30, "state": "partial", "notes": "30 entrees, 14 stubs: extension AVC partielle."},
+      {"module": "cellSysutilAvconfExt", "file": "cellAvconfExt.cpp", "reg_funcs": 21, "state": "partial", "notes": "21 entrees, 2 stubs: configuration audio/video (format, sortie) principalement reelle."},
+      {"module": "cellSysutilMisc", "file": "cellSysutilMisc.cpp", "reg_funcs": 1, "state": "implemented", "notes": "1 entree reelle: renvoie la zone de licence configuree."},
+      {"module": "cellSysutilNpEula", "file": "cellSysutilNpEula.cpp", "reg_funcs": 3, "state": "implemented", "notes": "3 entrees: affichage EULA PSN et callbacks, aucun stub."},
+      {"module": "cellTRHDdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS TrueHD UNIMPLEMENTED."},
+      {"module": "cellUsbPspcm", "file": "cellUsbpspcm.cpp", "reg_funcs": 27, "state": "stub", "notes": "27 entrees toutes UNIMPLEMENTED: adaptateur PSP (USB) absent."},
+      {"module": "cellUsbd", "file": "cellUsbd.cpp", "reg_funcs": 29, "state": "partial", "notes": "29 entrees, 27 UNIMPLEMENTED: seuls Init et End sont reels, tout le transfert USB est refuse."},
+      {"module": "cellUserInfo", "file": "cellUserInfo.cpp", "reg_funcs": 5, "state": "implemented", "notes": "5 entrees reelles: utilisateur courant et liste des utilisateurs."},
+      {"module": "cellVideoExportUtility", "file": "cellVideoExport.cpp", "reg_funcs": 6, "state": "partial", "notes": "6 entrees, 3 stubs: export vers MP4 partiel (machine a etats seulement)."},
+      {"module": "cellVideoPlayerUtility", "file": "cellVideoPlayerUtility.cpp", "reg_funcs": 17, "state": "stub", "notes": "17 entrees toutes UNIMPLEMENTED: lecteur video PSN absent."},
+      {"module": "cellVideoUpload", "file": "cellVideoUpload.cpp", "reg_funcs": 1, "state": "stub", "notes": "1 entree: le callback est appele immediatement INITIALIZED puis FINALIZED avec une URL vide, aucun envoi."},
+      {"module": "cellVoice", "file": "cellVoice.cpp", "reg_funcs": 35, "state": "partial", "notes": "voix reelle (35 entrees, ports, RTP) avec 1 UNIMPLEMENTED (DebugTopology) et 17 stubs."},
+      {"module": "cellVpost", "file": "cellVpost.cpp", "reg_funcs": 6, "state": "stub", "notes": "6 entrees, 7 todo: post-traitement video (filtres) non traite."},
+      {"module": "cellWMALSLdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS WMA LSL UNIMPLEMENTED."},
+      {"module": "cellWMAPROdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS WMA Pro UNIMPLEMENTED."},
+      {"module": "cellWMAdec", "file": "cellAdec.cpp", "reg_funcs": 1, "vnid": 1, "state": "partial", "notes": "un REG_VNID plus correction PTS WMA UNIMPLEMENTED."},
+      {"module": "cell_FreeType2", "file": "cell_FreeType2.cpp", "reg_funcs": 155, "state": "stub", "notes": "155 entrees toutes UNIMPLEMENTED: la surface FreeType exportee par le firmware n est pas reproduite (le rendu passe par cellFont)."},
+      {"module": "cell_libac3dec", "file": "cellAdec.cpp", "reg_funcs": 0, "vnid": 1, "state": "implemented", "notes": "aucun REG_FUNC: un seul REG_VNID 0xc58bb170 vers g_cell_adec_core_ops_ac3."},
+      {"module": "fs_utility_init", "file": "libfs_utility_init.cpp", "reg_funcs": 8, "state": "partial", "notes": "8 entrees, 5 stubs: fin d initialisation du systeme de fichiers, redirection des chemins partielle."},
+      {"module": "libad_async", "file": "libad_async.cpp", "reg_funcs": 6, "state": "stub", "notes": "6 entrees UNIMPLEMENTED: publicite asynchrone absente."},
+      {"module": "libad_core", "file": "libad_core.cpp", "reg_funcs": 7, "state": "stub", "notes": "7 entrees UNIMPLEMENTED: publicite (sceAd*) absente."},
+      {"module": "libavcdec", "file": "libavcdec.cpp", "reg_funcs": 10, "state": "partial", "notes": "10 entrees, 7 UNIMPLEMENTED: decodeur AVC bas niveau partiel."},
+      {"module": "libdivx311dec", "file": "libdivx311dec.cpp", "reg_funcs": 9, "state": "stub", "notes": "9 entrees, 8 UNIMPLEMENTED: decodeur DivX 3.11 absent."},
+      {"module": "libdivxdec", "file": "libdivxdec.cpp", "reg_funcs": 9, "state": "stub", "notes": "9 entrees, 8 UNIMPLEMENTED: decodeur DivX absent."},
+      {"module": "libgem", "file": "cellGem.cpp", "reg_funcs": 38, "state": "implemented", "notes": "accessoire PlayStation Move reel (38 entrees) avec suivi de position."},
+      {"module": "libmedi", "file": "libmedi.cpp", "reg_funcs": 10, "state": "stub", "notes": "10 entrees, toutes todo et retour constant: mediateur de rapports (cellMediator*) absent."},
+      {"module": "libmixer", "file": "libmixer.cpp", "reg_funcs": 27, "state": "partial", "notes": "mixeur audio reel (27 entrees) avec 4 stubs."},
+      {"module": "libmvcdec", "file": "libmvcdec.cpp", "reg_funcs": 9, "state": "partial", "notes": "9 entrees, 6 UNIMPLEMENTED: decodeur MVC partiel."},
+      {"module": "libsjvtd", "file": "libsjvtd.cpp", "reg_funcs": 19, "state": "stub", "notes": "19 entrees, 16 UNIMPLEMENTED: decodeur S-JVT absent."},
+      {"module": "libsmvd2", "file": "libsmvd2.cpp", "reg_funcs": 21, "state": "stub", "notes": "21 entrees, 18 UNIMPLEMENTED: decodeur SMVD2 absent."},
+      {"module": "libsmvd4", "file": "libsmvd4.cpp", "reg_funcs": 18, "state": "stub", "notes": "18 entrees, 15 UNIMPLEMENTED: decodeur SMVD4 absent."},
+      {"module": "libsnd3", "file": "libsnd3.cpp", "reg_funcs": 50, "state": "stub", "notes": "50 entrees toutes todo: synthese sonore SND3 absente."},
+      {"module": "libsvc1d", "file": "libsvc1d.cpp", "reg_funcs": 22, "state": "stub", "notes": "22 entrees, 19 UNIMPLEMENTED: decodeur SVC1 absent."},
+      {"module": "libsynth2", "file": "libsynth2.cpp", "reg_funcs": 17, "state": "stub", "notes": "17 entrees, 14 stubs: synthese SYNTH2 absente."},
+      {"module": "libvdec", "file": "cellVdec.cpp", "reg_funcs": 20, "hidden_funcs": 1, "state": "partial", "notes": "20 entrees: decodeur video reel (open/decode/au) mais 5 UNIMPLEMENTED sur les extensions."},
+      {"module": "sceNp", "file": "sceNp.cpp", "reg_funcs": 239, "state": "partial", "notes": "239 entrees: gestion de compte, DRM, matching, manager reel mais 12 stubs et 7 UNIMPLEMENTED."},
+      {"module": "sceNp2", "file": "sceNp2.cpp", "reg_funcs": 80, "state": "partial", "notes": "80 entrees: matching2 reel (salons, monde, signalisation) avec 1 stub et 1 UNIMPLEMENTED."},
+      {"module": "sceNpBasicLimited", "file": "sceNp.cpp", "reg_funcs": 0, "state": "absent", "notes": "declare mais aucune entree REG_FUNC/REG_FNID: une seule fonction statique enregistree a la main par register_static_function."},
+      {"module": "sceNpClans", "file": "sceNpClans.cpp", "reg_funcs": 39, "state": "stub", "notes": "39 entrees, toutes marquees todo: gestion de clans PSN absente."},
+      {"module": "sceNpCommerce2", "file": "sceNpCommerce2.cpp", "reg_funcs": 52, "state": "partial", "notes": "52 entrees: catalogue et session partiels, 3 stubs, aucune transaction reelle."},
+      {"module": "sceNpMatchingInt", "file": "sceNpMatchingInt.cpp", "reg_funcs": 14, "state": "partial", "notes": "14 entrees (11 REG_FUNC + 3 REG_FNID) avec 3 UNIMPLEMENTED."},
+      {"module": "sceNpPlus", "file": "sceNpPlus.cpp", "reg_funcs": 1, "state": "implemented", "notes": "1 entree reelle (initialisation du service Plus)."},
+      {"module": "sceNpSns", "file": "sceNpSns.cpp", "reg_funcs": 11, "state": "partial", "notes": "11 entrees: liaison SNS partielle, aucun envoi reel."},
+      {"module": "sceNpTrophy", "file": "sceNpTrophy.cpp", "reg_funcs": 22, "state": "partial", "notes": "22 entrees: trophies (contexte, progression, platine) reels mais 5 UNIMPLEMENTED."},
+      {"module": "sceNpTus", "file": "sceNpTus.cpp", "reg_funcs": 62, "state": "partial", "notes": "62 entrees: stockage trophies par titre, 0 stub mais appels reseau simules."},
+      {"module": "sceNpUtil", "file": "sceNpUtil.cpp", "reg_funcs": 4, "state": "implemented", "notes": "4 entrees reelles (activation, code de triche, bande passante)."},
+      {"module": "static_hle", "file": "StaticHLE.cpp", "reg_funcs": 0, "state": "absent", "notes": "DECLARE vide, reserve pour usage futur; le Static HLE reel de ce fichier est un scanner de patterns, pas ce module."},
+      {"module": "sysPrxForUser", "file": "sysPrxForUser.cpp", "reg_funcs": 129, "state": "implemented", "notes": "129 entrees agregees (threads PPU, prx, heap, spinlock, mmapper, mempool, spu, game, libc, rsxaudio, lwmutex, lwcond) toutes reelles; les 6 sous-modules PS1/PS2 declares dans ce fichier sont des stubs a part."},
+      {"module": "sys_crashdump", "file": "sys_crashdump.cpp", "reg_funcs": 2, "state": "partial", "notes": "2 entrees: generation de vidage memoire partielle (2 todo)."},
+      {"module": "sys_fs", "file": "cellFs.cpp", "reg_funcs": 82, "state": "partial", "notes": "82 entrees: systeme de fichiers reel (open, read, write, dirent) mais 6 stubs et 28 UNIMPLEMENTED (atributs, disque)."},
+      {"module": "sys_io", "file": "sys_io_.cpp", "reg_funcs": 52, "hidden_funcs": 1, "state": "implemented", "notes": "52 entrees agregees: manettes (cellPad 24), clavier (cellKb 10), souris (cellMouse 10) et sys_io propre, toutes reelles."},
+      {"module": "sys_libc", "file": "sys_libc.cpp", "reg_funcs": 4, "state": "implemented", "notes": "4 entrees (memcpy, memset, memcmp, strlen) forwarding vers l hote."},
+      {"module": "sys_lv2dbg", "file": "sys_lv2dbg.cpp", "reg_funcs": 35, "state": "stub", "notes": "35 entrees toutes todo: debug LV2 absent."},
+      {"module": "sys_net", "file": "sys_net_.cpp", "reg_funcs": 95, "state": "partial", "notes": "95 entrees: sockets et net reels (65) mais 30 FNID et 29 stubs, 63 UNIMPLEMENTED."},
+      {"module": "cellSailAvi", "file": "cellSail.cpp", "reg_funcs": 0, "state": "absent", "notes": "declare dans le DECLARE de cellSail comme static ppu_static_module sans corps: aucune fonction, module AVI inexistant."},
+      {"module": "cellMp4", "file": "cellSailRec.cpp", "reg_funcs": 0, "state": "absent", "notes": "declare dans le DECLARE de cellSailRec comme static ppu_static_module sans corps: aucune fonction."},
+      {"module": "cellApostSrcMini", "file": "cellSailRec.cpp", "reg_funcs": 0, "state": "absent", "notes": "declare dans le DECLARE de cellSailRec comme static ppu_static_module sans corps: aucune fonction."},
+      {"module": "cellGamePs1Emu", "file": "sysPrxForUser.cpp", "reg_funcs": 1, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 FNID (0x61CE2BCD), UNIMPLEMENTED, emulateur PS1 du firmware absent."},
+      {"module": "cellSysconfPs1emu", "file": "sysPrxForUser.cpp", "reg_funcs": 4, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 4 FNID de configuration PS1, tous UNIMPLEMENTED."},
+      {"module": "sys_lv2coredump", "file": "sysPrxForUser.cpp", "reg_funcs": 1, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 FNID qui logge fatal et retourne CELL_OK."},
+      {"module": "sysBdMediaId", "file": "sysPrxForUser.cpp", "reg_funcs": 1, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 entree UNIMPLEMENTED (identifiant de disque Blu-ray)."},
+      {"module": "sysConsoleId", "file": "sysPrxForUser.cpp", "reg_funcs": 1, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 1 entree UNIMPLEMENTED (identifiant de console)."},
+      {"module": "sysPs2Disc", "file": "sysPrxForUser.cpp", "reg_funcs": 2, "state": "stub", "notes": "declare en static ppu_static_module dans sysPrxForUser: 2 FNID UNIMPLEMENTED (disque PS2)."}
+    ]
+  }
+}

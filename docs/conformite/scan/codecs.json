@@ -1,0 +1,490 @@
+{
+  "family": "codecs",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/libavcdec.h",
+    "rpcs3/Emu/Cell/Modules/libavcdec.cpp",
+    "rpcs3/Emu/Cell/Modules/libmvcdec.h",
+    "rpcs3/Emu/Cell/Modules/libmvcdec.cpp",
+    "rpcs3/Emu/Cell/Modules/libdivxdec.h",
+    "rpcs3/Emu/Cell/Modules/libdivxdec.cpp",
+    "rpcs3/Emu/Cell/Modules/libdivx311dec.h",
+    "rpcs3/Emu/Cell/Modules/libdivx311dec.cpp",
+    "rpcs3/Emu/Cell/Modules/libsmvd2.h",
+    "rpcs3/Emu/Cell/Modules/libsmvd2.cpp",
+    "rpcs3/Emu/Cell/Modules/libsmvd4.h",
+    "rpcs3/Emu/Cell/Modules/libsmvd4.cpp",
+    "rpcs3/Emu/Cell/Modules/libsjvtd.h",
+    "rpcs3/Emu/Cell/Modules/libsjvtd.cpp",
+    "rpcs3/Emu/Cell/Modules/libsvc1d.h",
+    "rpcs3/Emu/Cell/Modules/libsvc1d.cpp",
+    "rpcs3/Emu/Cell/Modules/libmedi.cpp",
+    "rpcs3/Emu/Cell/Modules/cellCelpEnc.cpp",
+    "rpcs3/Emu/Cell/Modules/cellCelp8Enc.cpp",
+    "rpcs3/Emu/Cell/Modules/cellAtrac.cpp",
+    "rpcs3/Emu/Cell/Modules/cellAtracMulti.cpp",
+    "rpcs3/Emu/Cell/Modules/cellAtracXdec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellAtracXdec.h",
+    "rpcs3/Emu/Cell/Modules/cellAdec.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_prx.cpp"
+  ],
+  "modules": {
+    "libavcdec": {
+      "state": "partial",
+      "notes": "H.264/AvcDec. avcDecGetVersion ecrit 0x11300 et avcDecQueryCharacteristics ecrit {5,20} : ce sont les deux seules fonctions reelles. avcDecQueryMemory est un todo qui ne remplit pas attr. Le PRX libavcdec.sprx est a 0 dans g_prx_list : RPCS3 charge le firmware en LLE et n'utilise ce HLE que si l'utilisateur force ':hle'."
+    },
+    "libmvcdec": {
+      "state": "partial",
+      "notes": "MVC (stereo H.264). Reelles : mvcDecGetVersion 0x10804, mvcDecQueryCharacteristics {5,36}. mvcDecQueryMemory todo sans ecriture. 6 UNIMPLEMENTED_FUNC. libmvcdec.sprx = 0 (LLE par defaut)."
+    },
+    "libdivxdec": {
+      "state": "stub",
+      "notes": "Aucune fonction ne produit de sortie : divxDecQueryAttr (todo) ne renvoie ni memSize ni version, les 8 autres sont UNIMPLEMENTED_FUNC et retournent CELL_OK. libdivxdec.sprx = 0 (LLE par defaut)."
+    },
+    "libdivx311dec": {
+      "state": "stub",
+      "notes": "Copie conforme de libdivxdec en 3.11 : 1 todo + 8 UNIMPLEMENTED_FUNC, toutes CELL_OK. Le PRX n'apparait PAS dans g_prx_list, il est donc charge LLE comme les autres."
+    },
+    "libsmvd2": {
+      "state": "partial",
+      "notes": "MPEG-2 video decoder. Seule smvd2GetVersionNumber est reelle (0x1030000, renvoie SMVD2_ERROR_ARG si pointeur nul). GetMemorySize/GetMemorySize2 sont des todo sans ecriture ; 18 UNIMPLEMENTED_FUNC. libsmvd2.sprx = 0 (LLE par defaut)."
+    },
+    "libsmvd4": {
+      "state": "partial",
+      "notes": "MPEG-4 Part2 / SP video decoder. smvd4GetVersionNumber 0x1080000 reelle, 15 UNIMPLEMENTED_FUNC, GetMemorySize* en todo. libsmvd4.sprx = 0 (LLE par defaut)."
+    },
+    "libsjvtd": {
+      "state": "partial",
+      "notes": "JPEG video decoder (motion JPEG). sjvtdGetVersionNumber 0x1050000 reelle, 16 UNIMPLEMENTED_FUNC (Initialize, CreateInstance2, DecodePicture, GetPicture...), GetMemorySize* en todo. libsjvtd.sprx = 0 (LLE par defaut)."
+    },
+    "libsvc1d": {
+      "state": "partial",
+      "notes": "VC-1 decoder. svc1dGetVersionNumber 0x1090000 reelle, 19 UNIMPLEMENTED_FUNC dont svc1dDecodeSeqHeader et svc1dSetPictureSize qui n'existent que dans ce module. libsvc1d.sprx = 0 (LLE par defaut)."
+    },
+    "libmedi": {
+      "state": "stub",
+      "notes": "cellMediator* : 10 fonctions en todo, toutes CELL_OK, aucun acces reseau ni contexte cree. C'est le seul module de la famille (avec cellAtracXdec) que RPCS3 sert en HLE par defaut : libmedi.sprx = 1 dans g_prx_list."
+    },
+    "cellCelpEnc": {
+      "state": "stub",
+      "notes": "Encodeur CELP : 10 fonctions en todo, CELL_OK, ni handle ni ressource allouee ; cellCelpEncOpenExt n'a meme pas de parametres. libcelpenc.sprx = 0 (LLE par defaut), le HLE n'est atteint que force."
+    },
+    "cellCelp8Enc": {
+      "state": "stub",
+      "notes": "Encodeur CELP 8 kHz : 9 fonctions en todo, CELL_OK. Pas de variante OpenExt. libcelp8enc.sprx = 0 (LLE par defaut)."
+    },
+    "cellAtrac": {
+      "state": "stub",
+      "notes": "ATRAC3 / ATRAC3plus mono-decodeur. cellAtracDecode ne decode rien : 0 sample, finish=1, remain=CELL_ATRAC_ALLDATA_IS_ON_MEMORY, donc le titre croit avoir tout lu. CreateDecoder ne fait que copier le workmem dans le handle ; les getters renvoient 2 canaux, 512 samples max, 128 kbps, positions 0. cellAtracGetSamplingRate est UNIMPLEMENTED_FUNC. libat3dec.sprx = 0 (LLE par defaut)."
+    },
+    "cellAtracMulti": {
+      "state": "stub",
+      "notes": "Variante multi-piste de cellAtrac, meme schema de constantes. cellAtracMultiGetTrackArray journalise en error et n'ecrit rien ; cellAtracMultiGetSamplingRate UNIMPLEMENTED_FUNC. libat3multidec.sprx = 0 (LLE par defaut)."
+    },
+    "cellAtracXdec": {
+      "state": "implemented",
+      "notes": "Le seul codec audio reellement decode par RPCS3 : ATRAC3+ via FFmpeg (AV_CODEC_ID_ATRAC3P). Le module n'exporte pas de fonction nommee mais quatre gvars CellAdecCoreOps (2ch/6ch/8ch/defaut, vnids 0x076b33ab, 0x1d210eaa, 0xe9a86e54, 0x4944af9a) dont les slots pointent vers des fonctions HLE cachees ; un thread PPU dedie (atracXdecEntry) consomme une file de commandes protegee par mutex/cond lv2, avec save/restore d'etat pour les savestates. libatxdec.sprx = 1 : HLE par defaut."
+    },
+    "cell_libac3dec": {
+      "state": "stub",
+      "notes": "Un seul export : le gvar CellAdecCoreOps (vnid 0xc58bb170), sans init. La table est remplie par le PRX firmware charge en LLE (libac3dec.sprx = 0) ; RPCS3 ne fournit que le symbole que libadec (HLE) importe."
+    },
+    "cellAtrac3dec": {
+      "state": "stub",
+      "notes": "Un seul export : gvar CellAdecCoreOps (vnid 0x60487d65), sans init. Corps ATRAC3 = firmware LLE (libat3dec.sprx = 0)."
+    },
+    "cellAtrac3multidec": {
+      "state": "stub",
+      "notes": "Un seul export : gvar (vnid 0xc20c6bd7), sans init. Corps = firmware LLE (libat3multidec.sprx = 0)."
+    },
+    "cellCelpDec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0xffe42c22) sans init + _SceAdecCorrectPtsValue_Celp en UNIMPLEMENTED_FUNC. Decodage = firmware LLE (libcelpdec.sprx = 0)."
+    },
+    "cellCelp8Dec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0xf0190c6c) sans init + _SceAdecCorrectPtsValue_Celp8 en UNIMPLEMENTED_FUNC. libcelp8dec.sprx = 0 (LLE)."
+    },
+    "cellDDPdec": {
+      "state": "stub",
+      "notes": "AC-3 : gvar (vnid 0xf5e9c15c) sans init + _SceAdecCorrectPtsValue_Ddp stub. libddpdec.sprx = 0 (LLE)."
+    },
+    "cellDTSdec": {
+      "state": "stub",
+      "notes": "DTS core : gvar (vnid 0x15248ec5) + _SceAdecCorrectPtsValue_DtsCore stub. Pas d'entree g_prx_list propre : LLE."
+    },
+    "cellDTSHDCOREdec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0x6c8f4f1c) + _SceAdecCorrectPtsValue_DtsHd_Core stub. LLE."
+    },
+    "cellDTSHDdec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0x51ac2b6c) + _SceAdecCorrectPtsValue_DtsHd stub. LLE."
+    },
+    "cellDTSLBRdec": {
+      "state": "stub",
+      "notes": "DTS Express/LBR : gvar (vnid 0x8c50af52) + _SceAdecCorrectPtsValue_DtsLbr stub. libdtslbrdec.sprx = 0 (LLE)."
+    },
+    "cellM2AACdec": {
+      "state": "stub",
+      "notes": "AAC (MPEG-2) : gvar (vnid 0xac2f0831) + _SceAdecCorrectPtsValue_Aac stub. LLE."
+    },
+    "cellM2BCdec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0x300afe4d) + _SceAdecCorrectPtsValue_mpmc stub. libm2bcdec.sprx = 0 (LLE)."
+    },
+    "cellM4AacDec": {
+      "state": "stub",
+      "notes": "AAC (MP4) : gvar (vnid 0xab61278d) + _SceAdecCorrectPtsValue_M4Aac stub. libm4aacdec.sprx = 0 (LLE)."
+    },
+    "cellM4AacDec2ch": {
+      "state": "stub",
+      "notes": "gvar (vnid 0xe996c664) + stub CorrectPts. libm4aacdec2ch.sprx = 0 (LLE)."
+    },
+    "cellM4AacDec2chmod": {
+      "state": "stub",
+      "notes": "gvar (vnid 0xdbd26836) + stub CorrectPts. LLE."
+    },
+    "cellMP3dec": {
+      "state": "stub",
+      "notes": "Un seul export : gvar (vnid 0x84276a23), pas meme un stub CorrectPts. libmp3dec.sprx = 0 (LLE)."
+    },
+    "cellMP3Sdec": {
+      "state": "stub",
+      "notes": "gvar (vnid 0x292cdf0a) + _SceAdecCorrectPtsValue_Mp3s stub. LLE."
+    },
+    "cellMPL1dec": {
+      "state": "stub",
+      "notes": "MPEG-1 Layer1/2 : gvar (vnid 0xbbc70551) + _SceAdecCorrectPtsValue_mpmcl1 stub. LLE."
+    },
+    "cellTRHDdec": {
+      "state": "stub",
+      "notes": "TrueHD : gvar (vnid 0xe88e381b) + _SceAdecCorrectPtsValue_truehd stub. LLE."
+    },
+    "cellWMAdec": {
+      "state": "stub",
+      "notes": "WMA : gvar (vnid 0x88320b10) + _SceAdecCorrectPtsValue_wma stub. libwmadec.sprx = 0 (LLE)."
+    },
+    "cellWMALSLdec": {
+      "state": "stub",
+      "notes": "WMA lossless : gvar (vnid 0x602aab16) + stub CorrectPts. LLE."
+    },
+    "cellWMAPROdec": {
+      "state": "stub",
+      "notes": "WMA Pro : gvar (vnid 0xa8bac670) + stub CorrectPts. LLE."
+    }
+  },
+  "stubs": [
+    {"module": "libavcdec", "name": "avcDecQueryMemory", "why": "todo, CELL_OK, attr jamais rempli"},
+    {"module": "libavcdec", "name": "avcDecOpen", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecClose", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecReset", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecFlush", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecAccessUnit", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecRlsFrame", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libavcdec", "name": "avcDecGetStatus", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecQueryMemory", "why": "todo, CELL_OK, attr jamais rempli"},
+    {"module": "libmvcdec", "name": "mvcDecOpen", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecClose", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecReset", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecFlush", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecAccessUnit", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmvcdec", "name": "mvcDecRlsFrame", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecQueryAttr", "why": "todo, CELL_OK, memSize et version non ecrits"},
+    {"module": "libdivxdec", "name": "divxDecOpen", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecClose", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecReset", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecFlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecGetNumOfPictures", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecGetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecDecodeAu", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivxdec", "name": "divxDecReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecQueryAttr", "why": "todo, CELL_OK, aucune sortie"},
+    {"module": "libdivx311dec", "name": "divx311DecOpen", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecClose", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecReset", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecFlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecGetNumOfPictures", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecGetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecDecodeAu", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libdivx311dec", "name": "divx311DecReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetMemorySize", "why": "todo, memSize non ecrit"},
+    {"module": "libsmvd2", "name": "smvd2GetMemorySize2", "why": "todo, memSize non ecrit"},
+    {"module": "libsmvd2", "name": "smvd2Initialize", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2CreateInstance2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2ReleaseInstance", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2CancelDecode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2FlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetNumPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2ReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetSideInfoSeq", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetBnrData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetSideInfoPic", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2SetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2SetDecodeMode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2DecodePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2DecodePicture2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2GetExistenceFlag", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd2", "name": "smvd2Discontinue", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetMemorySize", "why": "todo, memSize non ecrit"},
+    {"module": "libsmvd4", "name": "smvd4GetMemorySize2", "why": "todo, memSize non ecrit"},
+    {"module": "libsmvd4", "name": "smvd4Initialize", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4CreateInstance2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4ReleaseInstance", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4CancelDecode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4FlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetNumPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4ReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetSideInfoSeq", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetSideInfoPic", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4SetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4DecodePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4GetExistenceFlag", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsmvd4", "name": "smvd4Discontinue", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetMemorySize", "why": "todo, memSize non ecrit"},
+    {"module": "libsjvtd", "name": "sjvtdGetMemorySize2", "why": "todo, memSize non ecrit"},
+    {"module": "libsjvtd", "name": "sjvtdInitialize", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdCreateInstance2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdReleaseInstance", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdCancelDecode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdFlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetNumPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetSideInfoSeq", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetSideInfoPic", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdSetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdSetDecodeMode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdDecodePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdGetExistenceFlag", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsjvtd", "name": "sjvtdDiscontinue", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetMemorySize", "why": "todo, memSize non ecrit"},
+    {"module": "libsvc1d", "name": "svc1dGetMemorySize2", "why": "todo, memSize non ecrit"},
+    {"module": "libsvc1d", "name": "svc1dInitialize", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dCreateInstance2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dReleaseInstance", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dCancelDecode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dFlushPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetNumPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetPicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dReleasePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetSideInfoSeq", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetSideInfoPic", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dSetAuxData", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dSetPictureSize", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dDecodeSeqHeader", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dSetDecodeMode", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dDecodePicture", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dDecodePicture2", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dGetExistenceFlag", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libsvc1d", "name": "svc1dDiscontinue", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "libmedi", "name": "cellMediatorCreateContext", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorCloseContext", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorFlushCache", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorGetProviderUrl", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorGetSignatureLength", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorGetStatus", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorGetUserInfo", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorPostReports", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorReliablePostReports", "why": "todo, CELL_OK"},
+    {"module": "libmedi", "name": "cellMediatorSign", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncQueryAttr", "why": "todo, attrs non ecrits"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncOpen", "why": "todo, handle non ecrit"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncOpenEx", "why": "todo, handle non ecrit"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncOpenExt", "why": "todo, signature sans parametre"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncClose", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncStart", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncEnd", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncEncodeFrame", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncWaitForOutput", "why": "todo, CELL_OK"},
+    {"module": "cellCelpEnc", "name": "cellCelpEncGetAu", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncQueryAttr", "why": "todo, attrs non ecrits"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncOpen", "why": "todo, handle non ecrit"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncOpenEx", "why": "todo, handle non ecrit"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncClose", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncStart", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncEnd", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncEncodeFrame", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncWaitForOutput", "why": "todo, CELL_OK"},
+    {"module": "cellCelp8Enc", "name": "cellCelp8EncGetAu", "why": "todo, CELL_OK"},
+    {"module": "cellAtrac", "name": "cellAtracDecode", "why": "constantes: samples=0, finish=1, remain=ALLDATA_IS_ON_MEMORY"},
+    {"module": "cellAtrac", "name": "cellAtracSetDataAndGetMemSize", "why": "constante workMem=0x1000"},
+    {"module": "cellAtrac", "name": "cellAtracCreateDecoder", "why": "copie workmem dans le handle, aucun decodeur"},
+    {"module": "cellAtrac", "name": "cellAtracCreateDecoderExt", "why": "idem CreateDecoder, ExtRes ignore"},
+    {"module": "cellAtrac", "name": "cellAtracDeleteDecoder", "why": "CELL_OK sans effet"},
+    {"module": "cellAtrac", "name": "cellAtracGetStreamDataInfo", "why": "pointeur = adresse du handle, 0x1000 octets"},
+    {"module": "cellAtrac", "name": "cellAtracAddStreamData", "why": "CELL_OK sans effet"},
+    {"module": "cellAtrac", "name": "cellAtracGetRemainFrame", "why": "constante ALLDATA_IS_ON_MEMORY"},
+    {"module": "cellAtrac", "name": "cellAtracGetVacantSize", "why": "constante 0x1000"},
+    {"module": "cellAtrac", "name": "cellAtracIsSecondBufferNeeded", "why": "constante 0"},
+    {"module": "cellAtrac", "name": "cellAtracGetSecondBufferInfo", "why": "constantes 0/0"},
+    {"module": "cellAtrac", "name": "cellAtracSetSecondBuffer", "why": "CELL_OK sans effet"},
+    {"module": "cellAtrac", "name": "cellAtracGetChannel", "why": "constante 2"},
+    {"module": "cellAtrac", "name": "cellAtracGetMaxSample", "why": "constante 512"},
+    {"module": "cellAtrac", "name": "cellAtracGetNextSample", "why": "constante 0"},
+    {"module": "cellAtrac", "name": "cellAtracGetSoundInfo", "why": "constantes 0/0/0"},
+    {"module": "cellAtrac", "name": "cellAtracGetNextDecodePosition", "why": "ALLDATA_WAS_DECODED, position 0"},
+    {"module": "cellAtrac", "name": "cellAtracGetBitrate", "why": "constante 128"},
+    {"module": "cellAtrac", "name": "cellAtracGetLoopInfo", "why": "constantes 0/0"},
+    {"module": "cellAtrac", "name": "cellAtracSetLoopNum", "why": "CELL_OK sans effet"},
+    {"module": "cellAtrac", "name": "cellAtracGetBufferInfoForResetting", "why": "constantes + pointeur sur le handle"},
+    {"module": "cellAtrac", "name": "cellAtracResetPlayPosition", "why": "CELL_OK sans effet"},
+    {"module": "cellAtrac", "name": "cellAtracGetInternalErrorInfo", "why": "constante 0"},
+    {"module": "cellAtrac", "name": "cellAtracGetSamplingRate", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiDecode", "why": "constantes: samples=0, finish=1, remain=ALLDATA_IS_ON_MEMORY"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiSetDataAndGetMemSize", "why": "constante workMem=0x1000, trackArray ignore"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiCreateDecoder", "why": "copie workmem dans le handle"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiCreateDecoderExt", "why": "idem, ExtRes ignore"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiDeleteDecoder", "why": "CELL_OK sans effet"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetStreamDataInfo", "why": "pointeur = adresse du handle, 0x1000 octets"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiAddStreamData", "why": "CELL_OK sans effet"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetRemainFrame", "why": "constante ALLDATA_IS_ON_MEMORY"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetVacantSize", "why": "constante 0x1000"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiIsSecondBufferNeeded", "why": "constante 0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetSecondBufferInfo", "why": "constantes 0/0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiSetSecondBuffer", "why": "CELL_OK sans effet"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetChannel", "why": "constante 2"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetMaxSample", "why": "constante 512"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetNextSample", "why": "constante 0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetSoundInfo", "why": "constantes 0/0/0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetNextDecodePosition", "why": "ALLDATA_WAS_DECODED, position 0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetBitrate", "why": "constante 128"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetTrackArray", "why": "log error, trackArray non ecrit"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetLoopInfo", "why": "constantes 0/0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiSetLoopNum", "why": "CELL_OK sans effet"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetBufferInfoForResetting", "why": "constantes + pointeur sur le handle"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiResetPlayPosition", "why": "CELL_OK sans effet"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetInternalErrorInfo", "why": "constante 0"},
+    {"module": "cellAtracMulti", "name": "cellAtracMultiGetSamplingRate", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellCelpDec", "name": "_SceAdecCorrectPtsValue_Celp", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellCelp8Dec", "name": "_SceAdecCorrectPtsValue_Celp8", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellDDPdec", "name": "_SceAdecCorrectPtsValue_Ddp", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellDTSdec", "name": "_SceAdecCorrectPtsValue_DtsCore", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellDTSHDCOREdec", "name": "_SceAdecCorrectPtsValue_DtsHd_Core", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellDTSHDdec", "name": "_SceAdecCorrectPtsValue_DtsHd", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellDTSLBRdec", "name": "_SceAdecCorrectPtsValue_DtsLbr", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellM2AACdec", "name": "_SceAdecCorrectPtsValue_Aac", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellM2BCdec", "name": "_SceAdecCorrectPtsValue_mpmc", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellM4AacDec", "name": "_SceAdecCorrectPtsValue_M4Aac", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellM4AacDec2ch", "name": "_SceAdecCorrectPtsValue_M4Aac2ch", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellM4AacDec2chmod", "name": "_SceAdecCorrectPtsValue_M4Aac2chmod", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellMP3Sdec", "name": "_SceAdecCorrectPtsValue_Mp3s", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellMPL1dec", "name": "_SceAdecCorrectPtsValue_mpmcl1", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellTRHDdec", "name": "_SceAdecCorrectPtsValue_truehd", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellWMAdec", "name": "_SceAdecCorrectPtsValue_wma", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellWMALSLdec", "name": "_SceAdecCorrectPtsValue_WmaLsl", "why": "UNIMPLEMENTED_FUNC"},
+    {"module": "cellWMAPROdec", "name": "_SceAdecCorrectPtsValue_WmaPro", "why": "UNIMPLEMENTED_FUNC"}
+  ],
+  "absent": [],
+  "extra": {
+    "libavcdec": {
+      "libavcdec.sprx": "g_prx_list[rpcs3/Emu/Cell/lv2/sys_prx.cpp] = 0 : le firmware est charge en LLE, ce HLE n'est utilise que si ':hle' est force dans libraries_control.",
+      "avcDecGetVersion": "ecrit 0x11300, ignore un pointeur nul.",
+      "avcDecQueryCharacteristics": "ecrit depth=5 et 20, renvoie AVC_DEC_ERROR_ARG 0x80615201 si l'entree est nulle.",
+      "avcDecQueryMemory": "ne lit pas AvcDecParams (profile_level, taille max, nb buffers) et ne remplit pas AvcDecAttr."
+    },
+    "libmvcdec": {
+      "libmvcdec.sprx": "g_prx_list = 0, LLE par defaut.",
+      "mvcDecGetVersion": "ecrit 0x10804.",
+      "mvcDecQueryCharacteristics": "ecrit depth=5 et 36 (plus que l'AVC 2D, coherent avec la vue droite), renvoie MVC_DEC_ERROR_ARG 0x80615901 si nul.",
+      "mvcDecQueryMemory": "todo, mem_size et mem_align de AvcDecAttr non ecrits."
+    },
+    "libdivxdec": {
+      "libdivxdec.sprx": "g_prx_list = 0, LLE par defaut.",
+      "divxDecQueryAttr": "lit DivxDecParams (profile_level, largeur, hauteur, nb buffers) et n'ecrit ni memSize ni version.",
+      "DIVX_DEC_ERROR_ARG": "0x80615502, partage avec divx311Dec."
+    },
+    "libdivx311dec": {
+      "libdivx311dec.sprx": "absent de g_prx_list : aucun chemin HLE selectionne par la liste, le PRX firmware est charge en LLE.",
+      "divx311DecQueryAttr": "meme contrat que divxDecQueryAttr, aucune sortie."
+    },
+    "libsmvd2": {
+      "libsmvd2.sprx": "g_prx_list = 0, LLE par defaut.",
+      "smvd2GetVersionNumber": "ecrit 0x1030000, renvoie SMVD2_ERROR_ARG 0x80615041 si pointeur nul.",
+      "smvd2GetMemorySize2": "les profils MP_LL..MP_HL (1..4) et Smvd2Params ne sont pas lus.",
+      "smvd2GetBnrData": "n'existe que dans libsmvd2, pas dans smvd4 ni svc1d."
+    },
+    "libsmvd4": {
+      "smvd4GetVersionNumber": "ecrit 0x1080000, SMVD4_ERROR_ARG 0x80615141 si nul.",
+      "profils": "SP_L1..SP_D1_PAL (1..6) declares, jamais lus par le HLE."
+    },
+    "libsjvtd": {
+      "sjvtdGetVersionNumber": "ecrit 0x1050000, SJVTD_ERROR_ARG 0x80615841 si nul.",
+      "profils": "LEVEL_1P0..LEVEL_4P2 (1..13, u8) declares, jamais lus.",
+      "SjvtdParams": "deblocking filter et number_of_decoded_frame_buffer font partie du contrat, non lus par le HLE."
+    },
+    "libsvc1d": {
+      "svc1dGetVersionNumber": "ecrit 0x1090000, SVC1D_ERROR_ARG 0x80615341 si nul.",
+      "profils": "SP_LL..AP_L4 (1..10) declares, jamais lus.",
+      "svc1dDecodeSeqHeader": "present uniquement dans svc1d : le sequence header SVC-1 est traite a part, pas pour smvd."
+    },
+    "libmedi": {
+      "libmedi.sprx": "g_prx_list = 1 : HLE par defaut, donc les 10 stubs sont effectivement atteints.",
+      "cellMediatorSign": "aucune signature produite, aucun buffer de sortie touche.",
+      "cellMediatorPostReports": "aucun envoi reseau, retour immediate."
+    },
+    "cellCelpEnc": {
+      "libcelpenc.sprx": "g_prx_list = 0 : LLE par defaut."
+    },
+    "cellCelp8Enc": {
+      "libcelp8enc.sprx": "g_prx_list = 0 : LLE par defaut."
+    },
+    "cellAtrac": {
+      "libat3dec.sprx": "g_prx_list = 0 : le vrai decodeur ATRAC3 du firmware est charge en LLE, ces stubs ne servent que en HLE force.",
+      "cellAtracDecode": "le contrat est 'fin de flux atteinte' : un titre qui boucle sur Decode jusqu'a finish=1 sort immediatement avec du silence.",
+      "cellAtracCreateDecoder": "recopie CELL_ATRAC_HANDLE_SIZE octets du workmem appelant dans pHandle->ucWorkMem, ce qui suffit a faire croire a un handle valide.",
+      "cellAtracGetStreamDataInfo": "rend l'adresse du handle comme buffer d'entree avec 0x1000 octets libres : le titre ecrit dans la structure du handle."
+    },
+    "cellAtracMulti": {
+      "libat3multidec.sprx": "g_prx_list = 0 : LLE par defaut.",
+      "cellAtracMultiGetTrackArray": "le seul stub qui journalise en error au lieu de warning, et il ne remplit pas le tableau de pistes."
+    },
+    "cellAtracXdec": {
+      "libatxdec.sprx": "g_prx_list = 1 : HLE par defaut, c'est la voie reellement utilisee.",
+      "vnids": "0x076b33ab (2ch), 0x1d210eaa (6ch), 0xe9a86e54 (8ch), 0x4944af9a (defaut, getMemSize 8ch).",
+      "codec": "AV_CODEC_ID_ATRAC3P (FFmpeg), alloue dans le thread de decodage, libere a la sortie.",
+      "getMemSize": "taille = contexte + structures SPURS + memoire SPURS par canal + un frame de PCM f32, alignee 0x80.",
+      "startSeq": "lit CellAdecParamAtracX (sampling_freq, ch_config_idx, nch_out, nbytes, extra_config_data, bw_pcm, downmix_flag, au_includes_ats_hdr_flg) et poste la commande.",
+      "decodeAu": "poste startAddr/size/pts/userData dans la file; CELL_ADEC_ERROR_ATX_BUSY si la file est pleine.",
+      "getPcmHandleNum": "constante 3.",
+      "getBsiInfoSize": "sizeof(CellAdecXInfo).",
+      "getVersion": "0x01020000.",
+      "realign": "recopie pcm_output_size octets depuis pcmStartAddr vers outBuffer si celui-ci est non nul.",
+      "releasePcm": "deverrouille output_mutex puis signale output_consumed, avec etat sauve pour savestate.",
+      "savestate": "open ext/entry renvoient cpu_flag::again quand hle_locks n'est pas disponible."
+    },
+    "cell_libac3dec": {
+      "gvar": "0xc58bb170, aucun .init : la table CellAdecCoreOps est remplie par le PRX LLE (libac3dec.sprx = 0)."
+    },
+    "cellAtrac3dec": {
+      "gvar": "0x60487d65, aucun .init : table remplie par libat3dec.sprx (LLE)."
+    },
+    "cellAtrac3multidec": {
+      "gvar": "0xc20c6bd7, aucun .init : table remplie par libat3multidec.sprx (LLE)."
+    },
+    "cellCelpDec": {"gvar": "0xffe42c22, rempli par libcelpdec.sprx (LLE)."},
+    "cellCelp8Dec": {"gvar": "0xf0190c6c, rempli par libcelp8dec.sprx (LLE)."},
+    "cellDDPdec": {"gvar": "0xf5e9c15c, rempli par libddpdec.sprx (LLE)."},
+    "cellDTSdec": {"gvar": "0x15248ec5, rempli par le PRX firmware (pas de cle g_prx_list propre, donc LLE)."},
+    "cellDTSHDCOREdec": {"gvar": "0x6c8f4f1c, LLE."},
+    "cellDTSHDdec": {"gvar": "0x51ac2b6c, LLE."},
+    "cellDTSLBRdec": {"gvar": "0x8c50af52, rempli par libdtslbrdec.sprx (LLE)."},
+    "cellM2AACdec": {"gvar": "0xac2f0831, LLE."},
+    "cellM2BCdec": {"gvar": "0x300afe4d, rempli par libm2bcdec.sprx (LLE)."},
+    "cellM4AacDec": {"gvar": "0xab61278d, rempli par libm4aacdec.sprx (LLE)."},
+    "cellM4AacDec2ch": {"gvar": "0xe996c664, rempli par libm4aacdec2ch.sprx (LLE)."},
+    "cellM4AacDec2chmod": {"gvar": "0xdbd26836, LLE."},
+    "cellMP3dec": {"gvar": "0x84276a23, rempli par libmp3dec.sprx (LLE). Aucun stub CorrectPts dans ce module."},
+    "cellMP3Sdec": {"gvar": "0x292cdf0a, LLE."},
+    "cellMPL1dec": {"gvar": "0xbbc70551, LLE."},
+    "cellTRHDdec": {"gvar": "0xe88e381b, LLE."},
+    "cellWMAdec": {"gvar": "0x88320b10, rempli par libwmadec.sprx (LLE)."},
+    "cellWMALSLdec": {"gvar": "0x602aab16, LLE."},
+    "cellWMAPROdec": {"gvar": "0xa8bac670, LLE."}
+  }
+}

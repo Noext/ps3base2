@@ -1,0 +1,2528 @@
+{
+  "family": "lv2",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/lv2/lv2.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_hid.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_config.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_usbd.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_bluetooth.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_storage.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_io.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_gamepad.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_gpio.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_btsetting.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_rsxaudio.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_rsx.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_bdemu.cpp",
+    "rpcs3/Emu/Cell/lv2/sys_net.cpp"
+  ],
+  "modules": {
+    "hid_manager": {
+      "state": "partial",
+      "notes": "512-514 : seul is_process_permission_root rend une valeur reelle (etat root du process); 513/514 sont des todo. Les autres hid_manager (500-511) sont hors de cette fiche."
+    },
+    "config": {
+      "state": "implemented",
+      "notes": "516-522 : handles, listeners et services reellement geres en IDM avec notification. 523-525 (IO events) sont des todo."
+    },
+    "usbd": {
+      "state": "implemented",
+      "notes": "530-559 : handler USB complet (liste, descriptors, pipes, transferts controle/interrupt/iso, evenements). Stubs : detect_event, attach, send_event, allocate/free_memory, get_device_speed. register_ldd n'enregistre que trois produits connus."
+    },
+    "bluetooth": {
+      "state": "absent",
+      "notes": "578-599 : presque tout est null_func/NULL_FUNC. Seul 579 est enregistre et ne fait que valider ses pointeurs."
+    },
+    "storage": {
+      "state": "partial",
+      "notes": "600-623 : open/close/read et l'enumeration des devices sont reels; write annonce des secteurs sans ecrire; async_read/write/cancel, regions, ACL et commandes ATA sont des todo."
+    },
+    "io_buffer": {
+      "state": "implemented",
+      "notes": "624-627 : objet lv2_io_buf, allocation et liberation reelles en memoire principale."
+    },
+    "gpio": {
+      "state": "implemented",
+      "notes": "630-631 : comportement console retail (pas de LED ni de DIP), codes par device_id."
+    },
+    "rsxaudio": {
+      "state": "implemented",
+      "notes": "650-659 : contexte, page partagee, ring buffers et DMA reellement armes; alimente par le thread audio."
+    },
+    "rsx": {
+      "state": "partial",
+      "notes": "666-677 : local memory, contextes, iomap/iounmap et attributes sont reels; device_open/close, device_unmap et attribute sont des todo."
+    },
+    "net": {
+      "state": "partial",
+      "notes": "700-726 : la couche bnet (700-716) est complete, abort et infoctl le sont en partie; 717-720 (dump), 723-726 sont des todo. 708 recvmsg est un todo au milieu de sendmsg qui est reel."
+    },
+    "lv2_syscall_512_767": {
+      "state": "partial",
+      "notes": "Table positionnelle g_ppu_syscall_table[lv2.cpp:138-963]. 727-767 entierement uns_func. NULL_FUNC enregistre un handler qui logue UNIMPLEMENTED et rend CELL_OK; uns_func renvoie CELL_ENOSYS sans handler."
+    }
+  },
+  "stubs": [
+    {
+      "module": "lv2_syscall",
+      "name": "sys_hid_manager_513",
+      "why": "todo puis CELL_OK; ne lit ni n'ecrit le buffer."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_hid_manager_514",
+      "why": "Lit le paquet guest selon pkg_id (0xD/0xE), log todo, ne remplit rien et rend CELL_OK."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_config_get_io_event",
+      "why": "todo puis CELL_OK; les IO events ne sont pas implementes."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_config_register_io_error_listener",
+      "why": "todo puis CELL_OK; aucun listener enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_config_unregister_io_error_listener",
+      "why": "todo puis CELL_OK; aucun listener retire."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_detect_event",
+      "why": "todo puis CELL_OK; aucun evenement detecte."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_attach",
+      "why": "todo puis CELL_OK; aucun device attache."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_send_event",
+      "why": "todo puis CELL_OK; rien n'est envoye."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_allocate_memory",
+      "why": "todo puis CELL_OK; aucune memoire allouee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_free_memory",
+      "why": "todo puis CELL_OK; aucune memoire liberee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_get_device_speed",
+      "why": "todo puis CELL_OK; aucune vitesse rendue."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_aud_serial_get_event_579",
+      "why": "Valide les quatre pointeurs et rend une erreur NOSYS pour arg > 1, mais n'ecrit aucun evenement."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_write",
+      "why": "Valide le pointeur et annonce sectors_wrote = num_sectors sans ecrire un octet (faux succes)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_send_device_command",
+      "why": "todo puis CELL_OK; aucune commande envoyee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_async_read",
+      "why": "todo puis CELL_OK; aucune lecture asynchrone."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_async_write",
+      "why": "todo puis CELL_OK; aucune ecriture asynchrone."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_async_cancel",
+      "why": "todo puis CELL_OK; rien n'est annule."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_configure_medium_event",
+      "why": "todo puis CELL_OK; aucun evenement de medium configure."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_set_medium_polling_interval",
+      "why": "todo puis CELL_OK; intervalle ignore."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_create_region",
+      "why": "todo puis CELL_OK; aucune region creee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_delete_region",
+      "why": "todo puis CELL_OK; aucune region supprimee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_execute_device_command",
+      "why": "todo puis CELL_OK; aucune commande ATA executee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_check_region_acl",
+      "why": "todo puis CELL_OK; aucune ACL verifiee."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_set_region_acl",
+      "why": "todo puis CELL_OK; aucune ACL ecrite."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_gamepad_ycon_if",
+      "why": "Dispatche packet_id 0..9 vers des sous-handlers tous en todo + CELL_OK; aucun dialogue avec un peripherique."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_get_region_offset",
+      "why": "todo puis CELL_OK; aucun offset rendu."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_storage_set_emulated_speed",
+      "why": "todo puis CELL_ENOSYS (syscall du kernel debug seulement)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_btsetting_if",
+      "why": "todo puis CELL_OK; aucun reglage Bluetooth applique."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_rsx_device_open",
+      "why": "todo puis CELL_OK; aucun device RSX ouvert."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_rsx_device_close",
+      "why": "todo puis CELL_OK; aucun device ferme."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_rsx_device_unmap",
+      "why": "todo puis CELL_OK; le mapping reste en place."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_rsx_attribute",
+      "why": "warning puis CELL_OK; aucun attribut applique."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bdemu_send_command",
+      "why": "todo puis CELL_OK; aucune commande envoyee a l'emulateur de Blu-ray."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_net_bnet_recvmsg",
+      "why": "todo puis CELL_OK; aucun message recu."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "_sys_net_open_dump",
+      "why": "todo puis CELL_OK; aucun dump ouvert."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "_sys_net_read_dump",
+      "why": "todo puis CELL_OK; aucune donnee de dump lue."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "_sys_net_close_dump",
+      "why": "todo puis CELL_OK; aucun dump ferme."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "_sys_net_write_dump",
+      "why": "todo puis CELL_OK; aucune donnee ecrite."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_net_control",
+      "why": "todo puis CELL_OK; aucune action."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_net_bnet_ioctl",
+      "why": "todo puis CELL_OK; aucun ioctl applique."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_net_bnet_sysctl",
+      "why": "todo puis CELL_OK; aucun sysctl applique."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_net_eurus_post_command",
+      "why": "todo puis CELL_OK; aucune commande EURUS envoyee."
+    }
+  ],
+  "absent": [
+    {
+      "module": "lv2_syscall",
+      "name": "#515",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#526",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#527",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#528",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#529",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbd_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_ldd_register_controller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_ldd_unregister_controller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_ldd_data_insert",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_dbg_ldd_set_data_insert_mode",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_ldd_register_controller",
+      "why": "NULL_FUNC, second enregistrement du meme nom que 570; aucun handler utile."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_ldd_get_port_no",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#576",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_pad_manager_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_read_firmware_version",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_complete_wake_on_host",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_disable_bluetooth",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_enable_bluetooth",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_bccmd",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_read_hq",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_hid_get_remote_status",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_register_controller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_clear_registered_contoller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_connect_accept_controller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_get_local_bdaddress",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_hid_get_data",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_hid_set_report",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_sched_log",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bt_cancel_connect_accept_controller",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_bluetooth_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#628",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#629",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#632",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fsw_connect_event",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_fsw_disconnect_event",
+      "why": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#639",
+      "why": "null_func, marque DEPRECATED; nom commente, aucun handler."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_initialize",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_finalize",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_discovery",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_cancel_discovery",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_pairing",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_set_passkey",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_connect",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_usbbtaudio_disconnect",
+      "why": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func, marque DEPRECATED; aucun handler."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func, marque DEPRECATED; aucun handler."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#660",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#661",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#662",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#663",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#664",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#665",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "sys_...",
+      "why": "null_func : aucun handler enregistre."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#697",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#698",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#727",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#728",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#729",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#730",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#731",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#732",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#733",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#734",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#735",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#736",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#737",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#738",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#739",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#740",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#741",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#742",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#743",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#744",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#745",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#746",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#747",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#748",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#749",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#750",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#751",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#752",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#753",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#754",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#755",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#756",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#757",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#758",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#759",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#760",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#761",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#762",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#763",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#764",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#765",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#766",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    },
+    {
+      "module": "lv2_syscall",
+      "name": "#767",
+      "why": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+    }
+  ],
+  "extra": {
+    "range": [
+      512,
+      767
+    ],
+    "source": "positional table g_ppu_syscall_table[lv2.cpp:138-963]",
+    "state_counts": {
+      "implemented": 75,
+      "stub": 42,
+      "absent": 137,
+      "partial": 2
+    },
+    "legend": {
+      "absent": "null_func / NULL_FUNC / uns_func : aucun travail. NULL_FUNC logue UNIMPLEMENTED et rend CELL_OK ; uns_func rend CELL_ENOSYS.",
+      "stub": "handler enregistre, log todo puis constante (souvent CELL_OK) sans effet.",
+      "partial": "certaines branches travaillent, d'autres rendent un placeholder.",
+      "implemented": "un corps reel fait le travail."
+    },
+    "notes": [
+      "603 sys_storage_write annonce sectors_wrote = num_sectors sans ecrire : faux succes a ne pas reproduire tel quel.",
+      "722 sys_net_infoctl ne traite que cmd 6 et 9, tout le reste rend CELL_OK.",
+      "574 reenregistre le nom de 570 (sys_pad_ldd_register_controller) en NULL_FUNC.",
+      "535 sys_usbd_register_ldd ne connait que cellUsbPspcm, guncon3 et PS3A-USJ.",
+      "628 et 629 sont uns_func : la table les couvre par la ligne commentee //629 avec deux entrees."
+    ],
+    "syscalls": [
+      {
+        "num": 512,
+        "name": "sys_hid_manager_is_process_permission_root",
+        "state": "implemented",
+        "notes": "Rend l'etat root reel du process appelant (permission root), pas une constante; log todo."
+      },
+      {
+        "num": 513,
+        "name": "sys_hid_manager_513",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; ne lit ni n'ecrit le buffer."
+      },
+      {
+        "num": 514,
+        "name": "sys_hid_manager_514",
+        "state": "stub",
+        "notes": "Lit le paquet guest selon pkg_id (0xD/0xE), log todo, ne remplit rien et rend CELL_OK."
+      },
+      {
+        "num": 515,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 516,
+        "name": "sys_config_open",
+        "state": "implemented",
+        "notes": "Lie un handle lv2_config a une event queue existante; CELL_ESRCH si la queue est inconnue, CELL_EAGAIN si l'objet manque."
+      },
+      {
+        "num": 517,
+        "name": "sys_config_close",
+        "state": "implemented",
+        "notes": "Retire le handle config; CELL_ESRCH si inconnu."
+      },
+      {
+        "num": 518,
+        "name": "sys_config_get_service_event",
+        "state": "implemented",
+        "notes": "Copie l'evenement de service dans dst apres controle de taille (CELL_EAGAIN si trop petit, CELL_ESRCH si l'evenement ou son handle ne correspond pas)."
+      },
+      {
+        "num": 519,
+        "name": "sys_config_add_service_listener",
+        "state": "implemented",
+        "notes": "Cree un listener pour un service, notifie tous les evenements deja enregistres et rend son handle; CELL_EAGAIN si l'allocation echoue."
+      },
+      {
+        "num": 520,
+        "name": "sys_config_remove_service_listener",
+        "state": "implemented",
+        "notes": "Retire le listener de l'IDM; CELL_ESRCH si inconnu."
+      },
+      {
+        "num": 521,
+        "name": "sys_config_register_service",
+        "state": "implemented",
+        "notes": "Cree un service avec sa charge et sa verbosite, notifie tous les listeners et rend un handle."
+      },
+      {
+        "num": 522,
+        "name": "sys_config_unregister_service",
+        "state": "implemented",
+        "notes": "Retire le service et marque sa deregistration; CELL_ESRCH si inconnu."
+      },
+      {
+        "num": 523,
+        "name": "sys_config_get_io_event",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; les IO events ne sont pas implementes."
+      },
+      {
+        "num": 524,
+        "name": "sys_config_register_io_error_listener",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun listener enregistre."
+      },
+      {
+        "num": 525,
+        "name": "sys_config_unregister_io_error_listener",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun listener retire."
+      },
+      {
+        "num": 526,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 527,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 528,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 529,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 530,
+        "name": "sys_usbd_initialize",
+        "state": "implemented",
+        "notes": "Marque le handler USB initialise et ecrit le handle fixe 0x115B."
+      },
+      {
+        "num": 531,
+        "name": "sys_usbd_finalize",
+        "state": "implemented",
+        "notes": "Efface l'etat init et reveille tous les waiters de receive_event avec le code de terminaison 4."
+      },
+      {
+        "num": 532,
+        "name": "sys_usbd_get_device_list",
+        "state": "implemented",
+        "notes": "Copie les device handles connus dans la liste guest et rend le nombre copie; CELL_EINVAL si non initialise."
+      },
+      {
+        "num": 533,
+        "name": "sys_usbd_get_descriptor_size",
+        "state": "implemented",
+        "notes": "Rend la taille du descriptor du device; CELL_EINVAL si non initialise ou device inconnu."
+      },
+      {
+        "num": 534,
+        "name": "sys_usbd_get_descriptor",
+        "state": "implemented",
+        "notes": "Ecrit desc_size octets du descriptor dans le buffer guest; CELL_EINVAL/CELL_ENOMEM sur pointeur ou taille invalides."
+      },
+      {
+        "num": 535,
+        "name": "sys_usbd_register_ldd",
+        "state": "partial",
+        "notes": "Redirige les produits connus (cellUsbPspcm, guncon3, PS3A-USJ) vers register_extra_ldd; tout autre produit : todo puis CELL_OK sans enregistrement."
+      },
+      {
+        "num": 536,
+        "name": "sys_usbd_unregister_ldd",
+        "state": "implemented",
+        "notes": "Delegue a sys_usbd_unregister_extra_ldd."
+      },
+      {
+        "num": 537,
+        "name": "sys_usbd_open_pipe",
+        "state": "implemented",
+        "notes": "Ouvre un pipe sur l'endpoint demande et rend son id; CELL_EINVAL si device inconnu."
+      },
+      {
+        "num": 538,
+        "name": "sys_usbd_open_default_pipe",
+        "state": "implemented",
+        "notes": "Ouvre le pipe endpoint 0 du device et rend son id."
+      },
+      {
+        "num": 539,
+        "name": "sys_usbd_close_pipe",
+        "state": "implemented",
+        "notes": "Ferme le pipe apres verification de son appartenance au handler."
+      },
+      {
+        "num": 540,
+        "name": "sys_usbd_receive_event",
+        "state": "implemented",
+        "notes": "Attend un evenement d'attache/detache USB (file + reveil du thread) et ecrit les trois arguments dans le guest."
+      },
+      {
+        "num": 541,
+        "name": "sys_usbd_detect_event",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun evenement detecte."
+      },
+      {
+        "num": 542,
+        "name": "sys_usbd_attach",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun device attache."
+      },
+      {
+        "num": 543,
+        "name": "sys_usbd_transfer_data",
+        "state": "implemented",
+        "notes": "Lance un transfert de controle ou d'interruption via le device et rend l'identifiant de transfert."
+      },
+      {
+        "num": 544,
+        "name": "sys_usbd_isochronous_transfer_data",
+        "state": "implemented",
+        "notes": "Recopie la requete isochrone et lance le transfert; rend l'identifiant de transfert."
+      },
+      {
+        "num": 545,
+        "name": "sys_usbd_get_transfer_status",
+        "state": "implemented",
+        "notes": "Ecrit le resultat et le compte d'octets du transfert; CELL_EINVAL si id hors bornes."
+      },
+      {
+        "num": 546,
+        "name": "sys_usbd_get_isochronous_transfer_status",
+        "state": "implemented",
+        "notes": "Ecrit le statut et recopie la requete isochrone completee."
+      },
+      {
+        "num": 547,
+        "name": "sys_usbd_get_device_location",
+        "state": "implemented",
+        "notes": "Ecrit la localisation (port) du device dans le pointeur guest."
+      },
+      {
+        "num": 548,
+        "name": "sys_usbd_send_event",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; rien n'est envoye."
+      },
+      {
+        "num": 549,
+        "name": "sys_usbd_event_port_send",
+        "state": "implemented",
+        "notes": "Ajoute un evenement a la file interne du handler USB."
+      },
+      {
+        "num": 550,
+        "name": "sys_usbd_allocate_memory",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune memoire allouee."
+      },
+      {
+        "num": 551,
+        "name": "sys_usbd_free_memory",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune memoire liberee."
+      },
+      {
+        "num": 552,
+        "name": "sys_usbd_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 553,
+        "name": "sys_usbd_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 554,
+        "name": "sys_usbd_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 555,
+        "name": "sys_usbd_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 556,
+        "name": "sys_usbd_get_device_speed",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune vitesse rendue."
+      },
+      {
+        "num": 557,
+        "name": "sys_usbd_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 558,
+        "name": "sys_usbd_unregister_extra_ldd",
+        "state": "implemented",
+        "notes": "Retire un LDD etendu par nom de produit; CELL_ESRCH s'il n'existe pas."
+      },
+      {
+        "num": 559,
+        "name": "sys_usbd_register_extra_ldd",
+        "state": "implemented",
+        "notes": "Enregistre un LDD etendu (produit, VID, plage PID); CELL_EEXIST s'il existe deja."
+      },
+      {
+        "num": 560,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 561,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 562,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 563,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 564,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 565,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 566,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 567,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 568,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 569,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 570,
+        "name": "sys_pad_ldd_register_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 571,
+        "name": "sys_pad_ldd_unregister_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 572,
+        "name": "sys_pad_ldd_data_insert",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 573,
+        "name": "sys_pad_dbg_ldd_set_data_insert_mode",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 574,
+        "name": "sys_pad_ldd_register_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC, second enregistrement du meme nom que 570; aucun handler utile."
+      },
+      {
+        "num": 575,
+        "name": "sys_pad_ldd_get_port_no",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 576,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 577,
+        "name": "sys_pad_manager_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 578,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 579,
+        "name": "sys_bluetooth_aud_serial_get_event_579",
+        "state": "stub",
+        "notes": "Valide les quatre pointeurs et rend une erreur NOSYS pour arg > 1, mais n'ecrit aucun evenement."
+      },
+      {
+        "num": 580,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 581,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 582,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 583,
+        "name": "sys_bt_read_firmware_version",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 584,
+        "name": "sys_bt_complete_wake_on_host",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 585,
+        "name": "sys_bt_disable_bluetooth",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 586,
+        "name": "sys_bt_enable_bluetooth",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 587,
+        "name": "sys_bt_bccmd",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 588,
+        "name": "sys_bt_read_hq",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 589,
+        "name": "sys_bt_hid_get_remote_status",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 590,
+        "name": "sys_bt_register_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 591,
+        "name": "sys_bt_clear_registered_contoller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 592,
+        "name": "sys_bt_connect_accept_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 593,
+        "name": "sys_bt_get_local_bdaddress",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 594,
+        "name": "sys_bt_hid_get_data",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 595,
+        "name": "sys_bt_hid_set_report",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 596,
+        "name": "sys_bt_sched_log",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 597,
+        "name": "sys_bt_cancel_connect_accept_controller",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 598,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 599,
+        "name": "sys_bluetooth_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 600,
+        "name": "sys_storage_open",
+        "state": "implemented",
+        "notes": "Cree un handle lv2_storage pour le device et rend son id; CELL_ENOENT si device 0, CELL_EAGAIN si allocation echouee."
+      },
+      {
+        "num": 601,
+        "name": "sys_storage_close",
+        "state": "implemented",
+        "notes": "Retire le handle storage et rend CELL_OK."
+      },
+      {
+        "num": 602,
+        "name": "sys_storage_read",
+        "state": "implemented",
+        "notes": "Zero le buffer puis lit num_sectors*512 octets depuis le fichier du device et rend le nombre de secteurs lus."
+      },
+      {
+        "num": 603,
+        "name": "sys_storage_write",
+        "state": "stub",
+        "notes": "Valide le pointeur et annonce sectors_wrote = num_sectors sans ecrire un octet (faux succes)."
+      },
+      {
+        "num": 604,
+        "name": "sys_storage_send_device_command",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune commande envoyee."
+      },
+      {
+        "num": 605,
+        "name": "sys_storage_async_configure",
+        "state": "implemented",
+        "notes": "Enregistre l'event queue du mode asynchrone; CELL_ESRCH si la queue est inconnue."
+      },
+      {
+        "num": 606,
+        "name": "sys_storage_async_read",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune lecture asynchrone."
+      },
+      {
+        "num": 607,
+        "name": "sys_storage_async_write",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune ecriture asynchrone."
+      },
+      {
+        "num": 608,
+        "name": "sys_storage_async_cancel",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; rien n'est annule."
+      },
+      {
+        "num": 609,
+        "name": "sys_storage_get_device_info",
+        "state": "implemented",
+        "notes": "Remplit StorageDeviceInfo (nom, secteur 0x200, drapeaux, tailles de partition selon dev_num) apres remise a zero."
+      },
+      {
+        "num": 610,
+        "name": "sys_storage_get_device_config",
+        "state": "implemented",
+        "notes": "Ecrit le nombre de storages (6) et de devices (17) attendus par le kernel; CELL_EFAULT sur pointeur nul."
+      },
+      {
+        "num": 611,
+        "name": "sys_storage_report_devices",
+        "state": "implemented",
+        "notes": "Copie depuis une table fixe de 17 identifiants de devices a partir de start; CELL_EINVAL hors bornes."
+      },
+      {
+        "num": 612,
+        "name": "sys_storage_configure_medium_event",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun evenement de medium configure."
+      },
+      {
+        "num": 613,
+        "name": "sys_storage_set_medium_polling_interval",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; intervalle ignore."
+      },
+      {
+        "num": 614,
+        "name": "sys_storage_create_region",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune region creee."
+      },
+      {
+        "num": 615,
+        "name": "sys_storage_delete_region",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune region supprimee."
+      },
+      {
+        "num": 616,
+        "name": "sys_storage_execute_device_command",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune commande ATA executee."
+      },
+      {
+        "num": 617,
+        "name": "sys_storage_check_region_acl",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune ACL verifiee."
+      },
+      {
+        "num": 618,
+        "name": "sys_storage_set_region_acl",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune ACL ecrite."
+      },
+      {
+        "num": 619,
+        "name": "sys_storage_async_send_device_command",
+        "state": "implemented",
+        "notes": "Poste un evenement sur l'event queue asynchrone enregistree, avec les arguments fournis."
+      },
+      {
+        "num": 620,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 621,
+        "name": "sys_gamepad_ycon_if",
+        "state": "stub",
+        "notes": "Dispatche packet_id 0..9 vers des sous-handlers tous en todo + CELL_OK; aucun dialogue avec un peripherique."
+      },
+      {
+        "num": 622,
+        "name": "sys_storage_get_region_offset",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun offset rendu."
+      },
+      {
+        "num": 623,
+        "name": "sys_storage_set_emulated_speed",
+        "state": "stub",
+        "notes": "todo puis CELL_ENOSYS (syscall du kernel debug seulement)."
+      },
+      {
+        "num": 624,
+        "name": "sys_io_buffer_create",
+        "state": "implemented",
+        "notes": "Cree un objet lv2_io_buf (block_count, block_size, blocks) et rend son handle; CELL_EFAULT/CELL_ESRCH sur erreur."
+      },
+      {
+        "num": 625,
+        "name": "sys_io_buffer_destroy",
+        "state": "implemented",
+        "notes": "Retire l'objet io_buf et rend CELL_OK."
+      },
+      {
+        "num": 626,
+        "name": "sys_io_buffer_allocate",
+        "state": "implemented",
+        "notes": "Alloue block_count*block_size en memoire principale et ecrit l'adresse du bloc; CELL_ENOMEM si echec."
+      },
+      {
+        "num": 627,
+        "name": "sys_io_buffer_free",
+        "state": "implemented",
+        "notes": "Libere le bloc apres verification du handle."
+      },
+      {
+        "num": 628,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 629,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 630,
+        "name": "sys_gpio_set",
+        "state": "implemented",
+        "notes": "Sans effet sur console retail : CELL_OK pour la LED, CELL_EINVAL pour les DIP switches, CELL_ESRCH pour un device inconnu."
+      },
+      {
+        "num": 631,
+        "name": "sys_gpio_get",
+        "state": "implemented",
+        "notes": "Ecrit 0 pour la LED et les DIP switches (absents en retail); CELL_ESRCH pour un device inconnu, CELL_EFAULT sur pointeur invalide."
+      },
+      {
+        "num": 632,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 633,
+        "name": "sys_fsw_connect_event",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 634,
+        "name": "sys_fsw_disconnect_event",
+        "state": "absent",
+        "notes": "NULL_FUNC : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 635,
+        "name": "sys_btsetting_if",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun reglage Bluetooth applique."
+      },
+      {
+        "num": 636,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 637,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 638,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 639,
+        "name": "",
+        "state": "absent",
+        "notes": "null_func, marque DEPRECATED; nom commente, aucun handler."
+      },
+      {
+        "num": 640,
+        "name": "sys_usbbtaudio_initialize",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 641,
+        "name": "sys_usbbtaudio_finalize",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 642,
+        "name": "sys_usbbtaudio_discovery",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 643,
+        "name": "sys_usbbtaudio_cancel_discovery",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 644,
+        "name": "sys_usbbtaudio_pairing",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 645,
+        "name": "sys_usbbtaudio_set_passkey",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 646,
+        "name": "sys_usbbtaudio_connect",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 647,
+        "name": "sys_usbbtaudio_disconnect",
+        "state": "absent",
+        "notes": "NULL_FUNC, DEPRECATED : repertorie, non implemente (log puis CELL_OK)."
+      },
+      {
+        "num": 648,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func, marque DEPRECATED; aucun handler."
+      },
+      {
+        "num": 649,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func, marque DEPRECATED; aucun handler."
+      },
+      {
+        "num": 650,
+        "name": "sys_rsxaudio_initialize",
+        "state": "implemented",
+        "notes": "Cree l'objet rsxaudio, alloue et initialise la page partagee, ecrit le handle; CELL_EINVAL si deja alloue."
+      },
+      {
+        "num": 651,
+        "name": "sys_rsxaudio_finalize",
+        "state": "implemented",
+        "notes": "Detache l'objet du thread audio, libere la page partagee et detruit le handle; CELL_ESRCH si inconnu."
+      },
+      {
+        "num": 652,
+        "name": "sys_rsxaudio_import_shared_memory",
+        "state": "implemented",
+        "notes": "Ecrit l'adresse de la page partagee dans le pointeur guest et deverrouille la page."
+      },
+      {
+        "num": 653,
+        "name": "sys_rsxaudio_unimport_shared_memory",
+        "state": "implemented",
+        "notes": "Reverrouille la page partagee."
+      },
+      {
+        "num": 654,
+        "name": "sys_rsxaudio_create_connection",
+        "state": "implemented",
+        "notes": "Recupere les trois event queues de la page partagee et arme les ring buffers (adresses DMA par port)."
+      },
+      {
+        "num": 655,
+        "name": "sys_rsxaudio_close_connection",
+        "state": "implemented",
+        "notes": "Detache l'objet du thread audio et relache les event queues."
+      },
+      {
+        "num": 656,
+        "name": "sys_rsxaudio_prepare_process",
+        "state": "implemented",
+        "notes": "Publie l'objet comme contexte audio courant; rend -1 si un autre contexte est deja prepare."
+      },
+      {
+        "num": 657,
+        "name": "sys_rsxaudio_start_process",
+        "state": "implemented",
+        "notes": "Vide les ring buffers actifs, active le DMA des ports actifs et poste un evenement par port."
+      },
+      {
+        "num": 658,
+        "name": "sys_rsxaudio_stop_process",
+        "state": "implemented",
+        "notes": "Coupe le DMA/mute les sorties et vide les ring buffers actifs."
+      },
+      {
+        "num": 659,
+        "name": "sys_rsxaudio_get_dma_param",
+        "state": "implemented",
+        "notes": "Ecrit l'ID ou la base DMA selon le flag; CELL_EFAULT sur pointeur invalide."
+      },
+      {
+        "num": 660,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 661,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 662,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 663,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 664,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 665,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 666,
+        "name": "sys_rsx_device_open",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun device RSX ouvert."
+      },
+      {
+        "num": 667,
+        "name": "sys_rsx_device_close",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun device ferme."
+      },
+      {
+        "num": 668,
+        "name": "sys_rsx_memory_allocate",
+        "state": "implemented",
+        "notes": "Reserve la local memory RSX a la base fixe et rend un handle fixe 0x5a5a5a5b; propage la taille aux contextes; CELL_ENOMEM si la reservation echoue."
+      },
+      {
+        "num": 669,
+        "name": "sys_rsx_memory_free",
+        "state": "implemented",
+        "notes": "Libere la local memory RSX associee au handle."
+      },
+      {
+        "num": 670,
+        "name": "sys_rsx_context_allocate",
+        "state": "implemented",
+        "notes": "Cree un contexte graphique : handshake lv1, allocation des zones driver/reports et identifiant de contexte."
+      },
+      {
+        "num": 671,
+        "name": "sys_rsx_context_free",
+        "state": "implemented",
+        "notes": "Detruit le contexte, arrete le FIFO s'il etait le dernier canal actif; CELL_EINVAL si contexte inconnu."
+      },
+      {
+        "num": 672,
+        "name": "sys_rsx_context_iomap",
+        "state": "implemented",
+        "notes": "Mappe une plage memoire invitee dans l'espace IO du contexte."
+      },
+      {
+        "num": 673,
+        "name": "sys_rsx_context_iounmap",
+        "state": "implemented",
+        "notes": "Retire le mapping IO du contexte."
+      },
+      {
+        "num": 674,
+        "name": "sys_rsx_context_attribute",
+        "state": "implemented",
+        "notes": "Traite les attributs de contexte (FIFO, tuiles, timers, reports, flip) par package_id."
+      },
+      {
+        "num": 675,
+        "name": "sys_rsx_device_map",
+        "state": "implemented",
+        "notes": "Reserve et mappe 0x100000 octets pour le device 8 et rend l'adresse (reutilisee aux appels suivants); CELL_ENOMEM si echec."
+      },
+      {
+        "num": 676,
+        "name": "sys_rsx_device_unmap",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; le mapping reste en place."
+      },
+      {
+        "num": 677,
+        "name": "sys_rsx_attribute",
+        "state": "stub",
+        "notes": "warning puis CELL_OK; aucun attribut applique."
+      },
+      {
+        "num": 678,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 679,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 680,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 681,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 682,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 683,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 684,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 685,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 686,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 687,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 688,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 689,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 690,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 691,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 692,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 693,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 694,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 695,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 696,
+        "name": "sys_...",
+        "state": "absent",
+        "notes": "null_func : aucun handler enregistre."
+      },
+      {
+        "num": 697,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 698,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 699,
+        "name": "sys_bdemu_send_command",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune commande envoyee a l'emulateur de Blu-ray."
+      },
+      {
+        "num": 700,
+        "name": "sys_net_bnet_accept",
+        "state": "implemented",
+        "notes": "Accepte une connexion, remplit sockaddr et sa longueur, et rend le nouveau descripteur."
+      },
+      {
+        "num": 701,
+        "name": "sys_net_bnet_bind",
+        "state": "implemented",
+        "notes": "Associe le socket a une adresse locale (IPv4/IPv6) apres validation."
+      },
+      {
+        "num": 702,
+        "name": "sys_net_bnet_connect",
+        "state": "implemented",
+        "notes": "Connecte le socket, avec attente et gestion des erreurs reseau; CELL_EINVAL sur famille non supportee."
+      },
+      {
+        "num": 703,
+        "name": "sys_net_bnet_getpeername",
+        "state": "implemented",
+        "notes": "Ecrit l'adresse du pair et sa longueur."
+      },
+      {
+        "num": 704,
+        "name": "sys_net_bnet_getsockname",
+        "state": "implemented",
+        "notes": "Ecrit l'adresse locale du socket."
+      },
+      {
+        "num": 705,
+        "name": "sys_net_bnet_getsockopt",
+        "state": "implemented",
+        "notes": "Traduit les options SOL_SOCKET/IPPROTO_TCP/PPROTO_IP vers l'hote et ecrit la valeur."
+      },
+      {
+        "num": 706,
+        "name": "sys_net_bnet_listen",
+        "state": "implemented",
+        "notes": "Passe le socket en ecoute avec le backlog demande."
+      },
+      {
+        "num": 707,
+        "name": "sys_net_bnet_recvfrom",
+        "state": "implemented",
+        "notes": "Recoit des donnees et l'adresse source, avec attente/erreurs; rejette les flags inconnus."
+      },
+      {
+        "num": 708,
+        "name": "sys_net_bnet_recvmsg",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun message recu."
+      },
+      {
+        "num": 709,
+        "name": "sys_net_bnet_sendmsg",
+        "state": "implemented",
+        "notes": "Envoie un msghdr avec attente d'ecriture et timeout d'envoi; rend le nombre d'octets ou une erreur reseau."
+      },
+      {
+        "num": 710,
+        "name": "sys_net_bnet_sendto",
+        "state": "implemented",
+        "notes": "Envoie un datagramme a l'adresse donnee, avec attente si le socket est plein."
+      },
+      {
+        "num": 711,
+        "name": "sys_net_bnet_setsockopt",
+        "state": "implemented",
+        "notes": "Traduit et applique les options de socket sur l'hote."
+      },
+      {
+        "num": 712,
+        "name": "sys_net_bnet_shutdown",
+        "state": "implemented",
+        "notes": "Arrete la lecture, l'ecriture ou les deux sur le socket."
+      },
+      {
+        "num": 713,
+        "name": "sys_net_bnet_socket",
+        "state": "implemented",
+        "notes": "Cree un socket pour la famille/type/protocole demandes; CELL_EAFNOSUPPORT/CELL_EPROTOTYPE sinon."
+      },
+      {
+        "num": 714,
+        "name": "sys_net_bnet_close",
+        "state": "implemented",
+        "notes": "Ferme et detruit le socket de l'IDM."
+      },
+      {
+        "num": 715,
+        "name": "sys_net_bnet_poll",
+        "state": "implemented",
+        "notes": "Attend des evenements sur un ensemble de sockets et ecrit revents."
+      },
+      {
+        "num": 716,
+        "name": "sys_net_bnet_select",
+        "state": "implemented",
+        "notes": "Attend lecture/ecriture/exception sur des fd sets et rend le nombre de descripteurs prets."
+      },
+      {
+        "num": 717,
+        "name": "_sys_net_open_dump",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun dump ouvert."
+      },
+      {
+        "num": 718,
+        "name": "_sys_net_read_dump",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune donnee de dump lue."
+      },
+      {
+        "num": 719,
+        "name": "_sys_net_close_dump",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun dump ferme."
+      },
+      {
+        "num": 720,
+        "name": "_sys_net_write_dump",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune donnee ecrite."
+      },
+      {
+        "num": 721,
+        "name": "sys_net_abort",
+        "state": "implemented",
+        "notes": "Abandonne un socket (type 0) ou ferme tous les sockets de l'IDM (type 4); EBADF/EINVAL selon le cas."
+      },
+      {
+        "num": 722,
+        "name": "sys_net_infoctl",
+        "state": "partial",
+        "notes": "cmd 6 remplit les infos de sockets, cmd 9 ecrit le DNS courant; les autres commandes rendent CELL_OK sans effet."
+      },
+      {
+        "num": 723,
+        "name": "sys_net_control",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune action."
+      },
+      {
+        "num": 724,
+        "name": "sys_net_bnet_ioctl",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun ioctl applique."
+      },
+      {
+        "num": 725,
+        "name": "sys_net_bnet_sysctl",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucun sysctl applique."
+      },
+      {
+        "num": 726,
+        "name": "sys_net_eurus_post_command",
+        "state": "stub",
+        "notes": "todo puis CELL_OK; aucune commande EURUS envoyee."
+      },
+      {
+        "num": 727,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 728,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 729,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 730,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 731,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 732,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 733,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 734,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 735,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 736,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 737,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 738,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 739,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 740,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 741,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 742,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 743,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 744,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 745,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 746,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 747,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 748,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 749,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 750,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 751,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 752,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 753,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 754,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 755,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 756,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 757,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 758,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 759,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 760,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 761,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 762,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 763,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 764,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 765,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 766,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      },
+      {
+        "num": 767,
+        "name": "",
+        "state": "absent",
+        "notes": "uns_func : aucun handler, renvoie CELL_ENOSYS."
+      }
+    ]
+  }
+}

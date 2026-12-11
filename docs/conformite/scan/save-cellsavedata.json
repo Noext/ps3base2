@@ -1,0 +1,124 @@
+{
+  "family": "save",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellSaveData.cpp",
+    "rpcs3/Emu/Cell/Modules/cellSaveData.h"
+  ],
+  "modules": {
+    "cellSysutil": {
+      "state": "partial",
+      "notes": "28 entrees save/load/auto/delete sont enregistrees ici et non sous cellSaveData : 27 implemented, 1 stub (cellSaveDataGetEnableOverlay). Ces 28 fonctions ne font qu'assembler les parametres puis appeler savedata_op avec un numero d'operation. Codes d'unk_op_flags observes : 2 pour la majorite, 1 pour FixedDelete, 0x40 pour ListDelete et UserListDelete, 6 pour toutes les variantes User, 0x44 pour les Import/Export User. errDialog vaut ALWAYS(1) sauf pour les variantes User, ListDelete et les Import/Export (0), et pour les Auto/ListAuto ou il vient de l'appelant."
+    },
+    "cellSaveData": {
+      "state": "partial",
+      "notes": "12 entrees enregistrees, 4 implemented (GetListItem et UserGetListItem, ListDelete et UserListDelete) et 8 stub (tous les Import/Export). Le cerveau LIST/FIXED/AUTO n'est pas ici : il est derriere les 28 entrees cellSysutil, dans savedata_op. Ordre impose : validation des arguments, prise du verrou hle, prise du verrou du manager, listing des repertoires prefixes, callback de liste ou de fixed, callback stat, boucle de callback fichier, commit, puis callback done (uniquement pour les suppressions)."
+    },
+    "cellMinisSaveData": {
+      "state": "absent",
+      "notes": "Le DECLARE existe mais toutes les REG_FUNC sont commentees avec leur NID : le module est exporte vide. Un titre qui importe ces NIDs obtient un import non resolu, pas un succes. cellMinisSaveDataAutoSave n'apparait meme pas dans la liste commentee. Le .h ne declare aucune prototype exportee cellSaveData* : les entrees absent viennent de ces commentaires, pas du header."
+    }
+  },
+  "stubs": [
+    {"module": "cellSysutil", "name": "cellSaveDataGetEnableOverlay", "why": "corps en todo, aucun etat lu, renvoie toujours CELL_OK (0) : l'appelant recoit 0 donc overlay desactive quel que soit le reglage"},
+    {"module": "cellSaveData", "name": "cellSaveDataListImport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier (drapeau 0x40)"},
+    {"module": "cellSaveData", "name": "cellSaveDataListExport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"},
+    {"module": "cellSaveData", "name": "cellSaveDataFixedImport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier (drapeau 0x44)"},
+    {"module": "cellSaveData", "name": "cellSaveDataFixedExport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"},
+    {"module": "cellSaveData", "name": "cellSaveDataUserListImport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"},
+    {"module": "cellSaveData", "name": "cellSaveDataUserListExport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"},
+    {"module": "cellSaveData", "name": "cellSaveDataUserFixedImport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"},
+    {"module": "cellSaveData", "name": "cellSaveDataUserFixedExport", "why": "todo + validation des arguments, puis CELL_OK sans rien copier"}
+  ],
+  "absent": [
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataDelete", "why": "REG_FUNC commentee, NID 0x6eb168b3"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataListDelete", "why": "REG_FUNC commentee, NID 0xe63eb964"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataFixedLoad", "why": "REG_FUNC commentee, NID 0x66515c18"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataFixedSave", "why": "REG_FUNC commentee, NID 0xf3f974b8"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataListLoad", "why": "REG_FUNC commentee, NID 0xba161d45"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataListSave", "why": "REG_FUNC commentee, NID 0xa342a73f"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataListAutoLoad", "why": "REG_FUNC commentee, NID 0x22f2a553"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataListAutoSave", "why": "REG_FUNC commentee, NID 0xa931356e"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataAutoLoad", "why": "REG_FUNC commentee, NID 0xfc3045d9"},
+    {"module": "cellMinisSaveData", "name": "cellMinisSaveDataAutoSave", "why": "absent meme des commentaires : aucun NID, aucun handler"}
+  ],
+  "extra": {
+    "comportements": {
+      "cellSaveDataGetEnableOverlay": "Aucun etat n'est lu : log todo et retour CELL_OK, donc le drapeau overlay parait toujours desactive.",
+      "cellSaveDataEnableOverlay": "Seul chemin qui ecrit le drapeau overlay du manager (enable != 0), en void ; lu ensuite par les dialogues liste/suppression et par le selecteur.",
+      "cellSaveDataDelete": "Ignore container : ouvre la liste bloquante des sauvegardes du titre et de l'utilisateur courants, demande confirmation, renomme puis supprime le repertoire, boucle jusqu'a annulation et rend CELL_CANCEL ; sans dialogue disponible le selecteur vaut -2 et rien n'est supprime.",
+      "cellSaveDataDelete2": "Identique a cellSaveDataDelete (meme select_and_delete), container toujours ignore.",
+      "cellSaveDataFixedDelete": "FIXED_DELETE : funcFixed impose le nom de repertoire, confirmation utilisateur sauf option NOCONFIRM, puis fonction done appelee avec excResult CELL_OK, sizeKB et hddFreeSizeKB ; CELL_CANCEL si l'utilisateur refuse, errDialog force a ALWAYS.",
+      "cellSaveDataUserFixedDelete": "FIXED_DELETE pour un userId donne : NOUSER si le home de cet utilisateur n'existe pas, drapeau 6, errDialog 0.",
+      "cellSaveDataListDelete": "LIST_DELETE avec funcList et fonction done, drapeau 0x40 : la suppression n'a lieu qu'apres le choix dans la liste GUI, et le prefixe etoile seul est autorise pour lister toutes les sauvegardes ; sans dialogue, CELL_CANCEL.",
+      "cellSaveDataUserListDelete": "LIST_DELETE pour un userId donne, drapeau 0x40, NOUSER si le home manque.",
+      "cellSaveDataFixedSave": "FIXED_SAVE : le repertoire est impose par le callback fixed, confirmation sauf NOCONFIRM, puis sequence stat, fichiers, commit ; retourne le resultat de l'operation ou le code d'erreur du callback.",
+      "cellSaveDataFixedSave2": "Identique a cellSaveDataFixedSave, avec un pointeur userdata transmis aux callbacks au lieu de null.",
+      "cellSaveDataFixedLoad": "FIXED_LOAD : meme chemin que FixedSave mais les fichiers sont servis en lecture depuis le repertoire existant, et un repertoire absent donne statGet isNewData et NODATA dans le callback done de suppression.",
+      "cellSaveDataFixedLoad2": "Identique a cellSaveDataFixedLoad avec userdata non nul.",
+      "cellSaveDataListSave": "LIST_SAVE : funcList choisit ou cree l'entree, puis stat, fichiers, commit ; exige setList, setBuf, funcList, funcStat et funcFile.",
+      "cellSaveDataListSave2": "Identique a cellSaveDataListSave avec userdata transmis.",
+      "cellSaveDataListLoad": "LIST_LOAD : funcList choisit l'entree a charger, funcStat recoit les metadonnees PARAM.SFO, funcFile sert chaque fichier ; un prefixe vide liste toutes les sauvegardes au lieu d'aucune.",
+      "cellSaveDataListLoad2": "Identique a cellSaveDataListLoad avec userdata transmis.",
+      "cellSaveDataAutoSave": "AUTO_SAVE : repertoire impose par dirName, pas de callback de liste, enchainement stat, fichiers, commit, avec des minima de temps imposes avant stat et avant retour.",
+      "cellSaveDataAutoSave2": "Identique a cellSaveDataAutoSave avec userdata transmis.",
+      "cellSaveDataAutoLoad": "AUTO_LOAD : charge le repertoire dirName sans dialogue ni liste ; un repertoire absent est signale par isNewData et non par une erreur d'appel.",
+      "cellSaveDataAutoLoad2": "Identique a cellSaveDataAutoLoad avec userdata transmis.",
+      "cellSaveDataListAutoSave": "LIST_AUTO_SAVE : liste plus callback fixed (pas funcList), errDialog vient de l'appelant, puis stat, fichiers, commit.",
+      "cellSaveDataListAutoLoad": "LIST_AUTO_LOAD : liste plus callback fixed pour choisir l'entree, puis lecture des fichiers.",
+      "cellSaveDataUserListAutoSave": "LIST_AUTO_SAVE pour un userId donne, drapeau 6, NOUSER si le home manque.",
+      "cellSaveDataUserListAutoLoad": "LIST_AUTO_LOAD pour un userId donne, drapeau 6, NOUSER si le home manque.",
+      "cellSaveDataUserListSave": "LIST_SAVE pour un userId donne : chemin identique a ListSave2, seule la racine change (/dev_hdd0/home/<userId>/savedata).",
+      "cellSaveDataUserListLoad": "LIST_LOAD pour un userId donne, meme racine par utilisateur.",
+      "cellSaveDataUserFixedSave": "FIXED_SAVE pour un userId donne, drapeau 6.",
+      "cellSaveDataUserFixedLoad": "FIXED_LOAD pour un userId donne, drapeau 6.",
+      "cellSaveDataUserAutoSave": "AUTO_SAVE pour un userId donne, drapeau 6, NOUSER si le home manque.",
+      "cellSaveDataUserAutoLoad": "AUTO_LOAD pour un userId donne, drapeau 6, NOUSER si le home manque.",
+      "cellSaveDataGetListItem": "Remplit les metadonnees d'une entree (TITLE, SUB_TITLE, DETAIL, SAVEDATA_LIST_PARAM), les dates et dirName, sizeKB = somme des fichiers arrondie au Ko plus 35, bind toujours 0 par TODO ; NOUSER si le home manque, NODATA si ni repertoire ni PARAM.SFO, INTERNAL si le stat echoue.",
+      "cellSaveDataUserGetListItem": "Identique a cellSaveDataGetListItem pour un userId donne ; userId courant (0) resolu en utilisateur actif, au-dela du maximum renvoie PARAM.",
+      "cellSaveDataListImport": "Valide les arguments (funcDone et userId obligatoires, erreur 137 sinon) puis rend CELL_OK sans copier un octet : aucune donnee n'arrive de la source externe.",
+      "cellSaveDataListExport": "Valide les arguments puis rend CELL_OK sans ecrire un octet vers la destination externe.",
+      "cellSaveDataFixedImport": "Valide dirName et funcDone puis CELL_OK sans import.",
+      "cellSaveDataFixedExport": "Valide dirName et funcDone puis CELL_OK sans export.",
+      "cellSaveDataUserListImport": "Variante userId de ListImport, validation puis CELL_OK sans import.",
+      "cellSaveDataUserListExport": "Variante userId de ListExport, validation puis CELL_OK sans export.",
+      "cellSaveDataUserFixedImport": "Variante userId de FixedImport, validation puis CELL_OK sans import.",
+      "cellSaveDataUserFixedExport": "Variante userId de FixedExport, validation puis CELL_OK sans export.",
+      "cellMinisSaveDataDelete": "Aucun handler : REG_FUNC commentee, le NID 0x6eb168b3 n'est pas exporte et l'import reste non resolu, donc rien ne s'execute.",
+      "cellMinisSaveDataListDelete": "Aucun handler, NID 0xe63eb964 non exporte.",
+      "cellMinisSaveDataFixedLoad": "Aucun handler, NID 0x66515c18 non exporte.",
+      "cellMinisSaveDataFixedSave": "Aucun handler, NID 0xf3f974b8 non exporte.",
+      "cellMinisSaveDataListLoad": "Aucun handler, NID 0xba161d45 non exporte.",
+      "cellMinisSaveDataListSave": "Aucun handler, NID 0xa342a73f non exporte.",
+      "cellMinisSaveDataListAutoLoad": "Aucun handler, NID 0x22f2a553 non exporte.",
+      "cellMinisSaveDataListAutoSave": "Aucun handler, NID 0xa931356e non exporte.",
+      "cellMinisSaveDataAutoLoad": "Aucun handler, NID 0xfc3045d9 non exporte.",
+      "cellMinisSaveDataAutoSave": "Aucun handler et aucun NID dans la liste commentee : la fonction est totalement absente du module."
+    },
+    "codes": [
+      {"name": "CELL_SAVEDATA_ERROR_CBRESULT", "hex": "0x8002b401", "quand": "un callback a renvoye un resultat d'erreur et que le dialogue d'erreur est supprime (ERRDIALOG_NONE, ou NOREPEAT deja affiche)"},
+      {"name": "CELL_SAVEDATA_ERROR_ACCESS_ERROR", "hex": "0x8002b402", "quand": "echec de creation du repertoire d'une nouvelle sauvegarde"},
+      {"name": "CELL_SAVEDATA_ERROR_INTERNAL", "hex": "0x8002b403", "quand": "echec d'ouverture ou de retour du dialogue msg, ou echec de stat dans GetListItem"},
+      {"name": "CELL_SAVEDATA_ERROR_PARAM", "hex": "0x8002b404", "quand": "toute validation d'argument, accompagne du numero d'erreur sysutil dans le log (1, 2..20, 34..77, 81, 91, 107..109, 137)"},
+      {"name": "CELL_SAVEDATA_ERROR_NOSPACE", "hex": "0x8002b405", "quand": "declare et formatable, jamais renvoye par ce module"},
+      {"name": "CELL_SAVEDATA_ERROR_BROKEN", "hex": "0x8002b406", "quand": "nom de repertoire de sauvegarde invalide, ou operation fichier sur . ou .."},
+      {"name": "CELL_SAVEDATA_ERROR_FAILURE", "hex": "0x8002b407", "quand": "lecture hors limites d'un fichier absent ou trop court, suppression d'un fichier inexistant en memoire"},
+      {"name": "CELL_SAVEDATA_ERROR_BUSY", "hex": "0x8002b408", "quand": "le mutex du manager de sauvegarde est deja pris : pas de file d'attente, l'appel echoue"},
+      {"name": "CELL_SAVEDATA_ERROR_NOUSER", "hex": "0x8002b409", "quand": "un userId explicite est fourni et que son home /dev_hdd0/home/<uid>/savedata n'existe pas"},
+      {"name": "CELL_SAVEDATA_ERROR_SIZEOVER", "hex": "0x8002b40a", "quand": "declare et formatable, jamais renvoye par ce module"},
+      {"name": "CELL_SAVEDATA_ERROR_NODATA", "hex": "0x8002b40b", "quand": "sauvegarde absente : GetListItem sans repertoire ni PARAM.SFO, ou doneGet de suppression sur un repertoire disparu"},
+      {"name": "CELL_SAVEDATA_ERROR_NOTSUPPORTED", "hex": "0x8002b40c", "quand": "declare et formatable, jamais renvoye par ce module"}
+    ],
+    "faits": [
+      "hddFreeSizeKB est une constante 40*1024*1024-256 et sysSizeKB une constante 35 ; sizeKB d'une entree inclut ces 35 Ko (GetListItem ajoute aussi 35 a la somme).",
+      "Temps imposes : 500 us au demarrage, 250 us avant le stat, 2 ms par operation fichier, minimum de 200 ms (80 ms si nouvelle sauvegarde) avant funcStat pour Auto*, et avant retour 630 ms + 550 ms si modifie + 50 ms par fichier + 280 ms par fichier securise ; un titre connu (Jak II) depend de ce delai.",
+      "Le verrou hle non pris ne renvoie pas une erreur : l'appel rend 0 avec cpu_flag::again et doit etre relance. Le verrou manager non pris renvoie BUSY.",
+      "Toutes les operations LIST_* passent par un dialogue bloquant ShowSaveDataList ; sans callback GUI le selecteur vaut -2, donc CELL_CANCEL : en headless ListSave/ListLoad/ListDelete ne peuvent pas aboutir.",
+      "Commit d'ecriture : fichiers construits en memoire, ecrits dans .working_<dir>, ancien repertoire renomme .backup_<dir>, .working_ renomme en place, sauvegarde supprimee ; un echec de renommage leve une exception et ne rend aucun code d'erreur.",
+      "PARAM.SFO est enrichi de la cle RPCS3_BLIST qui conserve l'ordre des fichiers ; un runtime qui ne la lit pas reordonne la liste d'une sauvegarde existante.",
+      "Les fichiers proteges sont marques par une cle PARAM.SFO prefixee d'une etoile, pas par un champ dedie ; FILETYPE_SECUREFILE en derive, et les quatre types de contenu ont des noms fixes (ICON0.PNG, ICON1.PAM, PIC1.PNG, SND0.AT3).",
+      "cellSaveDataDelete et Delete2 ne listent que les repertoires prefixes par l'ID du titre courant : les donnees d'un autre jeu n'apparaissent pas dans la liste de suppression.",
+      "CELL_CANCEL, qui n'est pas un code CELL_SAVEDATA_*, est renvoye quand l'utilisateur annule une confirmation ; un appelant qui ne teste que les codes CELL_SAVEDATA_* le confondra avec un succes.",
+      "version > CELL_SAVEDATA_VERSION_420 (1) est refuse en PARAM avant tout autre controle, y compris pour les variantes User."
+    ]
+  }
+}

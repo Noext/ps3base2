@@ -1,0 +1,154 @@
+{
+  "family": "rsx",
+  "rpcs3_files": [
+    "rpcs3/Emu/RSX/gcm_enums.h",
+    "rpcs3/Emu/RSX/rsx_decode.h",
+    "rpcs3/Emu/RSX/rsx_methods.h",
+    "rpcs3/Emu/RSX/rsx_methods.cpp",
+    "rpcs3/Emu/RSX/RSXFIFO.cpp",
+    "rpcs3/Emu/RSX/RSXThread.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/nv3089.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/nv0039.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/nv406e.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/nv4097.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/nv4097.h",
+    "rpcs3/Emu/RSX/NV47/HW/common.cpp",
+    "rpcs3/Emu/RSX/NV47/HW/common.h"
+  ],
+  "modules": {
+    "NV406E": {
+      "state": "implemented",
+      "notes": "Canal DMA / semaphores: 3 handlers reels (SET_REFERENCE, SEMAPHORE_ACQUIRE, SEMAPHORE_RELEASE), 2 registres nus (SET_CONTEXT_DMA_SEMAPHORE, SEMAPHORE_OFFSET) consommes par les handlers. L'acquire est une vraie boucle d'attente sur la memoire invitE avec timeout de recovery; le release ecrit le label en memoire invitee."
+    },
+    "NV0039": {
+      "state": "partial",
+      "notes": "Copie DMA 2D: un seul handler, BUFFER_NOTIFY (0x2328); les 11 autres methodes sont des registres consommes par cette copie. Copie entierement CPU (memcpy/memmove, ou boucle par octet si le champ FORMAT > 1), aucun chemin GPU; pas de gestion de zcull autre que le read_barrier."
+    },
+    "NV3062": {
+      "state": "partial",
+      "notes": "Objet 'surface 2D' destination du blit: aucun handler propre, les 8 registres sont lus par NV3089_IMAGE_IN quand SET_CONTEXT_SURFACE = surface2d. SET_OBJECT n'est jamais verifie."
+    },
+    "NV3067": {
+      "state": "absent",
+      "notes": "Aucune trace de NV3067 dans RSX (ni enum de methode, ni handler, ni accesseur): la classe n'est pas modelisee. Sur PS3 le contexte 2D passe par NV3062/NV309E."
+    },
+    "NV309E": {
+      "state": "partial",
+      "notes": "Objet 'swizzle 2D' destination (surface swizzlee): aucun handler, NV3089 lit DMA, offset et format. Les champs sw_width_log2/sw_height_log2 sont lus mais le code de swizzle arrondit a la puissance de 2 superieure et ignore ces valeurs."
+    },
+    "NV3089": {
+      "state": "implemented",
+      "notes": "Blit engine / scale: un seul handler, IMAGE_IN (0xC40C), qui declenche tout le transfert apres avoir decode les 20 autres registres. Seul SRCCOPY est supporte; source r5g6b5/a8r8g8b8 (x8r8g8b8 promu), destination r5g6b5/a8r8g8b8; contexte de destination surface2d (NV3062) ou swizzle2d (NV309E)."
+    },
+    "NV4097": {
+      "state": "implemented",
+      "notes": "Cote textures/blit: SET_TEXTURE_* (16 unites fragment) et SET_VERTEX_TEXTURE_* (4 unites vertex) ne font que lever un dirty bit par unite, l'upload reel a lieu au draw. Aucune methode SET_TRANSFER_* n'existe: les transferts passent par NV3089 (blit/scale) et NV0039 (copie DMA)."
+    }
+  },
+  "stubs": [],
+  "absent": [
+    {
+      "module": "NV3067",
+      "name": "(classe entiere)",
+      "why": "aucune entree dans l'enum de methodes, aucun handler, aucun accesseur: RPCS3 ne modelise pas NV3067"
+    },
+    {
+      "module": "NV4097",
+      "name": "SET_TRANSFER_*",
+      "why": "aucune methode de ce nom dans gcm_enums.h; RPCS3 ne modelise pas de surface de transfert NV4097, les transferts sont NV3089/NV0039"
+    }
+  ],
+  "extra": {
+    "methods": [
+      {"class": "NV406E", "name": "NV406E_SET_REFERENCE", "value": "0x50", "state": "handled", "notes": "Synchronise le thread RSX puis ecrit le compteur de reference FIFO (dma.ref = arg) dans le bloc de controle DMA, ce qui reveille le PPU en attente."},
+      {"class": "NV406E", "name": "NV406E_SET_CONTEXT_DMA_SEMAPHORE", "value": "0x60", "state": "ignored", "notes": "Registre seul (handler nullptr): contexte DMA du semaphore, relu par SEMAPHORE_ACQUIRE et SEMAPHORE_RELEASE via get_address."},
+      {"class": "NV406E", "name": "NV406E_SEMAPHORE_OFFSET", "value": "0x64", "state": "ignored", "notes": "Registre seul: offset du semaphore dans le contexte DMA; l'offset 0x10 avec le DMA semaphore est reconnu comme semaphore de flip."},
+      {"class": "NV406E", "name": "NV406E_SEMAPHORE_ACQUIRE", "value": "0x68", "state": "handled", "notes": "Vrai point de synchronisation: boucle jusqu'a ce que *sema == arg (spin avec timeout de recovery), marque le fragment program comme a re-hacher et memorise last_sema_cmd/last_sema_addr; sortie anticipee si le contexte est libere."},
+      {"class": "NV406E", "name": "NV406E_SEMAPHORE_RELEASE", "value": "0x6c", "state": "handled", "notes": "Ecrit arg dans le label (write_gcm_label) apres rejet d'un offset non aligne sur 4; force arg=1 pour l'adresse device+0x30 sans commande de display; le semaphore de flip ne declenche pas de sync_point_request."},
+
+      {"class": "NV0039", "name": "NV0039_SET_OBJECT", "value": "0x2000", "state": "ignored", "notes": "Registre seul: l'objet DMA n'est pas valide (aucun controle de classe, contrairement au hardware)."},
+      {"class": "NV0039", "name": "NV0039_SET_CONTEXT_DMA_NOTIFIES", "value": "0x2180", "state": "ignored", "notes": "Registre seul: jamais lu; la completion d'une copie n'est jamais notifiee par notification."},
+      {"class": "NV0039", "name": "NV0039_SET_CONTEXT_DMA_BUFFER_IN", "value": "0x2184", "state": "ignored", "notes": "Registre seul: contexte DMA source, relu par BUFFER_NOTIFY."},
+      {"class": "NV0039", "name": "NV0039_SET_CONTEXT_DMA_BUFFER_OUT", "value": "0x2188", "state": "ignored", "notes": "Registre seul: contexte DMA destination, relu par BUFFER_NOTIFY."},
+      {"class": "NV0039", "name": "NV0039_OFFSET_IN", "value": "0x230C", "state": "ignored", "notes": "Registre seul: offset source dans le buffer d'entree."},
+      {"class": "NV0039", "name": "NV0039_OFFSET_OUT", "value": "0x2310", "state": "ignored", "notes": "Registre seul: offset destination dans le buffer de sortie."},
+      {"class": "NV0039", "name": "NV0039_PITCH_IN", "value": "0x2314", "state": "ignored", "notes": "Registre seul: pas de ligne source en octets, utilise comme stride de la copie 2D."},
+      {"class": "NV0039", "name": "NV0039_PITCH_OUT", "value": "0x2318", "state": "ignored", "notes": "Registre seul: pas de ligne destination en octets."},
+      {"class": "NV0039", "name": "NV0039_LINE_LENGTH_IN", "value": "0x231C", "state": "ignored", "notes": "Registre seul: nombre de colonnes par ligne (nomme line_length dans le handler)."},
+      {"class": "NV0039", "name": "NV0039_LINE_COUNT", "value": "0x2320", "state": "ignored", "notes": "Registre seul: nombre de lignes a copier."},
+      {"class": "NV0039", "name": "NV0039_FORMAT", "value": "0x2324", "state": "ignored", "notes": "Registre seul: octet bas = stride source, octet suivant = stride destination (pas un format de pixel); >1 tous les deux active la boucle par octet, sinon copie de blocs."},
+      {"class": "NV0039", "name": "NV0039_BUFFER_NOTIFY", "value": "0x2328", "state": "handled", "notes": "Execute la copie: valide area non nulle et strides 1..4, read_barrier/ reserver, invalidate_fragment_program sur la destination, write_barrier differe, puis memcpy si blocs contigus, memmove si chevauchement, ou double copie via tampon temporaire; zcull recopie separement."},
+
+      {"class": "NV3062", "name": "NV3062_SET_OBJECT", "value": "0x6000", "state": "ignored", "notes": "Registre seul: objet jamais valide (0x313371c3 uniquement pose en reset)."},
+      {"class": "NV3062", "name": "NV3062_SET_CONTEXT_DMA_NOTIFIES", "value": "0x6180", "state": "ignored", "notes": "Registre seul, jamais lu."},
+      {"class": "NV3062", "name": "NV3062_SET_CONTEXT_DMA_IMAGE_SOURCE", "value": "0x6184", "state": "ignored", "notes": "Registre seul: jamais lu; le blit prend sa source dans NV3089_SET_CONTEXT_DMA_IMAGE, pas ici."},
+      {"class": "NV3062", "name": "NV3062_SET_CONTEXT_DMA_IMAGE_DESTIN", "value": "0x6188", "state": "ignored", "notes": "Registre seul: contexte DMA de la surface de destination, consomme par NV3089 quand le contexte est surface2d."},
+      {"class": "NV3062", "name": "NV3062_SET_COLOR_FORMAT", "value": "0x6300", "state": "ignored", "notes": "Registre seul: format de destination (r5g6b5 ou a8r8g8b8); une valeur non reconnue fait echouer le blit avec erreur + recover_fifo."},
+      {"class": "NV3062", "name": "NV3062_SET_PITCH", "value": "0x6304", "state": "ignored", "notes": "Registre seul: demi-mot bas = alignement (lu mais inutilise), demi-mot haut = pitch de destination; pitch 0 est remplace par bpp * largeur de sortie."},
+      {"class": "NV3062", "name": "NV3062_SET_OFFSET_SOURCE", "value": "0x6308", "state": "ignored", "notes": "Registre seul: jamais lu, l'offset source vient de NV3089_IMAGE_IN_OFFSET."},
+      {"class": "NV3062", "name": "NV3062_SET_OFFSET_DESTIN", "value": "0x630C", "state": "ignored", "notes": "Registre seul: offset de destination ajoute a l'adresse du contexte DMA."},
+
+      {"class": "NV309E", "name": "NV309E_SET_OBJECT", "value": "0x8000", "state": "ignored", "notes": "Registre seul: objet jamais valide."},
+      {"class": "NV309E", "name": "NV309E_SET_CONTEXT_DMA_NOTIFIES", "value": "0x8180", "state": "ignored", "notes": "Registre seul, jamais lu."},
+      {"class": "NV309E", "name": "NV309E_SET_CONTEXT_DMA_IMAGE", "value": "0x8184", "state": "ignored", "notes": "Registre seul: contexte DMA de la surface swizzlee de destination, lu par NV3089 quand le contexte est swizzle2d."},
+      {"class": "NV309E", "name": "NV309E_SET_FORMAT", "value": "0x8300", "state": "ignored", "notes": "Registre seul: 16 bits bas = format de destination swizzlee, puis log2 largeur/hauteur lus mais ignores (arrondi pow2 superieur)."},
+      {"class": "NV309E", "name": "NV309E_SET_OFFSET", "value": "0x8304", "state": "ignored", "notes": "Registre seul: offset de la surface swizzlee de destination."},
+
+      {"class": "NV3089", "name": "NV3089_SET_OBJECT", "value": "0xC000", "state": "ignored", "notes": "Registre seul: objet jamais valide."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_DMA_NOTIFIES", "value": "0xC180", "state": "ignored", "notes": "Registre seul, jamais lu."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_DMA_IMAGE", "value": "0xC184", "state": "ignored", "notes": "Registre seul: contexte DMA de l'image source, resolu en adresse invitee par IMAGE_IN."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_PATTERN", "value": "0xC188", "state": "ignored", "notes": "Registre seul, jamais lu: le remplissage par pattern n'existe pas."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_ROP", "value": "0xC18C", "state": "ignored", "notes": "Registre seul, jamais lu: pas de ROP, seul SRCCOPY est accepte."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_BETA1", "value": "0xC190", "state": "ignored", "notes": "Registre seul, jamais lu: pas de melange alpha."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_BETA4", "value": "0xC194", "state": "ignored", "notes": "Registre seul, jamais lu: pas de melange alpha."},
+      {"class": "NV3089", "name": "NV3089_SET_CONTEXT_SURFACE", "value": "0xC198", "state": "ignored", "notes": "Registre seul: choisit le modele de destination, surface2d (NV3062) ou swizzle2d (NV309E); toute autre valeur journalise une erreur et abandonne le blit."},
+      {"class": "NV3089", "name": "NV3089_SET_COLOR_CONVERSION", "value": "0xC2FC", "state": "ignored", "notes": "Registre seul, jamais lu: les modes dither/truncate ne sont pas implementes, la conversion passe par ffmpeg."},
+      {"class": "NV3089", "name": "NV3089_SET_COLOR_FORMAT", "value": "0xC300", "state": "ignored", "notes": "Registre seul: format source; seuls r5g6b5 et a8r8g8b8 sont traites, x8r8g8b8 est promu en a8r8g8b8, les autres font echouer le blit avec erreur + recover_fifo."},
+      {"class": "NV3089", "name": "NV3089_SET_OPERATION", "value": "0xC304", "state": "ignored", "notes": "Registre seul: operation de transfert; seule SRCCOPY (3) est acceptee, toute autre valeur journalise une erreur et appelle recover_fifo, donc le blit n'a pas lieu."},
+      {"class": "NV3089", "name": "NV3089_CLIP_POINT", "value": "0xC308", "state": "ignored", "notes": "Registre seul: demi-mots clip_x/clip_y; remis a 0 si le rectangle de clip depasse la region de sortie."},
+      {"class": "NV3089", "name": "NV3089_CLIP_SIZE", "value": "0xC30C", "state": "ignored", "notes": "Registre seul: largeur/hauteur de clip, bornees par la taille de sortie; une dimension nulle annule le blit sans erreur."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_OUT_POINT", "value": "0xC310", "state": "ignored", "notes": "Registre seul: x/y de destination, converti en offset octets via bpp et pitch de sortie."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_OUT_SIZE", "value": "0xC314", "state": "ignored", "notes": "Registre seul: largeur/hauteur de la region de sortie, sert de borne au clip."},
+      {"class": "NV3089", "name": "NV3089_DS_DX", "value": "0xC318", "state": "ignored", "notes": "Registre seul: facteur d'echelle horizontal flottant; negatif = miroir, != 1 force la conversion par ffmpeg, != 1 des deux cotes desactive la copie de blocs."},
+      {"class": "NV3089", "name": "NV3089_DT_DY", "value": "0xC31C", "state": "ignored", "notes": "Registre seul: facteur d'echelle vertical flottant, meme role que DS_DX."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_IN_SIZE", "value": "0xC400", "state": "ignored", "notes": "Registre seul: largeur/hauteur de l'image source; une dimension nulle leve une exception d'emulateur, une source vide n'est pas toleree."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_IN_FORMAT", "value": "0xC404", "state": "ignored", "notes": "Registre seul: 16 bits bas = pitch d'entree (nomme format), octet 2 = origine (corner/center), octet 3 = interpolateur (ZOH/FOH)."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_IN_OFFSET", "value": "0xC408", "state": "ignored", "notes": "Registre seul: offset de base de l'image source dans son contexte DMA."},
+      {"class": "NV3089", "name": "NV3089_IMAGE_IN", "value": "0xC40C", "state": "handled", "notes": "Declenche le blit: decode et valide tous les registres ci-dessus, reservation_lock + read_barrier sur source et destination, puis chemin GPU renderer->scaled_image_from_memory si un des deux DMA est MEMORY_FRAME_BUFFER et que le forcage CPU est off, sinon chemin CPU linear_copy (memcpy/memmove, clip, convert_scale_image avec ffmpeg) ou swizzled_copy_1 puis swizzled_copy_2 pour une destination swizzle2d; un transfert de memoire sur elle-meme sans modification est ignore avec un warning."},
+
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_OFFSET", "value": "0x1A00", "state": "handled", "notes": "16 unites fragment (pas de 8) plus methode tableau index 0..15: adresse locale/principale de la texture; le handler leve le dirty bit de l'unite et re-hache le fragment program si l'unite est referencee."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_FORMAT", "value": "0x1A04", "state": "handled", "notes": "Format, dimension, swizzle et localisation de la texture; meme dirty bit par unite que SET_TEXTURE_OFFSET."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_ADDRESS", "value": "0x1A08", "state": "handled", "notes": "Modes d'adressage wrap/clamp (3 x 2 bits); dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_CONTROL0", "value": "0x1A0C", "state": "handled", "notes": "Bits d'activation, mipmap, gamma et aniso; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_CONTROL1", "value": "0x1A10", "state": "handled", "notes": "Pointeur de table de remap (palette) DXT; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_FILTER", "value": "0x1A14", "state": "handled", "notes": "Filtres min/mag (bilineaire, convolution, biais LOD); dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_IMAGE_RECT", "value": "0x1A18", "state": "handled", "notes": "Hauteur et largeur log2 de l'image; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_BORDER_COLOR", "value": "0x1A1C", "state": "handled", "notes": "Couleur de bord ARGB; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_CONTROL2", "value": "0x0B00", "state": "handled", "notes": "16 registres contigus (un par unite fragment), sans pas: etat de controle secondaire; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_TEXTURE_CONTROL3", "value": "0x1840", "state": "handled", "notes": "16 registres contigus (un par unite fragment): taille/pitch du mipmap de base; dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_OFFSET", "value": "0x0900", "state": "handled", "notes": "4 unites vertex (pas de 8): adresse de la texture vertex; le handler leve le dirty bit vertex et re-hache le vertex program si referencee."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_FORMAT", "value": "0x0904", "state": "handled", "notes": "Format de la texture vertex, meme dirty bit par unite."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_ADDRESS", "value": "0x0908", "state": "handled", "notes": "Modes d'adressage de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_CONTROL0", "value": "0x090C", "state": "handled", "notes": "Activation et filtrage mipmap de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_CONTROL3", "value": "0x0910", "state": "handled", "notes": "Taille/pitch mipmap de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_FILTER", "value": "0x0914", "state": "handled", "notes": "Filtres min/mag de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_IMAGE_RECT", "value": "0x0918", "state": "handled", "notes": "Dimensions log2 de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_SET_VERTEX_TEXTURE_BORDER_COLOR", "value": "0x091C", "state": "handled", "notes": "Couleur de bord de la texture vertex."},
+      {"class": "NV4097", "name": "NV4097_TEXTURE_READ_SEMAPHORE_RELEASE", "value": "0x1D74", "state": "handled", "notes": "Barriere de lecture texture: ecrit le label de semaphore (offset aligne sur 16 sinon recover_fifo) apres avoir rendu toutes les textures declarees lisibles; en mode strict le flush est complet, sinon differe."}
+    ],
+    "rules": {
+      "register_only": "Une methode dont le handler est nullptr n'est pas perdue: le registre est toujours decode et memorise (register_state->decode) avant l'appel; seul l'effet differe est absent, et les bits de state_signals de ce registre sont appliques.",
+      "blit_trigger": "NV3089_IMAGE_IN (0xC40C) est le seul point d'execution du blit; tous les autres registres NV3089/NV3062/NV309E sont de l'etat lu a cet instant.",
+      "blit_paths": "GPU: renderer()->scaled_image_from_memory seulement si un des deux DMA est CELL_GCM_CONTEXT_DMA_MEMORY_FRAME_BUFFER et que force_cpu_blit_processing est desactive. CPU: linear_copy pour surface2d, swizzled_copy_1/2 pour swizzle2d; mm_flush des deux plages avant, zcull traite par read_barrier + copy_zcull_stats, region tuilee prise en charge par get_tiled_memory_region + tile_texel_data16/32.",
+      "blit_errors": "Operation != SRCCOPY, format source/destination inconnu, contexte de surface inconnu, adresse non mappee: erreur journalisee puis recover_fifo (le FIFO est recale, le transfert est abandonne) sauf pour IMAGE_IN_SIZE nulle qui leve une exception d'emulateur.",
+      "blit_nop": "Clip de taille nulle: warning et abandon sans erreur. Copie de la zone sur elle-meme sans changement (meme adresse, meme pitch, echelle 1): warning et abandon.",
+      "scale_conversion": "Une echelle != 1 (ou un format source different de la destination) force la conversion par convert_scale_image (ffmpeg, ARGB ou RGB565BE); l'interpolateur FOH active l'interpolation, ZOH laisse le plus proche voisin.",
+      "nv0039_formats": "NV0039_FORMAT n'est pas un format de pixel: octet bas = stride source, octet suivant = stride destination. Les deux a 1 => copie de blocs; sinon boucle octet par octet (gather de canaux).",
+      "nv0039_completion": "BUFFER_NOTIFY ne notifie rien: le paramatre arg est journalise en trace seulement; aucun semaphore ni notification n'est ecrit.",
+      "texture_dirty": "SET_TEXTURE_* ne declenche aucun upload: il leve (1u << unite) dans fragment_textures_dirty / vertex_textures_dirty et, si l'unite figure dans le masque reference par le programme courant, marque l'etat du programme a re-hacher. Un fragment dont la valeur n'a pas change et dont l'unite n'est pas volatile sort immediatement.",
+      "texture_units": "16 unites fragment (offsets separes de 8 methodes, 0x1A00..0x1A1C) et 4 unites vertex (0x0900..0x091C); CONTROL2 (0x0B00) et CONTROL3 (0x1840) sont des plages contigues d'une methode par unite, sans pas.",
+      "no_nv4097_transfer": "Aucune SET_TRANSFER_* dans gcm_enums.h: le materiel NV4097 de RPCS3 n'expose pas de surface de transfert, tout passe par le blit NV3089 et la copie NV0039.",
+      "semaphore_406e": "Le release rejette un offset non multiple de 4; l'acquire accepte n'importe quel offset et tourne jusqu'a egalite, avec un timeout de recovery configurable et sans blocage indefini si le contexte est libere."
+    }
+  }
+}

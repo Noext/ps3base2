@@ -1,0 +1,290 @@
+{
+  "family": "media",
+  "rpcs3_files": [
+    "rpcs3/Emu/Cell/Modules/cellVdec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellVdec.h",
+    "rpcs3/Emu/Cell/Modules/cellAdec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellAdec.h",
+    "rpcs3/Emu/Cell/Modules/cellDmux.cpp",
+    "rpcs3/Emu/Cell/Modules/cellDmux.h",
+    "rpcs3/Emu/Cell/Modules/cellPamf.cpp",
+    "rpcs3/Emu/Cell/Modules/cellPamf.h",
+    "rpcs3/Emu/Cell/Modules/cellPngDec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellPngDec.h",
+    "rpcs3/Emu/Cell/Modules/cellPng.h",
+    "rpcs3/Emu/Cell/Modules/cellPngEnc.cpp",
+    "rpcs3/Emu/Cell/Modules/cellJpgDec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellJpgDec.h",
+    "rpcs3/Emu/Cell/Modules/cellJpgEnc.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGifDec.cpp",
+    "rpcs3/Emu/Cell/Modules/cellGifDec.h",
+    "rpcs3/Emu/Cell/Modules/cellVpost.cpp",
+    "rpcs3/Emu/Cell/Modules/cellVpost.h",
+    "rpcs3/Emu/Cell/Modules/cellResc.cpp",
+    "rpcs3/Emu/Cell/Modules/cellResc.h",
+    "rpcs3/Emu/Cell/Modules/cellPhotoDecode.cpp",
+    "rpcs3/Emu/Cell/Modules/cellPhotoImport.cpp",
+    "rpcs3/Emu/Cell/Modules/cellPhotoExport.cpp"
+  ],
+  "modules": {
+    "cellVdec": {
+      "state": "partial",
+      "notes": "Enregistre sous le nom de module \"libvdec\", pas \"cellVdec\" (DECLARE ppu_module_manager::cellVdec (\"libvdec\")). Decodeur HLE bati sur ffmpeg (avcodec), pas sur les bibliotheques Sony. 20 entrees : 15 implemented (QueryAttr, QueryAttrEx, Open, OpenEx, OpenExt, Close, StartSeq, EndSeq, DecodeAu, DecodeAuEx2, GetPicture, GetPictureExt, GetPicItem, SetFrameRate, SetPts-seulement-valide) et 5 stubs UNIMPLEMENTED. Modele : une poignee = un contexte + un thread PPU nomme \"HLE Video Decoder\" cree par Open ; les appels empilent des commandes (start_sequence, au_decode, drain, end_sequence, framerate, close) que le thread consomme et qui rappellent le guest par CellVdecCb. QueryAttr ne calcule pas les tailles lui-meme : il appelle les bibliotheques LLE du codec par ppu_execute (query_attr_mpeg_vc1_jvt -> sceMpeg2Dec/sceMpeg4Dec/sceSvc1d/sceSjvtd ; query_attr_avc_mvc -> avcDec/mvcDec ; query_attr_divx -> divxDec/divx311Dec), donc il echoue si le module LLE correspondant n'est pas charge. Codes : ARG 0x80610101, SEQ 0x80610102, BUSY 0x80610103, EMPTY 0x80610104, AU 0x80610105, PIC 0x80610106, UNK 0x80610110, FATAL 0x80610180. REG_VAR _cell_vdec_prx_ver (0x085a7ecb) declaree, jamais initialisee (TODO dans le source)."
+    },
+    "cellAdec": {
+      "state": "implemented",
+      "notes": "Repartiteur complet des 10 entrees, mais qui delegue le decodage a la table CellAdecCoreOps du module LLE du codec (cell_libac3dec 0xc58bb170, cellAtracXdec 0x4944af9a/0x076b33ab/0x1d210eaa/0xe9a86e54, cellMP3dec 0x84276a23, cellAtrac3dec 0x60487d65, cellM2BCdec 0x300afe4d, cellM2AACdec 0xac2f0831, cellDDPdec 0xf5e9c15c, cellTRHDdec 0xe88e381b, cellDTSdec 0x15248ec5, cellCelpDec 0xffe42c22, cellM4AacDec 0xab61278d, cellWMAdec 0x88320b10, cellDTSLBRdec 0x8c50af52, cellM4AacDec2ch 0xe996c664, cellDTSHDdec 0x51ac2b6c, cellMPL1dec 0xbbc70551, cellMP3Sdec 0x292cdf0a, cellM4AacDec2chmod 0xdbd26836, cellCelp8Dec 0xf0190c6c, cellDTSHDCOREdec 0x6c8f4f1c, cellAtrac3multidec 0xc20c6bd7). Seul LPCM (PAMF, Blu-ray, DVD) a son coeur HLE dans ce fichier (g_cell_adec_core_ops_lpcm + 12 _CellAdecCoreOp*_lpcm). QueryAttr = getMemSize + getBsiInfoSize/getPcmHandleNum du coeur, plus workMemSize. Open/OpenEx/OpenExt : valide les ressources, compare res->totalMemSize au workMemSize (sinon FATAL), cree le contexte et un mutex lv2 dans la memoire guest, installe 4 callbacks HLE (auDone, pcmOut, error, seqDone), puis rend le code du coeur (open ou openExt si spurs). GetPcm exige la paire pcm/pcmItem : si GetPcmItem n'a pas ete appele, la file d'items est depilee automatiquement. GetPts par codec : les types EAC3, DTSHD, CELP, M2AAC, MPEG_L2, TRUEHD, DTS, M4AAC, WMA, DTSLBR, MPEG_L1, MP3S, CELP8, WMAPRO, WMALSL passent par les exports _SceAdecCorrectPtsValue_* qui sont des stubs (aucune correction, le PTS reste tel quel) ; les autres types interpolent depuis le PTS precedent avec un pas fixe (LPCM HDMV 450, LPCM DVD 150, ATRACX 3840/4180/5760, AC3 2880, ATRAC3 4180, MP3 2160/2351/3240, ATRAC3MULTI 3840). Codes : FATAL 0x80610001, SEQ 0x80610002, ARG 0x80610003, BUSY 0x80610004, EMPTY 0x80610005."
+    },
+    "cellDmux": {
+      "state": "implemented",
+      "notes": "21 entrees implemented, PAMF uniquement : tout autre streamType rend CELL_DMUX_ERROR_ARG. Ce fichier est le front-end (validation, poignees guest, setStream, files de AU, mutex lv2) ; le demultiplexage reel est dans la table d'operations exportee par cellDmuxPamf.cpp (variable 0x28b2b7b2, absente de ce fichier). OpenEx/OpenExt convertissent les ressources SPURS en ressource simple (spuThreadPriority 0xfa, numOfSpus 1). ReleaseAu traite les erreurs du coeur par un journal (error_count, error_mem_addr, error_mem_size) au lieu de rendre l'erreur directement. GetAu/PeekAu/GetAuEx/PeekAuEx partagent pop_au<peek>. Aucun stub, aucun TODO. Codes : ARG 0x80610201, SEQ 0x80610202, BUSY 0x80610203, EMPTY 0x80610204, FATAL 0x80610205."
+    },
+    "cellPamf": {
+      "state": "implemented",
+      "notes": "25 entrees, parseur pur sans etat dynamique : aucune allocation, aucun thread. Le reader porte un pointeur vers l'en-tete guest (PAMF ou PSMF) et l'index de flux courant ; les accesseurs relisent l'en-tete a chaque appel et ecrivent les structures de sortie avec le meme ordre de champs que le SDK. cellPamfEpIteratorMove borne l'index, retourne le nombre de pas reellement effectues et deplace le pointeur d'EP. cellPamfReaderGetStreamInfo remplit CellPamfAvcInfo / M2vInfo / AtracInfo / PcmInfo selon le type de flux et rend INVALID_ARG si la taille fournie est trop petite. Codes : STREAM_NOT_FOUND 0x80610501, INVALID_PAMF 0x80610502, INVALID_ARG 0x80610503, UNKNOWN_TYPE 0x80610504, UNSUPPORTED_VERSION 0x80610505, UNKNOWN_STREAM 0x80610506, EP_NOT_FOUND 0x80610507, NOT_AVAILABLE 0x80610508."
+    },
+    "cellPngDec": {
+      "state": "partial",
+      "notes": "28 entrees. Decodage reel via libpng : Create/ExtCreate (alloue la poignee par cbCtrlMallocFunc, ecrit pngCodecVersion 0x00420000, refuse ExtThreadOutParam non nul), Open/ExtOpen (source FILE ou BUFFER, verifie la signature, offset de fichier non nul refuse), Close, Destroy, ReadHeader, ExtReadHeader, SetParameter/ExtSetParameter, DecodeData/ExtDecodeData sont implemented ; les 17 getters de chunks PNG sont des stubs qui rendent CELL_OK sans ecrire la sortie. Le decodeur ne passe pas par les SPU : outputColorSpace GRAY/GRAY_ALPHA depuis RGB/PALETTE n'est pas converti (log error, pas de conversion), le decodage partiel n'accepte que srcSelect BUFFER (CELL_PNGDEC_BUFFER) et une seule trame a la fois, bufferMode doit valoir LINE_MODE. Codes : HEADER 0x80611201, STREAM_FORMAT 0x80611202, ARG 0x80611203, SEQ 0x80611204, BUSY 0x80611205, FATAL 0x80611206, OPEN_FILE 0x80611207, SPU_UNSUPPORT 0x80611208, SPU_ERROR 0x80611209, CB_PARAM 0x8061120a ; DEC_STATUS_FINISH 0, DEC_STATUS_STOP 1."
+    },
+    "cellJpgDec": {
+      "state": "partial",
+      "notes": "12 entrees : 5 implemented (Open, ReadHeader, SetParameter, DecodeData, Close) et 7 stubs (Create, ExtCreate, Destroy, ExtOpen, ExtReadHeader, ExtSetParameter, ExtDecodeData). Le decodage passe par stb_image, pas par la lib Sony. Open enregistre un CellJpgDecSubHandle avec le fileSize et un fd lv2 (BUFFER ou FILE) ; ReadHeader lit lui-meme l'en-tete (SOI 0xFFD8FFE0 + \"JFIF\", puis parcours des blocs jusqu'a 0xFFC0) et force numComponents=3 et colorSpace CELL_JPG_RGB. SetParameter calcule outputWidthByte/Height/Components selon outputColorSpace (GRAYSCALE 1, RGB/YUV 3, RGBA/ARGB 4) ; outputBitDepth et useMemorySpace ne sont pas remplis. DecodeData pose d'abord status STOP, decode en RGBA, puis convertit vers RGB/RGBA/ARGB ou recopie avec padding ; les color spaces GRAYSCALE, YCbCr, UPSAMPLE_ONLY, GRAYSCALE_TO_ALPHA_* ne sont pas convertis (log error) mais la fonction rend quand meme CELL_OK avec status FINISH. Les variantes Ext* prennent des arguments non typés et rendent CELL_OK sans rien faire. Codes : HEADER 0x80611101, STREAM_FORMAT 0x80611102, ARG 0x80611103, SEQ 0x80611104, BUSY 0x80611105, FATAL 0x80611106, OPEN_FILE 0x80611107, SPU_UNSUPPORT 0x80611108, CB_PARAM 0x80611109."
+    },
+    "cellGifDec": {
+      "state": "partial",
+      "notes": "12 entrees : 9 implemented (Create/ExtCreate partiels, Open, ExtOpen, ReadHeader, SetParameter, ExtSetParameter, DecodeData, Close) et 3 stubs (ExtReadHeader, ExtDecodeData, Destroy). Decodage via stb_image, premiere image seulement (pas d'animation, pas de delai de trame). Create/ExtCreate valident les priorites et ecrivent gifCodecVersion 0x240000 mais laissent *mainHandle a zero, et toutes les verifications de poignee sont neutralisees par un `if (false) // TODO` : les codes CELL_GIFDEC_ERROR_SEQ ne sortent donc jamais. Open ecrit la poignee dans un bloc alloue dans la memoire principale (vm::alloc) et Close la desalloue. ReadHeader ne lit que 13 octets (signature GIF87a/89a + descripteur global). SetParameter n'accepte que RGBA/ARGB, outputBitDepth et useMemorySpace restent a 0. Codes : OPEN_FILE 0x80611300, STREAM_FORMAT 0x80611301, SEQ 0x80611302, ARG 0x80611303, FATAL 0x80611304, SPU_UNSUPPORT 0x80611305, SPU_ERROR 0x80611306, CB_PARAM 0x80611307."
+    },
+    "cellPngEnc": {
+      "state": "stub",
+      "notes": "9 entrees : aucune n'encode. QueryAttr calcule un memSize reel (addMemSize + 0x78200 si SPU sinon 0x47a00 + (maxBitDepth/2)*maxWidth*7 + 0x1780), cmdQueueDepth 4 et version 0x270000, mais loggue todo. Open/OpenEx valident la configuration et la ressource puis stockent la config dans un singleton d'emulateur, sans jamais ecrire *handle : l'appelant recoit CELL_OK avec une poignee non initialisee. EncodePicture valide les dimensions contre la config et rend CELL_OK sans produire un octet. Codes : ARG, SEQ, BUSY, EMPTY, RESET, FATAL, STREAM_ABORT, STREAM_SKIP, STREAM_OVERFLOW, STREAM_FILE_OPEN (enum CellPngEncError, valeurs non lues)."
+    },
+    "cellJpgEnc": {
+      "state": "stub",
+      "notes": "10 entrees, toutes UNIMPLEMENTED_FUNC + CELL_OK, sans meme valider les arguments, y compris EncodePicture2 specifique a la version vectorielle. Aucune sortie JPEG produite. Codes declares dans l'enum CellJpgEncError : ARG, SEQ, BUSY, EMPTY, RESET, FATAL, STREAM_ABORT, STREAM_SKIP, STREAM_OVERFLOW, STREAM_FILE_OPEN (aucun n'est rendu)."
+    },
+    "cellVpost": {
+      "state": "partial",
+      "notes": "4 entrees implemented + 1 absente. QueryAttr rend des constantes (delay 0, memSize 4 Mio, version 0x280000/0x260000) sans verifier cfgParam. Open/OpenEx creent une instance en memorisant seulement `outPicFmt == RGBA_ILV`, sans valider. Exec fait une vraie conversion YUV420 planaire -> RGBA par sws_scale (SWS_BILINEAR) et remplit CellVpostPictureInfo, mais ignore inWindow/outWindow/execType/scalerType/ipcType, force in/out depth 8, scan type P, inPicFmt YUV420 planaire et outPicFmt RGBA quelle que soit la configuration demandee : un appelant qui attend du YUV ou de l'entrelacement recoit du RGBA progressif. Les codes d'erreur sont trois familles distinctes (IPC/VSC/CSC) selon l'etape, seul E_ARG_HDL_INVALID est rendu en pratique."
+    },
+    "cellResc": {
+      "state": "stub",
+      "notes": "23 entrees, toutes logguees en todo : aucune ne commande le RSX. Init stocke une copie de CellRescInitConfig dans un singleton et rend REINITIALIZED au second appel ; Exit efface l'indicateur ; SetDisplayMode valide le bufferMode contre supportModes et la combinaison PAL/HSYNC ; SetBufferAddress verifie les alignements 128/4/64 ; GetNumColorBuffers rend une valeur calculee (6 ou 3 en 720x576 selon palTemporalMode, sinon 2) ; GetBufferSize, GetFlipStatus, GetLastFlipTime et GetRegisterCount rendent 0. SetConvertAndFlip ne pousse aucun paquet GCM : un titre qui compte sur cellResc pour le redimensionnement et le flip a l'ecran n'obtient rien. Codes : les CELL_RESC_ERROR_* (BAD_ARGUMENT, BAD_ALIGNMENT, BAD_COMBINATION, NOT_INITIALIZED, REINITIALIZED, x308) sont bien rendus par la validation."
+    },
+    "cellPhotoDecodeUtil": {
+      "state": "implemented",
+      "notes": "4 entrees, enregistrees sous le nom de module \"cellPhotoDecodeUtil\". Initialize/Initialize2/Finalize valident la version (0) et le callback, puis repondent CELL_OK par sysutil_register_cb. FromFile verifie que le chemin est sous /dev_hdd0, /dev_hdd1 ou /dev_bdvd, que c'est un fichier, puis decode via le callback d'emulateur g_emu_callbacks.get_scaled_image (implementation Qt cote GUI) et remplit width/height ; sans ce callback (mode sans interface) l'appel rend CELL_PHOTO_DECODE_ERROR_DECODE. Codes : BUSY 0x8002c901, INTERNAL 0x8002c902, PARAM 0x8002c903, ACCESS_ERROR 0x8002c904, INITIALIZE 0x8002c905, DECODE 0x8002c906."
+    },
+    "cellPhotoImportUtil": {
+      "state": "implemented",
+      "notes": "2 entrees + 2 variables cachees (g_filedata, g_filedata_sub), module \"cellPhotoImportUtil\". Import/Import2 valident version 0, le callback et la destination (/dev_hdd0 ou /dev_hdd1), refusent un second appel concurrent (ERROR_BUSY), puis ouvrent le dialogue media de l'overlay RSX sur /dev_hdd0/photo : le fichier choisi est copie dans le repertoire de destination avec un nom rendu unique par suffixe \" N\", et le callback recoit un CellPhotoImportFileData rempli (nom, titre, format JPEG/PNG/TIFF/BMP/GIF/MPO deduit du sous-type, rotation deduite de l'orientation, largeur, hauteur). Depend donc du dialogue overlay : sans interface graphique il n'y a pas de selection et rien n'est copie. Le parametre container n'est pas verifie (TODO)."
+    },
+    "cellPhotoUtility": {
+      "state": "partial",
+      "notes": "9 entrees, enregistrees sous le nom de module \"cellPhotoUtility\". Initialize/Initialize2/Finalize/ExportInitialize/ExportInitialize2/ExportFinalize valident la version 0 et repondent CELL_OK par sysutil_register_cb ; Progress rappelle le callback avec la valeur 0x0000-0xFFFF stockee dans le singleton. RegistFromFile, ExportFromFile et ExportFromFileWithCopy font une vraie copie de fichier vers le repertoire photo de l'emulateur (g_emu_callbacks.get_photo_path) et, pour les chemins /dev_hdd0, suppriment la source (RegistFromFile seulement) ; en revanche les metadonnees (photo_title, game_title, game_comment) sont ignorees : rien n'est enregistre dans la base photo, donc la photo n'apparait pas avec son titre. Codes : BUSY 0x8002c201, INTERNAL 0x8002c202, PARAM 0x8002c203, ACCESS_ERROR 0x8002c204, DB_INTERNAL 0x8002c205, DB_REGIST 0x8002c206, SET_META 0x8002c207, FLUSH_META 0x8002c208, MOVE 0x8002c209, INITIALIZE 0x8002c20a."
+    }
+  },
+  "stubs": [
+    {"module": "cellVdec", "name": "cellVdecStartSeqExt", "why": "UNIMPLEMENTED_FUNC + CELL_OK : la sequence est consideree demarree alors qu'aucune commande n'est empilee"},
+    {"module": "cellVdec", "name": "cellVdecGetInputStatus", "why": "UNIMPLEMENTED_FUNC + CELL_OK : les compteurs d'entree (AU libres) ne sont pas ecrits"},
+    {"module": "cellVdec", "name": "cellVdecGetPicItemEx", "why": "UNIMPLEMENTED_FUNC + CELL_OK : aucune CellVdecPicItemEx remplie"},
+    {"module": "cellVdec", "name": "cellVdecGetPicItemExt", "why": "UNIMPLEMENTED_FUNC + CELL_OK : aucune sortie ecrite"},
+    {"module": "cellVdec", "name": "cellVdecSetFrameRateExt", "why": "UNIMPLEMENTED_FUNC + CELL_OK : le framerate n'est pas transmis au decodeur (la variante non Ext, elle, empile la commande)"},
+    {"module": "cellVdec", "name": "cellVdecSetPts", "why": "valide poignee et etat de sequence puis CELL_OK sans rien appliquer ; loggue en error"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_Celp8", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS du flux Celp8"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_Celp", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS du flux Celp"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_Ddp", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS EAC3/DD+"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_DtsCore", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS DTS core"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_DtsHd_Core", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS DTS-HD core"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_DtsHd", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS DTS-HD"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_DtsLbr", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS DTS-LBR"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_Aac", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS MPEG-2 AAC"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_mpmc", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS MPEG-L2"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_M4Aac", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS M4AAC"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_M4Aac2ch", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS M4AAC 2 canaux"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_M4Aac2chmod", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS M4AAC 2 canaux modifie"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_Mp3s", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS MP3 surround"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_mpmcl1", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS MPEG-L1"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_truehd", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS TrueHD"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_wma", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS WMA"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_WmaLsl", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS WMA lossless"},
+    {"module": "cellAdec", "name": "_SceAdecCorrectPtsValue_WmaPro", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne corrige pas le PTS WMA Pro"},
+    {"module": "cellJpgDec", "name": "cellJpgDecCreate", "why": "todo + CELL_OK : aucune poignee principale allouee ni version de codec ecrite"},
+    {"module": "cellJpgDec", "name": "cellJpgDecExtCreate", "why": "todo + CELL_OK : arguments non typés a l'execution, rien n'est cree"},
+    {"module": "cellJpgDec", "name": "cellJpgDecDestroy", "why": "todo + CELL_OK : rien n'est libere (aucun etat cree)"},
+    {"module": "cellJpgDec", "name": "cellJpgDecExtOpen", "why": "todo + CELL_OK sans arguments : aucun subHandle rendu, l'appelant decode ensuite sur une poignee invalide"},
+    {"module": "cellJpgDec", "name": "cellJpgDecExtReadHeader", "why": "todo + CELL_OK sans arguments : aucune CellJpgDecInfo remplie"},
+    {"module": "cellJpgDec", "name": "cellJpgDecExtSetParameter", "why": "todo + CELL_OK sans arguments : aucun CellJpgDecOutParam rempli"},
+    {"module": "cellJpgDec", "name": "cellJpgDecExtDecodeData", "why": "todo + CELL_OK sans arguments : aucun pixel ecrit"},
+    {"module": "cellGifDec", "name": "cellGifDecExtReadHeader", "why": "valide les poignees puis CELL_OK : extInfo n'est pas rempli"},
+    {"module": "cellGifDec", "name": "cellGifDecExtDecodeData", "why": "valide les arguments puis CELL_OK : aucun pixel ecrit et dataOutInfo->status n'est pas mis a FINISH"},
+    {"module": "cellGifDec", "name": "cellGifDecDestroy", "why": "todo + CELL_OK : ne libere rien (le decodeur n'a pas d'etat cote emulateur)"},
+    {"module": "cellPngDec", "name": "cellPngDecGetUnknownChunks", "why": "todo + CELL_OK : unknownChunk et unknownChunkNumber non ecrits"},
+    {"module": "cellPngDec", "name": "cellPngDecGetpCAL", "why": "todo + CELL_OK : pcal non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetcHRM", "why": "todo + CELL_OK : chrm non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetsCAL", "why": "todo + CELL_OK : scal non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetpHYs", "why": "todo + CELL_OK : phys non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetoFFs", "why": "todo + CELL_OK : offs non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetsPLT", "why": "todo + CELL_OK : splt non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetbKGD", "why": "todo + CELL_OK : bkgd non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGettIME", "why": "todo + CELL_OK : time non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGethIST", "why": "todo + CELL_OK : hist non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGettRNS", "why": "todo + CELL_OK : trns non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetsBIT", "why": "todo + CELL_OK : sbit non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetiCCP", "why": "todo + CELL_OK : iccp non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetsRGB", "why": "todo + CELL_OK : srgb non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetgAMA", "why": "todo + CELL_OK : gama non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetPLTE", "why": "todo + CELL_OK : plte non ecrit"},
+    {"module": "cellPngDec", "name": "cellPngDecGetTextChunk", "why": "todo + CELL_OK : textInfoNum et textInfo non ecrits"},
+    {"module": "cellPngEnc", "name": "cellPngEncOpen", "why": "valide config et ressource, stocke la config, CELL_OK sans ecrire *handle ni creer d'encodeur"},
+    {"module": "cellPngEnc", "name": "cellPngEncOpenEx", "why": "idem Open avec CellPngEncResourceEx : CELL_OK et poignee non ecrite"},
+    {"module": "cellPngEnc", "name": "cellPngEncClose", "why": "todo + CELL_OK : ne libere rien"},
+    {"module": "cellPngEnc", "name": "cellPngEncWaitForInput", "why": "todo + CELL_OK : ne bloque jamais, l'entree est toujours annoncee disponible"},
+    {"module": "cellPngEnc", "name": "cellPngEncEncodePicture", "why": "valide handle, picture, colorSpace et la taille contre la config, puis CELL_OK sans encoder"},
+    {"module": "cellPngEnc", "name": "cellPngEncWaitForOutput", "why": "todo + CELL_OK sans ecrire streamInfoNum : l'appelant lit un compteur non initialise"},
+    {"module": "cellPngEnc", "name": "cellPngEncGetStreamInfo", "why": "todo + CELL_OK : streamInfo non ecrit"},
+    {"module": "cellPngEnc", "name": "cellPngEncReset", "why": "todo + CELL_OK : aucun etat a remettre a zero"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncQueryAttr", "why": "UNIMPLEMENTED_FUNC + CELL_OK : attr non ecrit"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncOpen", "why": "UNIMPLEMENTED_FUNC + CELL_OK : poignee non ecrite"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncOpenEx", "why": "UNIMPLEMENTED_FUNC + CELL_OK : poignee non ecrite"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncClose", "why": "UNIMPLEMENTED_FUNC + CELL_OK"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncWaitForInput", "why": "UNIMPLEMENTED_FUNC + CELL_OK : ne bloque jamais"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncEncodePicture", "why": "UNIMPLEMENTED_FUNC + CELL_OK : aucun JPEG produit"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncEncodePicture2", "why": "UNIMPLEMENTED_FUNC + CELL_OK : variante a trame vectorielle, non appelee"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncWaitForOutput", "why": "UNIMPLEMENTED_FUNC + CELL_OK sans ecrire streamInfoNum"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncGetStreamInfo", "why": "UNIMPLEMENTED_FUNC + CELL_OK : streamInfo non ecrit"},
+    {"module": "cellJpgEnc", "name": "cellJpgEncReset", "why": "UNIMPLEMENTED_FUNC + CELL_OK"},
+    {"module": "cellResc", "name": "cellRescSetConvertAndFlip", "why": "todo + validation puis CELL_OK : aucun paquet GCM pousse, ni conversion ni flip"},
+    {"module": "cellResc", "name": "cellRescSetWaitFlip", "why": "todo + CELL_OK : aucun ordre de flip, l'attente ne peut jamais aboutir a un vrai flip"},
+    {"module": "cellResc", "name": "cellRescSetFlipHandler", "why": "todo : le handler n'est jamais appele"},
+    {"module": "cellResc", "name": "cellRescSetVBlankHandler", "why": "todo : le handler VBlank n'est jamais enregistre"},
+    {"module": "cellResc", "name": "cellRescGcmSurface2RescSrc", "why": "todo + validation puis CELL_OK : rescSrc n'est pas rempli depuis CellGcmSurface"},
+    {"module": "cellResc", "name": "cellRescSetDsts", "why": "todo + validation puis CELL_OK : les destinations ne sont pas memorisees"},
+    {"module": "cellResc", "name": "cellRescSetSrc", "why": "todo + validation puis CELL_OK : la source n'est pas memorisee"},
+    {"module": "cellResc", "name": "cellRescSetBufferAddress", "why": "todo + validation des alignements puis CELL_OK : les adresses ne sont pas memorisees"},
+    {"module": "cellResc", "name": "cellRescResetFlipStatus", "why": "todo : aucun etat de flip a remettre a zero"},
+    {"module": "cellResc", "name": "cellRescSetPalInterpolateDropFlexRatio", "why": "todo + validation puis CELL_OK : le ratio est perdu"},
+    {"module": "cellResc", "name": "cellRescAdjustAspectRatio", "why": "todo + validation puis CELL_OK : le ratio est perdu"},
+    {"module": "cellResc", "name": "cellRescSetDisplayMode", "why": "todo + validation des combinaisons PAL/HSYNC puis CELL_OK : le mode est stocke mais rien n'est applique au RSX"},
+    {"module": "cellResc", "name": "cellRescExit", "why": "todo : efface seulement l'indicateur d'initialisation"},
+    {"module": "cellResc", "name": "cellRescVideoOutResolutionId2RescBufferMode", "why": "todo + validation puis CELL_OK : bufferMode n'est pas ecrit"},
+    {"module": "cellResc", "name": "cellRescCreateInterlaceTable", "why": "todo + validation puis CELL_OK : aucune table d'entrelacement n'est ecrite a ea_addr"},
+    {"module": "cellResc", "name": "cellRescGetBufferSize", "why": "todo + CELL_OK : colorBuffers, vertexArray et fragmentShader ne sont pas ecrits (les affectations sont commentees)"},
+    {"module": "cellResc", "name": "cellRescGetRegisterCount", "why": "todo : rend toujours 0"},
+    {"module": "cellResc", "name": "cellRescSetRegisterCount", "why": "todo : la valeur est ignoree"},
+    {"module": "cellResc", "name": "cellRescGetFlipStatus", "why": "todo : rend toujours 0 (aucun flip en cours)"},
+    {"module": "cellResc", "name": "cellRescGetLastFlipTime", "why": "todo : rend toujours 0"}
+  ],
+  "absent": [
+    {"module": "cellVpost", "name": "cellVpostOpenExt", "why": "REG_FUNC commentee dans la table, NID 0x9f1795df ; aucune definition dans le fichier, l'import reste non resolu"}
+  ],
+  "extra": {
+    "cellVdec": {
+      "cellVdecQueryAttr": "valide le type puis delegue a QueryAttrEx avec codecSpecificInfo nul ; renvoie le memSize du decodeur LLE, cmdDepth et les deux moities de version (decoderVerUpper 0x4890000).",
+      "cellVdecQueryAttrEx": "ajoute 0x858 + une taille interne ((unk2+0x90)*unk1 + 2*(unk1*0x14+0x14) + 0x40) au memSize du LLE ; si le SDK est anterieur a 0x210000, remplace le total par une constante maximale par codec/niveau.",
+      "cellVdecOpen": "valide type/res/cb/handle et les priorites, exige res->memSize >= memSize du LLE, cree le contexte et un thread PPU \"HLE Video Decoder\" puis rend CELL_OK avec l'id en poignee.",
+      "cellVdecOpenEx": "identique a Open mais lit codecSpecificInfo (CellVdecTypeEx) et passe la ressource Etendue.",
+      "cellVdecOpenExt": "convertit CellVdecResourceExt en CellVdecResource (spuThreadPriority force a 0) puis appelle le meme open.",
+      "cellVdecClose": "empile la commande close, leve abort_decode, attend le tid du thread, desetablit l'interruption, passe l'etat a closed et confie le contexte a un reaper pour ne pas faire payer la liberation a l'appelant.",
+      "cellVdecStartSeq": "n'accepte que dormant ou ready ; si ready, passe par resetting puis empile start_sequence avec un nouveau seq_id et rend ready.",
+      "cellVdecEndSeq": "n'accepte que ready ; empile drain puis end_sequence pour vider les images retenues avant la fin de sequence.",
+      "cellVdecDecodeAu": "verifie l'etat ready, la plage de mode et la compatibilite du mode avec le codec (B_SKIP|PB_SKIP reserve a VC1, PB_SKIP a AVC), puis empile au_decode ; rend BUSY en not_an_error si les 4 creneaux d'AU sont pris.",
+      "cellVdecDecodeAuEx2": "meme controle que DecodeAu mais recopie CellVdecAuInfoEx2 dans un CellVdecAuInfo interne.",
+      "cellVdecGetPicture": "convertit CellVdecPicFormat en CellVdecPicFormat2 (unk0/unk1 a 0, arg4 a 0) et appelle GetPictureExt.",
+      "cellVdecGetPictureExt": "depile l'image de tete, verifie que son seq_id est celui de la sequence courante, choisit le format de sortie (ARGB32, RGBA32, UYVY422, YUV420 planaire) et fait la conversion par sws_scale ; un formatType inconnu leve une exception au lieu de rendre CELL_VDEC_ERROR_PIC.",
+      "cellVdecGetPicItem": "associe l'item a la premiere image de la file non encore servie, l'ecrit dans la memoire du decodeur a mem_addr+mem_bias (rotation circulaire) et remplit la structure specifique au codec (AVC, DivX/MPEG4 ou MPEG2) avec les champs que ffmpeg expose.",
+      "cellVdecSetFrameRate": "exige le prefixe 0x80 dans frameRateCode et un etat non ferme, puis empile une commande framerate (code conserve sur 0x87).",
+      "decode_support": "Seuls MPEG2 (AV_CODEC_ID_MPEG2VIDEO), AVC (H264) et MPEG4/DIVX (MPEG4) ont un decodeur ffmpeg. VC1, JVT, MVC, MVC2 et DIVX3_11 passent QueryAttr (via les libs LLE) mais la construction du contexte leve \"Unknown video decoder type\" : l'ouverture n'aboutit pas et aucun flux n'est decode."
+    },
+    "cellAdec": {
+      "cellAdecQueryAttr": "exige audioCodecType < 32 et hors des trois valeurs invalides ; interroge getMemSize, getPcmHandleNum, getBsiInfoSize et getVersion du coeur puis ajoute les tailles de contexte et de trames au workMemSize.",
+      "cellAdecOpen": "valide les priorites et la taille de pile, refuse si totalMemSize < workMemSize (FATAL), place contexte, trames et blocs BSI dans la memoire fournie par l'appelant, cree un mutex lv2 nomme \"adem03\" et deux files, puis rend le code du coeur.",
+      "cellAdecOpenExt": "etoffe la ressource avec spurs_addr/priority/maxContention et appelle openExt du coeur au lieu de open.",
+      "cellAdecOpenEx": "simple alias de OpenExt.",
+      "cellAdecClose": "exige handle->_this == handle, appelle close du coeur et detruit le mutex.",
+      "cellAdecStartSeq": "n'accepte que dormant ou ready, transmet param au coeur et passe a ready si le coeur rend CELL_OK.",
+      "cellAdecEndSeq": "n'accepte que ready et rend directement le code du coeur ; l'etat n'est pas remis a dormant, conformement a la LLE.",
+      "cellAdecDecodeAu": "exige l'etat ready, un startAddr non nul et un creneau libre (sinon BUSY) ; pour LPCM Blu-ray/DVD, extrait les parametres du userData avant de passer la main au coeur.",
+      "cellAdecGetPcm": "depile un item PCM, verifie la coherence des poignees de trame, fait realign puis releasePcm par le coeur et libere le maillon de trame ; rend EMPTY si la file est vide.",
+      "cellAdecGetPcmItem": "depile la file d'items et ecrit le pointeur ; rend FATAL si pcmItem est nul et EMPTY si la file est vide.",
+      "correction_pts": "Les codecs dont la correction de PTS est deleguee aux exports _SceAdecCorrectPtsValue_* (tous des stubs UNIMPLEMENTED renvoyant CELL_OK) ne sont pas corriges : le PTS de l'AU reste celui fourni. Les autres types interpolent depuis le PTS precedent avec un pas fixe par codec et gerent le report de retenue sur 33 bits."
+    },
+    "cellDmux": {
+      "cellDmuxQueryAttr": "n'accepte que CELL_DMUX_STREAM_TYPE_PAMF et demande la taille au coeur ; le total ajoute le contexte, la table de poignees ES et 0xf, et rend demuxerVerUpper 0x260000.",
+      "cellDmuxQueryAttr2": "meme chose en transmettant streamSpecificInfo au coeur (version 2 de l'API).",
+      "cellDmuxOpen": "valide type, ressource et callback, cree le contexte et les mutex lv2 et rend la poignee guest.",
+      "cellDmuxOpenEx": "convertit la ressource SPURS (priorites par octet < 0x10, maxContention non nul, spurs non nul) avant l'ouverture.",
+      "cellDmuxOpen2": "accepte CellDmuxResource2 et choisit entre les deux formes de ressource selon isResourceEx.",
+      "cellDmuxSetStream": "transmet buffer, taille, discontinuite et userData au coeur et remet l'etat de flux.",
+      "cellDmuxResetStream": "vide le flux en cours par le coeur ; ResetStreamAndWaitDone attend en plus la fin des callbacks.",
+      "cellDmuxQueryEsAttr": "traduit CellCodecEsFilterId en filtre interne et laisse le coeur remplir CellDmuxEsAttr (type ES, taille d'AU maximale, caracteristiques du flux).",
+      "cellDmuxEnableEs": "enregistre les callbacks au-found/flush-done, cree une file de AU dimensionnee par la ressource ES et rend une poignee ES distincte.",
+      "cellDmuxGetAu": "pop_au<false> : depile une AU et ecrit CellDmuxAuInfo (adresse, taille, PTS/DTS, userData) ; PeekAu fait la meme chose sans depiler.",
+      "cellDmuxReleaseAu": "rend l'AU au coeur en tenant un journal d'erreurs (compteur + adresse/taille cumulees) pour pouvoir rendre les blocs quand le coeur a echoue.",
+      "cellDmuxFlushEs": "demande au coeur de vider les AU retenues par un ES."
+    },
+    "cellPamf": {
+      "cellPamfGetHeaderSize": "lit la taille totale d'en-tete PAMF et la rend apres verification de la place disponible.",
+      "cellPamfGetHeaderSize2": "variante avec attribut (en-tete minimum ou complet).",
+      "cellPamfGetStreamOffsetAndSize": "rend l'offset et la taille du bloc de donnees du flux dans le fichier.",
+      "cellPamfVerify": "verifie la signature PAMF/PSMF et la coherence des tailles, sans rien allouer.",
+      "cellPamfReaderInitialize": "positionne le reader sur l'en-tete guest et selectionne le premier flux.",
+      "cellPamfReaderGetStreamInfo": "remplit CellPamfAvcInfo, M2vInfo, AtracInfo ou PcmInfo selon le type de flux ; rend INVALID_ARG si la taille fournie est insuffisante.",
+      "cellPamfStreamTypeToEsFilterId": "traduit (type, canal) en CellCodecEsFilterId pour cellDmux et cellAdec.",
+      "cellPamfEpIteratorMove": "borne l'index, retourne le nombre de pas reellement effectues et deplace le pointeur d'EP ; EpIteratorGetEp deballe l'EP courant.",
+      "cellPamfReaderGetEpWithTimeStamp": "cherche l'EP a un horodatage donne ; le source note que la fonction est cassee sur la LLE et reproduit ce comportement."
+    },
+    "cellPngDec": {
+      "cellPngDecCreate": "alloue la poignee avec cbCtrlMallocFunc de l'appelant et ecrit pngCodecVersion 0x00420000 ; un ExtThreadOutParam non nul leve une exception (decodage partiel non supporte).",
+      "cellPngDecOpen": "refuse un offset de fichier non nul, ouvre le fichier ou la memoire, verifie la signature 8 octets et cree les structures libpng ; rend OPEN_FILE si le fichier manque, HEADER si la signature est fausse.",
+      "cellPngDecReadHeader": "lit l'en-tete via libpng et ecrit la CellPngDecInfo (largeur, hauteur, profondeur, espace de couleur, entrelacement).",
+      "cellPngDecExtReadHeader": "pousse le tampon dans libpng, ecrit extInfo->reserved a 0 et leve une exception si l'en-tete n'est pas encore complet (rend HEADER).",
+      "cellPngDecSetParameter": "met en place les conversions libpng (alpha fixe ou tire du bloc tRNS, swap ARGB, palette vers RGB, gris 1/2/4 vers 8) et calcule les champs de sortie ; refuse un bufferMode different de LINE_MODE.",
+      "cellPngDecDecodeData": "decode ligne par ligne (avec gestion de l'entrelacement et du sens haut/bas) ou pilote le decodage partiel par les callbacks du flux ; ecrit numText, chunkInformation, numUnknownChunk et status FINISH.",
+      "cellPngDecExtDecodeData": "meme decodage avec les callbacks d'affichage (CellPngDecCbControlDisp) pour le decodage partiel."
+    },
+    "cellJpgDec": {
+      "cellJpgDecOpen": "enregistre un CellJpgDecSubHandle (source, taille, fd lv2 si fichier) et rend l'id en subHandle ; un fichier absent rend OPEN_FILE.",
+      "cellJpgDecReadHeader": "lit tout le fichier et parcourt les marqueurs jusqu'a 0xFFC0 pour extraire largeur et hauteur ; numComponents est force a 3 et colorSpace a CELL_JPG_RGB.",
+      "cellJpgDecSetParameter": "calcule la geometrie de sortie et le nombre de composants (1/3/4) selon outputColorSpace ; un espace inconnu rend ARG et useMemorySpace reste a 0.",
+      "cellJpgDecDecodeData": "decode en RGBA par stb_image puis recopie avec padding et/ou flip, ou reordonne pour ARGB ; les espaces GRAYSCALE, YCbCr, UPSAMPLE_ONLY et GRAYSCALE_TO_ALPHA ne sont pas convertis (log error) mais l'appel rend CELL_OK avec status FINISH.",
+      "cellJpgDecClose": "detruit le fd lv2 et le subHandle ; rend FATAL si la poignee est inconnue."
+    },
+    "cellGifDec": {
+      "cellGifDecCreate": "valide les priorites PPU/SPU et l'activation SPU, ecrit gifCodecVersion 0x240000 et laisse la poignee principale a zero.",
+      "cellGifDecExtCreate": "valide en plus spurs, maxContention (1..7) et les 8 priorites (< 16).",
+      "cellGifDecOpen": "accepte BUFFER (pointeur et taille non nuls) ou FILE (chemin, offset >= 0), alloue le GifStream dans la memoire principale et rend la poignee.",
+      "cellGifDecExtOpen": "meme validation mais n'ecrit pas de poignee : la ressource et le callback de flux ne sont pas memorises.",
+      "cellGifDecReadHeader": "lit 13 octets, exige GIF87a ou GIF89a (sinon STREAM_FORMAT, faute de code d'erreur dedie) et remplit SWidth/SHeight, drapeau et taille de table de couleurs, fond et ratio pixel.",
+      "cellGifDecSetParameter": "n'accepte que RGBA et ARGB ; outputWidthByte est estime a partir de la resolution de couleur et outputBitDepth reste a 0.",
+      "cellGifDecDecodeData": "decode la premiere image par stb_image en RGBA, recopie avec padding ou reordonne en ARGB, puis ecrit status FINISH et recordType IMAGE_DESC.",
+      "cellGifDecClose": "detruit le fd et desalloue le GifStream guest."
+    },
+    "cellPngEnc": {
+      "cellPngEncQueryAttr": "rend memSize = addMemSize + 0x78200 (SPU) ou 0x47a00 + (maxBitDepth/2)*maxWidth*7 + 0x1780, cmdQueueDepth 4, versions 0 et 0x270000 ; exParamNum doit valoir 0 et les dimensions rester sous 1000000.",
+      "cellPngEncEncodePicture": "valide picture (dimensions, bitDepth, adresse, colorSpace <= ARGB) et refuse une image plus grande que maxWidth/maxHeight/maxBitDepth de la config ; aucun encodage."
+    },
+    "cellVpost": {
+      "cellVpostQueryAttr": "rend des constantes non calculees : delay 0, memSize 4 Mio, vpostVerUpper 0x260000, vpostVerLower 0x280000.",
+      "cellVpostOpen": "cree une instance qui ne retient que \"sortie RGBA entrelacee ou non\" et rend une poignee ; aucune ressource n'est verifiee.",
+      "cellVpostOpenEx": "meme chose avec CellVpostResourceEx.",
+      "cellVpostExec": "convertit YUV420 planaire + plan alpha constant en RGBA (sws_scale bilineaire), remplit CellVpostPictureInfo en forcant depth 8, scan P et outPicFmt RGBA ; les fenetres d'entree/sortie et les types de scaler sont ignores."
+    },
+    "cellResc": {
+      "cellRescInit": "stocke la config (resourcePolicy, supportModes, ratioMode, palTemporalMode, interlaceMode, flipMode) dans un singleton ; rend REINITIALIZED au deuxieme appel et BAD_ARGUMENT si size > 28.",
+      "cellRescGetNumColorBuffers": "rend 6 en 720x576 avec un mode PAL d'interpolation, 3 en 720x576 avec PAL_60_DROP, sinon 2 ; refuse reserved non nul."
+    },
+    "cellPhotoDecodeUtil": {
+      "cellPhotoDecodeFromFile": "decode une photo depuis /dev_hdd0, /dev_hdd1 ou /dev_bdvd via le callback image de l'emulateur, avec redimensionnement a la taille demandee, et rend les dimensions reelles."
+    },
+    "cellPhotoImportUtil": {
+      "cellPhotoImport": "ouvre le dialogue media photo de l'overlay RSX, copie le fichier choisi dans la destination en evitant les collisions de nom et rend CellPhotoImportFileData avec format et rotation deduits."
+    },
+    "cellPhotoUtility": {
+      "cellPhotoRegistFromFile": "copie le fichier vers le repertoire photo de l'emulateur et supprime la source s'il etait sous /dev_hdd0 ; les metadonnees ne sont pas enregistrees.",
+      "cellPhotoExportFromFile": "meme copie que RegistFromFile mais sans supprimer la source, et sans enregistrer les metadonnees.",
+      "cellPhotoExportFromFileWithCopy": "copie sans supprimer la source (le nom suggere une copie explicite) ; code identique a la variante precedente dans le source.",
+      "cellPhotoExportProgress": "rappelle le callback avec l'avancement stocke (0 a 0xFFFF) : la progression n'est mise a jour qu'au debut et a la fin de la copie."
+    }
+  }
+}
