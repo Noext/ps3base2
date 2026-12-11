@@ -4415,7 +4415,8 @@ void draw(const DrawInputs& in) {
         }
         Ent& e = ring[head & 63];
         e = Ent{s.draws, in.vp_hash, in.fp_hash, in.target_offset, in.index_count,
-                in.color_format, in.depth_format, uint8_t(in.depth_write ? 1 : 0),
+                in.color_format, in.depth_format, in.zeta_offset,
+                uint8_t(in.depth_write ? 1 : 0),
                 uint8_t(in.depth_compare), uint8_t(in.blend_enable ? 1 : 0),
                 uint8_t(in.target_main ? 1 : 0)};
         head++;
