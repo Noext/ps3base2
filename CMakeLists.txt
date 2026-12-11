@@ -1274,6 +1274,14 @@ target_include_directories(sync2_deadlk PRIVATE runtime/include "${CMAKE_SOURCE_
 target_compile_options(sync2_deadlk PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(sync2_deadlk PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
+# sync_handlers: cellSyncMutexInitialize, the one cellSync export ssx imports
+# (NID A9072DEE). RPCS3 cellSync.cpp:41-58: null -> NULL_POINTER (0x80410111),
+# unaligned -> ALIGN (0x80410110), else the 4-byte ctrl word is zeroed.
+add_executable(sync_handlers tests/sync_handlers.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(sync_handlers PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(sync_handlers PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(sync_handlers PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME sync_handlers COMMAND sync_handlers)
 # savedata_arity: the STACK arguments of cellSaveData. sp+0x70 carries the 9th
 # argument as a big-endian doubleword (low half at +0x74), sp+0x78 the 10th
 # (low half at +0x7c). Three handlers used to read the wrong half or the wrong
