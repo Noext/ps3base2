@@ -359,27 +359,43 @@ HLE_FUNC(cellGame, cellGameGetSizeKB) {
         LOG_WARN("cellGame", "cellGameGetSizeKB: no Check established content permission");
         return ret(ctx, ERR_FAILURE);
     }
-    /* The temporary directory wins while a creation is in flight. */
-    const std::string dir = p.temp_host.empty() ? p.guest_dir : p.temp_host;
+    /* The temporary directory wins while a creation is in flight. It is a HOST
+     * path; the permission's directory is a GUEST path and must go through
+     * vfs::host_path before any host call, or the answer is always "absent"
+     * (measured: /dev_hdd0 does not exist on the host, so this returned 0 KB
+     * for every real directory and ACCESS_ERROR was unreachable). */
+    const std::string dir = p.temp_host.empty() ? vfs::host_path(p.guest_dir) : p.temp_host;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto elapsed_us = [&]() {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0)
+                .count());
+    };
 
     std::error_code ec;
     const bool exists = !dir.empty() && std::filesystem::exists(dir, ec);
     uint64_t bytes = 0;
-    bool measured = true;
     if (exists) {
-        for (const auto& de : std::filesystem::recursive_directory_iterator(dir, ec)) {
+        /* increment(ec), not operator++(): the throwing overload escapes the
+         * handler as a host exception, and ppu_runtime's call site is not
+         * wrapped in a try. A directory that cannot be walked is
+         * ACCESS_ERROR, decided here and returned as a code. */
+        std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        while (!ec && it != end) {
             std::error_code fe;
-            if (de.is_regular_file(fe)) bytes += de.file_size(fe);
+            if (it->is_regular_file(fe)) bytes += it->file_size(fe);
+            it.increment(ec);
         }
         if (ec) {
             LOG_WARN("cellGame", "cellGameGetSizeKB: '%s' cannot be measured: %s", dir.c_str(),
                      ec.message().c_str());
+            std::this_thread::sleep_for(std::chrono::microseconds(cellgame::size_kb_remaining_us(false)));
             return ret(ctx, ERR_ACCESS);
         }
-    } else {
-        measured = false;
     }
-    std::this_thread::sleep_for(std::chrono::microseconds(cellgame::size_kb_remaining_us(measured)));
+    const uint32_t budget = cellgame::size_kb_remaining_us(exists);
+    std::this_thread::sleep_for(
+        std::chrono::microseconds(cellgame::remaining_us(budget, elapsed_us())));
     const int32_t kb = exists ? cellgame::kb_of(bytes) : 0;
     vm::write32(size_ea, static_cast<uint32_t>(kb));
     LOG_INFO("cellGame", "cellGameGetSizeKB -> %d KB (%s)", kb, dir.c_str());

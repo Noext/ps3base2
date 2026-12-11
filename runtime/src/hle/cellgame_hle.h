@@ -158,6 +158,12 @@ inline uint32_t size_kb_remaining_us(bool measured) {
     return measured ? 200000u : 1000u;
 }
 
+/* The 200 ms is the TOTAL the console spends, not a constant added after the
+ * measurement: what is left is the budget minus the time already used. */
+inline uint32_t remaining_us(uint32_t budget_us, uint64_t elapsed_us) {
+    return elapsed_us < budget_us ? budget_us - static_cast<uint32_t>(elapsed_us) : 0u;
+}
+
 /* Which SFO the last Check call established. RPCS3 content_permission::check_mode
  * (refs/.../cellGame.cpp:60-80). */
 enum class CheckMode { NotSet, DiscGame, Patch, HddGame, GameData };

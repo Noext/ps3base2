@@ -211,6 +211,12 @@ int main() {
     CHECK(cg::kb_of(1024 * 1024) == 1024, "1 MiB is 1024 KB");
     CHECK(cg::size_kb_remaining_us(true) == 200000, "a measured directory waits 200 ms");
     CHECK(cg::size_kb_remaining_us(false) == 1000, "a missing directory waits 1 ms");
+    /* The 200 ms is the total, not an extra: what is left is the budget minus
+     * the time the measurement already took. An overrun sleeps zero. */
+    CHECK(cg::remaining_us(200000, 0) == 200000, "an instant measurement still waits the whole budget");
+    CHECK(cg::remaining_us(200000, 50000) == 150000, "50 ms spent leaves 150 ms");
+    CHECK(cg::remaining_us(200000, 200000) == 0, "a measurement that used the budget sleeps zero");
+    CHECK(cg::remaining_us(200000, 300000) == 0, "an overrun sleeps zero, never underflows");
 
     std::printf("cellgame: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
