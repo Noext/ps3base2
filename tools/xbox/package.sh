@@ -157,7 +157,7 @@ cat > "$SRC/runtime/include/runtime/build_id.h" <<EOF
 #pragma once
 #define PS3BASE_BUILD_ID "$DLL_COMMIT-$DATE"
 EOF
-( cd "$SRC" && cmake --build build-win -j6 --target ps3base_uwp ) || die "DLL build failed"
+( cd "$SRC" && cmake --build build-win -j${PACK_JOBS:-12} --target ps3base_uwp ) || die "DLL build failed"
 DLL="$SRC/build-win/ps3base_uwp.dll"
 DLL_MD5=$(md5sum "$DLL" | cut -d' ' -f1)
 mkdir -p "$RECORDS"
