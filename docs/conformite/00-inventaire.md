@@ -913,6 +913,149 @@ chez RPCS3 et chez nous. `-` signifie qu'aucun de nos jeux ne l'importe.
 |---|---|---|---|
 | `cellSyncMutexInitialize` | ssx | implemented | LLE |
 
+## 2bis. Fonctions importees par trois ou quatre jeux
+
+Le meme tri que la section 1, mais au niveau de la fonction : c'est la
+liste des points d'entree qu'un portage deplacerait s'il changeait de
+titre. `chez nous` reprend la resolution reelle : export LLE, handler HLE,
+ou rien.
+
+| module | fonction | jeux | RPCS3 | chez nous |
+|---|---|---|---|---|
+| `cellAudio` | `cellAudioGetPortConfig` | 4 | implemented | implemented |
+| `cellAudio` | `cellAudioInit` | 4 | implemented | implemented |
+| `cellAudio` | `cellAudioPortClose` | 4 | implemented | implemented |
+| `cellAudio` | `cellAudioPortOpen` | 4 | partial | implemented |
+| `cellAudio` | `cellAudioPortStart` | 4 | implemented | implemented |
+| `cellAudio` | `cellAudioPortStop` | 4 | implemented | implemented |
+| `cellAudio` | `cellAudioQuit` | 4 | implemented | implemented |
+| `cellGame` | `cellGameBootCheck` | 4 | partial | implemented |
+| `cellGame` | `cellGameContentPermit` | 4 | implemented | implemented |
+| `cellGame` | `cellGameCreateGameData` | 4 | implemented | implemented |
+| `cellGame` | `cellGameDataCheck` | 4 | partial | implemented |
+| `cellGame` | `cellGameGetParamString` | 4 | partial | implemented |
+| `cellGcmSys` | `_cellGcmFunc15` | 4 | stub | LLE |
+| `cellGcmSys` | `_cellGcmInitBody` | 4 | partial | LLE |
+| `cellGcmSys` | `_cellGcmSetFlipCommand` | 4 | partial | LLE |
+| `cellGcmSys` | `_cellGcmSetFlipCommandWithWaitLabel` | 4 | partial | LLE |
+| `cellGcmSys` | `cellGcmAddressToOffset` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetConfiguration` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetControlRegister` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetLabelAddress` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetTiledPitchSize` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmSetDisplayBuffer` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmSetFlipMode` | 4 | implemented | LLE |
+| `cellGcmSys` | `cellGcmSetVBlankHandler` | 4 | implemented | LLE |
+| `cellSysmodule` | `cellSysmoduleLoadModule` | 4 | implemented | LLE |
+| `cellSysutil` | `cellAudioOutConfigure` | 4 | implemented | implemented |
+| `cellSysutil` | `cellMsgDialogOpen2` | 4 | implemented | implemented |
+| `cellSysutil` | `cellSysutilCheckCallback` | 4 | implemented | implemented |
+| `cellSysutil` | `cellSysutilGetSystemParamInt` | 4 | partial | implemented |
+| `cellSysutil` | `cellSysutilRegisterCallback` | 4 | implemented | implemented |
+| `cellSysutil` | `cellVideoOutConfigure` | 4 | partial | implemented |
+| `cellSysutil` | `cellVideoOutGetResolution` | 4 | implemented | implemented |
+| `cellSysutil` | `cellVideoOutGetState` | 4 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyCreateContext` | 4 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyCreateHandle` | 4 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyGetRequiredDiskSpace` | 4 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyInit` | 4 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyRegisterContext` | 4 | partial | implemented |
+| `sceNpTrophy` | `sceNpTrophyUnlockTrophy` | 4 | partial | implemented |
+| `sysPrxForUser` | `_sys_process_at_Exitspawn` | 4 | implemented | LLE |
+| `sysPrxForUser` | `_sys_process_atexitspawn` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_initialize_tls` | 4 | partial | LLE |
+| `sysPrxForUser` | `sys_lwmutex_create` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_lwmutex_destroy` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_lwmutex_lock` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_lwmutex_unlock` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_ppu_thread_create` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_ppu_thread_exit` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_ppu_thread_get_id` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_process_exit` | 4 | partial | LLE |
+| `sysPrxForUser` | `sys_prx_exitspawn_with_level` | 4 | partial | LLE |
+| `sysPrxForUser` | `sys_prx_register_library` | 4 | implemented | LLE |
+| `sysPrxForUser` | `sys_time_get_system_time` | 4 | implemented | LLE |
+| `sys_fs` | `cellFsClose` | 4 | implemented | LLE |
+| `sys_fs` | `cellFsFstat` | 4 | implemented | LLE |
+| `sys_fs` | `cellFsLseek` | 4 | implemented | LLE |
+| `sys_fs` | `cellFsMkdir` | 4 | partial | LLE |
+| `sys_fs` | `cellFsOpen` | 4 | partial | LLE |
+| `sys_fs` | `cellFsRead` | 4 | implemented | LLE |
+| `sys_fs` | `cellFsStat` | 4 | partial | LLE |
+| `sys_fs` | `cellFsUnlink` | 4 | partial | LLE |
+| `sys_fs` | `cellFsWrite` | 4 | implemented | LLE |
+| `sys_io` | `cellPadGetData` | 4 | implemented | implemented |
+| `sys_io` | `cellPadGetInfo2` | 4 | implemented | implemented |
+| `sys_io` | `cellPadInit` | 4 | implemented | implemented |
+| `sys_io` | `cellPadSetActDirect` | 4 | partial | implemented |
+| `sys_io` | `cellPadSetPortSetting` | 4 | implemented | implemented |
+| `cellGame` | `cellGameContentErrorDialog` | 3 | implemented | implemented |
+| `cellGame` | `cellGameGetParamInt` | 3 | partial | absent |
+| `cellGame` | `cellGameGetSizeKB` | 3 | partial | absent |
+| `cellGame` | `cellGameSetParamString` | 3 | implemented | implemented |
+| `cellGcmSys` | `cellGcmBindTile` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetDefaultCommandWordSize` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetDefaultSegmentWordSize` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmGetLastFlipTime` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmResetFlipStatus` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmSetDefaultFifoSize` | 3 | stub | LLE |
+| `cellGcmSys` | `cellGcmSetTileInfo` | 3 | implemented | LLE |
+| `cellGcmSys` | `cellGcmUnbindTile` | 3 | implemented | LLE |
+| `cellHttp` | `cellHttpInit` | 3 | implemented | absent |
+| `cellHttp` | `cellHttpsInit` | 3 | partial | absent |
+| `cellNetCtl` | `cellNetCtlGetInfo` | 3 | stub | implemented |
+| `cellNetCtl` | `cellNetCtlInit` | 3 | implemented | implemented |
+| `cellNetCtl` | `cellNetCtlNetStartDialogLoadAsync` | 3 | implemented | implemented |
+| `cellNetCtl` | `cellNetCtlNetStartDialogUnloadAsync` | 3 | implemented | implemented |
+| `cellRtc` | `cellRtcGetCurrentClockLocalTime` | 3 | implemented | implemented |
+| `cellSsl` | `cellSslCertificateLoader` | 3 | implemented | absent |
+| `cellSsl` | `cellSslEnd` | 3 | partial | absent |
+| `cellSsl` | `cellSslInit` | 3 | partial | absent |
+| `cellSysmodule` | `cellSysmoduleUnloadModule` | 3 | implemented | LLE |
+| `cellSysutil` | `cellAudioOutGetSoundAvailability` | 3 | partial | implemented |
+| `cellSysutil` | `cellSaveDataAutoLoad2` | 3 | implemented | implemented |
+| `cellSysutil` | `cellSaveDataListAutoLoad` | 3 | implemented | implemented |
+| `cellSysutil` | `cellSaveDataListLoad2` | 3 | implemented | implemented |
+| `cellSysutil` | `cellSaveDataListSave2` | 3 | implemented | absent |
+| `cellSysutil` | `cellSysCacheMount` | 3 | implemented | implemented |
+| `cellSysutil` | `cellVideoOutGetDeviceInfo` | 3 | partial | implemented |
+| `cellSysutil` | `cellVideoOutGetResolutionAvailability` | 3 | implemented | implemented |
+| `sceNp` | `sceNpInit` | 3 | implemented | implemented |
+| `sceNp` | `sceNpLookupCreateTitleCtx` | 3 | implemented | implemented |
+| `sceNp` | `sceNpLookupCreateTransactionCtx` | 3 | implemented | implemented |
+| `sceNp` | `sceNpLookupDestroyTransactionCtx` | 3 | implemented | implemented |
+| `sceNp` | `sceNpLookupInit` | 3 | implemented | implemented |
+| `sceNp` | `sceNpLookupTerm` | 3 | implemented | implemented |
+| `sceNp` | `sceNpManagerGetContentRatingFlag` | 3 | partial | implemented |
+| `sceNp` | `sceNpManagerGetNpId` | 3 | implemented | implemented |
+| `sceNp` | `sceNpManagerGetStatus` | 3 | implemented | implemented |
+| `sceNp` | `sceNpManagerRegisterCallback` | 3 | implemented | implemented |
+| `sceNp` | `sceNpManagerUnregisterCallback` | 3 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyDestroyContext` | 3 | implemented | implemented |
+| `sceNpTrophy` | `sceNpTrophyDestroyHandle` | 3 | partial | implemented |
+| `sysPrxForUser` | `sys_lwmutex_trylock` | 3 | implemented | LLE |
+| `sys_fs` | `cellFsClosedir` | 3 | implemented | LLE |
+| `sys_fs` | `cellFsOpendir` | 3 | partial | LLE |
+| `sys_fs` | `cellFsReaddir` | 3 | implemented | LLE |
+| `sys_fs` | `cellFsRename` | 3 | partial | LLE |
+| `sys_fs` | `cellFsRmdir` | 3 | partial | LLE |
+| `sys_io` | `cellPadEnd` | 3 | implemented | implemented |
+| `sys_net` | `_sys_net_errno_loc` | 3 | implemented | absent |
+| `sys_net` | `accept` | 3 | - | absent |
+| `sys_net` | `bind` | 3 | - | absent |
+| `sys_net` | `connect` | 3 | - | absent |
+| `sys_net` | `gethostbyname` | 3 | - | absent |
+| `sys_net` | `listen` | 3 | - | absent |
+| `sys_net` | `recv` | 3 | - | absent |
+| `sys_net` | `recvfrom` | 3 | - | absent |
+| `sys_net` | `send` | 3 | - | absent |
+| `sys_net` | `sendto` | 3 | - | absent |
+| `sys_net` | `setsockopt` | 3 | - | absent |
+| `sys_net` | `shutdown` | 3 | - | absent |
+| `sys_net` | `socket` | 3 | - | absent |
+| `sys_net` | `socketclose` | 3 | - | absent |
+| `sys_net` | `sys_net_initialize_network_ex` | 3 | partial | implemented |
+
 ## 3. Syscalls lv2
 
 La table RPCS3 est positionnelle : le numero est l'index. `absent` couvre

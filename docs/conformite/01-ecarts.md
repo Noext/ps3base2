@@ -13,6 +13,17 @@ nom ou d'un commentaire). Le doute est ecrit, pas masque.
 
 Ordre de lecture : ce qui touche le boot et les sauvegardes d'abord.
 
+## 0. Corrections deja posees sur cette branche
+
+| commit | module | ecart corrige | test |
+| --- | --- | --- | --- |
+| `ca880504` | cellGame | `cellGameGetParamInt` absent (id invalide rendait OK) : ids 102/103/104, INVALID_ID 0x8002cb25, cle absente -> 0 + OK, pas de Check -> FAILURE | `tests/cellgame.cpp`, 76 checks |
+| `ce5c63c3` | cellNetCtl | le slot de callback etait fige au post : un titre qui s'enregistre apres `NetStartDialogLoadAsync` ne recevait ni LOADED ni FINISHED | `tests/cellNetCtl.cpp`, 141 checks |
+| `6a95b351` | cellOskDialog | `call_guest(code, arg)` envoyait le userdata du titre dans `param` et NULL dans `userdata` ; slot resolu au vidage | `tests/osk_event.cpp`, 14 checks |
+
+Les trois passent dans le sandbox dedie `hle-conformite-xl` (g++, sources du
+runtime liees, aucun jeu, aucun GPU).
+
 ---
 
 ## 1. cellSaveData -- sauvegarde
@@ -59,6 +70,7 @@ Fiche : `scan/sysutil.json` (125 stubs, 0 absente). Audit : `audit/sysutil.md`.
 | Toute la bibliotheque **cxml** (31 symboles C++ : `cxml::Document`, `Node`, `Attribute`, `sysutil_cxmlutil::FixedMemory`) est en `UNIMPLEMENTED_FUNC` puis `CELL_OK`. Un titre qui lit sa configuration XML au boot obtient un document vide et continue avec des valeurs par defaut. | bloquant probable | verifie |
 | `cellSysutilGetSystemParamString` exige une taille **exactement** egale a celle de l'id (0x80, 0x40, 0x400 selon l'id) ; toute autre taille rend `CELL_SYSUTIL_ERROR_SIZE` = 0x8002b103. Un « au moins » accepte laisse le jeu croire que son buffer est rempli. | douteux | verifie |
 | `_cellSysutilGetSystemParamInt` (variante non publique) rend `CELL_OK` sans jamais ecrire la sortie. | douteux | verifie |
+| `cellOskDialog` : `post_event` envoyait `(code, userdata)` au callback, donc `param` recevait le pointeur du titre et `userdata` valait NULL. Contrat : `func(u64 status, u64 param, void* userdata)`. **Corrige** par `6a95b351`. | bloquant probable | corrige |
 | `cellSysutilCheckCallback` : file FIFO, compteur incremente **avant** l'appel, `CELL_OK` quand la file est vide, et il ignore la table des dispatchers (`0x8002b004` si pleine, `0x8002b005` si absente). Toute autre implementation change l'ordre vu par le jeu. | douteux | verifie |
 | `cellSysutilRegisterCallback` n'accepte que les slots 0..3 ; au-dela, code d'erreur. | douteux | verifie |
 | `cellSysutilAvc*` : les callbacks SUCCEEDED partent mais aucun flux n'existe et aucune sortie `Get*` n'est ecrite. | douteux | verifie |
@@ -94,6 +106,7 @@ Fiche : `scan/net.json` (330 stubs). Audit : `audit/net.md`.
 | ecart | classe | etat |
 | --- | --- | --- |
 | `cellNetCtlGetInfo` hors ligne : seul `CELL_NET_CTL_INFO_ETHER_ADDR` rend `CELL_OK` et ecrit `FF:FF:FF:FF:FF:FF` ; les 15 autres ids rendent `0x80130108` (`CELL_NET_CTL_ERROR_NOT_CONNECTED`) **sans ecrire un octet**. Repondre `CELL_OK` avec des zeros fait croire a une adresse IP nulle. | douteux | verifie |
+| `cellNetCtlNetStartDialogLoadAsync` : LOADED et FINISHED etaient adresses aux callbacks enregistres **au moment du post** ; le delai de 500 ms de netstart_hack existe pour qu'un titre s'enregistre apres l'appel, et ce titre ne recevait rien. **Corrige** par `ce5c63c3`. | bloquant probable | corrige |
 | `cellNetCtlAddHandler` n'ecrit jamais `*hid` et n'enregistre rien : aucun handler n'est jamais appele, ni sur changement d'etat, ni sur cable debranche. | douteux | verifie |
 | `cellHttp` : 123 exports, tous des squelettes `todo` + `CELL_OK` ; `*clientId`, `*transId`, `*sent`, `*recvd` et tous les getters ne sont jamais ecrits. `Init` n'echoue que sur pool nul (`0x80710004`), rien n'echoue « a cause du reseau ». | douteux | verifie |
 | `cellSsl` : 85 des 99 fonctions sont `UNIMPLEMENTED_FUNC` ; `_cellSslIsInitd()` rend `false` en dur, donc `cellHttpsEnd` rend toujours `0x80740001`. | douteux | verifie |

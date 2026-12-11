@@ -577,6 +577,32 @@ def emit_markdown(data, path):
         A(md_table(["fonction", "jeux", "RPCS3", "chez nous"], rows))
         A("")
 
+    A("## 2bis. Fonctions importees par trois ou quatre jeux")
+    A("")
+    A("Le meme tri que la section 1, mais au niveau de la fonction : c'est la")
+    A("liste des points d'entree qu'un portage deplacerait s'il changeait de")
+    A("titre. `chez nous` reprend la resolution reelle : export LLE, handler HLE,")
+    A("ou rien.")
+    A("")
+    per_fn = {}
+    for g in gnames:
+        for r in games[g]["rows"]:
+            if r.get("variable") or not r["name"]:
+                continue
+            v = per_fn.setdefault((r["module"], r["name"]), {"games": set(), "ours": r["ours"]})
+            v["games"].add(g)
+    rows = []
+    for (mod, fn), v in sorted(per_fn.items(), key=lambda kv: (-len(kv[1]["games"]), kv[0])):
+        if len(v["games"]) < 3:
+            continue
+        rs = "-"
+        m = mods.get(mod)
+        if m:
+            rs = next((f["rpcs3_state"] for f in m["rows"] if f["name"] == fn), "-")
+        rows.append([f"`{mod}`", f"`{fn}`", len(v["games"]), rs, v["ours"]])
+    A(md_table(["module", "fonction", "jeux", "RPCS3", "chez nous"], rows))
+    A("")
+
     A("## 3. Syscalls lv2")
     A("")
     A("La table RPCS3 est positionnelle : le numero est l'index. `absent` couvre")
