@@ -17,6 +17,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+
+/* The profile and the title id come from the build, never from a default that
+ * would silently boot the wrong image: a UWP DLL is one game. CMake sets both
+ * (PS3BASE_UWP_PROFILE / PS3BASE_UWP_TITLE_ID); the fallbacks keep a manual
+ * build working and are the values of the first package. */
+#ifndef PS3BASE_UWP_PROFILE
+#define PS3BASE_UWP_PROFILE "gta"
+#endif
+#ifndef PS3BASE_UWP_TITLE_ID
+#define PS3BASE_UWP_TITLE_ID "BLES02219"
+#endif
 
 // The runtime's own entry, renamed by -Dmain=ps3base_main. C++ linkage, so it is
 // declared without extern "C" -- that mismatch cost one build.
@@ -56,7 +68,14 @@ void make_tree(const wchar_t* dir) {
     int base = 0;
     for (int i = 0; dir[i] && i < MAX_PATH_LIKE - 1; ++i) { path[i] = dir[i]; base = i + 1; }
     path[base] = 0;
-    const wchar_t* leaves[] = {L"bin", L"bin\\gta", L"disc", L"out-gta", L"out-gta\\gen", L"out-gta\\gen\\reloc", L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR"};
+    wchar_t bin[64], out[80], out_gen[96], out_reloc[112];
+    swprintf(bin, 64, L"bin\\%ls", L"" PS3BASE_UWP_PROFILE);
+    swprintf(out, 80, L"out-%ls", L"" PS3BASE_UWP_PROFILE);
+    swprintf(out_gen, 96, L"out-%ls\\gen", L"" PS3BASE_UWP_PROFILE);
+    swprintf(out_reloc, 112, L"out-%ls\\gen\\reloc", L"" PS3BASE_UWP_PROFILE);
+    const wchar_t* leaves[] = {L"bin", bin, L"disc", out, out_gen, out_reloc, L"disc\\PS3_GAME", L"disc\\PS3_GAME\\USRDIR",
+                               L"vfs", L"vfs\\dev_hdd0", L"vfs\\dev_hdd0\\home\\00000001\\savedata",
+                               L"vfs\\dev_hdd1", L"vfs\\dev_usb000"};
     for (const wchar_t* leaf : leaves) {
         int i = base;
         for (const wchar_t* s = leaf; *s && i < MAX_PATH_LIKE - 1; ++s) path[i++] = *s;
@@ -215,12 +234,24 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         SetCurrentDirectoryW(writable_dir);
         set_env(L"GOWA_ROOT", writable_dir, L"");
         set_env_crt("GOWA_ROOT", writable_dir, L"");
-        set_env(L"PS3BASE_PROFILE", L"", L"gta");
-        set_env_crt("PS3BASE_PROFILE", L"", L"gta");
+        set_env(L"PS3BASE_PROFILE", L"", L"" PS3BASE_UWP_PROFILE);
+        set_env_crt("PS3BASE_PROFILE", L"", L"" PS3BASE_UWP_PROFILE);
         set_env(L"PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
+        /* An installed (PSN) title has no disc: its data is the VFS folder
+         * below. The runtime reads the starting PARAM.SFO OUTSIDE the VFS (the
+         * "update folder" setting), so both have to point at the installation
+         * or every question about the title answers ''. Measured on LEGO under
+         * Linux: without PATCH_DIR, CATEGORY '' and ContentPermit
+         * '/dev_bdvd/PS3_GAME' for a title that has no disc. */
+        set_env(L"PS3BASE_TITLE_ID", L"", L"" PS3BASE_UWP_TITLE_ID);
+        set_env_crt("PS3BASE_TITLE_ID", L"", L"" PS3BASE_UWP_TITLE_ID);
+        set_env(L"PS3BASE_VFS_DIR", writable_dir, L"vfs");
+        set_env_crt("PS3BASE_VFS_DIR", writable_dir, L"vfs");
+        set_env(L"PS3BASE_PATCH_DIR", writable_dir, L"vfs\\dev_hdd0\\game\\" L"" PS3BASE_UWP_TITLE_ID);
+        set_env_crt("PS3BASE_PATCH_DIR", writable_dir, L"vfs\\dev_hdd0\\game\\" L"" PS3BASE_UWP_TITLE_ID);
         /* 0.8.281.0 SONDE OMBRES: dump de tous les shaders GLSL (VP/FP) dans
          * <LocalState>\dumps pour analyser l'echantillonnage des ombres.
          * Journal seul, aucun effet de rendu. */
