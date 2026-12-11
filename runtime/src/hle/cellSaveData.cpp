@@ -346,6 +346,7 @@ void enumerate_saves(const std::string& root, const std::vector<std::string>& pr
         }
         savedata::Entry e;
         e.dir_name = dir_name;
+        e.has_sfo = true;   /* the policy picks only entries a title can load */
         e.escaped = name;
         e.list_param = sfo.str("SAVEDATA_LIST_PARAM");
         e.title = sfo.str("TITLE");
