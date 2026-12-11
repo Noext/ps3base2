@@ -1166,7 +1166,11 @@ static bool transwait_probe(ppu::Context& ctx) {
     const double up = logging::uptime();
     if (up >= 45.0) return false;
     auto rd32 = [](uint32_t ea) { return ea && vm::range_mapped(ea, 4) ? vm::read32(ea) : 0xdeadbeefu; };
-    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[4]);
+    /* Manche 242: l objet est en r3 a l entree de f_012eaad8 (r31=r3
+     * dans le corps) ; la file est a [obj+24]. Manche 241 lisait r4 a
+     * l entree de f_00a7e258 : artefact 0x3FF80000, seul le comptage
+     * des wakes etait valide. */
+    const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t fq = rd32(a4 + 24);
     const int32_t gap = static_cast<int32_t>((rd32(fq + 4) - rd32(fq + 0)) >> 2);
     struct WKey { int sec; int32_t gap; bool operator<(WKey const& o) const { return std::tie(sec,gap) < std::tie(o.sec,o.gap); } };
@@ -1976,7 +1980,7 @@ void init() {
         add_guard(0x00a6b7e0, arg40_probe);
         add_guard(0x00a6be54, taskobj_probe);
         add_guard(0x00a6b96c, taskobj_probe);
-        add_guard(0x00a7e258, transwait_probe);
+        add_guard(0x012eaad8, transwait_probe);
     }
     if (std::getenv("PS3BASE_NPGATE_PROBE")) {
         add_guard(0x005a2a14, npgate_probe);
