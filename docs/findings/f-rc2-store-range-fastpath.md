@@ -101,3 +101,25 @@ trop risqué.
 
 Plafond mesuré : ~+10 à +17 % de fps **si le PPU est le chemin critique** ; si
 l'étage SPU l'est (4 × ~51 ms/frame), ce chemin ne déplace pas la mesure.
+
+## État au 2026-12-11 : conception prête, merge suspendu
+
+Le patch fusionné (`/tmp/opencode/store_fastpath_merged.patch`, trylock par page,
+`s napshot_plain`, désarmements) n'est **pas mergé**. La revue croisée a établi :
+
+1. **Trou du protocole** : dans `snapshot`, le recheck `inflight` *après* le memcpy
+   peut manquer un store qui a passé son recheck `armed` avant l'armement. Correction
+   minimale : après `armed++`, fence seq_cst, puis attendre `inflight==0` **avant**
+   de lire la version et de copier.
+2. **Ordre de `commit_if`** : revérifier version **et** memcmp *après* le drain
+   `inflight==0`, pas avant.
+3. **Pas de deadlock** : un store rapide avorté doit décrémenter `inflight` *avant*
+   de prendre le verrou de groupe.
+4. **Test de stress insuffisant** : `reservation_race` passe sur le chemin lent
+   (11 contrôles, 1,1 s) mais a des faux négatifs (I2 tolère `seq<=floor`,
+   fenêtres de course non prouvées, oracle relit hors verrou). Il faut : compteurs
+   d'overlap assertés, stores multi-pages, plusieurs réservataires, réécriture à
+   l'identique, et les vrais sites PPU `reserve()`/`stwcx` partiel.
+
+Tant que ces quatre points ne sont pas faits, le chemin rapide reste hors du
+build par défaut. Plafond rappelé : ~+10 à +17 % de fps (≈21–22), pas 30.
