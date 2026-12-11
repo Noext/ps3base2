@@ -738,6 +738,13 @@ target_include_directories(listsave2 PRIVATE runtime/include "${CMAKE_SOURCE_DIR
 target_compile_options(listsave2 PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(listsave2 PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME listsave2 COMMAND listsave2)
+# sync2_deadlk: cellSync2MutexLock on a NON-recursive mutex relocked by its owner
+# is CELL_SYNC2_ERROR_DEADLK (0x80410c08), not a wait that never ends.
+add_executable(sync2_deadlk tests/sync2_deadlk.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(sync2_deadlk PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/src/hle")
+target_compile_options(sync2_deadlk PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(sync2_deadlk PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME sync2_deadlk COMMAND sync2_deadlk)
 # np: sceNp's decision rules (hle/np_hle.h), driven through the same header the
 # 47 imports in runtime/src/hle/np.cpp run. Pure host logic -- the header has no
 # guest memory and no PPU context, so this target links nothing at all and runs

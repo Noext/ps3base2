@@ -41,6 +41,7 @@ namespace {
 constexpr int32_t SYNC2_AGAIN = static_cast<int32_t>(0x80410C01u);
 constexpr int32_t SYNC2_INVAL = static_cast<int32_t>(0x80410C02u);
 constexpr int32_t SYNC2_NOMEM = static_cast<int32_t>(0x80410C04u);
+constexpr int32_t SYNC2_DEADLK = static_cast<int32_t>(0x80410C08u);
 constexpr int32_t SYNC2_ALIGN = static_cast<int32_t>(0x80410C10u);
 constexpr int32_t SYNC2_NULL = static_cast<int32_t>(0x80410C11u);
 
@@ -180,8 +181,18 @@ HLE_FUNC(cellSync2, cellSync2MutexLock) {
     if (!e) return ret(ctx, SYNC2_INVAL);
     const uint32_t self = ctx.thread_id;
     std::unique_lock lk(e->m);
-    if (e->recursive && e->owner == self) {
-        ret(ctx, 0);
+    if (e->owner == self) {
+        /* A non-recursive mutex relocked by its owner is a DEADLOCK, not a
+         * wait: the only thread that could release it is the one blocked here
+         * (cellSync2.h:11, CELL_SYNC2_ERROR_DEADLK 0x80410c08). Waiting hung
+         * the guest thread for good. */
+        if (e->recursive) {
+            ret(ctx, 0);
+        } else {
+            LOG_WARN("cellSync2", "MutexLock on 0x%08x: already owned by this thread -> DEADLK",
+                     mutex);
+            ret(ctx, SYNC2_DEADLK);
+        }
         return;
     }
     e->cv.wait(lk, [&] { return e->owner == 0; });
@@ -196,7 +207,7 @@ HLE_FUNC(cellSync2, cellSync2MutexTryLock) {
     if (!e) return ret(ctx, SYNC2_INVAL);
     const uint32_t self = ctx.thread_id;
     std::lock_guard lk(e->m);
-    if (e->recursive && e->owner == self) return ret(ctx, 0);
+    if (e->owner == self) return ret(ctx, e->recursive ? 0 : SYNC2_DEADLK);
     if (e->owner != 0) return ret(ctx, SYNC2_AGAIN);
     e->owner = self;
     ret(ctx, 0);
