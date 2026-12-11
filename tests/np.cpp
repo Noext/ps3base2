@@ -468,6 +468,43 @@ int main() {
         CHECK(!b.lookup_init, "no state leaked between instances");
     }
 
+    /* --- 9. sceNpMatching2: the three handlers that used to be `ret(ctx, 0)`.
+     * sceNp2.cpp:1826-1849 (:SignalingGetLocalNetInfo), :864-881
+     * (:GetEventData), :1419-1431 (:ClearEventData). Two of them really answer
+     * 0 and write nothing; the third writes a structure, and answering 0 with
+     * it untouched is the fake success. Every rule checks the init state
+     * BEFORE the argument, as the reference does. */
+    {
+        CHECK(np::signaling_local_net_info(false, true, np::MATCH2_SIGNALING_NETINFO_SIZE).code ==
+                  np::E_MATCH2_NOT_INITIALIZED,
+              "GetLocalNetInfo before Matching2Init2 -> NOT_INITIALIZED (0x80022303)");
+        /* size is the caller's field, and SceNpMatching2SignalingNetInfo is
+         * 16 bytes (sceNp2.h:1558-1564): anything else is INVALID_ARGUMENT
+         * and must not be half-filled. */
+        const np::NetInfo bad_size = np::signaling_local_net_info(true, true, 12);
+        CHECK(bad_size.code == np::E_MATCH2_INVALID_ARGUMENT && !bad_size.write,
+              "a size other than 16 -> INVALID_ARGUMENT, nothing written");
+        CHECK(!np::signaling_local_net_info(true, false, np::MATCH2_SIGNALING_NETINFO_SIZE).write,
+              "a null netinfo -> INVALID_ARGUMENT, not a write");
+
+        const np::NetInfo netinfo = np::signaling_local_net_info(true, true, 16);
+        CHECK(netinfo.code == 0 && netinfo.write, "a valid call -> 0 AND the structure is written");
+        CHECK(netinfo.local_addr == 0 && netinfo.mapped_addr == 0 &&
+                  netinfo.nat_status == np::MATCH2_NAT_STATUS_TYPE2,
+              "offline: local 0, mapped 0, NAT type 2 (np_handler.h:439-440, sceNp.h:1008)");
+
+        CHECK(np::match2_get_event_data(false, true) == np::E_MATCH2_NOT_INITIALIZED,
+              "GetEventData before Matching2Init2 -> NOT_INITIALIZED");
+        CHECK(np::match2_get_event_data(true, false) == np::E_MATCH2_INVALID_ARGUMENT,
+              "GetEventData with a null buf -> INVALID_ARGUMENT");
+        CHECK(np::match2_get_event_data(true, true) == 0,
+              "GetEventData with an empty queue -> 0 bytes copied, nothing written");
+
+        CHECK(np::match2_clear_event_data(false) == np::E_MATCH2_NOT_INITIALIZED,
+              "ClearEventData before Matching2Init2 -> NOT_INITIALIZED");
+        CHECK(np::match2_clear_event_data(true) == 0, "ClearEventData -> CELL_OK, nothing written");
+    }
+
     std::printf("np: %d checks, %d failures\n", checks, fails);
     return fails;
 }

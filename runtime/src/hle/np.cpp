@@ -69,6 +69,10 @@ HLE_FUNC(sys_net, sys_net_socketclose) {
     NET_ENTER("socketclose", "s %d -> 0", a32(ctx, 0));
     ret(ctx, 0);
 }
+/* sys_net_.cpp:361-366: the reference logs the call and returns CELL_OK. It
+ * takes no argument and the socket layer keeps no guest-visible state, so
+ * there is nothing to write and 0 is the whole answer -- not a placeholder for
+ * one. Listed in tests/check_stub_success.py JUSTIFIED for that reason. */
 HLE_FUNC(sys_net, sys_net_finalize_network) { ret(ctx, 0); }
 
 /* The import name is the libnet EXPORT name, not our internal one. The
@@ -394,9 +398,44 @@ HLE_FUNC(sceNp2, sceNpMatching2SignalingGetConnectionStatus) {
     /* No signaling session can exist without a network. */
     ret(ctx, static_cast<int64_t>(static_cast<int32_t>(0x8002230f)));
 }
-HLE_FUNC(sceNp2, sceNpMatching2SignalingGetLocalNetInfo) { ret(ctx, 0); }
-HLE_FUNC(sceNp2, sceNpMatching2GetEventData) { ret(ctx, 0); }
-HLE_FUNC(sceNp2, sceNpMatching2ClearEventData) { ret(ctx, 0); }
+/* sceNp2.cpp:1826-1849. This one WRITES: answering 0 with the caller's
+ * structure left untouched tells it a local/mapped address and a NAT status
+ * exist when nobody wrote them. The rules are in np_hle.h; the binding reads
+ * the caller's size field and fills offsets 4, 8, 12 with BE u32. */
+HLE_FUNC(sceNp2, sceNpMatching2SignalingGetLocalNetInfo) {
+    const uint32_t netinfo = a32(ctx, 0);
+    LOG_INFO("sceNp", "Matching2SignalingGetLocalNetInfo(netinfo=0x%08x)", netinfo);
+    /* The size field is the caller's and must be read before it is trusted;
+     * an unmapped pointer is INVALID_ARGUMENT here where RPCS3 would fault. */
+    const bool have = netinfo && vm::range_mapped(netinfo, np::MATCH2_SIGNALING_NETINFO_SIZE);
+    const np::NetInfo r =
+        np::signaling_local_net_info(g_np.match2_init, have, have ? vm::read32(netinfo) : 0);
+    if (r.code) return ret(ctx, r.code);
+    vm::write32(netinfo + 4, r.local_addr);
+    vm::write32(netinfo + 8, r.mapped_addr);
+    vm::write32(netinfo + 12, r.nat_status);
+    ret(ctx, 0);
+}
+/* sceNp2.cpp:864-881. The answer is bytes copied, 0 with an empty queue, and
+ * nothing is written in that case -- but a null buf is INVALID_ARGUMENT and an
+ * uninitialised matching utility is NOT_INITIALIZED, both of which the bare
+ * `ret(ctx, 0)` skipped. */
+HLE_FUNC(sceNp2, sceNpMatching2GetEventData) {
+    LOG_INFO("sceNp", "Matching2GetEventData(ctx=%u key=%u buf=0x%08x len=%u)",
+             a32(ctx, 0), a32(ctx, 1), a32(ctx, 2), a32(ctx, 3));
+    const int64_t r = np::match2_get_event_data(g_np.match2_init, a32(ctx, 2) != 0);
+    if (r) return ret(ctx, r);
+    /* np_handler.cpp:1022-1044: an unknown key copies nothing and frees
+     * nothing, and this runtime never queues an event. */
+    ret(ctx, 0);
+}
+/* sceNp2.cpp:1419-1431: init state checked, then CELL_OK. Nothing is written,
+ * so 0 is the reference's answer and not a gap. */
+HLE_FUNC(sceNp2, sceNpMatching2ClearEventData) {
+    LOG_INFO("sceNp", "Matching2ClearEventData(ctx=%u key=%u)", a32(ctx, 0), a32(ctx, 1));
+    const int64_t r = np::match2_clear_event_data(g_np.match2_init);
+    ret(ctx, r);
+}
 /* ------------------------------------------------------------------------
  * sceNp -- the 39 imports BLES00680 (Red Dead Redemption) needs, plus the
  * manager getters other titles already used here.
