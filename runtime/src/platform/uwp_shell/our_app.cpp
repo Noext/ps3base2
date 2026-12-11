@@ -234,6 +234,22 @@ namespace winrt::Grove::implementation
         winrt::Windows::UI::Xaml::Window::Current().Content(grid);
         winrt::Windows::UI::Xaml::Window::Current().Activate();
         grove_log_appdata("window activated with the labelled grid");
+        /* 0.8.266.0 PLEIN ECRAN: l app tourne en mode Developeur dans une
+         * fenetre; TryEnterFullScreenMode demande le plein ecran. On logue
+         * aussi la taille de vue reelle : c est elle qui dit si le panneau
+         * 720p est compose dans un cadre plus grand (fond bleu) ou si la
+         * fenetre fait deja 1280x720. Reversible (une ligne a retirer). */
+        try {
+            auto view = winrt::Windows::UI::ViewManagement::ApplicationView::GetForCurrentView();
+            const auto vb = view.VisibleBounds();
+            char vbuf[96];
+            snprintf(vbuf, sizeof vbuf, "view: visible %.0fx%.0f", double(vb.Width), double(vb.Height));
+            grove_log_appdata(vbuf);
+            const bool fs = view.TryEnterFullScreenMode();
+            grove_log_appdata(fs ? "view: fullscreen ok" : "view: fullscreen refused");
+        } catch (...) {
+            grove_log_appdata("view: fullscreen threw");
+        }
         /* 0.8.261.0: curseur systeme masque. Le pointeur Xbox n'est pas dans la
          * trame du runtime (les readbacks n'en contiennent pas) : il est compose
          * au-dessus du panneau, donc invisible aux captures de pixels et bien

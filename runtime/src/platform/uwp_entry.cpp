@@ -275,12 +275,6 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
-    /* 0.8.263.0 MESURE TEMPORAIRE: ferme le budget par fenetre de 1000 draws
-     * (temps total, part dans draw(), ventilation pre/prof/tail/post et part
-     * hors draw). Sert a savoir si le plafond de 24,7 img/s vient du mirror
-     * ou de la logique invitee avant toute optimisation. A RETIRER. */
-    SetEnvironmentVariableW(L"PS3BASE_LEDGER_PROBE", L"1");
-    _putenv_s("PS3BASE_LEDGER_PROBE", "1");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
