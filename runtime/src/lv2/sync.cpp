@@ -246,7 +246,10 @@ static std::mutex g_condagg_m;
 static int g_agg_last_sec = -1;
 static void condagg_add(uint32_t id, uint32_t th, int kind) {
     const double up = logging::uptime();
-    if (up >= 45.0) return;
+    /* SSX manche 299: la fenetre 0-45 s cachait le chargement de niveau
+     * (arrive vers 130 s). Etendue a 230 s pour voir qui signale/attend
+     * 0x86004600 pendant ce chargement. */
+    if (up >= 230.0) return;
     const int sec = static_cast<int>(up);
     std::lock_guard lk(g_condagg_m);
     if (g_agg_last_sec < 0) g_agg_last_sec = sec;
