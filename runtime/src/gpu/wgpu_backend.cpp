@@ -4178,7 +4178,7 @@ void draw(const DrawInputs& in) {
     /* Close the ledger for this draw: everything from t_end to here, then a
      * closed-budget line every 1000 draws (~one in-game frame). */
     {
-        const auto lg_exit = std::chrono::steady_clock::now();
+        const auto lg_exit = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.218.0 */
         if (ledger_probe_on) lg_post_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(lg_exit - lg_after_tail).count()), std::memory_order_relaxed);
         static std::atomic<uint64_t> nwin{0};
         const uint64_t n = ledger_probe_on ? (lg_n.fetch_add(1, std::memory_order_relaxed) + 1) : 0;  /* 0.8.217.0 */
