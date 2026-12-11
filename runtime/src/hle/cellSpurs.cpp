@@ -69,9 +69,9 @@ HLE_FUNC(cellSpurs, _cellSpursEventFlagInitialize) {
     const uint32_t clear_mode = a32(ctx, 3);
     const uint32_t direction = a32(ctx, 4);
 
-    if (!flag) ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return;
-    if (flag & 0x7F) ret(ctx, SPURS_TASK_ERROR_ALIGN); return;
-    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) ret(ctx, SPURS_TASK_ERROR_PERM); return;
+    if (!flag) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    if (flag & 0x7F) return ret(ctx, SPURS_TASK_ERROR_ALIGN);
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) return ret(ctx, SPURS_TASK_ERROR_PERM);
 
     /* The title reads the struct in the SPU task library, so every byte has to be
      * in the guest's big-endian layout, not a host struct. */
@@ -92,8 +92,8 @@ HLE_FUNC(cellSpurs, _cellSpursEventFlagInitialize) {
 HLE_FUNC(cellSpurs, cellSpursEventFlagAttachLv2EventQueue) {
     SPURS_PROBE("EventFlagAttachLv2EventQueue");
     const uint32_t flag = a32(ctx, 0);
-    if (!flag) ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return;
-    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) ret(ctx, SPURS_TASK_ERROR_PERM); return;
+    if (!flag) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) return ret(ctx, SPURS_TASK_ERROR_PERM);
 
     /* Validate against the same rules the reference enforces, so a title that
      * skips initialization is told so instead of silently getting CELL_OK and a
@@ -101,7 +101,7 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagAttachLv2EventQueue) {
     const uint8_t direction = vm::ptr(flag)[EF_DIRECTION];
     if (direction != CELL_SPURS_EVENT_FLAG_SPU2PPU && direction != CELL_SPURS_EVENT_FLAG_ANY2ANY) {
         LOG_WARN("cellSpurs", "EventFlagAttachLv2EventQueue: direction %u not attachable", direction);
-        ret(ctx, SPURS_TASK_ERROR_PERM); return;
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
     }
     LOG_INFO("cellSpurs", "EventFlagAttachLv2EventQueue(flag=0x%08x)", flag);
     ret(ctx, CELL_OK_); return;
@@ -115,8 +115,8 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagSet) {
     SPURS_PROBE("EventFlagSet");
     const uint32_t flag = a32(ctx, 0);
     const uint16_t bits = static_cast<uint16_t>(a32(ctx, 1));
-    if (!flag) ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return;
-    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) ret(ctx, SPURS_TASK_ERROR_PERM); return;
+    if (!flag) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) return ret(ctx, SPURS_TASK_ERROR_PERM);
 
     /* OR the bits in, honouring the clear mode: AUTO clears on a satisfied read,
      * MANUAL keeps them until the guest clears them. */
@@ -128,8 +128,8 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagSet) {
 HLE_FUNC(cellSpurs, cellSpursEventFlagClear) {
     const uint32_t flag = a32(ctx, 0);
     const uint16_t bits = static_cast<uint16_t>(a32(ctx, 1));
-    if (!flag) ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return;
-    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) ret(ctx, SPURS_TASK_ERROR_PERM); return;
+    if (!flag) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
+    if (!vm::range_mapped(flag, EF_GUEST_SIZE)) return ret(ctx, SPURS_TASK_ERROR_PERM);
     const uint16_t cur = vm::read16(flag + EF_EVENTS);
     vm::write16(flag + EF_EVENTS, static_cast<uint16_t>(cur & ~bits));
     ret(ctx, CELL_OK_); return;
@@ -168,9 +168,9 @@ HLE_FUNC(cellSpurs, cellSpursEventFlagGetClearMode) {
 static void event_flag_wait(ppu::Context& ctx) {
     const uint32_t flag = a32(ctx, 0);
     const uint32_t bits_p = a32(ctx, 1);
-    if (!flag || !bits_p) ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return;
+    if (!flag || !bits_p) return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER);
     if (!vm::range_mapped(flag, EF_GUEST_SIZE) || !vm::range_mapped(bits_p, 2))
-        ret(ctx, SPURS_TASK_ERROR_PERM); return;
+        return ret(ctx, SPURS_TASK_ERROR_PERM);
 
     const uint16_t want = vm::read16(bits_p);
     vm::write16(flag + EF_EVENTS, static_cast<uint16_t>(vm::read16(flag + EF_EVENTS) | want));
@@ -217,9 +217,9 @@ static bool lfq_header(uint32_t queue, uint32_t* size, uint32_t* depth, uint32_t
 HLE_FUNC(cellSpurs, _cellSpursLFQueueInitialize) {
     const uint32_t owner = a32(ctx, 0), queue = a32(ctx, 1), buffer = a32(ctx, 2);
     const uint32_t size = a32(ctx, 3), depth = a32(ctx, 4), dir = a32(ctx, 5);
-    if (!queue || !buffer) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
+    if (!queue || !buffer) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
     if (!size || !depth || depth > 0x7FFFu || dir > 3u) { ret(ctx, SPURS_ERROR(0x22)); return; }
-    if ((queue & 0x7F) || (buffer & 0xF)) { ret(ctx, SPURS_TASK_ERROR_ALIGN); return; }
+    if ((queue & 0x7F) || (buffer & 0xF)) { return ret(ctx, SPURS_TASK_ERROR_ALIGN); }
     if (!vm::range_mapped(queue, LQ_LINE) || !vm::range_mapped(buffer, uint64_t(size) * depth)) {
         ret(ctx, SPURS_TASK_ERROR_PERM);
         return;
@@ -240,17 +240,17 @@ HLE_FUNC(cellSpurs, _cellSpursLFQueueInitialize) {
 
 static void lfq_push_body(ppu::Context& ctx) {
     const uint32_t queue = a32(ctx, 0), data = a32(ctx, 1);
-    if (!queue || !data) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
-    if (data & 0xF) { ret(ctx, SPURS_TASK_ERROR_ALIGN); return; }
+    if (!queue || !data) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
+    if (data & 0xF) { return ret(ctx, SPURS_TASK_ERROR_ALIGN); }
     uint32_t size = 0, depth = 0, buf = 0;
     int32_t mod = 0;
-    if (!lfq_header(queue, &size, &depth, &buf, &mod)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
-    if (!vm::range_mapped(data, size)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    if (!lfq_header(queue, &size, &depth, &buf, &mod)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
+    if (!vm::range_mapped(data, size)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
     const int32_t head = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W0)));
     const int32_t tail = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W1)));
     int32_t occ = tail - head;
     if (occ < 0) occ += 2 * mod;
-    if (occ >= static_cast<int32_t>(depth)) { ret(ctx, SPURS_TASK_ERROR_AGAIN); return; }
+    if (occ >= static_cast<int32_t>(depth)) { return ret(ctx, SPURS_TASK_ERROR_AGAIN); }
     const uint32_t slot = static_cast<uint32_t>(tail % mod);
     pgw::write(buf + slot * size, vm::ptr(data), size);
     vm::write32(queue + LQ_W1, static_cast<uint32_t>((tail + 1) % (2 * mod)));
@@ -260,17 +260,17 @@ HLE_FUNC(cellSpurs, _cellSpursLFQueuePushBody) { lfq_push_body(ctx); }
 
 static void lfq_pop_body(ppu::Context& ctx) {
     const uint32_t queue = a32(ctx, 0), data = a32(ctx, 1);
-    if (!queue || !data) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
-    if (data & 0xF) { ret(ctx, SPURS_TASK_ERROR_ALIGN); return; }
+    if (!queue || !data) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
+    if (data & 0xF) { return ret(ctx, SPURS_TASK_ERROR_ALIGN); }
     uint32_t size = 0, depth = 0, buf = 0;
     int32_t mod = 0;
-    if (!lfq_header(queue, &size, &depth, &buf, &mod)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
-    if (!vm::range_mapped(data, size)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    if (!lfq_header(queue, &size, &depth, &buf, &mod)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
+    if (!vm::range_mapped(data, size)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
     const int32_t head = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W0)));
     const int32_t tail = lfq_norm(static_cast<int32_t>(vm::read32(queue + LQ_W1)));
     int32_t occ = tail - head;
     if (occ < 0) occ += 2 * mod;
-    if (occ == 0) { ret(ctx, SPURS_TASK_ERROR_AGAIN); return; }
+    if (occ == 0) { return ret(ctx, SPURS_TASK_ERROR_AGAIN); }
     const uint32_t slot = static_cast<uint32_t>(head % mod);
     pgw::write(data, vm::ptr(buf + slot * size), size);
     vm::write32(queue + LQ_W0, static_cast<uint32_t>((head + 1) % (2 * mod)));
@@ -280,20 +280,20 @@ HLE_FUNC(cellSpurs, _cellSpursLFQueuePopBody) { lfq_pop_body(ctx); }
 
 HLE_FUNC(cellSpurs, cellSpursLFQueueAttachLv2EventQueue) {
     const uint32_t queue = a32(ctx, 0);
-    if (!queue) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
-    if (!vm::range_mapped(queue, LQ_LINE)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    if (!queue) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
+    if (!vm::range_mapped(queue, LQ_LINE)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
     LOG_INFO("cellSpurs", "LFQueueAttachLv2EventQueue q=0x%08x dir=%u", queue, vm::read32(queue + LQ_DIR_I));
     ret(ctx, CELL_OK_);
 }
 HLE_FUNC(cellSpurs, cellSpursLFQueueDetachLv2EventQueue) {
     const uint32_t queue = a32(ctx, 0);
-    if (!queue) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
-    if (!vm::range_mapped(queue, LQ_LINE)) { ret(ctx, SPURS_TASK_ERROR_PERM); return; }
+    if (!queue) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
+    if (!vm::range_mapped(queue, LQ_LINE)) { return ret(ctx, SPURS_TASK_ERROR_PERM); }
     ret(ctx, CELL_OK_);
 }
 HLE_FUNC(cellSpurs, cellSpursLFQueueGetTasksetAddress) {
     const uint32_t queue = a32(ctx, 0), out = a32(ctx, 1);
-    if (!queue || !out) { ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); return; }
+    if (!queue || !out) { return ret(ctx, SPURS_TASK_ERROR_NULL_POINTER); }
     if (!vm::range_mapped(queue, LQ_LINE) || !vm::range_mapped(out, 4)) {
         ret(ctx, SPURS_TASK_ERROR_PERM);
         return;
