@@ -4239,8 +4239,17 @@ bool draw() {
          * fp_texture_mask; le backend lie alors le dummy comme avant.) */
         for (uint32_t tu = 0; tu < 16; tu++) {
             if (fp->textures & (1u << tu)) {
-                win.texture_offset[tu] = mir_tex_offset[tu];
-                win.texture_main[tu] = mir_tex_main[tu];
+                /* 0.8.246.0 CORRECTION DU MAGENTA: le releve se fait ICI,
+                 * comme dans le binaire 206 sain. La 0.8.207 l avait deplace
+                 * plus haut (tableau mir_tex_*) en croyant economiser un
+                 * releve de registres; mesure du 11/12: la 232 (releve
+                 * deplace) est magenta des l entree en jeu, la 245 (releve
+                 * remis ici, tout le reste identique) affiche la rue avec
+                 * HUD. Les deux tableaux mir_tex_* restent remplis plus haut
+                 * mais ne sont plus la source de texture_offset/main. */
+                const TextureRegs tr = texture_regs(tu);
+                win.texture_offset[tu] = tr.offset;
+                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
             }
         }
         /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so

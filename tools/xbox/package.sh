@@ -120,7 +120,7 @@ fi
 case "$DLL_COMMIT" in *dirty*) die "refusing dirty DLL commit '$DLL_COMMIT'" ;; esac
 [ -f "$DLL_ARCH" ] || [ -f "$DLL_MAN" ] || [ -n "$DLL_ARCH" ] || die "missing DLL archive"
 OUT=${OUT:-/workspace/out$VERSION}
-DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+DATE=$(date -u +%Y%m%dT%H%M%SZ)
 
 fetch() { # url-or-path dest
     case "$1" in
@@ -132,19 +132,30 @@ fetch() { # url-or-path dest
 tmpd=$(mktemp -d)
 if [ -n "$DLL_ARCH" ]; then
     fetch "$DLL_ARCH" "$tmpd/dll.tgz" || die "DLL archive unavailable"
-    rm -rf "$SRC/runtime/src" "$SRC/runtime/include"
-    tar -xzf "$tmpd/dll.tgz" -C "$SRC" || die "cannot extract DLL archive"
-    [ -d "$SRC/runtime/src" ] || die "archive has no runtime/src"
+    mkdir -p "$tmpd/new"
+    tar -xzf "$tmpd/dll.tgz" -C "$tmpd/new" || die "cannot extract DLL archive"
+    [ -d "$tmpd/new/runtime/src" ] || die "archive has no runtime/src"
+    # Copy only the files whose bytes differ; identical files keep their old
+    # mtime, so ninja rebuilds only what the commit actually changed.
+    ( cd "$tmpd/new" && find runtime/src runtime/include -type f -print ) | while read -r rel; do
+        if ! cmp -s "$tmpd/new/$rel" "$SRC/$rel"; then
+            mkdir -p "$(dirname "$SRC/$rel")"; cp "$tmpd/new/$rel" "$SRC/$rel"
+        fi
+    done
+    # Remove files the commit does not have: the tree must be exactly the commit.
+    ( cd "$SRC" && find runtime/src runtime/include -type f -print ) | while read -r rel; do
+        [ -f "$tmpd/new/$rel" ] || rm -f "$SRC/$rel"
+    done
     if [ -n "$DLL_MAN" ]; then
         fetch "$DLL_MAN" "$tmpd/dll.man"
-        (cd "$SRC" && md5sum -c "$tmpd/dll.man" >/dev/null) || die "source tree does not match $DLL_COMMIT (REFUSED)"
+        (cd "$SRC" && grep -E '^[0-9a-f]{32}  ' "$tmpd/dll.man" | md5sum -c - >/dev/null) || die "source tree does not match $DLL_COMMIT (REFUSED)"
     fi
 fi
 
 # Compile the identity into the runtime, then build it.
 cat > "$SRC/runtime/include/runtime/build_id.h" <<EOF
 #pragma once
-#define PS3BASE_BUILD_ID "$DLL_COMMIT $DATE"
+#define PS3BASE_BUILD_ID "$DLL_COMMIT-$DATE"
 EOF
 ( cd "$SRC" && cmake --build build-win -j6 --target ps3base_uwp ) || die "DLL build failed"
 DLL="$SRC/build-win/ps3base_uwp.dll"
@@ -166,16 +177,24 @@ if [ -n "$SHELL_ARCH" ]; then
     [ -d "$tmpd/shellsrc/runtime/src/platform/uwp_shell" ] || die "shell archive has no uwp_shell"
     if [ -n "$SHELL_MAN" ]; then
         fetch "$SHELL_MAN" "$tmpd/shell.man"
-        (cd "$tmpd/shellsrc" && md5sum -c "$tmpd/shell.man" >/dev/null) || die "shell source does not match $SHELL_COMMIT (REFUSED)"
+        (cd "$tmpd/shellsrc" && grep -E '^[0-9a-f]{32}  ' "$tmpd/shell.man" | md5sum -c - >/dev/null) || die "shell source does not match $SHELL_COMMIT (REFUSED)"
     fi
     if [ "$NO_SHELL_BUILD" = "0" ]; then
-        rm -rf "$SRC/runtime/src/platform/uwp_shell"
-        cp -r "$tmpd/shellsrc/runtime/src/platform/uwp_shell" "$SRC/runtime/src/platform/uwp_shell"
-        GROVE_BUILD_ID="$SHELL_COMMIT $DATE" \
-            SHELL_SRC="$SRC/runtime/src/platform/uwp_shell" SHELL_OUT="$tmpd/shellout" \
-            sh "$SRC/tools/xbox/build-shell.sh" "$tmpd/shellout" > "$tmpd/shell.log" 2>&1 \
-            || { tail -20 "$tmpd/shell.log" >&2; die "shell build failed"; }
-        SHELL="$tmpd/shellout/Grove.exe"
+        # One shell build per commit: bisecting the DLL must not rebuild it.
+        if [ -f "$RECORDS/$SHELL_COMMIT.grove.exe" ] && [ -f "$RECORDS/$SHELL_COMMIT.grove.md5" ]; then
+            SHELL="$RECORDS/$SHELL_COMMIT.grove.exe"
+        else
+            rm -rf "$SRC/runtime/src/platform/uwp_shell"
+            cp -r "$tmpd/shellsrc/runtime/src/platform/uwp_shell" "$SRC/runtime/src/platform/uwp_shell"
+            GROVE_BUILD_ID="$SHELL_COMMIT-$DATE" \
+                SHELL_SRC="$SRC/runtime/src/platform/uwp_shell" SHELL_OUT="$tmpd/shellout" \
+                sh "$SRC/tools/xbox/build-shell.sh" "$tmpd/shellout" > "$tmpd/shell.log" 2>&1 \
+                || { tail -20 "$tmpd/shell.log" >&2; die "shell build failed"; }
+            SHELL="$tmpd/shellout/Grove.exe"
+            mkdir -p "$RECORDS"
+            cp "$SHELL" "$RECORDS/$SHELL_COMMIT.grove.exe"
+            md5sum "$SHELL" | cut -d' ' -f1 > "$RECORDS/$SHELL_COMMIT.grove.md5"
+        fi
     fi
 fi
 if [ -z "$SHELL" ]; then
