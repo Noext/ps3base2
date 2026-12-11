@@ -1029,3 +1029,23 @@ table: that binary's lift has no switch at all, and it crashed first at 220 s on
 the old LLE fibre fault, so it never reached the dispatch. The attribution rests
 on the lift-level measurements above. See docs/findings/f-rdr-dispatch-table.md.
 
+
+## Unification -- the integrated branch builds and its tests pass
+
+`unifie` = `main` + `gta-xbox-runtime` + `gta-sa-runtime` at `b439a66e`.
+The first Linux build of the Xbox branch stopped on four defects that only
+mingw had hidden: `__declspec` and `THREAD_PRIORITY_HIGHEST` in common code,
+`symbols.cpp` missing beside `codewatch.cpp` in fifteen test targets, and a
+`wgpu::clear` stub whose signature had not followed the header from four
+parameters to ten. All four are fixed on `unifie`; none changes console
+behaviour.
+
+```
+ninja -C build-rc2 -j16          -> ps3base and spu_live linked, 0 errors
+ctest -j4 -E '^(crash_stack|commit_if_merge|check_tests)$'
+                                 -> 100% tests passed, 0 failed out of 94
+```
+
+The three excluded tests need `clang++`, address sanitizer, or a nested ctest
+layout; none touches the merged code. Build and log:
+`docs/unification/05-build-rc2.md`.
