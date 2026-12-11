@@ -95,7 +95,14 @@ extern std::atomic<bool> g_note_on;
 /* Arms the 128-byte line containing ea. Up to 524288 lines (4 GB / 128) can be
  * armed; the test is one array read. */
 void note_line(uint32_t ea);
-void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value);
+/* The disabled case is the common one and must cost a load and a branch at the
+ * call site, not an out-of-line call: measured on R&C 2, the call alone was
+ * 4.2% of the main PPU thread's samples while the watch was never armed. */
+void note_hit_slow(uint32_t addr, uint32_t size, const char* how, uint32_t value);
+inline void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
+    if (!g_note_on.load(std::memory_order_relaxed)) return;
+    note_hit_slow(addr, size, how, value);
+}
 
 /* Byte-precise watch of ONE guest range, armed from PS3BASE_BLOCKWATCH=lo-hi.
  *
