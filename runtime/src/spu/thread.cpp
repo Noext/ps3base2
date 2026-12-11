@@ -875,9 +875,9 @@ void SpuThread::write_channel_impl(uint32_t ch, uint32_t value) {
                     for (int spins = 0;; spins++) {
                         r = lv2::push_event(queue, {SPU_USER_EVENT_KEY, id, (uint64_t(port) << 32) | data0, data1});
                         if (r != lv2::CELL_EBUSY) break;
-                        if (spins >= 10000) break;
+                        if (spins >= 2000) break;
                         if (spins < 64) std::this_thread::yield();
-                        else host::sleep_us(100);
+                        else host::sleep_ms(1);
                     }
                 }
             }
