@@ -425,8 +425,16 @@ HLE_FUNC(sys_io, cellPadGetInfo2) {
      * :974) -- get_max_connect(), not the raw 127-scale argument. */
     vm::write32(out + sysio::PAD_INFO2_MAX_CONNECT, g_pad.get_max_connect());
     vm::write32(out + sysio::PAD_INFO2_NOW_CONNECT, g_pad.now_connect());
-    /* 0x1: the console reports "system info present" (audit/pad.md, 452). */
-    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 1);
+    /* 0 means "no system interception", and that is what RPCS3 writes for a
+     * normal pad: cellPad.cpp:975-1001 copies rinfo.system_info, and
+     * pad_thread.cpp:284-292 sets CELL_PAD_INFO_INTERCEPTED (0x1) only while
+     * the system is intercepting the pad. Writing 1 here tells the title the
+     * pad is intercepted, and RPCS3's own handler then serves len 0 with no
+     * input (cellPad.cpp:362-369) -- measured on the Windows VM, GTA SA sat on
+     * "PLEASE RECONNECT WIRELESS CONTROLLER TO CONTINUE" while the same code
+     * with 0 reached gameplay. This tree's audit already said it
+     * (docs/conformite/audit/pad-lld-review.md:62). */
+    vm::write32(out + sysio::PAD_INFO2_SYSTEM_INFO, 0);
     for (uint32_t i = 0; i < sysio::PAD_MAX_PORT_NUM; i++) {
         vm::write32(out + sysio::PAD_INFO2_PORT_STATUS + i * 4, g_pad.port_status(i));
         vm::write32(out + sysio::PAD_INFO2_PORT_SETTING + i * 4, g_pad.port_setting[i]);
