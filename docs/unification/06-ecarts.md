@@ -663,3 +663,38 @@ dans ce que le titre appelle entre les deux — le candidat le plus direct est l
 handler que la fusion a changé de réponse, `cellGameGetDiscContentInfoUpdatePath`
 (`NOTSUPPORTED` ici, `CELL_OK` + chaîne vide sur `gta-sa`), et le second est
 `cellSaveDataListSave2` (`CELL_CANCEL` contre `CELL_OK`).
+
+### E-14 bis — le census des deux binaires, côte à côte
+
+Même lift, mêmes données, même commande, census à 10 s. Le fil `GameContent`,
+import par import :
+
+```
+spurs-rc2 : cellGameBootCheck        n=1 lr=0x010c35b8 ret=0x0
+            cellGameGetParamString   n=3 lr=0x010c34bc
+            cellGameGetParamInt      n=1 lr=0x010c34e8
+            cellGameContentPermit    n=1 lr=0x010c364c
+            sys_lwmutex_lock/unlock  n=6
+
+unifie    : cellGameBootCheck        n=1 lr=0x010c35b8 ret=0x0
+            sys_ppu_thread_get_id    n=1 lr=0x011a617c
+            (rien d'autre, jamais)
+```
+
+Les deux entrent dans `cellGameBootCheck` depuis **la même adresse** et en
+sortent avec **le même `r3=0`**. La divergence est donc immédiatement après le
+retour : là où `spurs-rc2` appelle `cellGameGetParamString`, `unifie` n'appelle
+plus aucun import — il prend un autre chemin et se gare sur un syscall que le
+census ne couvre pas (pas de `lwmutex` du tout, alors que `spurs-rc2` en prend
+six). Ce n'est ni le GPU, ni le SPU, ni le rendu : c'est la branche que le titre
+prend à la sortie de `cellGameBootCheck`, et elle dépend de ce que le handler a
+écrit dans les quatre pointeurs de sortie.
+
+Les trois écritures sont identiques dans les deux arbres (`type`, `attrs`,
+`write_size(size_ea, HDD_FREE_SIZE_KB, SIZEKB_NOTCALC, 4)`, `put_str(dir_ea,
+dir_name, DIRNAME_SIZE)`), et le log imprime `type 2 attrs 0x0 (CATEGORY 'HG',
+dir 'NPUA80644')` des deux côtés. **Le champ qui reste à comparer est le contenu
+de la structure `CellGameContentSize`** : `SIZEKB_NOTCALC` y est écrit comme
+`sizeKB`, et si le titre boucle tant que cette valeur n'est pas calculée, c'est
+là qu'il attend. C'est la prochaine mesure à faire, et elle tient en une ligne :
+dumper les 12 octets de `size_ea` après l'appel, dans les deux binaires.
