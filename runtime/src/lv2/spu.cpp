@@ -516,4 +516,13 @@ uint64_t live_spu_groups() {
     std::lock_guard lk(g_lock);
     return g_groups.size();
 }
+
+/* Non-blocking variant for the overlay's publish path: never wait on the SPU
+ * group lock from there. */
+bool live_spu_groups_try(uint64_t& out) {
+    if (!g_lock.try_lock()) return false;
+    out = g_groups.size();
+    g_lock.unlock();
+    return true;
+}
 }

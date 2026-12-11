@@ -57,6 +57,21 @@ et pour trouver `/dev_hdd0/game/<id>`.
 
 ## Le piège `WGPU_DIR` (corrigé)
 
+Ligne canonique : `-DWGPU_DIR=/workspace/wgpu-hdr`. Le configure doit afficher
+exactement `-- WebGPU backend: wgpu-native at /workspace/wgpu-hdr` ; toute autre
+bannière signifie que le backend n'est pas celui-là.
+
+`disabled … (stub)` : la DLL se charge, l'invité démarre, **écran noir avec le
+son**, et zéro ligne `wgpu` dans `gowa.log`.
+
+Contrôle d'une seconde sur toute DLL :
+```
+$ objdump -p fichier.dll | grep -c 'DLL Name: wgpu_native.dll'
+1
+```
+Un `0` est un stub, il faut `>= 1`. Et `WGPU_DIR` est **en cache** : un `-B`
+réutilisé garde la mauvaise valeur, donc le passer à chaque configure.
+
 Le premier configure Windows a été lancé sans `-DWGPU_DIR`, donc avec le défaut
 `third_party/wgpu-native`. Ce dossier n'existait pas dans l'arbre de build : le
 CMake prenait sa branche `else()`, compilait `wgpu_backend_stub.cpp` et

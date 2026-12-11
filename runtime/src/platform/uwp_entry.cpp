@@ -56,6 +56,11 @@ extern "C" int _putenv_s(const char*, const char*);
 extern "C" void* __stdcall CreateFileW(const wchar_t*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
 extern "C" int __stdcall SetStdHandle(unsigned long, void*);
 extern "C" int __stdcall CloseHandle(void*);
+/* Reading the overlay file needs the real call: <windows.h> is avoided here on
+ * purpose (its macros clash with C++/WinRT), so the prototype and the two types
+ * it uses are declared locally, like the three calls above. */
+extern "C" int __stdcall ReadFile(void* file, void* buf, unsigned long bytes,
+                                  unsigned long* read, void* overlapped);
 extern "C" int __stdcall CreateDirectoryW(const wchar_t*, void*);
 extern "C" int __stdcall SetCurrentDirectoryW(const wchar_t*);
 
@@ -241,10 +246,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_read_frame(unsigned char* dst, 
     memcpy(dst, px.data(), size_t(need));
     /* The counter goes into this buffer: the shell uploads it verbatim, so it is
      * the only surface a console actually shows. */
-    /* Level 1 is painted on the copy this entry returns; levels 2 and 3 are
-     * painted in wgpu::read_frame, before the frame is published, so the panel
-     * exists on every platform and each output carries exactly one overlay. */
-    if (gpu::overlay::level() == 1) gpu::overlay::draw_frame(dst, w, h);
+    /* The panel is painted HERE, on the copy this entry returns, for every
+     * level. Painting it in the publish path instead put it on the game thread,
+     * where it took registry locks and eventually stopped the very frames it
+     * was drawn into: the shell read 420 frames, then 'no frame from the
+     * runtime' forever, with sound. This thread is the one that shows it. */
+    if (gpu::overlay::level() >= 1) gpu::overlay::draw_frame(dst, w, h);
     if (out_w) *out_w = int(w);
     if (out_h) *out_h = int(h);
     return 1;
@@ -395,7 +402,8 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * counter back on, which is what Maxime saw return.
      *
      * The file now carries the LEVEL, which is the whole interface:
-     *   absent or empty  -> 0 (nothing)
+     *   absent           -> 0 (nothing)
+     *   present, no digit -> 1 (compatibility with the old on/off switch)
      *   "1"              -> FPS and milliseconds
      *   "2"              -> + frame min/avg/max, graph, CPU, memory
      *   "3"              -> + what the runtime did on this frame, spike cause
@@ -410,13 +418,16 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                               3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
         if (h && h != (void*)-1) {
             char level[8] = {};
-            DWORD got = 0;
-            if (!ReadFile(h, level, sizeof level - 1, &got, nullptr)) got = 0;
+            unsigned long got = 0;
+            /* A file that exists but cannot be read is NOT "level 1": that would
+             * report a state that was never read. It is left at 0 and named. */
+            const bool read_ok = ReadFile(h, level, sizeof level - 1, &got, nullptr) != 0;
             CloseHandle(h);
-            /* Only a leading digit counts: CRLF, spaces or a stray byte after it
-             * must not turn a level 2 into "unreadable, therefore 1". */
-            int lvl = 1;
-            for (DWORD i = 0; i < got; ++i) {
+            /* The FIRST digit found in the first bytes, then clamped to 3:
+             * "3", "3\r\n" and "3 " all give 3, so a stray byte or a CRLF does
+             * not turn a level 2 into "unreadable, therefore 1". */
+            int lvl = read_ok ? 1 : 0;
+            for (unsigned long i = 0; read_ok && i < got; ++i) {
                 if (level[i] < '0' || level[i] > '9') continue;
                 lvl = level[i] - '0';
                 break;
@@ -433,8 +444,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                 char msg[96];
                 snprintf(msg, sizeof msg, "runtime: LocalState fps_overlay -> overlay level %d", lvl);
                 say(msg);
-            } else {
+            } else if (read_ok) {
                 say("runtime: LocalState\\fps_overlay says 0, overlay off");
+            } else {
+                /* Present but unreadable: do not borrow the sentence of a file
+                 * that said 0, which was never read. */
+                say("runtime: LocalState\\fps_overlay exists but could not be read; overlay off");
             }
         }
     }

@@ -38,4 +38,15 @@ extern const uint32_t inline_hook_sites[1] = {};
 extern const uint32_t inline_hook_site_count = 0;
 #endif
 
+/* Data imports: a lift made before them carries none of the four. The count is
+ * zero, so link_variable_imports() returns immediately and every reader is
+ * bounded by it. Without these the UWP link failed on four undefined weak
+ * references (PE/COFF cannot bind a .refptr to a weak external). */
+#if !defined(PS3BASE_HAS_IMPORT_VARS)
+extern const ImportVarRef import_var_refs[1] = {};
+extern const ImportVarEntry import_vars[1] = {};
+extern const uint32_t import_var_count = 0;
+extern const uint32_t import_var_ref_count = 0;
+#endif
+
 }  // namespace image

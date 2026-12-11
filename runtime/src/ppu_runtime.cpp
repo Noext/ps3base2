@@ -305,6 +305,73 @@ int32_t resolve(uint32_t index, ImportSlot& slot) {
  * On the 4.91 firmware all 28 refs are type 1 in a writable file-backed
  * segment, so the 16-bit forms are implemented but not measured; an unknown
  * type is refused by name rather than written. */
+
+}
+
+
+#if defined(PS3BASE_COVERAGE) && PS3BASE_COVERAGE
+/* One bit per 4 bytes of guest text: a 64 MiB window covers every image. */
+uint8_t g_cov[0x10000000u / 4 / 8] = {};
+void coverage_report() {
+    uint64_t hit = 0;
+    for (uint8_t b : g_cov) hit += static_cast<uint64_t>(__builtin_popcount(b));
+    LOG_INFO("coverage", "%llu distinct lifted functions executed of %u in the table",
+             (unsigned long long)hit, image::function_count);
+}
+
+/* Emit the address of every function this run executed, one per line. That file is
+ * the keep-set for profile-driven dead-code elimination: feeding it back to the
+ * table generator removes the 92 % of the module the boot never reaches.
+ * A file, not an env var: getenv is inert under wasm, and this needs to leave the
+ * process. */
+void coverage_dump(const char* tag) {
+    (void)tag;
+    /* One line to stdout, prefixed so it can be sliced out of the boot log: the
+     * emscripten FS does not survive the process, and this profile has to. */
+    uint64_t n = 0;
+    std::fputs("COVERAGE-BEGIN\n", stdout);
+    for (uint32_t bit = 0; bit < sizeof(g_cov) * 8; bit++) {
+        if (!(g_cov[bit >> 3] & (1u << (bit & 7)))) continue;
+        std::fprintf(stdout, "%08x\n", bit << 2);
+        n++;
+    }
+    std::fputs("COVERAGE-END\n", stdout);
+    std::fflush(stdout);
+    LOG_INFO("coverage", "printed %llu addresses", (unsigned long long)n);
+}
+#endif
+
+bool has_code_at(uint32_t addr) { return lookup(addr) != nullptr; }
+
+/* The lifted function whose instruction range contains `addr`, or 0.
+ *
+ * has_code_at() answers a narrower question than a report needs: it asks for a
+ * function ENTRY, because that is what the dispatch table is keyed by. Every
+ * return address in the guest is therefore "not lifted", which is how Red Dead's
+ * SPURS abort reported the frame that raised it. Measured on that frame:
+ *
+ *     lr=0x3000c7e8 (not lifted)   but 0x3000c7e4 is "bl 0x3000fad0" inside
+ *                                  f_3000c790, whose span is 0x3000c790-0x3000c820
+ *
+ * The interval test is what turns that into "liblv2+0xc7e8, _sys_panic+0x58".
+ */
+uint32_t span_entry_at(uint32_t addr) {
+    if (!&image::function_span_count) return 0;
+    uint32_t lo = 0, hi = image::function_span_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        const image::FunctionSpan& s = image::function_spans[mid];
+        if (addr < s.lo) {
+            hi = mid;
+        } else if (addr > s.hi + 3) {
+            lo = mid + 1;
+        } else {
+            return s.entry;
+        }
+    }
+    return 0;
+}
+
 void link_variable_imports() {
     if (!&image::import_var_count || !&image::import_var_ref_count) return;
     if (!image::import_vars || !image::import_var_refs) return;
@@ -403,71 +470,6 @@ void link_variable_imports() {
                  written, written == 1 ? "" : "s", image::images[v.image].name);
         done[i] = 1;
     }
-}
-
-}
-
-#if defined(PS3BASE_COVERAGE) && PS3BASE_COVERAGE
-/* One bit per 4 bytes of guest text: a 64 MiB window covers every image. */
-uint8_t g_cov[0x10000000u / 4 / 8] = {};
-void coverage_report() {
-    uint64_t hit = 0;
-    for (uint8_t b : g_cov) hit += static_cast<uint64_t>(__builtin_popcount(b));
-    LOG_INFO("coverage", "%llu distinct lifted functions executed of %u in the table",
-             (unsigned long long)hit, image::function_count);
-}
-
-/* Emit the address of every function this run executed, one per line. That file is
- * the keep-set for profile-driven dead-code elimination: feeding it back to the
- * table generator removes the 92 % of the module the boot never reaches.
- * A file, not an env var: getenv is inert under wasm, and this needs to leave the
- * process. */
-void coverage_dump(const char* tag) {
-    (void)tag;
-    /* One line to stdout, prefixed so it can be sliced out of the boot log: the
-     * emscripten FS does not survive the process, and this profile has to. */
-    uint64_t n = 0;
-    std::fputs("COVERAGE-BEGIN\n", stdout);
-    for (uint32_t bit = 0; bit < sizeof(g_cov) * 8; bit++) {
-        if (!(g_cov[bit >> 3] & (1u << (bit & 7)))) continue;
-        std::fprintf(stdout, "%08x\n", bit << 2);
-        n++;
-    }
-    std::fputs("COVERAGE-END\n", stdout);
-    std::fflush(stdout);
-    LOG_INFO("coverage", "printed %llu addresses", (unsigned long long)n);
-}
-#endif
-
-bool has_code_at(uint32_t addr) { return lookup(addr) != nullptr; }
-
-/* The lifted function whose instruction range contains `addr`, or 0.
- *
- * has_code_at() answers a narrower question than a report needs: it asks for a
- * function ENTRY, because that is what the dispatch table is keyed by. Every
- * return address in the guest is therefore "not lifted", which is how Red Dead's
- * SPURS abort reported the frame that raised it. Measured on that frame:
- *
- *     lr=0x3000c7e8 (not lifted)   but 0x3000c7e4 is "bl 0x3000fad0" inside
- *                                  f_3000c790, whose span is 0x3000c790-0x3000c820
- *
- * The interval test is what turns that into "liblv2+0xc7e8, _sys_panic+0x58".
- */
-uint32_t span_entry_at(uint32_t addr) {
-    if (!&image::function_span_count) return 0;
-    uint32_t lo = 0, hi = image::function_span_count;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        const image::FunctionSpan& s = image::function_spans[mid];
-        if (addr < s.lo) {
-            hi = mid;
-        } else if (addr > s.hi + 3) {
-            lo = mid + 1;
-        } else {
-            return s.entry;
-        }
-    }
-    return 0;
 }
 
 }  // namespace ppu

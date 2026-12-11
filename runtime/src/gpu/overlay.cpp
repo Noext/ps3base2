@@ -40,9 +40,11 @@ namespace lv2 {
 uint64_t rsx_flip_count();
 uint64_t mem_used_bytes();
 uint64_t live_spu_groups();
-}  // namespace lv2
+bool live_spu_groups_try(uint64_t& out);
+}
 namespace guest {
 uint64_t live_threads();
+bool live_threads_try(uint64_t& out);
 }
 
 namespace gpu::overlay {
@@ -57,7 +59,27 @@ std::atomic<int> g_collect{0};
 
 __attribute__((noinline)) int seed() {
     const char* e = std::getenv("PS3BASE_FPS_OVERLAY");
-    if (!e) return 0;
+    if (!e) {
+        /* No environment: on a desktop nothing copies <GOWA_ROOT>/fps_overlay
+         * into it the way the UWP entry does, so the same file is read here.
+         * Without this, the pad chord said "saved" and the level was gone at
+         * the next launch. First digit only, same rule as the entry. */
+        const char* root = std::getenv("GOWA_ROOT");
+        if (!root || !*root) return 0;
+        std::string path(root);
+        if (path.back() != '\\' && path.back() != '/') path += '/';
+        path += "fps_overlay";
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return 0;
+        int lvl = 1;   /* present with no digit still means 1 */
+        for (int i = 0; i < 8; ++i) {
+            const int c = std::fgetc(f);
+            if (c == EOF) break;
+            if (c >= '0' && c <= '9') { lvl = c - '0'; break; }
+        }
+        std::fclose(f);
+        return std::min(lvl, 3);
+    }
     /* Compatibility: a file that exists but carries nothing means level 1, and
      * so does a non-numeric value. An explicit 0 is the off level, because the
      * levels are now a scale and "0" cannot mean "on". */
@@ -123,11 +145,10 @@ int level() { return current(); }
 
 void set_level(int lvl) {
     const int l = std::max(0, std::min(3, lvl));
-    static std::atomic<int> cleared{0};
-    if (l >= 3 && cleared.exchange(1) == 0) {
+    if (l >= 3) {
         /* The totals count only while level 3 collects, so they are totals
-         * SINCE LEVEL 3 and must start at zero the first time it is entered --
-         * otherwise the first run shows a snapshot of nothing. */
+         * SINCE LEVEL 3: every entry into 3 restarts them at zero, which is what
+         * the label on screen says. */
         t_draws = t_pipes = t_shaders = t_texb = t_bufb = 0;
         t_files = t_fileb = t_slowsc = t_texn = t_bufn = 0;
     }
@@ -262,6 +283,7 @@ const Glyph kGlyphs[] = {
     {'-', {0x0, 0x0, 0x7, 0x0, 0x0}}, {'+', {0x0, 0x2, 0x7, 0x2, 0x0}},
     {'>', {0x4, 0x2, 0x1, 0x2, 0x4}}, {'(', {0x1, 0x2, 0x2, 0x2, 0x1}},
     {')', {0x4, 0x2, 0x2, 0x2, 0x4}}, {'=', {0x0, 0x7, 0x0, 0x7, 0x0}},
+    {'#', {0x5, 0x7, 0x5, 0x7, 0x5}},
     {' ', {0x0, 0x0, 0x0, 0x0, 0x0}},
 };
 
@@ -422,9 +444,11 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
         last_flips = rate_flips = flips;
     }
     const uint64_t new_flips = flips > last_flips ? flips - last_flips : 0;
+    double interval_ms = 0.0;
     if (new_flips && !first) {
         const double dt = std::chrono::duration<double>(now - last_t).count();
-        frame_ms = dt * 1000.0 / double(new_flips);
+        interval_ms = dt * 1000.0;
+        frame_ms = interval_ms / double(new_flips);
         if (lvl >= 2 && frame_ms > 0.0) remember(frame_ms);
         last_flips = flips;
         last_t = now;
@@ -444,20 +468,36 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
      * stall -- the read_frame path is polled faster than the guest flips. */
     static Delta d;
     if (lvl >= 3 && new_flips) d = take_delta();
-    if (lvl >= 3 && new_flips && frame_ms > 50.0) {
-        char buf[192];
+    /* The trigger is the whole interval, not its mean: a 200 ms stall followed
+     * by nine fast frames has a mean of 25 ms, and gating on the mean made the
+     * stall disappear from the line that exists to name it. The line prints the
+     * interval and how many frames it held, so the two readings cannot be
+     * confused. */
+    if (lvl >= 3 && new_flips && interval_ms > 50.0) {
+        char buf[256];
         std::snprintf(buf, sizeof buf,
-                      "LVL %d SPIKE %.0fMS PIPE %llu SHAD %llu TEX %lluMB READ %llu/%lluMB DRAW %llu SC %llu #%u %lluUS",
-                      lvl, frame_ms,
+                      "LVL %d SPIKE %.0fMS/%lluF PIPE %llu SHAD %llu TEX %lluKB READ %llu/%lluKB DRAW %llu SC %llu #%u %lluUS",
+                      lvl, interval_ms, (unsigned long long)new_flips,
                       (unsigned long long)d.pipes, (unsigned long long)d.shaders,
-                      (unsigned long long)(d.texb >> 20), (unsigned long long)d.files,
-                      (unsigned long long)(d.fileb >> 20), (unsigned long long)d.draws,
+                      (unsigned long long)(d.texb >> 10), (unsigned long long)d.files,
+                      (unsigned long long)(d.fileb >> 10), (unsigned long long)d.draws,
                       (unsigned long long)d.slowsc, d.slow_n, (unsigned long long)d.slow_us);
         g_spike = buf;
         g_spike_ms = frame_ms;
     }
 
-    char lines[12][128];   /* level 3 uses eleven */
+    /* THR and SPUGRP come from mutex-protected registries. Taking those locks
+     * on the publish path can wait on a thread that is itself waiting for a
+     * frame -- the panel then stops the frames it is drawn into, which is what a
+     * black screen with sound looked like. try_lock: busy keeps the last value. */
+    static uint64_t thr = 0, grp = 0;
+    if (lvl >= 2) {
+        uint64_t v = 0;
+        if (guest::live_threads_try(v)) thr = v;
+        if (lv2::live_spu_groups_try(v)) grp = v;
+    }
+
+    char lines[12][128];   /* level 3 uses ten */
     int n = 0;
     const int ms = fps > 0.5 ? int(1000.0 / fps + 0.5) : 0;
     std::snprintf(lines[n++], sizeof lines[0], "FPS %d %dMS", int(fps + 0.5), ms);
@@ -473,29 +513,31 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
         std::snprintf(lines[n++], sizeof lines[0], "MIN %.0f AVG %.0f MAX %.0f MS",
                       g_window.empty() ? 0.0 : mn, avg, mx);
         std::snprintf(lines[n++], sizeof lines[0], "CPU %.0f%% THR %llu MEM %lluMB",
-                      cpu_percent(), (unsigned long long)guest::live_threads(),
+                      cpu_percent(), (unsigned long long)thr,
                       (unsigned long long)(lv2::mem_used_bytes() >> 20));
     }
     if (lvl >= 3) {
-        std::snprintf(lines[n++], sizeof lines[0], "DRAW %llu TOT %llu",
+        std::snprintf(lines[n++], sizeof lines[0], "DRAW %llu TOT %llu SINCE L3",
                       (unsigned long long)d.draws, (unsigned long long)t_draws.load());
-        std::snprintf(lines[n++], sizeof lines[0], "PIPE %llu/%llu SHAD %llu/%llu",
+        std::snprintf(lines[n++], sizeof lines[0], "PIPE %llu/%llu SHAD %llu/%llu %lluKW",
                       (unsigned long long)d.pipes, (unsigned long long)t_pipes.load(),
-                      (unsigned long long)d.shaders, (unsigned long long)t_shaders.load());
-        std::snprintf(lines[n++], sizeof lines[0], "TEX %llun %llu/%lluMB BUF %llun %llu/%lluMB",
-                      (unsigned long long)d.texn,
-                      (unsigned long long)(d.texb >> 20),
-                      (unsigned long long)(t_texb.load() >> 20),
-                      (unsigned long long)d.bufn,
-                      (unsigned long long)(d.bufb >> 20),
-                      (unsigned long long)(t_bufb.load() >> 20));
-        std::snprintf(lines[n++], sizeof lines[0], "READ %lluF %lluMB TOT %lluF SINCE L3",
-                      (unsigned long long)d.files, (unsigned long long)(d.fileb >> 20),
-                      (unsigned long long)t_files.load());
-        std::snprintf(lines[n++], sizeof lines[0], "SLOWSC %llu WORST #%u %lluUS",
-                      (unsigned long long)d.slowsc, d.slow_n, (unsigned long long)d.slow_us);
-        std::snprintf(lines[n++], sizeof lines[0], "SPUGRP %llu",
-                      (unsigned long long)lv2::live_spu_groups());
+                      (unsigned long long)d.shaders, (unsigned long long)t_shaders.load(),
+                      (unsigned long long)(c_shader_words.exchange(0) >> 10));
+        std::snprintf(lines[n++], sizeof lines[0], "TEX %lluN/%lluN %llu/%lluKB BUF %lluN/%lluN %llu/%lluKB",
+                      (unsigned long long)d.texn, (unsigned long long)t_texn.load(),
+                      (unsigned long long)(d.texb >> 10),
+                      (unsigned long long)(t_texb.load() >> 10),
+                      (unsigned long long)d.bufn, (unsigned long long)t_bufn.load(),
+                      (unsigned long long)(d.bufb >> 10),
+                      (unsigned long long)(t_bufb.load() >> 10));
+        std::snprintf(lines[n++], sizeof lines[0], "READ %lluF %lluKB TOT %lluF %lluKB",
+                      (unsigned long long)d.files, (unsigned long long)(d.fileb >> 10),
+                      (unsigned long long)t_files.load(),
+                      (unsigned long long)(t_fileb.load() >> 10));
+        std::snprintf(lines[n++], sizeof lines[0], "SLOWSC %llu/%llu WORST #%u %lluUS",
+                      (unsigned long long)d.slowsc, (unsigned long long)t_slowsc.load(),
+                      d.slow_n, (unsigned long long)d.slow_us);
+        std::snprintf(lines[n++], sizeof lines[0], "SPUGRP %llu", (unsigned long long)grp);
         const int fit = std::max(16, (int(w) - 16) / kAdvance);   /* 2*8 px padding */
         std::snprintf(lines[n++], sizeof lines[0], "%.*s",
                       std::min(120, fit),

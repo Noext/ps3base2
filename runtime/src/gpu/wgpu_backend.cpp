@@ -5267,6 +5267,11 @@ void capture_frame_for_host() {
                                 static_cast<const uint8_t*>(mapped) + size_t(y) * padded, row_bytes);
                 }
                 wgpuBufferUnmap(sl.buf);
+                /* The diagnostic panel is NOT painted here. This runs on the
+                 * game thread at a flip boundary; painting there added registry
+                 * locks to the publish path and the console stopped receiving
+                 * frames after ~420 of them (sound kept playing). It is painted
+                 * on the shell's copy, in ps3base_uwp_read_frame. */
                 std::lock_guard<std::mutex> lk(g_frame_mu);
                 g_frame_buf.swap(px);
                 g_frame_w = sl.w; g_frame_h = sl.h;
@@ -5424,12 +5429,10 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     }
     wgpuBufferUnmap(buf);
     wgpuBufferRelease(buf);
-    /* Levels 2 and 3 are the diagnostic PANEL. It is painted here, in the
-     * copied frame, because this is the only readback every platform goes
-     * through: the console pulls the published buffer, the desktop hands the
-     * same buffer to its window. Level 1 stays where it was, so no frame ever
-     * carries two counters on top of each other. */
-    if (gpu::overlay::level() >= 2) gpu::overlay::draw_frame(rgba.data(), width, height);
+    /* NOTE: the diagnostic panel is painted in capture_frame_for_host(), not
+     * here. read_frame() is a separate, direct readback used for captures and
+     * dumps; the frame that reaches a screen goes through the async publish
+     * ring, so painting here reached nothing. */
     /* 0.8.103.0 MESURE images differentes: hash FNV-1a du contenu relu par
      * read_frame (tous chemins). Compte les lectures dont le hash differe
      * du precedent; publie toutes les 1000. Mesure pure, aucun rendu change. */

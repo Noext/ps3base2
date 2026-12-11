@@ -47,9 +47,11 @@ namespace lv2 {
 uint64_t rsx_flip_count() { return 0; }
 uint64_t mem_used_bytes() { return 0; }
 uint64_t live_spu_groups() { return 0; }
+bool live_spu_groups_try(uint64_t& out) { out = 0; return true; }
 }  // namespace lv2
 namespace guest {
 uint64_t live_threads() { return 0; }
+bool live_threads_try(uint64_t& out) { out = 0; return true; }
 }  // namespace guest
 
 namespace {
@@ -108,6 +110,7 @@ int probe_seed(const char* value) {
     }
     if (pid == 0) {
         ::close(fd[0]);
+        set_env("GOWA_ROOT", nullptr);   /* otherwise a stale LocalState file decides the answer */
         set_env("PS3BASE_FPS_OVERLAY", value);
         const int l = gpu::overlay::level();
         const ssize_t n = ::write(fd[1], &l, sizeof l);

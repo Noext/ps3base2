@@ -447,4 +447,15 @@ uint64_t live_threads() {
     return g_threads.size();
 }
 
+/* Non-blocking variant for the overlay, which runs on the frame-publish path.
+ * A blocking lock there can wait on a thread that is itself waiting for a frame
+ * -- the panel then stops the very frames it is drawn into. False means "busy,
+ * keep the last value". */
+bool live_threads_try(uint64_t& out) {
+    if (!g_lock.try_lock()) return false;
+    out = g_threads.size();
+    g_lock.unlock();
+    return true;
+}
+
 }  // namespace guest

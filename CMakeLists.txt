@@ -304,7 +304,8 @@ file(READ "${PS3BASE_GENERATED_DIR}/table.cpp" PS3BASE_TABLE_TEXT)
 set(PS3BASE_IMAGE_OPT_DEFS "")
 foreach(pair "landmarks=PS3BASE_HAS_LANDMARKS"
              "function_spans=PS3BASE_HAS_FUNCTION_SPANS"
-             "inline_hook_sites=PS3BASE_HAS_INLINE_HOOK_SITES")
+             "inline_hook_sites=PS3BASE_HAS_INLINE_HOOK_SITES"
+             "import_var_count=PS3BASE_HAS_IMPORT_VARS")
     string(REPLACE "=" ";" _pair "${pair}")
     list(GET _pair 0 _sym)
     list(GET _pair 1 _def)
