@@ -320,5 +320,18 @@ le premier panneau (New Game) — scenes f001740 t131,6 a f002100 t140,4
 l'attract (le Cross arrive apres la fin du film, ou selectionne un
 mode qui relance l'attract) : le journal montre a nouveau 69/73.
 Aucun diff avec RPCS3 constate sur cet ecran : meme fond, meme menu.
+## 21. Fps propre en mouvement (2026-12-11, correction de la mesure Section 19 note)
+
+La premiere fenetre "propre" (4,88-5,46 flips/s) est invalide comme mesure
+en mouvement : PS3BASE_INPUT_CMD ne passe que par button_of dans
+load_command_queue, donc les lignes 'ly- 180000' etaient silencieusement
+jetees (queued 0) et Ratchet etait immobile. Les axes passent par
+axis_of via GOWA_AUTOPAD/PS3BASE_VPAD_SCRIPT applique dans fill().
+Run propre refait SANS dumps (0 'dumped surface'), meme trajectoire bouton,
+ly-@700:320 par GOWA_AUTOPAD : finished cutscene 892,3 s, puis flips/s sur
+fenetres de 30 s avec axe maintenu : 892-922 5,50 ; 900-930 6,16 ;
+920-950 7,41 ; 950-980 7,03 ; 980-1010 7,15 ; 1010-1040 7,12 ;
+1040-1070 6,44. Valeur centrale ~7,1 flips/s en deplacement avant continu.
+
 
 
