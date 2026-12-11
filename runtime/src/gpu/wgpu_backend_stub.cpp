@@ -23,8 +23,8 @@ void set_panel(void*) {}
 bool init(uint32_t, uint32_t) { return false; }
 void shutdown() {}
 void draw(const DrawInputs&) {}
-void clear(uint32_t, const float[4], float, uint32_t, uint32_t, bool, uint32_t,
-           uint32_t, uint32_t, uint32_t) {}
+void clear(uint32_t, const float[4], float, uint32_t, uint32_t, bool,
+           uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool) {}
 bool capture_ppm(const std::string&, uint32_t, uint32_t) { return false; }
 /* The rest of the header has to resolve too. Without the WebGPU backend there is
  * no surface, no frame and no readback, but a caller asking is not an error --

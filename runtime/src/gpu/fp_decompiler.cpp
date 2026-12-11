@@ -1,5 +1,6 @@
 #include "fp_decompiler.h"
 #include "vp_decompiler.h"
+#include "runtime/log.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -590,6 +591,13 @@ private:
             else if (std::strcmp(dbg, "color") == 0)
                 s << "    out_color0 = texture(tex7, in_tex0.zwzz.x);\n";
         }
+        /* 0.8.280.0: trace de la regle depth-replace, une fois par programme
+         * compile : bits FP_CONTROL 0xE, ecriture de r1, emission effective.
+         * C'est ce qui dit si un FP d'ombre peut encore forcer une profondeur. */
+        LOG_INFO("rsx", "fp depth: hash %016llx control 0x%x drepl %u writes_r1 %u fragdepth %u",
+                 static_cast<unsigned long long>(key_.hash), unsigned(key_.control),
+                 unsigned((key_.control >> 1) & 7u), unsigned(writes_r1_ ? 1u : 0u),
+                 unsigned(((key_.control & 0xE) && writes_r1_) ? 1u : 0u));
         if ((key_.control & 0xE) && writes_r1_) s << "    gl_FragDepth = r1.z;\n";
         s << "}\n";
         return s.s;

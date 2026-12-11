@@ -445,6 +445,7 @@ bool g_ready = false;
 bool g_trace = false;
 int g_trace_serial = 0;
 uint32_t g_frame_draw = 0;
+uint32_t g_frame_no_rsx = 0;   /* 0.8.285.0 sonde zeta: trame courante (g_frame_draw repart a 0) */
 struct VbCheck {
     uint32_t draw, attr, ea, size;
     uint64_t hash;
@@ -771,7 +772,7 @@ void wgpu_variant(ShaderStage stage, const std::string& glsl, Entry& e) {
     if (!wgpu::enabled() || !e.ok) return;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, stage, e.hash, "wgpu", glsl);  /* 0.8.281.0: tout dumper pour l'analyse des ombres */
     }
     std::vector<uint32_t> w;
     std::string wlog;
@@ -787,7 +788,7 @@ void finish_vp(VpEntry& e, const std::string& glsl) {
     std::string log;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, ShaderStage::Vertex, e.hash, "vk", glsl);
     }
     e.ok = compile_glsl(ShaderStage::Vertex, glsl, spirv, log);
     if (e.ok) {
@@ -803,7 +804,7 @@ void finish_fp(FpEntry& e, const std::string& glsl) {
     std::vector<uint32_t> spirv;
     if (const char* dir = std::getenv("PS3BASE_SHADER_DUMP")) {
         static std::atomic<int> n{0};
-        if (n.fetch_add(1) < 12) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
+        if (n.fetch_add(1) < 240) dump_shader_source(dir, ShaderStage::Fragment, e.hash, "vk", glsl);
     }
     std::string log;
     e.ok = compile_glsl(ShaderStage::Fragment, glsl, spirv, log);
@@ -1586,7 +1587,8 @@ void clear(uint32_t mask) {
             wgpu::clear(mask, cc, dz, z & 0xFF, c0->offset, c0->main,
                         up(w, c0->scale), up(h, c0->scale),
                         uint32_t(wgpu::format_for(int(c0->format))),
-                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0);
+                        depth ? uint32_t(wgpu::format_for(int(depth->format))) : 0,
+                        depth ? depth->offset : 0xFFFFFFFFu, depth && depth->main);
         } else {
             wgpu::clear(mask, cc, dz, z & 0xFF);
         }
@@ -4418,6 +4420,8 @@ bool draw() {
         win.topology = k.topology_class;
         win.depth_test = dtest;
         win.depth_write = dtest && R(DEPTH_MASK);
+        win.zeta_offset = depth ? depth->offset : 0xFFFFFFFFu;   /* 0.8.282.0 */
+        win.zeta_main = depth && depth->main;
         win.depth_compare = uint32_t(wgpu::compare_for(depth_op));
         /* 0.8.254.0: meme polygon offset que le vkCmdSetDepthBias Vulkan
          * (POLY_OFFSET_BIAS/SCALE sous POLY_OFFSET_FILL). Arrondi: WebGPU
@@ -4455,10 +4459,33 @@ bool draw() {
                 win.depth_compare != 8u && vp->hash != 0x1123da4b4ae7dbe3ull &&
                 po_seen.size() < 64 &&
                 po_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) {
-                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u",
+                /* 0.8.280.0: etat qui decide si l'ombre peut recouvrir un
+                 * objet debout -- depth replace du FP (control 0xE), alpha
+                 * test (discard), stencil RSX (non traduit cote WebGPU),
+                 * polygon offset. Journal seul. */
+                const uint32_t fpc = fp_key(fp->textures).control;
+                const uint32_t aref = R(ALPHA_REF);
+                float arf = 0.0f;
+                if (((R(SURFACE_FORMAT) >> 8) & 0xF) == 0xB) arf = half_to_float(uint16_t(aref));
+                else std::memcpy(&arf, &aref, 4);
+                LOG_INFO("rsx", "polyoffset vp %016llx fp %016llx idx %u fill %u bias %.6f scale %.6f depth test %u cmp %u mask %u | fpc 0x%x drepl %u | alpha %u func %u ref %.3f | stencil %u func 0x%x ref %u mask 0x%x wmask 0x%x | texmask 0x%x",
                          (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
                          unsigned(R(POLY_OFFSET_FILL)), double(RF(POLY_OFFSET_BIAS)), double(RF(POLY_OFFSET_SCALE)),
-                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)));
+                         unsigned(win.depth_test), unsigned(win.depth_compare), unsigned(R(DEPTH_MASK)),
+                         unsigned(fpc), unsigned((fpc >> 1) & 7u),
+                         unsigned(R(ALPHA_TEST_ENABLE)), unsigned(R(ALPHA_FUNC) & 7u), double(arf),
+                         unsigned(R(STENCIL_TEST_ENABLE)), unsigned(R(STENCIL_FUNC) & 7u), unsigned(R(STENCIL_REF)), unsigned(R(STENCIL_MASK)), unsigned(R(STENCIL_MASK) >> 24),
+                         unsigned(win.texture_mask));
+                /* 0.8.282.0: zeta reellement utilise (0xFFFFFFFF = aucune). */
+                {
+                    static std::set<std::pair<uint64_t, uint64_t>> z_seen;
+                    if (z_seen.size() < 32 && z_seen.insert(std::make_pair(uint64_t(vp->hash), uint64_t(fp->hash))).second) { }
+                    LOG_INFO("rsx", "zeta draw %u frame %u vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x pitch 0x%x deepth 0x%x",
+                             unsigned(draw_index), unsigned(g_frame_no_rsx),
+                             (unsigned long long)vp->hash, (unsigned long long)fp->hash, unsigned(win.index_count),
+                             unsigned(win.zeta_offset), unsigned(win.zeta_main ? 1 : 0), unsigned(depth ? depth->pitch : 0),
+                             unsigned(R(CONTEXT_DMA_ZETA)));
+                }
             }
         }
         /* The blend constant, in the same order the Vulkan path passes it to
@@ -4481,6 +4508,27 @@ bool draw() {
         win.target_height = up(h, ps);
         win.target_offset = colors.empty() ? 0 : colors[0]->offset;
         win.target_main = !colors.empty() && colors[0]->main;
+        /* 0.8.285.0 SONDE ZETA OPAQUE: les draws opaques de la scene (CJ)
+         * partagent-ils le zeta des ombres (0x114c000 sur 0xdc8000) ? Une
+         * ligne par couple (vp,fp), re-log si le zeta change. */
+        {
+            static std::map<std::pair<uint64_t, uint64_t>, uint32_t> zo_seen;
+            if (win.depth_write && !win.blend_enable && win.index_count > 40 &&
+                win.target_width == 1280 && win.target_height == 720 &&
+                win.target_offset == 0xdc8000u && win.zeta_offset != 0xFFFFFFFFu) {
+                const std::pair<uint64_t, uint64_t> key{uint64_t(vp->hash), uint64_t(fp->hash)};
+                const auto it = zo_seen.find(key);
+                if ((it == zo_seen.end() && zo_seen.size() < 64) ||
+                    (it != zo_seen.end() && it->second != win.zeta_offset)) {
+                    zo_seen[key] = win.zeta_offset;
+                    LOG_INFO("rsx", "zetaopaque draw %u frame %u vp %016llx fp %016llx idx %u zeta 0x%x zm 0x%x tgt 0x%x",
+                             unsigned(draw_index), unsigned(g_frame_no_rsx),
+                             (unsigned long long)vp->hash, (unsigned long long)fp->hash,
+                             unsigned(win.index_count), unsigned(win.zeta_offset),
+                             unsigned(win.zeta_main ? 1 : 0), unsigned(win.target_offset));
+                }
+            }
+        }
         /* 0.8.207.0: les TextureRegs des unites deja lues plus haut (meme
          * draw, meme etat de registres) sont reutilises ici au lieu d un
          * second texture_regs() par unite: un seul relevé de registres par
@@ -5339,6 +5387,7 @@ void frame_complete(bool all) {
 
 void frame_complete_body() {
     g_frame_draw = 0;
+    g_frame_no_rsx++;
     double compile_ms = std::chrono::duration<double, std::milli>(g_compile_frame.time).count();
     if (compile_ms > 4.0) {
         LOG_INFO("rsx", "compile stall %.1f ms (vp %u, fp %u, pipelines %u, %u deferred past the budget)", compile_ms, g_compile_frame.vp, g_compile_frame.fp, g_compile_frame.pipelines, g_compile_frame.deferred);

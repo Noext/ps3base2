@@ -221,6 +221,20 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         set_env(L"PS3BASE_DISC_DIR", writable_dir, L"disc");
         set_env_crt("PS3BASE_LOG_FILE", writable_dir, L"gowa.log");
         set_env_crt("PS3BASE_DISC_DIR", writable_dir, L"disc");
+        /* 0.8.281.0 SONDE OMBRES: dump de tous les shaders GLSL (VP/FP) dans
+         * <LocalState>\dumps pour analyser l'echantillonnage des ombres.
+         * Journal seul, aucun effet de rendu. */
+        {
+            /* Ecrit directement dans LocalState (existe deja) : pas de
+             * sous-dossier a creer sur la console. */
+            wchar_t dumps[260]{};
+            int p2 = 0;
+            for (; writable_dir[p2] && p2 < 259; ++p2) dumps[p2] = writable_dir[p2];
+            dumps[p2] = 0;
+            SetEnvironmentVariableW(L"PS3BASE_SHADER_DUMP", dumps);
+            char nd[260]; snprintf(nd, sizeof nd, "%ls", dumps);
+            _putenv_s("PS3BASE_SHADER_DUMP", nd);
+        }
         say("runtime: PS3BASE_LOG_FILE and PS3BASE_DISC_DIR pointed at the writable folder");
     }
     /* 0.8.246.0: identite du binaire en PREMIERE ligne de gowa.log. Le script
