@@ -1172,7 +1172,9 @@ static bool transwait_probe(ppu::Context& ctx) {
      * des wakes etait valide. */
     const uint32_t a4 = static_cast<uint32_t>(ctx.gpr[3]);
     const uint32_t fq = rd32(a4 + 24);
-    const int32_t gap = static_cast<int32_t>((rd32(fq + 4) - rd32(fq + 0)) >> 2);
+    static uint32_t s_obj = 0, s_file = 0, s_f0 = 0, s_f4 = 0;
+    s_obj = a4; s_file = fq; s_f0 = rd32(fq + 0); s_f4 = rd32(fq + 4);
+    const int32_t gap = static_cast<int32_t>((s_f4 - s_f0) >> 2);
     struct WKey { int sec; int32_t gap; bool operator<(WKey const& o) const { return std::tie(sec,gap) < std::tie(o.sec,o.gap); } };
     static std::map<WKey,unsigned long long> agg;
     static std::mutex agg_m;
@@ -1183,7 +1185,7 @@ static bool transwait_probe(ppu::Context& ctx) {
     while (last_sec < sec) {
         for (auto& [kk,vv] : agg) {
             if (kk.sec == last_sec)
-                LOG_INFO("transwait", "sec=%d gap=%d n=%llu", kk.sec, kk.gap, vv);
+                LOG_INFO("transwait", "sec=%d gap=%d n=%llu obj=0x%08x file=0x%08x f0=0x%08x f4=0x%08x", kk.sec, kk.gap, vv, s_obj, s_file, s_f0, s_f4);
         }
         for (auto it = agg.begin(); it != agg.end(); ) {
             if (it->first.sec <= last_sec) it = agg.erase(it); else ++it;
