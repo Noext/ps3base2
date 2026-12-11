@@ -1374,3 +1374,23 @@ Captures ouvertes :
 
 C'est la preuve que le réglage d'affichage est commun au runtime, changé à chaud
 par la manette, et persisté dans le fichier — pas une condition par jeu.
+
+### La DLL de HEAD joue : capture en jeu avec l'overlay
+
+La DLL `87c793b2` (build de `50eeb8da`, wgpu importé) a été déployée puis poussée
+jusqu'au monde par trois pressions `vpad` (`cross@1:0.6`, `cross@1:0.8`, `cross@1:0.8`),
+et la capture ouverte le montre :
+
+```
+$ md5sum /tmp/unif/preuve/console-head-87c793b2-en-jeu.png
+9dc282e8530ec1c33671540958203aa3        (2 012 764 o, 1920x1080)
+```
+
+Image : Carl Johnson de dos dans l'allée de Grove Street (murs de briques, palmiers,
+ciel d'après-midi), HUD complet — `07:52`, `$350`, barre de vie, icône de poing,
+radar avec le marqueur `CJ`, vélo contre le mur — **et le panneau niveau 2 en haut à
+gauche** : `FPS 30 34MS`, `MIN 33 AVG 34 MAX 36 MS`, `CPU 281% THR 16 MEM 70MB`,
+avec le graphe des temps de trame en jaune (34 ms ≈ 30 fps).
+
+C'est le premier en-jeu obtenu avec un binaire dont la provenance est un commit de
+`unifie` (`50eeb8da`), et non un ancêtre.
