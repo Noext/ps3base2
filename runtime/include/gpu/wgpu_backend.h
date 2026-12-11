@@ -175,9 +175,10 @@ struct DrawInputs {
      * the draw did not set is bound to the magenta dummy -- measured need, the
      * world came out uniformly magenta with no stand-in in use. */
     uint32_t fp_texture_mask = 0;
-    /* Values the RSX shader multiplies its texture coordinates by; part of the
-     * fragment uniform block, kept here so the sampler state can use them. */
-    float texture_scale[16] = {};
+    /* 0.8.209.0: ancien champ texture_scale retire. Il etait rempli a
+     * chaque draw mais jamais lu par le backend (remplissage retire en
+     * 0.8.208); les echelles texture voyagent dans fs.texscale du bloc
+     * FragmentState (binding 3). */
 
     /* Pipeline state, already reduced by the Vulkan path's PipelineKey. */
     uint32_t color_format = 0;   /* WGPUTextureFormat */
