@@ -41,7 +41,14 @@ LV2_SYSCALL(25, sys_process_get_sdk_version) {
 
 LV2_SYSCALL(30, _sys_process_get_paramsfo) {
     uint32_t buf = u32arg(ctx, 0);
+    /* The SFO this answers from is the same one cellGameBootCheck reads: for a
+     * PSN title there is no disc, so the disc SFO is empty and the patch SFO is
+     * the game's own. Measured on R&C 2: this returned CELL_ENOENT four times at
+     * boot while cellGameBootCheck answered CATEGORY 'HG', dir 'NPUA80644' from
+     * the patch SFO in the same run. libsysmodule probes it, gets nothing, and
+     * the title carries on with an identity it was never given. */
     std::string id = vfs::disc_sfo().str("TITLE_ID");
+    if (id.empty()) id = vfs::patch_sfo().str("TITLE_ID");
     if (id.empty()) return CELL_ENOENT;
     pgw::fill(buf, 0, 0x40);
     pgw::write(buf + 1, id.data(), id.size() < 9 ? id.size() : 9);
