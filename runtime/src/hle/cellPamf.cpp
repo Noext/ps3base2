@@ -268,6 +268,113 @@ HLE_FUNC(cellPamf, cellPamfReaderGetPresentationEndTime) {
     ret(ctx, 0);
 }
 
+/* cellPamfReaderGetStreamInfo( pSelf, pInfo, size ) -> s32.
+ * Fiche 4.6, reference :1108-1348: one structure per stream type, written FIELD
+ * BY FIELD -- the padding bytes the caller seeded are left as they were, which
+ * is why there is no memset here. Guards: size below the structure's size is
+ * INVALID_ARG, and USER_DATA has no structure at all.
+ *
+ * CellPamfAvcInfo 0x20, CellPamfM2vInfo 0x18, audio structures 8 bytes. */
+HLE_FUNC(cellPamf, cellPamfReaderGetStreamInfo) {
+    const uint32_t self = a32(ctx, 0), info = a32(ctx, 1), size = a32(ctx, 2);
+    if (!self || !vm::range_mapped(self, READER_SIZE)) return ret(ctx, PAMF_INVALID_ARG);
+    if (!info) return ret(ctx, PAMF_INVALID_ARG);
+    const uint32_t stream = vm::read32(self + R_STREAM);
+    if (!stream || !vm::range_mapped(stream, STREAM_SIZE)) return ret(ctx, PAMF_INVALID_PAMF);
+    const uint8_t* p = vm::ptr(stream);
+    uint8_t type = 0, ch = 0;
+    if (!stream_type_and_channel(p[STREAM_CODING_TYPE], p[STREAM_ID], p[STREAM_PRIVATE_ID], &type, &ch))
+        return ret(ctx, PAMF_INVALID_PAMF);
+    if (!vm::range_mapped(info, size)) return ret(ctx, PAMF_INVALID_ARG);
+    const uint8_t* d = p + 0x10;   /* PamfStreamHeader::data[32] */
+
+    switch (type) {
+    case 0: {   /* AVC */
+        if (size < 0x20) return ret(ctx, PAMF_INVALID_ARG);
+        const uint8_t flags = d[2];
+        const bool vsi = (flags >> 6) & 1;
+        vm::ptr(info)[0x00] = d[0];
+        vm::ptr(info)[0x01] = d[1];
+        vm::ptr(info)[0x02] = static_cast<uint8_t>(flags >> 7);
+        vm::ptr(info)[0x03] = static_cast<uint8_t>(vsi ? 1 : 0);
+        /* frameRateInfo is (x2 & 0x0f) - 1 for AVC: the console's off-by-one. */
+        vm::ptr(info)[0x04] = static_cast<uint8_t>((flags & 0x0f) - 1);
+        vm::ptr(info)[0x05] = d[3];
+        const bool sar = d[3] == 0xff;
+        vm::write16(info + 0x06, sar ? vm::read16(stream + 0x10 + 4) : 0);
+        vm::write16(info + 0x08, sar ? vm::read16(stream + 0x10 + 6) : 0);
+        vm::write16(info + 0x0A, static_cast<uint16_t>(d[8] * 16));
+        vm::write16(info + 0x0C, static_cast<uint16_t>(d[9] * 16));
+        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 10));
+        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 12));
+        vm::write16(info + 0x12, vm::read16(stream + 0x10 + 14));
+        vm::write16(info + 0x14, vm::read16(stream + 0x10 + 16));
+        const uint8_t x14 = d[14];
+        vm::ptr(info)[0x16] = static_cast<uint8_t>(vsi ? (x14 >> 5) : 0);
+        vm::ptr(info)[0x17] = static_cast<uint8_t>(vsi ? ((x14 >> 4) & 1) : 0);
+        vm::ptr(info)[0x18] = static_cast<uint8_t>(vsi ? d[15] : 0);
+        vm::ptr(info)[0x19] = static_cast<uint8_t>(vsi ? d[16] : 0);
+        vm::ptr(info)[0x1A] = static_cast<uint8_t>(vsi ? d[17] : 0);
+        const uint8_t x18 = d[18];
+        vm::ptr(info)[0x1B] = static_cast<uint8_t>(x18 >> 7);
+        vm::ptr(info)[0x1C] = static_cast<uint8_t>((x18 >> 6) & 1);
+        vm::ptr(info)[0x1D] = static_cast<uint8_t>((x18 >> 4) & 3);
+        vm::ptr(info)[0x1E] = static_cast<uint8_t>(x18 & 3);
+        vm::ptr(info)[0x1F] = d[19];
+        break;
+    }
+    case 1: {   /* M2V: same shape, frameRateInfo WITHOUT the minus one */
+        if (size < 0x18) return ret(ctx, PAMF_INVALID_ARG);
+        const uint8_t flags = d[2];
+        const uint8_t pli = d[0];
+        vm::ptr(info)[0x00] = static_cast<uint8_t>(pli == 0x44 ? 3 : pli == 0x48 ? 1 : 0xFF);
+        vm::ptr(info)[0x01] = static_cast<uint8_t>(flags >> 7);
+        const bool vsi = (flags >> 6) & 1;
+        vm::ptr(info)[0x02] = static_cast<uint8_t>(vsi ? 1 : 0);
+        vm::ptr(info)[0x03] = static_cast<uint8_t>(flags & 0x0f);
+        vm::ptr(info)[0x04] = d[3];
+        const bool sar = d[3] == 0xff;
+        vm::write16(info + 0x06, sar ? vm::read16(stream + 0x10 + 4) : 0);
+        vm::write16(info + 0x08, sar ? vm::read16(stream + 0x10 + 6) : 0);
+        vm::write16(info + 0x0A, static_cast<uint16_t>(d[8] * 16));
+        vm::write16(info + 0x0C, static_cast<uint16_t>(d[9] * 16));
+        vm::write16(info + 0x0E, vm::read16(stream + 0x10 + 10));
+        vm::write16(info + 0x10, vm::read16(stream + 0x10 + 12));
+        const uint8_t x14 = d[14];
+        vm::ptr(info)[0x12] = static_cast<uint8_t>(vsi ? (x14 >> 5) : 0);
+        vm::ptr(info)[0x13] = static_cast<uint8_t>(vsi ? ((x14 >> 4) & 1) : 0);
+        vm::ptr(info)[0x14] = static_cast<uint8_t>(vsi ? d[15] : 0);
+        vm::ptr(info)[0x15] = static_cast<uint8_t>(vsi ? d[16] : 0);
+        vm::ptr(info)[0x16] = static_cast<uint8_t>(vsi ? d[17] : 0);
+        break;
+    }
+    case 2:     /* ATRAC3+ */
+    case 3:     /* LPCM */
+    case 4: {   /* AC3: sampling frequency is a CODE, not Hz */
+        if (size < 8) return ret(ctx, PAMF_INVALID_ARG);
+        vm::write32(info + 0x00, vm::read32(stream + 0x10) & 0x0f);
+        vm::ptr(info)[0x04] = static_cast<uint8_t>(d[4] & 0x0f);
+        if (type == 3) vm::write16(info + 0x06, static_cast<uint16_t>(vm::read16(stream + 0x10 + 6) >> 6));
+        break;
+    }
+    case 5:     /* USER_DATA */
+    case 9:
+        return ret(ctx, PAMF_INVALID_ARG);
+    case 6: {   /* PSMF_AVC: two u16 */
+        if (size < 4) return ret(ctx, PAMF_INVALID_ARG);
+        vm::write16(info + 0, vm::read16(stream + 0x10));
+        vm::write16(info + 2, vm::read16(stream + 0x12));
+        break;
+    }
+    default:    /* PSMF audio: two u8 */
+        if (size < 2) return ret(ctx, PAMF_INVALID_ARG);
+        vm::ptr(info)[0] = d[0];
+        vm::ptr(info)[1] = d[1];
+        break;
+    }
+    ret(ctx, 0);
+}
+
 /* --- the calls this module does not implement yet -----------------------
  * GetStreamInfo copies a different structure per stream type (240 lines in the
  * reference) and the seven remaining NIDs are outside what our four ports
@@ -283,7 +390,6 @@ constexpr int32_t PAMF_ENOSYS = static_cast<int32_t>(0x80010003);
     }                                                                          \
     static hle::Reg pamf_reg_##export("cellPamf", #export, pamf_refuse_##export)
 
-PAMF_REFUSAL(cellPamfReaderGetStreamInfo);
 PAMF_REFUSAL(cellPamfVerify);
 PAMF_REFUSAL(cellPamfGetHeaderSize2);
 PAMF_REFUSAL(cellPamfReaderGetNumberOfSpecificStreams);

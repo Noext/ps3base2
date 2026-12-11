@@ -117,6 +117,8 @@ int main() {
           "a null pSize still validates and answers CELL_OK");
 
     /* ---- 6. ReaderInitialize + the stream table ------------------------- */
+    uint32_t stream = 0;
+    uint32_t self = 0;
     {
         /* A minimal but structurally exact header: seq at 0x50, one period at
          * 0x72, one group at 0x84, one AVC stream at 0x8A. */
@@ -124,13 +126,13 @@ int main() {
         vm::ptr(hdr + 0x50)[0x21] = 1;                 /* grouping_period_num */
         vm::ptr(hdr + 0x50 + 0x22)[0x11] = 1;          /* period: group_num */
         vm::ptr(hdr + 0x50 + 0x22 + 0x12)[0x05] = 1;   /* group: stream_num */
-        const uint32_t stream = hdr + 0x50 + 0x22 + 0x12 + 0x06;
+        stream = hdr + 0x50 + 0x22 + 0x12 + 0x06;
         vm::ptr(stream)[0x00] = 0x1b;                  /* coding_type AVC */
         vm::ptr(stream)[0x04] = 0xE2;                  /* stream_id: channel 2 */
         vm::write16(hdr + 0x50 + 0x0C, 0);             /* end_pts_high */
         vm::write32(hdr + 0x50 + 0x10, 0x12345678);    /* end_pts_low */
 
-        const uint32_t self = vm::alloc(vm::Region::Stack, 0x100, 0x10);
+        self = vm::alloc(vm::Region::Stack, 0x100, 0x10);
         std::memset(vm::ptr(self), 0xEE, 0x100);
         CHECK(low32(call(ctx, hle::hle_cellPamf_cellPamfReaderInitialize, self, hdr, 5 * 0x800, 0)) == 0,
               "ReaderInitialize(attribute 0) -> CELL_OK");
