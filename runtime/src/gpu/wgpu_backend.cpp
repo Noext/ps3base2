@@ -3837,7 +3837,7 @@ void draw(const DrawInputs& in) {
      * stops emitting while every other host call still looks healthy -- measured
      * exactly like that on the console (last submit at 97.9 s, process alive and
      * silent for 20 s, then "Parent device is lost"). Observation must never wait. */
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     WGPURenderPipeline p = pipeline_for(in);
     /* COMPOSITE MODULE PROBE (log only). Guards the two ways the trivial
      * magenta fragment shader (vec4f(1,0,1,1), PS3BASE_WGPU_TRIVIAL_FS) could
@@ -3982,7 +3982,7 @@ void draw(const DrawInputs& in) {
                      v4(3,0).c_str(), v4(3,1).c_str(), v4(3,2).c_str(), v4(3,3).c_str(), fc.c_str());
         }
     }
-    const auto t1 = std::chrono::steady_clock::now();
+    const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     begin_pass();
     if (!g.pass) return;
     wgpuRenderPassEncoderSetPipeline(g.pass, p);
@@ -4060,7 +4060,7 @@ void draw(const DrawInputs& in) {
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
         if (src) s.upload_bytes += bytes;
     }
-    const auto t2 = std::chrono::steady_clock::now();
+    const auto t2 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     {
         WGPUBuffer ib = nullptr;
         uint64_t ioff = 0;
@@ -4078,14 +4078,14 @@ void draw(const DrawInputs& in) {
         std::chrono::steady_clock::time_point tlast = std::chrono::steady_clock::now();
     };
     static DrawProfTailState prof;
-    const auto t3 = std::chrono::steady_clock::now();
+    const auto t3 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     if (ledger_probe_on) lg_pre_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t0 - lg_entry).count()), std::memory_order_relaxed);
     if (ledger_probe_on) lg_prof_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t3 - t0).count()), std::memory_order_relaxed);
     auto ms_tail = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-    prof.tb += ms_tail(t0, t1);   /* pipeline lookup */
-    prof.tv += ms_tail(t1, t2);   /* bind group + vertex uploads */
-    prof.ti += ms_tail(t2, t3);   /* index upload */
-    prof.n++;
+    if (ledger_probe_on) prof.tb += ms_tail(t0, t1);   /* pipeline lookup */
+    if (ledger_probe_on) prof.tv += ms_tail(t1, t2);   /* bind group + vertex uploads */
+    if (ledger_probe_on) prof.ti += ms_tail(t2, t3);   /* index upload */
+    if (ledger_probe_on) prof.n++;  /* 0.8.215.0 */
 
     /* Probe of the per-draw state the mirror itself applies. Measured context: the
      * Linux+Vulkan path renders the SAME draws into a 98.8% non-black surface,
@@ -4115,7 +4115,7 @@ void draw(const DrawInputs& in) {
         if (!bind_for(in)) return;
     }
     const auto t_bind_end = std::chrono::steady_clock::now();  /* 0.8.132.0 sonde tail */
-    prof.ttail_bind += ms_tail(t3, t_bind_end);  /* 0.8.132.0: probe + bind_for */
+    if (ledger_probe_on) prof.ttail_bind += ms_tail(t3, t_bind_end);  /* 0.8.132.0: probe + bind_for */
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
      * (VK_DYNAMIC_STATE_*), so the pipeline does not carry them and the mirror
      * has to set them per draw. None of the three was set before: the viewport
@@ -4142,7 +4142,7 @@ void draw(const DrawInputs& in) {
     }
 
     const auto t4 = std::chrono::steady_clock::now();
-    prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
+    if (ledger_probe_on) prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
     {
         static double td = 0;
@@ -4162,8 +4162,8 @@ void draw(const DrawInputs& in) {
         const auto t_end = std::chrono::steady_clock::now();
         if (ledger_probe_on) lg_tail_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t_end - t3).count()), std::memory_order_relaxed);
         lg_after_tail = t_end;
-        prof.ttail += ms_tail(t3, t_end);
-        prof.ttail_enc += ms_tail(t4, t_end);  /* 0.8.132.0: DrawIndexed + compteurs */
+        if (ledger_probe_on) prof.ttail += ms_tail(t3, t_end);  /* 0.8.215.0 */
+        if (ledger_probe_on) prof.ttail_enc += ms_tail(t4, t_end);  /* 0.8.132.0: DrawIndexed + compteurs */
         if (ms_tail(prof.tlast, t_end) > 3000.0 && prof.n) {
             LOG_INFO("wgpu", "drawprof %llu draws: pipeline %.3f ms, bind+vert %.3f ms, index %.3f ms, tail-after-index %.3f ms (per draw) [tail: bind %.3f blend %.3f enc %.3f]",
                      (unsigned long long)prof.n, prof.tb / double(prof.n), prof.tv / double(prof.n),
