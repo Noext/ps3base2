@@ -4556,3 +4556,53 @@ Verification avant installation (chaque version, dans le bac) : `build_rc=0`,
 precedent, entree `libstdc%2B%2B-6.dll` unique dans le paquet signe (voir 5.107), donnees du
 jeu verifiees par GET avant/apres (voir 5.105/5.108).
 
+### 5.111 Retour image TV (11 decembre 2026) : rouge prouve, quad en crash, canaux DXGI (0.8.221 a 0.8.225)
+
+Retour Maxime devant la TV sur la 0.8.206/0.8.224 : « le jeu tourne a 27 fps mais ABSOLUMENT
+TOUT est glitche » -- photo : image dans un rectangle ~2/3 d ecran en haut a gauche sur fond
+bleu, CJ peau bleue/jean brun, sol/route blanc-beige uni, curseur rond console visible,
+sous-titres un peu abimes. La vitesse (~28/s) est suffisante : priorite image, une correction
+a la fois, chacune verifiee sur capture en jeu ET en mouvement (regle ajoutee apres coup :
+les mesures de vitesse nocturnes etaient faites CJ immobile, scene figee).
+
+- **Reproduction mouvement 0.8.206 (avant toute retouche)** : licences/cartes saines, rue avec
+  HUD, geometrie coherente entre captures espacees de 2 s ; aucun saut/scintillement/object aux
+  mauvaises places observe. Defauts constants = ceux de la photo (corner, R/B inverse, sol
+  clair uniforme, curseur). La pile 207-219 a ete STOPPEE sur ce retour (jamais installee).
+- **a1) Test isole rouge 0.8.222 -- PROUVE** : swapchain 1920x1080, RTV cree a chaque trame
+  depuis le back buffer courant (GetBuffer, FLIP_SEQUENTIAL : jamais de RTV conserve),
+  ClearRenderTargetView rouge uni, Present1. Capture portail 1920x1080 entierement rouge
+  (255,0,0 verifie au pixel + image ouverte). La chaine RTV->Present 1080p fonctionne ; le
+  noir historique 0.8.122-0.8.128 ne venait pas d elle.
+- **a2) Quad echantillonnant 0.8.223 -- RETIRE, crash reproductible** : blobs VS/PS compiles
+  non nuls journalises (580/644 o), RTV ok, fs=1, srv=1, back 1920x1080 dans grove-start.log,
+  viewport 1920x1080, OMSetRenderTargets juste avant Draw(3). Malgre tout le processus
+  disparait en ~3 s a chaque lancement (licence figee sur DevHome en capture puis plus aucun
+  Grove ; relance : meme issue, prouvee deux fois). Le draw fullscreen tue le processus sur
+  cette console. **Prochaine etape avant de retenter le plein ecran** : recuperer le rapport
+  WER du crash 0.8.223 via le portail (`/api/wer/reports`, `/api/wer/report/files`,
+  `/api/wer/report/file` ; dumps `/api/debug/dump/usermode/dumps`, activables par
+  `/api/debug/dump/usermode/crashcontrol`) pour nommer code d exception / module fautif /
+  adresse au lieu de deviner. En attendant : image en coin conservee (0.8.224 = contenu 206).
+- **b) Ordre des canaux 0.8.225 (committe, mesure interrompue par l arret du harnais)** : le
+  readback runtime est BGRA brut (memcpy depuis la cible BGRA8Unorm ; en 0.8.115 le scaler CPU
+  de la coquille faisait l echange 2,1,0 vers le back buffer BGRA). Le chemin GPU 0.8.121 a
+  supprime cet echange -> CJ bleu/jean brun. Correction retenue PAR LE FORMAT (cout nul, pas
+  de scaler CPU pixel-par-pixel) : swapchain + staging + texture source en
+  DXGI_FORMAT_R8G8B8A8_UNORM, memes octets uploades sans les toucher (CopyResource exige le
+  meme format des deux cotes) ; le GPU interprete les octets BGRA comme RGBA. Base restauree
+  saine a0afdbb3 (0.8.186 corner + sonde couture), pas la source quad 0.8.221-223. Paquet signe
+  en bac `010263e7...` (Grove `104afee1...`), installe par-dessus le 224 le 11 decembre
+  (lance bac 07:07, PID 5496, EBOOT 8111224 avant/apres) ; captures boot/jeu prises mais
+  **non ouvertes/verifiees au moment de l arret** (fenetres journal licence 58,9-60/s, pas le
+  regime jeu). A rouvrir en premier au redemarrage : `/tmp/couleur225_jeu1.png` (bac
+  `/workspace/uwpx/couleur225_jeu*.png`) + fenetres jeu alignees, CJ/murs/ciel vs PC, images/s
+  ~inchagees attendues.
+- **c/d restants** : curseur (CoreWindow PointerCursor = null, jamais cable : l ancien
+  commentaire citait une API inexistante sur SwapChainPanel) ; sol/route blanc-beige uni
+  (rendu du sol/terrain, puis textures R/B restantes comparees au PC Windows).
+- **Arret harnais (11 decembre)** : runs/serveurs arretes proprement (mes 8890/8831 libres,
+  aucun bac supprime), `/tmp/shell` nettoye sur accord (6,9 Go -> 234 Mio ; gardes 0.8.115
+  + 0.8.183 + 0.8.185). Prochaine etape unique : rouvrir les captures 225, trancher garde/retire,
+  puis (c) curseur, puis (d) sol ; le plein ecran seulement apres le rapport WER.
+
