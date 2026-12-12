@@ -26,7 +26,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V6 | chunk de submit 400 → 1600 (moins de flushs que V3) | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` build-id `b4d4af04-2026-12-12` (branche `perf/chunk1600`) | à tester |
 | V7 | threads de décodage 3 → 8 | texthreads | dispatché | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | dispatché | — |
-| V9 | création asynchrone des pipelines (`wgpuDeviceCreateRenderPipelineAsync`) | asyncpipe | **DLL prête** NAS `_candidates/gta/asyncpipe-1931.dll` md5 `32e5ba46…` (63 584 768 o, `.text 0x39e02c0`), build-id `asyncpipe-1931`, commit `698af0d8`, GCC 14-posix, imports identiques à `flipdecouple-1656` (+async), préflight OK | à tester |
+| V9 | création asynchrone des pipelines (`wgpuDeviceCreateRenderPipelineAsync`) | asyncpipe | **DLL prête** NAS `_candidates/gta/asyncpipe-posix-2043.dll` md5 `1b8589ed…` (63 584 768 o), build-id `asyncpipe-posix-2043`, commit `698af0d8`, GCC 14-posix (toolchain posix explicite, bac neuf `asyncpipe-posix`), 12/12 DLL KERNEL32=77, seul ajout `wgpuDeviceCreateRenderPipelineAsync`, préflight OK ; remplace `asyncpipe-1931` (même code) et `asyncpipe-1837` win32 refusée (ne pas tester) | à tester |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
