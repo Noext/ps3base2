@@ -23,6 +23,11 @@ Les `slowframe` (29 dans la fenêtre) ont un gap médian de 53,7 ms, un `draw`
 médian de 23,6 ms et 938 à 1 161 draws. Le mirror est stable à 16–17 µs/draw
 (14 en fin de course quand les draws se raréfient).
 
+**Quantification par vblanks.** La référence tient le palier **2 vblanks** :
+92 % des trames à 2 vb, 8 % à 3, p50 38,0 ms, p99 49,8 ms, coût par draw
+22,7 µs. Le palier passe à 3 vblanks (49,2 ms) dès que `draw` dépasse
+**~26,5 ms**.
+
 ## `base76` — 22,5 fps, 44,4 ms/image
 
 | étage | mesure |
@@ -33,10 +38,14 @@ médian de 23,6 ms et 938 à 1 161 draws. Le mirror est stable à 16–17 µs/dr
 | draws/frame | 883–1 560, médiane **1 497** |
 | FIFO busy | 71 % |
 | slowframes (>50 ms, fenêtre) | **231** (réf. 29 ; max 123 ms) |
+| trames à 2 / 3 / ≥4 vblanks | **31 / 68 / 1 %** (réf. 92 / 8 / 0) |
+| coût par draw | 22,2 µs (réf. 22,7 : identique) |
 
-Le mirror Xbox n'a pas bougé (14–16 vs 16–18) ; le `before mirror` a régressé de
-3 µs/draw (~3 ms/image), les draws/frame passent de 1 080 à 1 255 et les
-slowframes de 29 à 231 : c'est cette accumulation qui fait perdre 4 fps. Le gain VM
+Le mirror Xbox n'a pas bougé (14–16 vs 16–18) et le coût par draw est identique
+(22,2 vs 22,7 µs) ; ce sont **les draws/frame (1 037 → 1 203, +16 %)** qui
+portent le `draw` de 23,5 à 26,2 ms et font franchir la falaise des 26,5 ms :
+68 % des trames passent à 3 vblanks. Décomposition de l'écart de 6,07 ms :
+**+3,24 ms de draw (53 %) + 2,83 ms de vblank (47 %)**. Le gain VM
 (present/submit 10–19 → 0,25 µs) ne se transpose pas : sur Xbox `present`
 valait déjà 0,00 ms.
 
