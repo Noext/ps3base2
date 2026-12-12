@@ -23,7 +23,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
 | V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | dispatché | — |
 | V5 | réduction du `record` (levier médiane) | record | à dispatcher après diagnostic | — |
-| V7 | threads décodage textures 3 → 8 (`GOWA_TEXTURE_THREADS`) | texthreads | **DLL prête** `texthreads-1811` md5 `fdb55195…` (NAS `_candidates/gta/`) | à tester |
+| V7 | threads décodage textures 3 → 8 (`GOWA_TEXTURE_THREADS`) | texthreads | rebuild posix `texthreads-1919` en cours (remplace `texthreads-1811` win32, ne pas tester) | à tester |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
