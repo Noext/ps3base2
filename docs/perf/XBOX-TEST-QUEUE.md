@@ -87,3 +87,15 @@ Une DLL n'entre dans la file que si le sous-agent qui la livre fournit :
 
 Chemin : `//192.168.100.100/xbox-dev/_candidates/gta/<build-id>.dll(.json)`.
 Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→jeu en flux).
+
+## File posix prête (12/12 20:25)
+
+| build-id | md5 | taille | levier | statut |
+|---|---|---|---|---|
+| `witness-1950` | `078a9bb5…` | 63 578 112 | témoin c36ba73b sans patch | smoke 3 min en file |
+| `chunk800-1807` | `1ca387d1…` | 63 578 624 | chunk 800 | prête |
+| `interleave-1720` | `5edcf7f7…` | 63 587 840 | cache interleave | prête |
+| `texthreads-1919` | `c4aa47fc…` | 63 579 136 | 8 threads décodage | prête |
+| `vtxoffload-1916` | `17e72927…` | 63 583 232 | décodage vertex déporté | prête |
+| `fifoaffinity-1918` | `e1b2c015…` | 63 580 160 | affinité FIFO | prête |
+| `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié |
