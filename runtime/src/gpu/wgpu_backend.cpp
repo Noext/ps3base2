@@ -1677,20 +1677,34 @@ static bool live_shares_target(const PassKey& a, const PassKey& b) {
  * draw1(A)->draw2(B)->draw3(A) executerait draw3 avant draw2. Cas chaud
  * (cibles distinctes): aucun partage, aucun flush -- le gain est conserve. */
 static void live_ensure_order_ready(const PassKey& pk, uint64_t seq) {
-    std::vector<PassKey> flush;
+    /* passeover: tableau fixe (les passes vivantes d'un segment tiennent
+     * dans quelques entrees; repli vector au-dela). Aucune allocation sur
+     * le chemin chaud d'un draw a cible distincte (cas commun: rien a
+     * soumettre, on ne fait que lire la map). */
+    PassKey buf[16];
+    uint32_t n = 0;
+    std::vector<PassKey> spill;
     for (auto& kv : g_live_passes) {
         if (kv.first == pk || !kv.second.encoder) continue;
         if (kv.second.last_seq == 0 || kv.second.last_seq >= seq) continue;
-        if (live_shares_target(kv.first, pk)) flush.push_back(kv.first);
+        if (live_shares_target(kv.first, pk)) {
+            if (n < 16) buf[n++] = kv.first; else spill.push_back(kv.first);
+        }
     }
+    if (n == 0 && spill.empty()) return;
     /* perf/passes 62d95df3 : flush chronologique (first_seq), pas ordre de cle. */
-    std::sort(flush.begin(), flush.end(), [](const PassKey& a, const PassKey& b) {
-        auto ia = g_live_passes.find(a), ib = g_live_passes.find(b);
-        const uint64_t fa = ia != g_live_passes.end() ? ia->second.first_seq : 0;
-        const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
-        return fa < fb;
-    });
-    for (const PassKey& k : flush) live_flush_pass(k);
+    auto fs = [](const PassKey& a) {
+        auto ia = g_live_passes.find(a);
+        return ia != g_live_passes.end() ? ia->second.first_seq : uint64_t(0);
+    };
+    if (!spill.empty()) {
+        for (uint32_t i = 0; i < n; i++) spill.push_back(buf[i]);
+        std::sort(spill.begin(), spill.end(), [&](const PassKey& a, const PassKey& b) { return fs(a) < fs(b); });
+        for (const PassKey& k : spill) live_flush_pass(k);
+        return;
+    }
+    std::sort(buf, buf + n, [&](const PassKey& a, const PassKey& b) { return fs(a) < fs(b); });
+    for (uint32_t i = 0; i < n; i++) live_flush_pass(buf[i]);
 }
 /* combine-v3/audit perf/passes (BLOQUANT 1): materialise les clears
  * pendants de pk SEULEMENT apres le flush de toutes les passes vivantes
@@ -1700,19 +1714,29 @@ static void live_ensure_order_ready(const PassKey& pk, uint64_t seq) {
  * (begin_pass) ou des qu'un clear est pose sur une texture partagee
  * (clear()). */
 static void live_materialize_shared_clears(const PassKey& pk) {
-    std::vector<PassKey> share;
+    /* passeover: tableau fixe, aucune allocation (meme repli vector). */
+    PassKey buf[16];
+    uint32_t n = 0;
+    std::vector<PassKey> spill;
     for (auto& kv : g_live_passes) {
         if (kv.first == pk || !kv.second.encoder) continue;
-        if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+        if (live_shares_target(kv.first, pk)) {
+            if (n < 16) buf[n++] = kv.first; else spill.push_back(kv.first);
+        }
     }
     /* perf/passes 62d95df3 : ordre chronologique avant le clear. */
-    std::sort(share.begin(), share.end(), [](const PassKey& a, const PassKey& b) {
-        auto ia = g_live_passes.find(a), ib = g_live_passes.find(b);
-        const uint64_t fa = ia != g_live_passes.end() ? ia->second.first_seq : 0;
-        const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
-        return fa < fb;
-    });
-    for (const PassKey& k : share) live_flush_pass(k);
+    auto fs = [](const PassKey& a) {
+        auto ia = g_live_passes.find(a);
+        return ia != g_live_passes.end() ? ia->second.first_seq : uint64_t(0);
+    };
+    if (!spill.empty()) {
+        for (uint32_t i = 0; i < n; i++) spill.push_back(buf[i]);
+        std::sort(spill.begin(), spill.end(), [&](const PassKey& a, const PassKey& b) { return fs(a) < fs(b); });
+        for (const PassKey& k : spill) live_flush_pass(k);
+    } else {
+        std::sort(buf, buf + n, [&](const PassKey& a, const PassKey& b) { return fs(a) < fs(b); });
+        for (uint32_t i = 0; i < n; i++) live_flush_pass(buf[i]);
+    }
     live_flush_pass(pk);
     materialize_pending_clears(pk);
     /* Un pending_depth de la meme depth peut etre porte par une autre
@@ -1866,18 +1890,45 @@ void begin_pass() {
      * partageantes vivantes dont les draws sont anterieurs sont soumises
      * avant que pk n'ecrive (BLOQUANT 2). */
     const uint64_t seq = ++g_live_draw_seq;
+    /* passeover (chemin chaud): meme passe deja ouverte et aucun clear
+     * pendant partageant => rien a materialiser, aucun scan a faire.
+     * On ne balaye g_pending_pass que s'il contient quelque chose, et on
+     * ne touche a live_ensure_order_ready qu'en cas de partage anterieur
+     * (detecte par last_seq dans la map, sans allocation). Le pointeur
+     * courant g_live_cur evite le find() de la map sur le cas commun. */
+    const bool same_open = g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass;
+    if (same_open && g_pending_pass.empty()) {
+        /* Meme passe ouverte, aucun clear pendant: BLOQUANT 2 reste du --
+         * si une passe partageante vivante a dessine entre-temps, pk doit
+         * etre soumise avant elle. live_ensure_order_ready (tableau fixe,
+         * aucun flush sur cibles distinctes) tranche; le pointeur courant
+         * evite ensuite le find() de la map sur le cas commun. */
+        live_ensure_order_ready(pk, seq);
+        if (g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass && g_live_cur->encoder) {
+            if (g_live_cur->first_seq == 0) g_live_cur->first_seq = seq;
+            g_live_cur->last_seq = seq;
+            g.pass = g_live_cur->pass;
+            g.encoder = g_live_cur->encoder;
+            return;
+        }
+        /* pk a ete soumise par live_ensure_order_ready: reouverture ci-dessous. */
+    }
     /* Clears pendants d'autres passes partageant une texture avec pk :
      * materialises seulement APRES le flush de toutes les passes vivantes
      * partageantes (BLOQUANT 1) et avant les draws de pk (sinon ils
      * s'executeraient apres, ou apres un clear anterieur). Meme si la
      * passe de pk est deja ouverte, il faut la fermer/soumettre d'abord. */
-    std::vector<PassKey> share_pend;
+    PassKey pend_buf[8];
+    uint32_t pend_n = 0;
+    std::vector<PassKey> pend_spill;
     for (auto& kv : g_pending_pass) {
         if (kv.first == pk) continue;
-        if (live_shares_target(kv.first, pk)) share_pend.push_back(kv.first);
+        if (live_shares_target(kv.first, pk)) {
+            if (pend_n < 8) pend_buf[pend_n++] = kv.first; else pend_spill.push_back(kv.first);
+        }
     }
-    const bool same_open = g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass;
-    if (same_open && share_pend.empty()) {
+    const bool has_pend = (pend_n > 0 || !pend_spill.empty());
+    if (same_open && !has_pend) {
         /* Meme passe deja ouverte : rien a faire... sauf si une passe
          * partageante a dessine entre-temps (BLOQUANT 2) : alors il faut
          * soumettre pk avant que ces draws soient soumis apres. */
@@ -1893,8 +1944,10 @@ void begin_pass() {
         /* pk a ete soumise par live_ensure_order_ready (partageante
          * anterieure) : on tombe dans la reouverture ci-dessous. */
     }
-    if (!share_pend.empty())
-        for (const PassKey& k : share_pend) live_materialize_shared_clears(k);
+    if (has_pend) {
+        for (uint32_t i = 0; i < pend_n; i++) live_materialize_shared_clears(pend_buf[i]);
+        for (const PassKey& k : pend_spill) live_materialize_shared_clears(k);
+    }
     /* Toute passe vivante partageant la texture de pk avec des draws
      * anterieurs doit partir avant que pk n'ecrive (BLOQUANT 2) : */
     live_ensure_order_ready(pk, seq);
@@ -2010,6 +2063,16 @@ void end_pass() {
  * soumet sa passe, copie la cible dans un scratch, lie le scratch. */
 void guard_sampled_before_draw(const DrawInputs& in) {
     g_self_scratch.clear();
+    /* passeover (chemin chaud): la plupart des draws n'echantillonnent
+     * aucune surface cible (texture_offset tous nuls) => aucun producteur
+     * a soumettre, aucun clear a materialiser, aucun auto-echantillonnage.
+     * Sortie immediate, sans scan de map ni allocation. Semantique
+     * identique: les trois blocs ci-dessous ne font rien dans ce cas. */
+    {
+        bool any_target = false;
+        for (uint32_t u = 0; u < 16; u++) if (in.texture_offset[u]) { any_target = true; break; }
+        if (!any_target) return;
+    }
     if (!g_cur_target_key || !g_cur_depth_key) return;
     const PassKey draw_pk{*g_cur_target_key, *g_cur_depth_key};
     /* Producteurs cross-cibles: surfaces echantillonnees != cible du draw.
@@ -2021,21 +2084,32 @@ void guard_sampled_before_draw(const DrawInputs& in) {
      * de textures partagees entre draw et producteur doivent passer
      * avant le producteur (chronologie du clear vs draws du draw). */
     {
-        std::vector<PassKey> flush;
+        /* passeover: tableau fixe (repli vector), meme ordre de flush. */
+        PassKey flush_buf[16];
+        uint32_t flush_n = 0;
+        std::vector<PassKey> flush_spill;
         for (uint32_t u = 0; u < 16; u++) {
             if (!in.texture_offset[u]) continue;
             for (auto& kv : g_live_passes) {
                 if (kv.first == draw_pk || !kv.second.encoder) continue;
                 if (kv.first.color.offset == in.texture_offset[u] &&
-                    kv.first.color.main == in.texture_main[u])
-                    flush.push_back(kv.first);
+                    kv.first.color.main == in.texture_main[u]) {
+                    bool dup = false;
+                    for (uint32_t i = 0; i < flush_n; i++) if (flush_buf[i] == kv.first) { dup = true; break; }
+                    if (!dup) for (const PassKey& e : flush_spill) if (e == kv.first) { dup = true; break; }
+                    if (dup) continue;
+                    if (flush_n < 16) flush_buf[flush_n++] = kv.first; else flush_spill.push_back(kv.first);
+                }
             }
         }
-        if (!flush.empty()) {
+        const bool has_flush = (flush_n > 0 || !flush_spill.empty());
+        if (has_flush) {
             bool share_draw = false;
-            for (const PassKey& k : flush) if (live_shares_target(k, draw_pk)) { share_draw = true; break; }
+            for (uint32_t i = 0; i < flush_n; i++) if (live_shares_target(flush_buf[i], draw_pk)) { share_draw = true; break; }
+            if (!share_draw) for (const PassKey& k : flush_spill) if (live_shares_target(k, draw_pk)) { share_draw = true; break; }
             if (share_draw) live_flush_pass(draw_pk);
-            for (const PassKey& k : flush) live_flush_pass(k);
+            for (uint32_t i = 0; i < flush_n; i++) live_flush_pass(flush_buf[i]);
+            for (const PassKey& k : flush_spill) live_flush_pass(k);
         }
         /* combine-v3/audit (MOYEN clears differes): les clears pendants de
          * la surface lue doivent etre materialises AVANT ce draw (apres

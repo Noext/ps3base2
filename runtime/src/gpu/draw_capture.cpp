@@ -496,6 +496,15 @@ int replay_capture(const char* path) {
                          rep_i, rep.frames.size(), draws, wall_us, p50, p95,
                          d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
     }
+    /* passeover: preuve readback -- si PS3BASE_DRAW_REPLAY_PPM est pose,
+     * capture la derniere frame rendue en PPM apres les reps mesurees.
+     * Hors mesure (apres la boucle), donc sans effet sur les chiffres. */
+    if (const char* ppm = std::getenv("PS3BASE_DRAW_REPLAY_PPM")) {
+        if (ppm[0] && gpu::wgpu::capture_ppm(std::string(ppm), 0, 0))
+            std::printf("replay: ppm %s\n", ppm);
+        else
+            std::fprintf(stderr, "replay: ppm %s ECHEC\n", ppm);
+    }
     if (csv) std::fclose(csv);
     return 0;
 }
