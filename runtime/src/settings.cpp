@@ -86,6 +86,10 @@ const std::vector<Option>& options() {
          "Writes frame timings, job waits and CPU use to sessions/<date> (a few GB per hour, costs a few FPS).", nullptr},
         {"advanced", "log_level", "GOWA_LOG", Kind::Choice, "", "Log level", "More detail in ps3base.log for bug reports.", "=Normal|debug=Debug|trace=Trace"},
         {"launcher", "show_at_start", nullptr, Kind::Bool, "1", "Show this launcher at start", "Start the game with --launcher to open it anyway.", nullptr},
+        {"advanced", "present_mode", "PS3BASE_PRESENT_MODE", Kind::Choice, "", "Present mode",
+         "Swapchain present cadence. 0 and fifo wait for a vblank at the display rate; immediate (default when unset) does not wait. The shell applies it. immediate only exists on the wgpu path.", "0=Historic (fifo)|fifo=Fifo|immediate=Immediate"},
+        {"advanced", "present_images", "PS3BASE_PRESENT_IMAGES", Kind::Choice, "2", "Present images",
+         "Number of swapchain buffers (2 to 4). 2 is the historic behaviour. Only the shell swapchain reads this.", "2=2|3=3|4=4"},
     };
     return o;
 }

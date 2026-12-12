@@ -139,6 +139,48 @@ bool g_ready = false;
 double g_last_copy_ms = 0.0, g_last_pres_ms = 0.0;  /* 0.8.120.0 etapes */
 double g_ov_pres = 0.0, g_ov_nouv = 0.0, g_ov_ms = 0.0;  /* 0.8.121.0 texte compteur */
 
+/* presentmode: mode de presentation + nombre d images du swapchain vivant.
+ * PS3BASE_PRESENT_MODE: "0" = historique exact (SyncInterval 1, 2 buffers).
+ * Sinon absente: defaut Immediate (SyncInterval 0) -- le swapchain plein n
+ * attend plus un vblank avec FlipModel. "fifo" garde SyncInterval 1.
+ * PS3BASE_PRESENT_IMAGES: nombre de buffers demande, borne [2,4], defaut 2.
+ * Le kill-switch et l env restent lus tard (une fois), comme GOWA_REC. */
+bool g_pm_off = false;         /* PS3BASE_PRESENT_MODE=0 */
+UINT g_pm_sync = 1;            /* SyncInterval effectif: 0=Immediate, 1=Fifo */
+UINT g_pm_buffers = 2;         /* BufferCount effectif */
+double g_last_present_wait_us = 0.0;  /* presentmode: attente Present1 de la derniere frame */
+bool g_pm_logged = false;
+
+void presentmode_read_env() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const char* mode = std::getenv("PS3BASE_PRESENT_MODE");
+    if (mode && std::strcmp(mode, "0") == 0) {
+        g_pm_off = true;
+        g_pm_sync = 1;
+    } else if (mode && std::strcmp(mode, "fifo") == 0) {
+        g_pm_sync = 1;
+    } else {
+        g_pm_sync = 0;  /* Immediate par defaut */
+    }
+    if (const char* im = std::getenv("PS3BASE_PRESENT_IMAGES")) {
+        const long n = std::strtol(im, nullptr, 10);
+        if (n >= 2 && n <= 4) g_pm_buffers = UINT(n);
+    }
+    if (g_pm_off) g_pm_buffers = 2;
+}
+
+void presentmode_log_once() {
+    if (g_pm_logged) return;
+    g_pm_logged = true;
+    const char* mode_kind = g_pm_off ? "off" : (g_pm_sync == 0 ? "Immediate" : "Fifo");
+    char m[160];
+    snprintf(m, sizeof m, "presentmode: requested=%s got=%s images=%u (dx)",
+             mode_kind, mode_kind, unsigned(g_pm_buffers));
+    grove_log_appdata(m);
+}
+
 bool make_swapchain(void* panel_unknown) {
     /* 0.8.127.0 ISOLATION NOIR: device debug pour attraper l erreur draw
      * silencieuse (format RTV/refus lie au swapchain de composition). */
@@ -197,7 +239,8 @@ bool make_swapchain(void* panel_unknown) {
     d.Stereo = FALSE;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    d.BufferCount = 2;
+    presentmode_read_env();  /* avant BufferCount: lu une fois, defauts historiques */
+    d.BufferCount = g_pm_buffers;
     d.Scaling = DXGI_SCALING_STRETCH;
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -208,6 +251,7 @@ bool make_swapchain(void* panel_unknown) {
         grove_log_appdata(m);
         return false;
     }
+    presentmode_log_once();  /* presentmode: requested/got/images avant l ouverture du swapchain */
     {
         /* 0.8.270.0: le texte precedent annoncait 1920x1080 alors que la
          * creation demande 1280x720. On journalise la valeur REELLE demandee
@@ -611,10 +655,12 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
                 }
                 const auto t1 = std::chrono::steady_clock::now();
                 DXGI_PRESENT_PARAMETERS pp{};
-                const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
+                presentmode_read_env();
+                const HRESULT hrp = g_swap->Present1(g_pm_sync, 0, &pp);  /* presentmode: 0=Immediate, 1=Fifo */
                 const auto t2 = std::chrono::steady_clock::now();
                 g_last_copy_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
                 g_last_pres_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+                g_last_present_wait_us = std::chrono::duration<double, std::micro>(t2 - t1).count();
                 return FAILED(hrp) ? 4 : 0;
             }
             }  /* 0.8.124.0 ferme le if(true) d upload */
@@ -694,11 +740,13 @@ extern "C" int grove_dx_present(const unsigned char* frame, int src_w, int src_h
      * swapchain on a panel does not always deliver -- measured: three frames
      * presented, then the loop stopped without a single log line. */
     const auto t_copy1 = std::chrono::steady_clock::now();
-    const HRESULT hrp = g_swap->Present1(1, 0, &pp);  /* 0.8.131.0: 60 Hz max */
+    presentmode_read_env();
+    const HRESULT hrp = g_swap->Present1(g_pm_sync, 0, &pp);  /* presentmode: 0=Immediate, 1=Fifo */
     const auto t_pres1 = std::chrono::steady_clock::now();
     /* 0.8.120.0: durees d etapes de la derniere presentation (boucle present_loop). */
     g_last_copy_ms = std::chrono::duration<double, std::milli>(t_copy1 - t_copy0).count();
     g_last_pres_ms = std::chrono::duration<double, std::milli>(t_pres1 - t_copy1).count();
+    g_last_present_wait_us = std::chrono::duration<double, std::micro>(t_pres1 - t_copy1).count();
     return FAILED(hrp) ? 4 : 0;
 }
 /* The present loop: ask the runtime for a finished frame, copy it into the
@@ -880,17 +928,49 @@ DWORD WINAPI present_loop(LPVOID param) {
         static auto pres_last = pres_t0;
         static uint64_t pres_n = 0;
         static double pres_ms_sum = 0.0, pres_worst = 0.0;
+        /* presentmode: fenetre glissante 600 echantillons d'attente Present1
+         * (present_wait_us) pour p50/p95/max. Ring fixe, aucun realloc. */
+        static double pw_ring[600] = {};
+        static size_t pw_head = 0;
+        static uint64_t pw_seen = 0;
         const int rc = grove_dx_present(buf, w, h);
         if (rc == 0) {
             const auto nowp = std::chrono::steady_clock::now();
             const double dtp = std::chrono::duration<double, std::milli>(nowp - pres_last).count();
             pres_last = nowp; pres_ms_sum += dtp; pres_n++;
             if (dtp > pres_worst) pres_worst = dtp;
+            pw_ring[pw_head] = g_last_present_wait_us;
+            pw_head = (pw_head + 1) % 600;
+            pw_seen++;
             const double win = std::chrono::duration<double>(nowp - pres_t0).count();
             if (win >= 1.0) {
                 char pm2[160];
                 snprintf(pm2, sizeof pm2, "dx: pres=%.1f/s lues=%.1f/s nouv=%.1f/s ms=%.1f pire=%.0f lect=%.1fms copie=%.1fms pres1=%.1fms", double(pres_n) / win, double(cnt_reads) / win, double(cnt_new) / win, pres_n ? pres_ms_sum / double(pres_n) : 0.0, pres_worst, cnt_reads ? sum_read_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_copy_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_pres_ms / double(cnt_reads) : 0.0);
                 grove_log_appdata(pm2);
+                /* presentmode: p50/p95/max des attentes Present1 (us) sur la
+                 * fenetre 600. Tri d'insertion sur une copie fixe (1x/s). */
+                {
+                    const size_t nn = pw_seen < 600 ? size_t(pw_seen) : size_t(600);
+                    if (nn) {
+                        static double sorted[600];
+                        double mx = 0.0;
+                        for (size_t i = 0; i < nn; ++i) {
+                            sorted[i] = pw_ring[i];
+                            if (sorted[i] > mx) mx = sorted[i];
+                        }
+                        for (size_t i = 1; i < nn; ++i) {
+                            const double v = sorted[i];
+                            size_t j = i;
+                            while (j > 0 && sorted[j - 1] > v) { sorted[j] = sorted[j - 1]; --j; }
+                            sorted[j] = v;
+                        }
+                        const double p50 = sorted[(nn * 50) / 100];
+                        const double p95 = sorted[(nn * 95) / 100];
+                        char pwm[160];
+                        snprintf(pwm, sizeof pwm, "present_wait_us p50=%.0f p95=%.0f max=%.0f n=%llu", p50, p95, mx, (unsigned long long)nn);
+                        grove_log_appdata(pwm);
+                    }
+                }
                 g_ov_pres = double(pres_n) / win; g_ov_nouv = double(cnt_new) / win; g_ov_ms = pres_n ? pres_ms_sum / double(pres_n) : 0.0;  /* 0.8.121.0 texte TV */
                 pres_t0 = nowp; pres_n = 0; pres_ms_sum = 0.0; pres_worst = 0.0; cnt_reads = 0; cnt_new = 0; sum_read_ms = sum_copy_ms = sum_pres_ms = 0.0;
             }

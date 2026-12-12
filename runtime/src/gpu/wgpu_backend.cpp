@@ -3195,15 +3195,60 @@ bool init(uint32_t width, uint32_t height) {
                 if (caps.formats[i] == g.color_format) { fmt = caps.formats[i]; break; }
             }
             g.surface_format = fmt;
+            /* presentmode (PC/Wine only: on console the wgpu surface is never
+             * created -- preinit stays disabled, see our_app.cpp -- so this
+             * selection is inert there; the living swapchain is panel_dx).
+             * PS3BASE_PRESENT_MODE: "0" or "fifo" keeps the historic Fifo;
+             * otherwise Immediate if caps offer it, else Mailbox, else Fifo.
+             * PS3BASE_PRESENT_IMAGES bounds desiredMaximumFrameLatency
+             * (1=min latency, 2=default, 3+=throughput) -- this header has
+             * no desiredImageCount, caps carry no min/max images. */
+            WGPUPresentMode pm_req = WGPUPresentMode_Fifo;
+            const char* pm_env = std::getenv("PS3BASE_PRESENT_MODE");
+            const bool pm_off = pm_env && std::strcmp(pm_env, "0") == 0;
+            WGPUPresentMode pm_got = WGPUPresentMode_Fifo;
+            if (!pm_off && !(pm_env && std::strcmp(pm_env, "fifo") == 0)) {
+                pm_req = WGPUPresentMode_Immediate;
+                bool has_immediate = false, has_mailbox = false;
+                for (size_t i = 0; i < caps.presentModeCount; ++i) {
+                    if (caps.presentModes[i] == WGPUPresentMode_Immediate) has_immediate = true;
+                    if (caps.presentModes[i] == WGPUPresentMode_Mailbox) has_mailbox = true;
+                }
+                pm_got = has_immediate ? WGPUPresentMode_Immediate
+                         : has_mailbox ? WGPUPresentMode_Mailbox
+                                       : WGPUPresentMode_Fifo;
+            }
+            uint32_t pm_latency = 2;
+            if (const char* pm_im = std::getenv("PS3BASE_PRESENT_IMAGES")) {
+                const long pm_n = std::strtol(pm_im, nullptr, 10);
+                if (pm_n >= 2 && pm_n <= 4) pm_latency = uint32_t(pm_n);
+            }
+            if (pm_off) pm_latency = 2;
+            WGPUSurfaceConfigurationExtras pm_ext{};
+            pm_ext.chain.sType = WGPUSType_SurfaceConfigurationExtras;
+            pm_ext.chain.next = nullptr;
+            pm_ext.desiredMaximumFrameLatency = pm_latency;
             WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
+            cfg.nextInChain = &pm_ext.chain;
             cfg.device = g.device;
             cfg.format = fmt;
             cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst;
             cfg.width = width;
             cfg.height = height;
             cfg.alphaMode = WGPUCompositeAlphaMode_Opaque;
-            cfg.presentMode = WGPUPresentMode_Fifo;
+            cfg.presentMode = pm_got;
             wgpuSurfaceConfigure(g.surface, &cfg);
+            auto pm_name = [](WGPUPresentMode m) -> const char* {
+                switch (m) {
+                    case WGPUPresentMode_Immediate: return "Immediate";
+                    case WGPUPresentMode_Mailbox: return "Mailbox";
+                    case WGPUPresentMode_FifoRelaxed: return "FifoRelaxed";
+                    case WGPUPresentMode_Fifo: return "Fifo";
+                    default: return "Undefined";
+                }
+            };
+            std::fprintf(stderr, "presentmode: requested=%s got=%s images=%u\n",
+                         pm_name(pm_req), pm_name(pm_got), unsigned(pm_latency));
             std::fprintf(stderr, "wgpu: presenting, surface format %d (%zu formats)\n", int(fmt), caps.formatCount);
         } else {
             std::fprintf(stderr, "wgpu: no surface capabilities; presenting off\n");
@@ -5325,7 +5370,42 @@ void present_frame() {
                          int(g.surface_format), int(g.color_format));
         }
     }
-    wgpuSurfacePresent(g.surface);
+    {
+        /* presentmode: attente mesuree autour de wgpuSurfacePresent (us),
+         * fenetre 600, p50/p95/max loggues 1x/s. Inerte sur console (pas de
+         * surface) ; chemin PC/Wine seulement. */
+        static double pw_ring[600] = {};
+        static size_t pw_head = 0;
+        static uint64_t pw_seen = 0;
+        static auto pw_t0 = std::chrono::steady_clock::now();
+        const auto pw_a = std::chrono::steady_clock::now();
+        wgpuSurfacePresent(g.surface);
+        const auto pw_b = std::chrono::steady_clock::now();
+        pw_ring[pw_head] = std::chrono::duration<double, std::micro>(pw_b - pw_a).count();
+        pw_head = (pw_head + 1) % 600;
+        pw_seen++;
+        if (pw_b - pw_t0 >= std::chrono::seconds(1)) {
+            const size_t nn = pw_seen < 600 ? size_t(pw_seen) : size_t(600);
+            if (nn) {
+                static double sorted[600];
+                double mx = 0.0;
+                for (size_t i = 0; i < nn; ++i) {
+                    sorted[i] = pw_ring[i];
+                    if (sorted[i] > mx) mx = sorted[i];
+                }
+                for (size_t i = 1; i < nn; ++i) {
+                    const double v = sorted[i];
+                    size_t j = i;
+                    while (j > 0 && sorted[j - 1] > v) { sorted[j] = sorted[j - 1]; --j; }
+                    sorted[j] = v;
+                }
+                LOG_INFO("wgpu", "present_wait_us p50=%.0f p95=%.0f max=%.0f n=%llu",
+                         sorted[(nn * 50) / 100], sorted[(nn * 95) / 100], mx,
+                         (unsigned long long)nn);
+            }
+            pw_t0 = pw_b;
+        }
+    }
     wgpuTextureRelease(st.texture);
     /* 0.8.110.0 suite compteur: presentation comptee APRES wgpuSurfacePresent
      * (texture geree ci-dessus). Fenetre d'1 s: presentees/s, flips/s (lv2),
