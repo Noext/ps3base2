@@ -4102,6 +4102,12 @@ void report_at_exit() {
                  (unsigned long long)s.textures, double(s.upload_bytes) / (1024.0 * 1024.0),
                  (unsigned long long)s.skipped, g.errors);
     /* perf/texupload (voie sure) : ventilation create/convert/write. */
+    /* combine-v3 fix : total (draw + drain) vs on-demand (draw seul) -- la
+     * preuve A/B lit ces deux compteurs (base ~205 total ; v2 buggee ~1/draw). */
+    std::fprintf(stderr,
+                 "wgpu: pipelines created total %llu ondemand %llu\n",
+                 (unsigned long long)g_pipe_created.load(std::memory_order_relaxed),
+                 (unsigned long long)g_pipe_created_ondemand.load(std::memory_order_relaxed));
     std::fprintf(stderr,
                  "wgpu: texupload direct %llu convert-path %llu created %llu mips %llu writes %llu (%.2f/texture) create %llu us convert %llu us write %llu us\n",
                  (unsigned long long)n_tex_direct.load(std::memory_order_relaxed),
