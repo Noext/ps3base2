@@ -46,9 +46,12 @@ set(PS3BASE_ARCH_FLAGS ${PS3BASE_CLANG}-march=x86-64-v3 ${PS3BASE_CLANG}-ffp-con
 # codewatch's report() names the guest address through symbols::of(), so every
 # test that links codewatch.cpp needs the definition too. It was only in
 # ps3base_platform before, which is the platform-only build.
-add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
-target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
-target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+option(PS3BASE_WINREPLAY "Build perf_replay_win only (off-console capture replay, Windows/D3D12)" OFF)
+if(NOT PS3BASE_WINREPLAY)
+    add_library(ps3base_ppu_ops STATIC runtime/src/ppu_ops.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/log.cpp runtime/src/host.cpp)
+    target_include_directories(ps3base_ppu_ops PUBLIC runtime/include "${CMAKE_SOURCE_DIR}/out/include")
+    target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+endif()
 
 # ---------------------------------------------------------------------------
 # PS3BASE_PLATFORM_ONLY: the platform core alone, with the tests that pin it.
@@ -73,6 +76,48 @@ target_compile_options(ps3base_ppu_ops PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_E
 # lifted sources, the renderer, the launcher -- is not part of this surface.
 # ---------------------------------------------------------------------------
 option(PS3BASE_PLATFORM_ONLY "Build only the platform core (guest memory, threads, fibres, crash, clocks) and its tests" OFF)
+# Rejeu Windows hors-console (perf_replay_win, tools/perf_replay_win.cpp) :
+# le rejeu de capture contre le backend D3D12, sans presenter ni jeu. Option
+# explicite : elle ne pollue pas le build ps3base (aucune cible par defaut).
+# Configuree AVANT le glob runtime pour pouvoir retourner tot :
+#   cmake -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64-toolchain.cmake \
+#         -DWGPU_DIR=<prefixe wgpu-native windows> -DPS3BASE_WINREPLAY=ON
+if(PS3BASE_WINREPLAY)
+    if(NOT EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+        message(FATAL_ERROR "PS3BASE_WINREPLAY: ${WGPU_DIR}/include/webgpu/webgpu.h missing (wgpu-native windows x86_64 requis)")
+    endif()
+    set(WINREPLAY_WGPU_LIB "")
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        set(WINREPLAY_WGPU_LIB "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/wgpu_native.dll.a")
+        set(WINREPLAY_WGPU_LIB "${WGPU_DIR}/lib/wgpu_native.dll.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
+        set(WINREPLAY_WGPU_LIB "${WGPU_DIR}/lib/libwgpu_native.a")
+    endif()
+    if(NOT WINREPLAY_WGPU_LIB)
+        message(FATAL_ERROR "PS3BASE_WINREPLAY: aucune lib d'import wgpu dans ${WGPU_DIR}/lib (libwgpu_native.dll.a attendu)")
+    endif()
+    add_executable(perf_replay_win
+        tools/perf_replay_win.cpp
+        runtime/src/gpu/wgpu_backend.cpp
+        runtime/src/gpu/draw_capture.cpp
+        runtime/src/gpu/overlay.cpp
+        runtime/src/log.cpp
+        runtime/src/hostsleep.cpp
+        runtime/src/symbols.cpp)
+    target_include_directories(perf_replay_win PRIVATE
+        runtime/include
+        runtime/src
+        "${WGPU_DIR}/include")
+    target_compile_definitions(perf_replay_win PRIVATE PS3BASE_HAVE_WGPU=1 _WIN32_WINNT=0x0A00)
+    target_link_libraries(perf_replay_win PRIVATE "${WINREPLAY_WGPU_LIB}" pthread ws2_32 userenv bcrypt ntdll ole32 oleaut32)
+    # Statique partout sauf les DLL systeme + wgpu_native.dll : l'exe ne doit
+    # dependre que de msvcrt/ucrt + kernel32/ntdll/... + wgpu_native.dll.
+    target_link_options(perf_replay_win PRIVATE -static -static-libgcc -static-libstdc++)
+    message(STATUS "perf_replay_win: wgpu ${WINREPLAY_WGPU_LIB}")
+    return()
+endif()
+
 if(PS3BASE_PLATFORM_ONLY)
     if(WIN32)
         # WaitOnAddress/WakeByAddress* (host::wait_on) are Windows 8 declarations
