@@ -1610,3 +1610,17 @@ premier run remplit `shader_cache/wgpu-pipeplan.bin` (les 175 clés), le second
 les pré-crée au moment où chaque paire apparaît. La mesure en console doit donc
 être : run 1 (plan vide, référence), run 2 (plan plein) et comparer les lignes
 `SLOWCREATE pipeline` et le champ `PIPE` du panneau.
+
+### Les deux vérifications, rejouées après le plan et la pré-création
+
+```
+cmake --build linux3 -j 8   ->  build=0, 0 erreur
+ctest --test-dir linux3 -j 1 ->  100% tests passed, 0 tests failed out of 142
+                                87 - error_codes_ref (Skipped)
+python3 tools/check_no_game_conditions.py
+  clean: no title identity in 296 files of runtime/src outside game/ (0 justified)  EXIT=0
+```
+
+Ce run est postérieur aux commits du plan (`d72e6865`, `7b60c0d1`) et de la
+pré-création (`c7ec4755`, `e9118303`) : la suite et le test d'identité restent
+verts avec le correctif.
