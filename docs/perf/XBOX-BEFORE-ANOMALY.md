@@ -5,14 +5,14 @@ B = `bindlayout-clean-1435` (`6613a56c` sur base76 `0db9c388`). Le diff
 bindlayout ne touche que `wgpu_backend.cpp`/`draw_capture` (intérieur du
 mirror) : hors `before` (`_rd_t0→_rd_t1`, décodage RSX).
 
-**Fenêtres** (taux Δ(cumulé·N)/ΔN, marche `ly-` A 88,11 s, B 86,64 s → fin) :
-before A 6,00 [5,26;7,74] vs B 9,00 [8,31;10,69] µs/draw (bornes disjointes) ;
-mirror 13,04 vs 9,57 ; total 19,04 vs 18,57 (recouvrement). Écart +3 constant
-dès N≈600k, médiane +3 sur 1464 lignes >1M (min=max=3) : stable.
+**Fenêtres** (taux Δ(cumulé·N)/ΔN, marche `ly-` → fin) :
+before 6,00 [5,26;7,74] vs 9,00 [8,31;10,69] µs/draw (bornes disjointes) ;
+mirror 13,04 vs 9,57 ; total 19,04 vs 18,57 (recouvrement). Écart +3 dès
+N≈600k, médiane +3 sur 1464 lignes >1M : stable.
 Régression `â=r+C/N` : mirror régime 14,0→10,8 (−3,2). IC du verdict
 [3,3]/[−3,−3] dégénérés (cumulés tronqués, ±1,2 µs).
 
-**Phases** (ticks indépendants, marche) : Σ p0–p5 6,30→8,35 µs/draw ; seul
+**Phases** (marche) : Σ p0–p5 6,30→8,35 µs/draw ; seul
 `vertices` bouge (1,75→3,53, +1,78), reste plat — signature vtxcache base76
 (+1,65 sur Linux, `BEFORE-BREAKDOWN.md`). Compteurs marche : pipelines +19/+22,
 bg miss +558/+690, `appels/trame`=0 partout, uploads texture ≈0, `bind_for
