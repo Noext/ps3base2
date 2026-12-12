@@ -44,3 +44,15 @@ restauration `c36ba73b` prouvée, verdict automatique.
   72,5 % 33,4–50, 25,1 % ≥50 ; draw méd. 27,2 ; conduite 5,7 / 91,6 / 2,7.
 - Les gros spikes sont corrélés à `CreateRenderPipeline` (~139 ms, max 741)
   et aux 81 créations en rafale ; `record` = 15,5 ms/image.
+
+## Incidents (12/12 soir)
+
+- **V1 `precreate-1711b` et V6 `chunk1600-1811` crashent au boot sur Xbox** :
+  log de session 48–52 octets, une seule ligne `build: id …`, arrêt à 0,1 s,
+  aucune ligne settings/draw. Les deux sortent du bac `precreate-uwp`
+  (cache CMake contaminé, build-id étranger déjà vu). `flipdecouple-1656`,
+  construit dans `unif-uwp-xl`, tourne normalement.
+- Conséquence : **rebuilds en bac/cache neufs** exigés pour V1, V6, V10
+  (vtxcache2, même bac, suspect). La console n'a pas été laissée dans un
+  mauvais état : restauration `c36ba73b` prouvée après chaque essai.
+- V2 `flipdecouple` reste **rejetée** (fps −15,6 %, 3,02 vb).
