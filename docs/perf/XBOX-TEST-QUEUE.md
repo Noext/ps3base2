@@ -19,7 +19,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 |---|---|---|---|---|
 | V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711b` md5 `860faed6…`, id runtime `precreate-1711b` (review corrigée ; `precreate-1711` refusée : `unversioned`) | à tester |
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
-| V2 | découplage attente vblank du FIFO (`flipdecouple`) | flipdecouple | testée | **REJETÉ** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes |
+| V2 | découplage attente vblank du FIFO (`flipdecouple`) + sonde | flipdecouple-probe | **DLL prête** `flipdecouple-probe-1815` md5 `7c80aae6…` (63 594 496 o) ; variante seule déjà **REJETÉE** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes — cette DLL sert au diagnostic histo par image | à retester avec sonde |
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | build | — |
 | V4 | cache de pipelines D3D12 persistant | pipecache | build | — |
 | V5 | cache interleave vertices | interleave | build | — |
