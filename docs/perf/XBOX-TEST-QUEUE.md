@@ -21,7 +21,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
 | V2 | découplage attente vblank du FIFO (`flipdecouple`) | flipdecouple | branche `ece7c9ca`, paquet à livrer | à tester |
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
-| V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | dispatché | — |
+| V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | **ZÉRO documenté** `pipecache-1822` md5 `d9a1a1b5…` (pas d'API D3D12 en wgpu-native v29 ; voir `VARIANT-PIPECACHE.md`) | contrôle négatif, sans objet en session |
 | V5 | réduction du `record` (levier médiane) | record | à dispatcher après diagnostic | — |
 
 ## Protocole de session (≤10 min, autorisation permanente)
