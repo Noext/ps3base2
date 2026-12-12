@@ -376,6 +376,24 @@ endif()
 # that is what makes an A/B comparison of the two images honest.
 set(WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native prefix")
 
+# Resolve the wgpu-native library once. ps3base and spu_live both link the
+# ps3base_runtime objects, which include wgpu_backend.cpp whenever the header
+# above is present, so both binaries need the same library. Prefer the import
+# library when there is one: it comes from the same wgpu build as the DLL that
+# ships beside the binary, so a newer entry point (measured:
+# wgpuRenderPassEncoderDrawIndexed) cannot go missing, and the link stays
+# dynamic the way the console requires.
+set(PS3BASE_WGPU_LIB "")
+if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+        set(PS3BASE_WGPU_LIB "${WGPU_DIR}/lib/libwgpu_native.dll.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
+        set(PS3BASE_WGPU_LIB "${WGPU_DIR}/lib/libwgpu_native.a")
+    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
+        set(PS3BASE_WGPU_LIB "${WGPU_DIR}/lib/libwgpu_native.so")
+    endif()
+endif()
+
 add_library(ps3base_runtime OBJECT ${GOWA_RUNTIME_SOURCES})
 
 if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
@@ -532,16 +550,8 @@ if(EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
     # define and the include directory, or the call is compiled out silently.
     target_include_directories(ps3base PRIVATE "${WGPU_DIR}/include")
     target_compile_definitions(ps3base PRIVATE PS3BASE_HAVE_WGPU=1)
-    # Prefer the import library when there is one: it comes from the same wgpu
-    # build as the DLL that ships beside the binary, so a newer entry point
-    # (measured: wgpuRenderPassEncoderDrawIndexed) cannot go missing, and the
-    # link stays dynamic the way the console requires.
-    if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.dll.a")
-        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.dll.a")
-    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.a")
-        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.a")
-    elseif(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
-        target_link_libraries(ps3base PRIVATE "${WGPU_DIR}/lib/libwgpu_native.so")
+    if(PS3BASE_WGPU_LIB)
+        target_link_libraries(ps3base PRIVATE "${PS3BASE_WGPU_LIB}")
     endif()
     if(WIN32)
         target_link_libraries(ps3base PRIVATE ws2_32 userenv bcrypt ntdll ole32 oleaut32)
@@ -1914,6 +1924,13 @@ add_executable(spu_live tests/spu_bench/bench.cpp $<TARGET_OBJECTS:ps3base_runti
 target_include_directories(spu_live PRIVATE runtime/include runtime/src/spu "${CMAKE_SOURCE_DIR}/third_party/stb")
 target_compile_definitions(spu_live PRIVATE SPU_BENCH_LIVE)
 target_link_libraries(spu_live PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits)
+# spu_live links the ps3base_runtime objects, wgpu_backend.cpp included. Without
+# the wgpu-native library every wgpu* call in that object is undefined at link
+# time, which is what the full test build hit (217 undefined references, 50
+# distinct symbols, at 14cb550a).
+if(PS3BASE_WGPU_LIB)
+    target_link_libraries(spu_live PRIVATE "${PS3BASE_WGPU_LIB}")
+endif()
 target_compile_options(spu_live PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_CLANG}-frounding-math ${PS3BASE_EH})
 
 set(GOWA_STREAMLINE_DIR "${CMAKE_SOURCE_DIR}/third_party/streamline" CACHE PATH "Extracted NVIDIA Streamline SDK (optional, enables GOWA_DLSSG)")
