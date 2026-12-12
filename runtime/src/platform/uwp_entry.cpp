@@ -206,6 +206,15 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "800");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    /* TEXTHREADS V7: GOWA_TEXTURE_THREADS force a 8 (defaut code = 3,
+     * rsx_renderer.cpp texture_pool: getenv sinon 3, cap 8). Hypothese:
+     * les spikes de debut de marche (94-108 s) incluent du streaming/
+     * decodage; 8 threads reduisent l'attente du FIFO (sync_decodes).
+     * Kill-switch: poser GOWA_TEXTURE_THREADS dans l'environnement AVANT
+     * le chargement (le _putenv_s ici ecrase cette valeur par 8 si posee
+     * apres; en pratique console, 8 est force sans sentinelle). */
+    SetEnvironmentVariableW(L"GOWA_TEXTURE_THREADS", L"8");
+    _putenv_s("GOWA_TEXTURE_THREADS", "8");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
@@ -398,6 +407,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    /* TEXTHREADS V7: voir preinit. Force 8 threads de decodage textures. */
+    SetEnvironmentVariableW(L"GOWA_TEXTURE_THREADS", L"8");
+    _putenv_s("GOWA_TEXTURE_THREADS", "8");
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
      * position des draws d'ombre. Journal seul, aucun effet de rendu. */
     SetEnvironmentVariableW(L"GOWA_PASS_TRACE", L"1");
