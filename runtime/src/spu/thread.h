@@ -111,9 +111,6 @@ struct SpuThread : Host {
     bool running = false;
     uint32_t exit_status = 0;
     bool exited_by_thread_exit = false;
-    /* Last stop code this thread asked for, so the `stopped` line printed by
-     * whichever thread reaps it can say who ended it (0x101 = group exit). */
-    uint32_t last_stop_code = 0xFFFFFFFFu;
 
     std::deque<uint32_t> in_mbox;
     bool out_mbox_full = false;
