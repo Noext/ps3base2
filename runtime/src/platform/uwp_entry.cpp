@@ -152,6 +152,16 @@ void set_env(const wchar_t* name, const wchar_t* dir, const wchar_t* leaf) {
     value[i] = 0;
     SetEnvironmentVariableW(name, value);
 }
+/* perf/chunk1600 (V6): submit chunk forced to 1600 draws in both entry paths,
+ * vs 400 by default (main) / 800 (preinit, dead path in the shell). A value
+ * already present in the environment wins -- that is the kill-switch
+ * (PS3BASE_WGPU_CHUNK_DRAWS=400 restores the base chunk without a rebuild).
+ * Without it the variant could not be A/B'd on the same binary. */
+void set_chunk_1600() {
+    if (std::getenv("PS3BASE_WGPU_CHUNK_DRAWS")) return;
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"1600");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "1600");
+}
 }  // namespace
 
 // Called by the shell on a worker thread once the SwapChainPanel exists.
@@ -200,10 +210,11 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
      * chunkpost 7,8 ms/1000 draws = 2,5 flush par fenetre: chaque Finish+Submit
      * d une liste de 400 draws coute ~3 ms. Une liste deux fois plus longue
      * divise le nombre de flush; le cout d enregistrement par draw dans une
-     * liste plus longue est le risque mesure a surveiller (tail). */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"800");
+     * liste plus longue est le risque mesure a surveiller (tail).
+     * perf/chunk1600 (V6): 1600, variante distincte pour comparer la courbe
+     * 400/800/1600 (voir set_chunk_1600, kill-switch env). */
+    set_chunk_1600();
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "800");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
@@ -393,9 +404,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
     /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
      * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
+    /* perf/chunk1600 (V6): 1600 au lieu de 400 -- voir set_chunk_1600. */
+    set_chunk_1600();
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
