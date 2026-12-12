@@ -117,10 +117,25 @@ la même façon pour tous les draws ; aucun risque de rendu. Contrôle :
 
 ## Build / dépôt
 
-Build bac **neuf** POSIX, recette corrigée (toolchain posix explicite,
-`PS3BASE_BUILD_UWP_DLL=ON`, `PS3BASE_EXPORT_GATE=OFF`, `-j8`, strip),
-`PS3BASE_BUILD_ID=framebudget-<HHMM>` ; préflight `--profile gta` OK
-(12 DLL, KERNEL32=77) exigé avant dépôt. Dépôt
-`_candidates/gta/framebudget-<HHMM>.dll/.json` par `smbclient` **dans le
-bac**, md5 relu en flux. Voir la fiche de livraison et le JSON compagnon
-pour les valeurs exactes (taille, md5, bac, commits).
+Artefact livré : `_candidates/gta/framebudget-0014.dll` (64 438 272 o,
+md5 `3f1aaa07d1573496eae1a34c2c133093` relu en flux NAS = bac = JSON) +
+`.json` compagnon. Branche `perf/framebudget`, commit `ce2ed447` sur
+`76ae9448` (4 fichiers : 2 sources, cette fiche, extracteur).
+
+Build bac **neuf** `gta-framebudget-0014` (`sbx_lfteufyi2m`, xlarge),
+source clonée GitHub `perf/framebudget`, recette corrigée :
+toolchain posix explicite (`cmake/toolchain-posix.cmake` md5
+`8374f61c…`, copie du témoin — le clone GitHub ne le contient pas),
+`poll_wait.h` build-local md5 `d213cbd5…`, `out-gta` + wgpu repris du
+bac témoin `witness-posix` par lien Harbor signé (md5 vérifiés),
+`PS3BASE_BUILD_UWP_DLL=ON`, `PS3BASE_EXPORT_GATE=OFF`, `-j8`,
+`PS3BASE_BUILD_ID=framebudget-0014`, `strip --strip-all`.
+
+Préflight `--profile gta` (`/root/Dev/ps3/dll-preflight.py`) :
+**VERDICT OK** (delta PE=0, `ps3base_uwp_main` exporté, 6/6 exports,
+12 DLL importées == référence, `libwinpthread-1.dll` présente,
+**KERNEL32=77**, wgpu 51, modèle posix, build-id `framebudget-0014`
+lu à l'ancre exacte). Dépôt NAS par `smbclient` **dans le bac** vers
+`_candidates/gta/`, md5 relu en flux.
+
+Aucun run, aucune console.
