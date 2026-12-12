@@ -1539,14 +1539,16 @@ découvre la clé, mais peut l'être **dès la deuxième exécution** :
 
 Contrainte de fidélité : la clé contient le format de la cible et l'état de
 mélange/profondeur, qui ne sont connus qu'au draw. Le plan ne peut donc pré-créer
-que des états **déjà observés** ; la première exécution paie encore ses 175
+que des états **déjà observés** ; la première exécution paie encore ses
 créations, les suivantes non. Un patch qui créerait des états devinés changerait
 le rendu, ce qui est exclu.
 
 ### Plan des pipelines : ce qui est mesurable est en place, la pré-création a une limite dure
 
 `wgpu_backend.cpp` écrit maintenant chaque `PipeKey` qui a coûté une création dans
-`shader_cache/wgpu-pipeplan.bin` (magic `PPK1`, compteur, tableau), et logue :
+`shader_cache/wgpu-pipeplan.bin` (magic **`PPK2`**, compteur, `sizeof(PipeKey)`
+enregistré puis comparé — la version `PPK1` a existé entre `7b60c0d1` et
+`5f90ec85` et n'est plus lue), et logue :
 
 ```
 pipeplan: none yet (first run records the keys)
@@ -1606,7 +1608,9 @@ strings | grep -c 'planned pipelines'  ->  1
 ```
 
 **Conséquence opérationnelle : le gain apparaît au deuxième lancement.** Le
-premier run remplit `shader_cache/wgpu-pipeplan.bin` (les 175 clés), le second
+premier run remplit `shader_cache/wgpu-pipeplan.bin` (les clés de ce run ; 96
+après la première exécution mesurée, 112 après la seconde — 175 est le nombre de
+créations depuis l'entrée en niveau 3, pas la taille du plan), le second
 les pré-crée au moment où chaque paire apparaît. La mesure en console doit donc
 être : run 1 (plan vide, référence), run 2 (plan plein) et comparer les lignes
 `SLOWCREATE pipeline` et le champ `PIPE` du panneau.
@@ -1716,3 +1720,72 @@ python3 tools/check_no_game_conditions.py
 
 Le seul test qui ne tourne pas est `error_codes_ref`, qui sort 77 sans
 `refs/rpcs3` : c'est le skip explicite du banc, pas un échec.
+
+### Le plan s'écrit sur la console : six écritures journalisées, 0 → 96 clés
+
+La revue avait posé la question juste : un plan écrit au destructeur statique
+n'existe jamais sur une console, qui tue le processus. La réponse est mesurée,
+avec un plan déployé **vide** (`PPK2`, compteur 0) pour partir de zéro :
+
+```
+I   5.924603 wgpu: pipeplan: 0 keys loaded from the previous run
+I  73.170808 wgpu: pipeplan: 16 keys written for the next run
+I  75.421315 wgpu: pipeplan: 32 keys written for the next run
+I  81.632264 wgpu: pipeplan: 48 keys written for the next run
+I  82.273707 wgpu: pipeplan: 64 keys written for the next run
+I  83.644175 wgpu: pipeplan: 80 keys written for the next run
+I 118.382135 wgpu: pipeplan: 96 keys written for the next run
+I 129.112508 wgpu: counters: draws 1455000 ... pipelines 97 (created 97)
+```
+
+Six écritures, toutes à un multiple de 16, sur un processus qui a ensuite été
+tué par `DELETE` : la sauvegarde périodique sur le thread de rendu fonctionne sur
+la console, et le fichier relu par le portail fait 12 + 96 × 96 = 9228 octets
+avec `PPK2`, `n=96`, `rec=96`.
+
+### Ce que la mesure corrige : 175 → 107 est la canonisation, pas la pré-création
+
+La section « le plan agit en jeu » attribuait la baisse de 175 à 107 pipelines au
+plan. C'est faux, et le code le dit : pré-créer ne peut pas réduire le nombre de
+**clés distinctes**, elle les crée plus tôt. Le compteur `PIPE a/b` de l'overlay
+est `créations de la trame` / `créations depuis l'entrée en niveau 3`
+(`overlay.cpp:553`), pas une progression sur le plan.
+
+- `87c793b2` est un build de `50eeb8da`, qui **précède** `e89fc517` ; sans la
+  canonisation `-0.0f`, `-0.0f` et `+0.0f` font deux clés `memcmp`-différentes
+  pour un pipeline identique → 175.
+- `c8deeafe` contient `e89fc517` → les doublons fusionnent → 107.
+
+La pré-création n'a donc **pas** réduit les 16 pics de premier usage : sur le
+run `r1.log`, les 16 paires qui apparaissent dans `SLOWCREATE` ont toutes payé
+leur première création **avant** d'être réchauffées (la ligne `planned pipelines
+pre-created` suit la ligne `SLOWCREATE` de 1 à 8 lignes dans les 9 cas où elle
+existe). C'est structurel : `precreate_planned` n'est appelé que depuis la
+branche de succès de `pipeline_for` (`wgpu_backend.cpp:1656`), donc après le
+pipeline qui vient de coûter 139-690 ms. Le gain réel est sur les clés
+**suivantes** d'une paire déjà vue : 8 clés en 36,5 ms (~4,6 ms chacune) là où la
+première coûte ~150 ms.
+
+Ce qui reste à faire, et qui est chiffré : la première création de chaque paire
+(16 sur la séquence mesurée, 2 957,6 ms au total) ne peut disparaître qu'en
+pré-créant **avant** le draw qui la demande, donc en assemblant la paire au
+moment où ses deux modules existent, ou en étalant ces créations hors des trames.
+Le plan est la donnée dont ce travail a besoin, et il est maintenant écrit.
+
+### A/B prévu pour isoler le plan : interrompu, et une collision à déclarer
+
+Le protocole prévu était une seule variable — même DLL, plan vide contre plan
+plein — pour séparer l'effet du plan de celui de la canonisation. Le run à plan
+vide est complet (`16 SLOWCREATE`, `97 pipelines créés`, les six écritures
+ci-dessus). Le run à plan plein a démarré (`112 keys loaded`, deux grappes de 8
+pré-créées à 7,45 s et 7,68 s) mais s'est arrêté à **20,6 s** (`submit(frame):
+exit`) : la capture a répondu `500`, et la comparaison 3 contre 16 SLOWCREATE
+porte sur deux portions de route différentes. **Elle n'est donc pas une mesure**
+et n'est pas citée comme telle.
+
+La cause est une collision de verrou : j'ai pris `/root/Dev/ps3/console.lock` à
+`02:04:32`, et l'agent LEGO l'a réécrit à `02:07:01` pendant mon run. Mon script
+a ensuite arrêté un `Grove.exe` (pid 3584) qui pouvait être **son** application et
+non la mienne. C'est signalé plutôt que dissimulé : la règle de partage impose un
+seul agent à la fois, et je n'ai pas vérifié à qui appartenait le processus avant
+de l'arrêter. La console est rendue, le verrou est à LEGO, et je n'y touche plus.
