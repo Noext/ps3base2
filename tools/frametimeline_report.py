@@ -83,9 +83,13 @@ RAPPORT
     par image (--csv, ordre des indices croissant).
 
 COHÉRENCE (--check : exit 1 si erreur ; sans --check exit 0 si lisible)
-    Erreurs : indices dupliqués, séries non monotones entre images,
-    production_ms/draw_ms/flip_wait < 0, horodatages manquants, frames
-    manquantes dans [min,max], |residual_ms| > --residual-max-ms (défaut
+    Erreurs : en-tête incomplet (colonnes brutes prod_start/prod_end/
+    draw_start/draw_end/flip_req/flip_done absentes ou toutes les valeurs
+    d'une colonne brute présente vides/non numériques ; un CSV factice
+    n'est jamais « Coherence OK »), indices dupliqués, séries non
+    monotones entre images, production_ms/draw_ms/flip_wait < 0,
+    horodatages manquants, frames manquantes dans [min,max],
+    |residual_ms| > --residual-max-ms (défaut
     5 ms ; 0 désactive ; 1re ligne exemptée car la sonde y pose gap=0),
     sum_segments_ms/residual_ms/gap_ms fournis
     incohérents avec le calcul > --tol-ms, residual fourni sans colonne
@@ -163,6 +167,8 @@ SUFFIX_FACTOR_MS = {  # suffixe -> facteur vers ms (ticks : None, via --hz)
 UNIT_FACTOR_MS = {"ms": 1.0, "us": 1e-3, "ns": 1e-6, "s": 1000.0, "ticks": None}
 RAW_FIELDS = ["prod_start", "prod_end", "draw_start", "draw_end",
               "flip_req", "flip_done", "vblank"]
+REQUIRED_RAW = ["prod_start", "prod_end", "draw_start", "draw_end",
+                "flip_req", "flip_done"]
 POSTS = ["production", "serialisation", "draw", "attente_flip", "vblank"]
 
 
@@ -356,8 +362,21 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args,
             pass_map=None):
     errors = [p for p in problems if "ignoree" not in p]
     warnings = [p for p in problems if "ignoree" in p]
+    # En-tête factice : sans les 6 bruts requis (ou colonne présente mais
+    # entièrement vide), aucun calcul ne peut prouver la cohérence.
+    for canon in REQUIRED_RAW:
+        if canon not in raw_map:
+            errors.append("en-tete incomplet: colonne brute requise absente "
+                          ": %s (recu: %s)" % (canon, ", ".join(
+                              sorted(raw_map)) or "aucune"))
+        elif rows and empty_cells.get(canon, 0) >= len(rows):
+            errors.append("en-tete incomplet: colonne %s presente mais sans "
+                          "aucune valeur numerique" % canon)
     for canon, n in sorted(empty_cells.items()):
-        warnings.append("%d cellules vides/parsee invalide : %s" % (n, canon))
+        if canon in REQUIRED_RAW and rows and n < len(rows):
+            errors.append("%d horodatage(s) manquant(s) : %s" % (n, canon))
+        else:
+            warnings.append("%d cellules vides/parsee invalide : %s" % (n, canon))
     rows = sorted(rows, key=lambda r: (r["frame"], r["_row"]))
     frames = [r["frame"] for r in rows]
     seen, dups = set(), []

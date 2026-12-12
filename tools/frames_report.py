@@ -7,7 +7,10 @@ USAGE
 
 PATH est un frames.bin ou un dossier de session le contenant. Le résumé
 Markdown est toujours imprimé sur stdout ; --json/--markdown/--csv écrivent
-en plus ces fichiers. Exit 0 si le fichier est lisible, 2 sinon.
+en plus ces fichiers. Exit 0 si le fichier est lisible, 2 sinon — y compris
+fichier tronqué : magic absent, moins de 2 enregistrements complets
+(durée indéfinie) ou valeur non finie. Une queue partielle (< 80 o) est
+signalée et ignorée seulement si >= 2 enregistrements complets subsistent.
 
 FORMAT (vérifié dans le code, pas de mémoire)
   runtime/src/gpu/rsx_renderer.cpp:5993-6033 (fonction rsx::present) :
@@ -51,6 +54,7 @@ LIMITES (détaillées dans docs/perf/FRAMES-REPORT-TOOL.md)
 import argparse
 import csv
 import json
+import math
 import os
 import struct
 import sys
@@ -79,6 +83,12 @@ def load_frames(path):
         raise ValueError("%s : magic GFRM1 absent (lu %r)" % (path, data[:8]))
     body = data[8:]
     n = len(body) // REC.size
+    partial = len(body) % REC.size
+    if n < 2:
+        raise ValueError("%s : fichier tronqué (%d enregistrement(s) "
+                         "complet(s), queue partielle de %d o) : au moins 2 "
+                         "enregistrements exigés pour une durée définie"
+                         % (path, n, partial))
     frames = []
     for i in range(n):
         row = dict(zip(FIELDS, REC.unpack_from(body, i * REC.size)))
@@ -87,10 +97,15 @@ def load_frames(path):
             row[k] = round(float(row[k]), 4)
         for k in COUNT_FIELDS:
             row[k] = int(row[k])
+        for k in MS_FIELDS + ["t"]:
+            if not math.isfinite(row[k]):
+                raise ValueError("%s : enregistrement %d, champ %s non fini "
+                                 "(%r) : fichier tronqué/corrompu"
+                                 % (path, i, k, row[k]))
         row["reset_boundary"] = is_reset_boundary(row)
         row["dominant"] = dominant_poste(row)
         frames.append(row)
-    return frames, len(body) % REC.size, path
+    return frames, partial, path
 
 
 def is_reset_boundary(f):
@@ -328,9 +343,18 @@ def main(argv=None):
         print("erreur : aucun enregistrement dans la fenêtre demandée",
               file=sys.stderr)
         return 2
+    if len(frames) < 2:
+        print("erreur : fenêtre demandée trop étroite (%d enregistrement) : "
+              "au moins 2 exigés" % len(frames), file=sys.stderr)
+        return 2
     res = analyse(frames, args.threshold, args.top)
     warns = warnings_for(frames, partial, n_total)
     duration = frames[-1]["t"] - frames[0]["t"]
+    if duration <= 0:
+        print("erreur : durée nulle ou négative sur la fenêtre demandée "
+              "(t %.4f..%.4f) : fichier tronqué/corrompu"
+              % (frames[0]["t"], frames[-1]["t"]), file=sys.stderr)
+        return 2
     meta = {
         "file": os.path.abspath(path),
         "record_size": REC.size,
@@ -345,6 +369,14 @@ def main(argv=None):
         "reset_boundary_records": sum(1 for f in frames if f["reset_boundary"]),
     }
     md = markdown(meta, res, warns, args.top)
+    for name, opath in (("markdown", args.md_path), ("json", args.json_path),
+                        ("csv", args.csv_path)):
+        if opath:
+            parent = os.path.dirname(os.path.abspath(opath))
+            if not os.path.isdir(parent):
+                print("erreur : %s : dossier parent absent : %s"
+                      % (name, parent), file=sys.stderr)
+                return 2
     print(md)
     if args.md_path:
         with open(args.md_path, "w", encoding="utf-8") as f:

@@ -21,6 +21,14 @@ horodatages. Limites : biais d'horloge inter-threads indétectable, gaps
 signés (négatif = recouvrement), `vblank_align` = distance au tick déclaré,
 quantification d'entrée héritée par les percentiles.
 
+**CSV factice — refus `--check` (exit 1)** : en-tête incomplet (colonnes
+brutes requises `prod_start/prod_end/draw_start/draw_end/flip_req/flip_done`
+absentes), colonne brute présente mais sans aucune valeur numérique, ou
+cellule vide sur une colonne requise : `Coherence: KO` avec
+`en-tete incomplet`, jamais « Coherence OK ». Sans `--check`, exit 0 si
+lisible. Test : fixtures `factice_*` (frame seul, en-tête inconnu, flip
+absent, valeurs vides) dans `tools/test_frametimeline_report.py`.
+
 ## Sonde sessionframes (`frames-timeline-1641`, `perf/sessionframes` c96b3134)
 
 En-tête exact de `runtime/src/frametimeline.cpp` (virgule ; horodatages

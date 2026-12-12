@@ -151,6 +151,37 @@ def main():
         r4 = subprocess.run([sys.executable, TOOL, os.path.join(td, "absent.csv")],
                             capture_output=True, text=True)
         check("absent -> exit 2", r4.returncode == 2, "rc=%d" % r4.returncode)
+        # CSV factice : en-tête incomplet / valeurs absentes -> --check exit 1
+        # (jamais « Coherence OK »), sans --check exit 0 (lisible).
+        fake_cases = {
+            "factice_frame_only": (["frame"], [[0], [1], [2]]),
+            "factice_garbage_header": (["foo", "bar"], [[1, 2], [3, 4]]),
+            "factice_missing_flip": (
+                ["frame", "prod_start_ms", "prod_end_ms", "draw_start_ms",
+                 "draw_end_ms"], [[0, 0, 10, 30, 40], [1, 40, 50, 45, 55]]),
+            "factice_empty_values": (
+                ["frame", "prod_start_ms", "prod_end_ms", "draw_start_ms",
+                 "draw_end_ms", "flip_req_ms", "flip_done_ms"],
+                [[0, "", "", "", "", "", ""], [1, "", "", "", "", "", ""]]),
+        }
+        for name, (hdr, data) in fake_cases.items():
+            fp = os.path.join(td, name + ".csv")
+            with open(fp, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(hdr)
+                w.writerows(data)
+            r5 = subprocess.run([sys.executable, TOOL, fp, "--check"],
+                                capture_output=True, text=True)
+            check(name + " --check exit 1", r5.returncode == 1,
+                  "rc=%d out=%s" % (r5.returncode, r5.stdout[:200]))
+            check(name + " jamais Coherence OK",
+                  "Coherence: OK" not in r5.stdout)
+            check(name + " mentionne en-tete",
+                  "en-tete incomplet" in r5.stdout)
+            r6 = subprocess.run([sys.executable, TOOL, fp],
+                                capture_output=True, text=True)
+            check(name + " sans --check exit 0", r6.returncode == 0,
+                  "rc=%d" % r6.returncode)
 
     # En-tête exact sessionframes (perf/sessionframes c96b3134, 39 col. ns).
     test_sessionframes_header(check)

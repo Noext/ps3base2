@@ -3,6 +3,8 @@
 
 Aucun chiffre réel : records GFRM1 fabriqués de tailles connues (12 images,
 une frontière de remise à zéro des Stats, une queue partielle de 10 octets).
+Fichier tronqué (1 enregistrement, queue partielle seule, NaN) : refus
+propre exit 2, jamais de traceback.
 Lancée : python3 tools/test_frames_report.py
 Sortie : PASS/FAIL par cas, exit 1 si un cas échoue.
 """
@@ -139,6 +141,33 @@ def main():
         open(bad, "wb").write(b"NOTFRM1!" + b"\x00" * 80)
         r4 = subprocess.run([sys.executable, TOOL, bad], capture_output=True, text=True)
         check("bad_magic_exit2", r4.returncode == 2)
+        # Fichier tronqué : refus propre exit 2, aucun traceback.
+        trunc_cases = {
+            "tronque_magic_only": b"GFRM1\x00\x00\x00",
+            "tronque_partial_only": b"GFRM1\x00\x00\x00" + b"\x00" * 40,
+        }
+        one = os.path.join(td, "one.bin")
+        with open(one, "wb") as f:
+            f.write(b"GFRM1\x00\x00\x00")
+            f.write(REC.pack(*ROWS[0]))
+        trunc_cases["tronque_one_record"] = open(one, "rb").read()
+        nanp = os.path.join(td, "nan.bin")
+        with open(nanp, "wb") as f:
+            f.write(b"GFRM1\x00\x00\x00")
+            badrow = list(ROWS[0])
+            badrow[1] = float("nan")
+            f.write(REC.pack(*badrow))
+            f.write(REC.pack(*ROWS[1]))
+        trunc_cases["tronque_nan_field"] = open(nanp, "rb").read()
+        for name, data in trunc_cases.items():
+            tp = os.path.join(td, name + ".bin")
+            open(tp, "wb").write(data)
+            r5 = subprocess.run([sys.executable, TOOL, tp],
+                                capture_output=True, text=True)
+            check(name + "_exit2_no_traceback",
+                  r5.returncode == 2 and "Traceback" not in r5.stderr
+                  and "erreur" in r5.stderr,
+                  "rc=%d err=%s" % (r5.returncode, r5.stderr.strip()[:160]))
 
     print("FAILURES: %d" % len(fails))
     return 1 if fails else 0
