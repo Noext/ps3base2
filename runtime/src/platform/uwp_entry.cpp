@@ -486,11 +486,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     }
     /* Per-image session probe, same sentinel mechanism: LocalState\sessionframes
      * arms session::begin() (frames.bin GFRM1 + frametimeline.csv, one
-     * steady_clock), sets the slow-frame threshold to 0 (no slowframe log at
-     * all: with a threshold the logs themselves bias the histogram -- measured
-     * 1 183 lines and a distorted distribution), and forces critpath OFF (its
-     * cost would perturb the gaps it measures). Measurement only: nothing here
-     * touches the render, the chunk size or any binding. */
+     * steady_clock), sets the slow-frame threshold to 0 (measured on the
+     * 17:56 console session: 1183 slowframe lines in 56 s perturbing the very
+     * gaps being measured; frames.bin remains the per-image source), and
+     * forces critpath OFF (its cost would perturb the gaps it measures).
+     * Measurement only: nothing here touches the render, the chunk size or
+     * any binding. */
     if (writable_dir) {
         wchar_t sf[1024];
         swprintf(sf, 1024, L"%ls\\sessionframes", writable_dir);
@@ -515,6 +516,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             _putenv_s("GOWA_SLOW_FRAME_MS", "0");
             SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
             _putenv_s("GOWA_CRITPATH", "0");
+            /* say() goes to the shell logger (gowa.log), not to the session
+             * mirror (session/ps3base.log, which only receives LOG_* after
+             * session::begin() calls logging::mirror_to). The session log
+             * therefore carries its own armed line from session::begin(). */
             say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
         }
     }
