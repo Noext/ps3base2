@@ -31,10 +31,10 @@
 #   rejete   : DEVICE LOST/erreurs en fenêtre, fps dégradé (≤-2 %), régression
 #              3 vb (>+10 pts), shader_dumped/SLOWCREATE en marche,
 #              pipelines(created) non plat en marche, aucun progrès ≥50 ms.
-#   adopte   : 0 image ≥50 ms (candidat), ≥95 % ≤33,4 ms, draw p99 <27 ms,
-#              fps non dégradé.
+#   adopte   : 0 image ≥50 ms (candidat), 100 % ≤33,4 ms (objectif), draw
+#              p99 <27 ms, fps non dégradé.
 #   partiel  : ≥50 ms supprimés par rapport à la référence mais histogramme
-#              insuffisant (ge50>0, ou <95 % ≤33,4, ou draw p99 ≥27 ms).
+#              insuffisant (ge50>0, ou <100 % ≤33,4, ou draw p99 ≥27 ms).
 #
 # LIMITES : sans frametimeline.csv, pas de résidu vérifié ni de médianes
 #   flip_wait/overlap/serialisation ; l'histogramme vient alors de frames.bin
@@ -311,6 +311,7 @@ def per_side(label, d):
                             ("frames.bin" if fr else None),
         "draw": draw_stats(fr),
         "gap_stats": (fr or {}).get("gap_stats"),
+        "slow_frames": (fr or {}).get("slow_frames") or [],
     }
     if ft and ft.get("residual_ms"):
         mx = ft["residual_ms"].get("max")
@@ -412,8 +413,18 @@ if pf is not None and pl is not None and pf != pl:
 ge_cand = hc["ge_c"] if hc["ge_c"] is not None else None
 ge_ref = hr["ge_c"] if hr["ge_c"] is not None else None
 lt_pct = hc["lt_p"]
+# Image fautive candidate la plus lente (frames_report --threshold 33,4) :
+# le verdict partiel doit la nommer, pas seulement compter les >=50 ms.
+_cand_slow = cand.get("slow_frames") or []
+_worst = max(_cand_slow, key=lambda f: f.get("gap") or 0) if _cand_slow else None
+if _worst:
+    WARNINGS.append("candidat: image la plus lente idx %s (t=%s s, gap %s ms, "
+                    "seuil 33,4 ms franchi ; classe %s)"
+                    % (_worst.get("idx"), fmt(_worst.get("t"), 2),
+                       fmt(_worst.get("gap"), 2),
+                       ">=50" if (_worst.get("gap") or 0) >= 50 else "33,4-50"))
 if ge_cand is not None and ge_ref is not None and ge_cand >= ge_ref \
-        and (ge_cand > 0 or (lt_pct is not None and lt_pct < 95.0)):
+        and (ge_cand > 0 or (lt_pct is not None and lt_pct < 100.0)):
     pass  # pas de progres >=50 : evalue ci-dessous
 suppressed = (ge_ref is not None and ge_cand is not None and ge_cand < ge_ref)
 
@@ -423,7 +434,7 @@ if INVALID:
 elif REJECTED:
     verdict = "rejete"
     REASONS = REJECTED + REASONS
-elif (ge_cand == 0 and lt_pct is not None and lt_pct >= 95.0
+elif (ge_cand == 0 and lt_pct is not None and lt_pct >= 100.0
         and draw_p99 is not None and draw_p99 < 27.0
         and fps_pct is not None and fps_pct > -2.0):
     verdict = "adopte"
@@ -431,10 +442,14 @@ elif (ge_cand == 0 and lt_pct is not None and lt_pct >= 95.0
                    "fps %+.2f %%" % (lt_pct, draw_p99, fps_pct))
 elif suppressed:
     verdict = "partiel"
+    _w = ("image fautive idx %s (t=%s s, gap %s ms >=50)"
+          % (_worst.get("idx"), fmt(_worst.get("t"), 2), fmt(_worst.get("gap"), 2))
+          if _worst and (_worst.get("gap") or 0) >= 50 else
+          "aucune image >=50 ms nommee" if ge_cand == 0 else "image(s) >=50 ms non nommee(s)")
     REASONS.append("images >=50 ms supprimees (%s -> %s) mais histogramme "
-                   "insuffisant (ge50=%s, <=33,4=%s %%, draw p99=%s ms)"
+                   "insuffisant (ge50=%s, <=33,4=%s %%, draw p99=%s ms) : %s"
                    % (ge_ref, ge_cand, ge_cand, fmt(lt_pct, 1),
-                      fmt(draw_p99, 2) if draw_p99 is not None else "n/a"))
+                      fmt(draw_p99, 2) if draw_p99 is not None else "n/a", _w))
 else:
     verdict = "rejete"
     REASONS.append("aucun progres >=50 ms (ref ge50=%s, cand ge50=%s)"
@@ -448,7 +463,8 @@ out = {
             "build_id": bid_r, "log": ref["log"]},
     "cand": {"histogram": cand["histogram"], "histogram_source": cand["histogram_source"],
              "draw": cand["draw"], "medians": cand["medians"],
-             "build_id": bid_c, "log": cand["log"]},
+             "build_id": bid_c, "log": cand["log"],
+             "worst_frame": _worst},
     "crosscheck": {"fps_ref": fps_r, "fps_cand": fps_c, "fps_pct": fps_pct,
                    "pct_3vb_ref": pct3_r, "pct_3vb_cand": pct3_c,
                    "verdict_crosscheck": cc.get("verdict_crosscheck"),

@@ -1,0 +1,6 @@
+session fixture S2
+manche A md5=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+manche B md5=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+restauree: md5=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+partage final: restauration prouvee
+vpad.txt depose et relu = ly-@0.20:62,cross@63:62,lx-@63:62

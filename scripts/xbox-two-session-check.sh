@@ -230,6 +230,9 @@ def analyse_session(label, session_dir):
             INVALID.append("%s: build-id candidat absent du ps3base.log" % label)
         if win is not None:
             info["window"] = win; info["window_source"] = "ps3base.log: derniere injection ly- (+at+5 .. +at+for)"
+            if not any("cross" in _l.lower() or "lx-" in _l.lower() for _l in lines):
+                WARN.append("%s: phase conduite (cross/lx-) absente du log candidat — "
+                            "seule la fenetre marche ly- est verifiee (objectif = marche 60 s + conduite 60 s)" % label)
 
     # --- vpad ---
     vpad_path = find_file(cand_dir, session_dir, "vpad.txt")
@@ -305,6 +308,12 @@ def analyse_session(label, session_dir):
     elif used:
         info["window_duration_s"] = round(used[-1]["t"] - used[0]["t"], 4)
         info["window_source"] = (info["window_source"] or "frames.bin: t_last - t_first des images retenues")
+    if win is not None and records:
+        _cov = round(records[-1]["t"] - records[0]["t"], 4)
+        _need = round(win[1] - win[0], 4)
+        if _cov < 0.9 * _need:
+            WARN.append("%s: couverture frames.bin %.2f s < fenetre ly- %.2f s (%.0f %%) — "
+                        "images hors fichier non verifiees" % (label, _cov, _need, 100.0 * _cov / _need if _need else 0))
     if used and (info["window_duration_s"] is None or info["window_duration_s"] <= 0):
         INVALID.append("%s: duree de fenetre nulle/non mesurable" % label)
     if used:
@@ -449,11 +458,13 @@ def main():
     L.append("## Images fautives (> %.1f ms) : %d" % (threshold, len(faulty_all)))
     L.append("")
     if faulty_all:
-        L.append("| session | t (s) | gap | draw | classe | dominant |")
-        L.append("|---|---:|---:|---:|---|---|")
+        L.append("| session | idx | t (s) | gap | draw | classe | seuil franchi | dominant |")
+        L.append("|---|---:|---:|---:|---:|---|---|---|")
         for r in faulty_all[:top_n]:
-            L.append("| %s | %.4f | %.2f | %.2f | %s | %s%s |"
-                     % (r["session"], r["t"], r["gap"], r["draw"], r["class_label"], r["dominant"],
+            L.append("| %s | %d | %.4f | %.2f | %.2f | %s | >%.1f ms%s | %s%s |"
+                     % (r["session"], r["idx"], r["t"], r["gap"], r["draw"], r["class_label"],
+                        threshold, " et >=50 ms" if r["gap"] >= 50.0 else "",
+                        r["dominant"],
                         " (reset_boundary)" if r["reset_boundary"] else ""))
         if len(faulty_all) > top_n:
             L.append("")

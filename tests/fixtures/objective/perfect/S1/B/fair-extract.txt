@@ -1,0 +1,3 @@
+order ABBA
+match-draws 10%%
+pairs 11

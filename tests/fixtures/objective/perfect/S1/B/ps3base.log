@@ -1,0 +1,132 @@
+P 0.000 [    1] ps3base: build: id cand002b
+P 10.000 [    2] vpad file: ly- at 0.20s for 62.00s
+P 10.100 [    3] deploy: md5=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+P 16.200 [    4] pipelines 42 (created 42)
+P 13.200 [  100] rsx: flip 0 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 13.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 0 draws)
+P 13.200 [  102] wgpu: counters: draws 0 frame 0
+P 13.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 15.200 [  100] rsx: flip 60 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 15.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 7200 draws)
+P 15.200 [  102] wgpu: counters: draws 7200 frame 60
+P 15.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 17.200 [  100] rsx: flip 120 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 17.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 14400 draws)
+P 17.200 [  102] wgpu: counters: draws 14400 frame 120
+P 17.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 19.200 [  100] rsx: flip 180 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 19.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 21600 draws)
+P 19.200 [  102] wgpu: counters: draws 21600 frame 180
+P 19.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 21.200 [  100] rsx: flip 240 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 21.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 28800 draws)
+P 21.200 [  102] wgpu: counters: draws 28800 frame 240
+P 21.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 23.200 [  100] rsx: flip 300 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 23.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 36000 draws)
+P 23.200 [  102] wgpu: counters: draws 36000 frame 300
+P 23.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 25.200 [  100] rsx: flip 360 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 25.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 43200 draws)
+P 25.200 [  102] wgpu: counters: draws 43200 frame 360
+P 25.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 27.200 [  100] rsx: flip 420 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 27.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 50400 draws)
+P 27.200 [  102] wgpu: counters: draws 50400 frame 420
+P 27.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 29.200 [  100] rsx: flip 480 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 29.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 57600 draws)
+P 29.200 [  102] wgpu: counters: draws 57600 frame 480
+P 29.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 31.200 [  100] rsx: flip 540 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 31.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 64800 draws)
+P 31.200 [  102] wgpu: counters: draws 64800 frame 540
+P 31.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 33.200 [  100] rsx: flip 600 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 33.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 72000 draws)
+P 33.200 [  102] wgpu: counters: draws 72000 frame 600
+P 33.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 35.200 [  100] rsx: flip 660 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 35.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 79200 draws)
+P 35.200 [  102] wgpu: counters: draws 79200 frame 660
+P 35.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 37.200 [  100] rsx: flip 720 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 37.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 86400 draws)
+P 37.200 [  102] wgpu: counters: draws 86400 frame 720
+P 37.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 39.200 [  100] rsx: flip 780 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 39.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 93600 draws)
+P 39.200 [  102] wgpu: counters: draws 93600 frame 780
+P 39.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 41.200 [  100] rsx: flip 840 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 41.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 100800 draws)
+P 41.200 [  102] wgpu: counters: draws 100800 frame 840
+P 41.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 43.200 [  100] rsx: flip 900 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 43.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 108000 draws)
+P 43.200 [  102] wgpu: counters: draws 108000 frame 900
+P 43.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 45.200 [  100] rsx: flip 960 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 45.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 115200 draws)
+P 45.200 [  102] wgpu: counters: draws 115200 frame 960
+P 45.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 47.200 [  100] rsx: flip 1020 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 47.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 122400 draws)
+P 47.200 [  102] wgpu: counters: draws 122400 frame 1020
+P 47.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 49.200 [  100] rsx: flip 1080 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 49.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 129600 draws)
+P 49.200 [  102] wgpu: counters: draws 129600 frame 1080
+P 49.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 51.200 [  100] rsx: flip 1140 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 51.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 136800 draws)
+P 51.200 [  102] wgpu: counters: draws 136800 frame 1140
+P 51.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 53.200 [  100] rsx: flip 1200 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 53.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 144000 draws)
+P 53.200 [  102] wgpu: counters: draws 144000 frame 1200
+P 53.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 55.200 [  100] rsx: flip 1260 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 55.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 151200 draws)
+P 55.200 [  102] wgpu: counters: draws 151200 frame 1260
+P 55.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 57.200 [  100] rsx: flip 1320 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 57.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 158400 draws)
+P 57.200 [  102] wgpu: counters: draws 158400 frame 1320
+P 57.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 59.200 [  100] rsx: flip 1380 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 59.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 165600 draws)
+P 59.200 [  102] wgpu: counters: draws 165600 frame 1380
+P 59.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 61.200 [  100] rsx: flip 1440 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 61.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 172800 draws)
+P 61.200 [  102] wgpu: counters: draws 172800 frame 1440
+P 61.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 63.200 [  100] rsx: flip 1500 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 63.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 180000 draws)
+P 63.200 [  102] wgpu: counters: draws 180000 frame 1500
+P 63.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 65.200 [  100] rsx: flip 1560 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 65.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 187200 draws)
+P 65.200 [  102] wgpu: counters: draws 187200 frame 1560
+P 65.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 67.200 [  100] rsx: flip 1620 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 67.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 194400 draws)
+P 67.200 [  102] wgpu: counters: draws 194400 frame 1620
+P 67.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 69.200 [  100] rsx: flip 1680 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 69.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 201600 draws)
+P 69.200 [  102] wgpu: counters: draws 201600 frame 1680
+P 69.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 71.200 [  100] rsx: flip 1740 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 71.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 208800 draws)
+P 71.200 [  102] wgpu: counters: draws 208800 frame 1740
+P 71.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 73.200 [  100] rsx: flip 1800 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 73.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 216000 draws)
+P 73.200 [  102] wgpu: counters: draws 216000 frame 1800
+P 73.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
+P 75.200 [  100] rsx: flip 1860 (buffer 0) worst 30.0 ms, >50ms 0, >100ms 0
+P 75.200 [  101] drawprof2: renderer draw: before mirror 12000.0 us, mirror 4000.0 us (per draw, 223200 draws)
+P 75.200 [  102] wgpu: counters: draws 223200 frame 1860
+P 75.200 [  103] vblank sonde 5s: n=300 flips=60 vblanks/flip=2.000 intervalle ms min 33.3 moy 33.4 max 33.4
