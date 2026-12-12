@@ -1996,3 +1996,15 @@ WriteBuffer/WriteTexture gate par `call_any_on`). Chemin par defaut inchange
 (branche statique).
 
 Multi-thread : NON integre (mesure separee ulterieure).
+
+**`perf/pipekeyfix` `1d9befb6` integre (cause racine COMPLETE)** :
+`PipeKey::operator==` etait un memcmp sur sizeof=96 dont 4 octets de padding
+de queue [92,96) non specifies -- `PipeKey k{}` les zero sous g++ mais laisse
+des octets de pile sous clang (mesure : 12 paddings distincts, 556/624 records
+du plan = doublons champ-par-champ). Le fold ignore le padding (bucket trouve),
+`==` echoue, `pipeline_for` evince et recree (~1/draw). Correctif :
+egalite champ par champ sur les 21 champs, `canon_padding()` zero [92,96),
+`pipeplan_load` canonicalise + dedoublonne, `pipeplan_add` canonicalise ;
+test `tests/pipekey_roundtrip.cpp` (100/100 rates avant, 0 apres, gcc+clang).
+Combine au drain differe borne ci-dessus : les deux causes (precreate en
+ligne + padding) sont fermees.

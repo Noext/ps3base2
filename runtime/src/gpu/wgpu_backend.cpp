@@ -50,6 +50,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -634,14 +635,52 @@ struct Device {
         float depth_bias_slope = 0.0f;
         uint32_t cw = 0;
         uint32_t inputs = 0;
+        /* Field-by-field, NEVER memcmp over the whole struct: the tail
+         * padding (bytes 92..95 here; sizeof is 96 for 8-byte alignment) is
+         * unspecified. `PipeKey k{}` does NOT reliably zero it -- measured
+         * (perf/pipekeyfix 1d9befb6): g++ memsets padding for {}, clang leaves
+         * stack bytes in it, and the pipeplan file written by the clang
+         * sandbox build carries 12 distinct garbage paddings (556 of its 624
+         * records are field-duplicates that differed only there). With
+         * memcmp equality the stored key never equalled the planned key: the
+         * fold found the bucket, == failed on padding, pipeline_for evicted
+         * and recreated (3 765 pre-create events / 3 843 pipelines in one
+         * 3 470-draw replay; base 41 events / 90 pipelines -- see also the
+         * combine-v3 deferred-drain fix). operator< keeps the memcmp order
+         * for the map-free uses; it orders padding too, which is only a
+         * total order -- harmless, never an equality test. */
         bool operator<(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
-        bool operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
+        bool operator==(const PipeKey& o) const {
+            return vs == o.vs && fs == o.fs &&
+                   color_format == o.color_format && depth_format == o.depth_format &&
+                   topology == o.topology && cull == o.cull &&
+                   blend_enable == o.blend_enable && sfactor == o.sfactor &&
+                   dfactor == o.dfactor && equation == o.equation &&
+                   sfactor_alpha == o.sfactor_alpha && dfactor_alpha == o.dfactor_alpha &&
+                   equation_alpha == o.equation_alpha && write_mask == o.write_mask &&
+                   depth_test == o.depth_test && depth_write == o.depth_write &&
+                   depth_compare == o.depth_compare && depth_bias == o.depth_bias &&
+                   depth_bias_slope == o.depth_bias_slope && cw == o.cw &&
+                   inputs == o.inputs;
+        }
+        /* Zero the padding bytes so the raw bytes written to the pipeplan
+         * file (and any residual memcmp reader) are deterministic. Named-field
+         * end is recomputed from the member layout: inputs ends at
+         * offsetof(inputs)+4 (= 92); padding is [92,96). */
+        void canon_padding() {
+            unsigned char* base = reinterpret_cast<unsigned char*>(this);
+            const size_t payload_end = offsetof(PipeKey, inputs) + sizeof(inputs);
+            if (payload_end < sizeof *this)
+                std::memset(base + payload_end, 0, sizeof *this - payload_end);
+        }
     };
     /* Open-addressed table keyed by a 64-bit fold of the whole PipeKey
      * (vs/fs included). The fold is only a bucket selector: the stored full
-     * PipeKey is compared field-by-field (`==`, never memcmp -- the operator
-     * above is memcmp, kept only for the pipeplan file format and the
-     * pre-creation scan) before a hit is returned, so two keys that share a
+     * PipeKey is compared field-by-field (`==` above -- field-wise since
+     * perf/pipekeyfix 1d9befb6, never memcmp: padding bytes are unspecified
+     * and clang's `PipeKey k{}` leaves stack garbage in them, which made
+     * every planned key miss its own pipeline) before a hit is returned,
+     * so two keys that share a
      * fold still resolve to different pipelines. Replaces the std::map whose
      * every node step was a 96-byte memcmp. */
     struct PipeEntry { PipeKey key{}; WGPURenderPipeline pipe = nullptr; };
@@ -2115,13 +2154,17 @@ void pipeplan_load() {
     const size_t got = std::fread(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
     std::fclose(f);
     g_pipeplan.resize(got);
-    /* combine-v3 fix: dedup au chargement. Un fichier pollue par l'ancien
-     * comportement (cles dupliquees accumulatees run apres run) est nettoye
-     * une fois, puis re-ecrit propre au prochain save. */
+    /* Canonicalise padding on the way in + dedup field-duplicates
+     * (perf/pipekeyfix 1d9befb6 + combine-v3) : un plan ecrit par un build
+     * clang (`PipeKey k{}` laisse des octets de pile dans [92,96)) porte des
+     * champs identiques differant par le padding seul (mesure : 556/624
+     * records, 624->68). L'egalite est champ par champ, donc la dedup
+     * nettoie le fichier ; le prochain save re-ecrit propre. */
     {
         std::vector<Device::PipeKey> clean;
         clean.reserve(g_pipeplan.size());
-        for (const Device::PipeKey& k : g_pipeplan) {
+        for (Device::PipeKey& k : g_pipeplan) {
+            k.canon_padding();
             bool dup = false;
             for (const Device::PipeKey& o : clean)
                 if (o == k) { dup = true; break; }
@@ -2139,8 +2182,10 @@ void pipeplan_load() {
 
 void pipeplan_save();
 
-void pipeplan_add(const Device::PipeKey& k) {
+void pipeplan_add(const Device::PipeKey& k_in) {
     pipeplan_load();
+    Device::PipeKey k = k_in;
+    k.canon_padding();
     for (const Device::PipeKey& o : g_pipeplan)
         if (o == k) return;
     /* combine-v3 fix: plan borne -- au-dela de 100 000 cles, on cesse d'ajouter

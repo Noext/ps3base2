@@ -593,6 +593,12 @@ add_executable(index_bench tests/index_bench.cpp)
 target_include_directories(index_bench PRIVATE runtime/include runtime/src)
 target_compile_options(index_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME index_bench COMMAND index_bench)
+# pipekey_roundtrip: padding PipeKey (perf/pipekeyfix 1d9befb6). Aucun GPU :
+# reproduit l'ancien == memcmp (100/100 rates avec padding sale) et prouve
+# l'egalite champ par champ + canon_padding + dedup du plan. Self-contained.
+add_executable(pipekey_roundtrip tests/pipekey_roundtrip.cpp)
+target_compile_options(pipekey_roundtrip PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pipekey_roundtrip COMMAND pipekey_roundtrip)
 # var_link: the write half of link_variable_imports, driven directly (that
 # function lives in ppu_runtime.cpp, which a test cannot link alone). Pins the
 # measured type 1 (32-bit big-endian), the 16-bit halves of 4/6, the 14-bit
