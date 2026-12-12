@@ -2026,7 +2026,10 @@ void SpuThread::process_mfc(uint32_t cmd) {
     }
 }
 
+static thread_local uint32_t g_last_stop_code = 0xFFFFFFFFu;
+
 bool SpuThread::stop_and_signal(uint32_t code) {
+    g_last_stop_code = code;
     switch (code) {
     case 0x001: {
         const uint64_t cp0 = critpath::g_on ? __rdtsc() : 0;
@@ -2379,7 +2382,7 @@ void SpuThread::run() {
         }
     }
     exec();
-    LOG_INFO("spu", "thread 0x%x '%s' stopped at 0x%05x", id, name.c_str(), ctx.pc);
+    LOG_INFO("spu", "thread 0x%x '%s' stopped at 0x%05x code 0x%x", id, name.c_str(), ctx.pc, g_last_stop_code);
     {
         std::lock_guard lk(m);
         running = false;
