@@ -50,6 +50,9 @@ struct PipeKey {
     float depth_bias_slope = 0.0f;
     uint32_t cw = 0;
     uint32_t inputs = 0;
+    /* perf/bindlayout: occupe l'ancien padding de queue [92,96):
+     * sizeof reste 96, payload_end = 96, plus aucun padding. */
+    uint32_t layout_mask = 0;
     /* OLD (buggy): memcmp over padding too. */
     bool operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
     /* FIXED: field-wise (same body as the patch in wgpu_backend.cpp). */
@@ -64,11 +67,11 @@ struct PipeKey {
                depth_test == o.depth_test && depth_write == o.depth_write &&
                depth_compare == o.depth_compare && depth_bias == o.depth_bias &&
                depth_bias_slope == o.depth_bias_slope && cw == o.cw &&
-               inputs == o.inputs;
+               inputs == o.inputs && layout_mask == o.layout_mask;
     }
     void canon_padding() {
         unsigned char* base = reinterpret_cast<unsigned char*>(this);
-        const size_t payload_end = offsetof(PipeKey, inputs) + sizeof(inputs);
+        const size_t payload_end = offsetof(PipeKey, layout_mask) + sizeof(layout_mask);
         if (payload_end < sizeof *this)
             std::memset(base + payload_end, 0, sizeof *this - payload_end);
     }
@@ -92,7 +95,7 @@ uint64_t fold_pipe_key(const PipeKey& k) {
     uint64_t l3 = mix64(0x13198A2E03707344ull ^ pack4(k.blend_enable, k.sfactor, k.dfactor, k.equation));
     uint64_t l4 = mix64(0xA4093822299F31D0ull ^ pack4(k.sfactor_alpha, k.dfactor_alpha, k.equation_alpha, k.write_mask));
     uint64_t l5 = mix64(0x082EFA98EC4E6C89ull ^ pack4(k.depth_test, k.depth_write, k.depth_compare, k.cw) ^
-                        (uint64_t(k.inputs) << 32));
+                        (uint64_t(k.inputs) << 32) ^ mix64(uint64_t(k.layout_mask) + 0x9E3779B97F4A7C15ull));
     uint64_t l6 = mix64(0x452821E638D01377ull ^ uint64_t(uint32_t(k.depth_bias)) ^
                         (uint64_t(slope_bits) << 32));
     return mix64(l0 ^ l1 ^ l2 ^ l3 ^ l4 ^ l5 ^ l6);
@@ -112,6 +115,7 @@ struct FakeIn {
     float depth_bias_slope = 0.0f;
     bool front_face_cw = false;
     uint32_t vertex_inputs = 0;
+    uint32_t layout_mask = 0;
 };
 uint32_t G_bound_c = 0, G_bound_d = 0, G_color = 44, G_depth = 35;
 
@@ -139,6 +143,7 @@ PipeKey build_k(const FakeIn& in) {
     k.depth_bias_slope = (in.depth_bias_slope == 0.0f) ? 0.0f : in.depth_bias_slope;
     k.cw = in.front_face_cw ? 1u : 0u;
     k.inputs = in.vertex_inputs;
+    k.layout_mask = in.layout_mask;
     return k;
 }
 
@@ -157,6 +162,7 @@ FakeIn build_x(const PipeKey& p) {
     x.depth_compare = p.depth_compare;
     x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
     x.vertex_inputs = p.inputs;
+    x.layout_mask = p.layout_mask;
     return x;
 }
 
@@ -182,14 +188,16 @@ std::vector<std::string> diff_fields(const PipeKey& a, const PipeKey& b) {
     uint32_t sa, sb; std::memcpy(&sa, &a.depth_bias_slope, 4); std::memcpy(&sb, &b.depth_bias_slope, 4);
     if (sa != sb) d.push_back("depth_bias_slope(bits)");
     u32("cw", a.cw, b.cw); u32("inputs", a.inputs, b.inputs);
+    u32("layout_mask", a.layout_mask, b.layout_mask);
     if (d.empty() && std::memcmp(&a, &b, sizeof(PipeKey)) != 0) d.push_back("PADDING[92..95]");
     return d;
 }
 
-/* Simulate clang's value-init: scribble non-zero bytes into tail padding. */
-uint32_t& tail32(PipeKey& k) {
-    return *reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(&k) + 92);
-}
+/* Simulate clang's value-init: scribble non-zero bytes into tail padding.
+ * perf/bindlayout: layout_mask occupe [92,96) -- il n'y a plus de padding
+ * apres inputs. Le scribble frappe desormais layout_mask lui-meme (champ
+ * nomme) : canon_padding ne le touche plus, et le test doit le verifier
+ * comme un champ (divergence nommee), pas comme du padding. */
 struct Rng { uint64_t s; uint32_t next(){ s^=s<<13; s^=s>>7; s^=s<<17; return uint32_t(s>>32);} };
 
 FakeIn rand_in(Rng& r) {
@@ -214,12 +222,13 @@ FakeIn rand_in(Rng& r) {
     }
     in.front_face_cw = r.next() % 2;
     in.vertex_inputs = r.next() % 0x10000;
+    in.layout_mask = r.next() % (1u << 20);
     return in;
 }
 
 int main() {
     std::printf("sizeof(PipeKey)=%zu payload_end=%zu\n", sizeof(PipeKey),
-                offsetof(PipeKey, inputs) + sizeof(PipeKey::inputs));
+                offsetof(PipeKey, layout_mask) + sizeof(PipeKey::layout_mask));
     Rng rng{0xC0FFEE123456789ull};
     int failures = 0;
 
@@ -250,39 +259,41 @@ int main() {
         if (bad) ++failures;
     }
 
-    /* Suite B -- THE BUG: dirty tail padding, old memcmp == vs fixed.
-     * Same field-key built twice; twin A carries clang-style stack garbage
-     * in [92,96). Old == must MISS (this is the recreation loop); fixed
-     * field-wise == must HIT; canon_padding must make even memcmp agree. */
+    /* Suite B -- THE BUG (perf/pipekeyfix), et sa forme sous perf/bindlayout :
+     * layout_mask occupe [92,96), donc le "padding sale" d'autrefois est
+     * devenu un champ nomme. Deux cles reconstruites avec le MEME
+     * layout_mask doivent comparer egales champ par champ ET memcmp
+     * (canon_padding ne touche plus rien : payload_end == sizeof), et le
+     * fold doit suivre. La suite A ci-dessus garantit deja l'aller-retour
+     * du nouveau champ ; ici on verifie que deux masques differents NE
+     * COLLENT NI au fold ni a l'egalite (sinon deux pipelines de layouts
+     * differents fusionneraient -- le defaut que la suite A nommerait). */
     {
-        int old_miss = 0, new_miss = 0, canon_miss = 0;
+        int mask_fold_diff = 0, mask_eq_diff = 0, fold_same = 0;
         for (int i = 0; i < 100; ++i) {
             FakeIn in = rand_in(rng);
             G_bound_c = in.color_format ? in.color_format : G_color;
             G_bound_d = in.depth_format ? in.depth_format : G_depth;
-            PipeKey a = build_k(in);          /* recorded / planned key */
-            tail32(a) = 0x7FFC0000u | (rng.next() & 0xFFFFu); /* clang garbage */
-            PipeKey b = build_k(build_x(a));  /* precreate reconstruction */
-            tail32(b) = 0x0000797Du;          /* different garbage */
-            if (!(a == b)) ++old_miss;                    /* old buggy == */
-            if (!a.eq_fields(b)) ++new_miss;              /* fixed == */
-            a.canon_padding(); b.canon_padding();
-            if (std::memcmp(&a, &b, sizeof(PipeKey)) != 0) ++canon_miss;
-            /* fold must agree regardless of padding (bucket found, == decides) */
-            if (fold_pipe_key(a) != fold_pipe_key(b)) ++new_miss;
+            PipeKey a = build_k(in);
+            PipeKey b = a;
+            b.layout_mask = a.layout_mask ^ (1u << (i % 20));
+            if (a.eq_fields(b)) ++mask_eq_diff;                 /* masque different doit differer */
+            if (fold_pipe_key(a) == fold_pipe_key(b)) ++mask_fold_diff; /* et le fold doit suivre */
+            PipeKey c = a; c.canon_padding();
+            if (std::memcmp(&a, &c, sizeof(PipeKey)) != 0) ++fold_same; /* canon no-op */
         }
-        std::printf("SUITE B (100 cles, padding sale type clang): ancien == rate=%d (bug reproduit), "
-                    "== champ par champ rate=%d, apres canon_padding memcmp rate=%d\n",
-                    old_miss, new_miss, canon_miss);
-        if (old_miss == 0) { std::printf("  !! l'ancien == n'a PAS manque: bug non reproduit, test invalide\n"); ++failures; }
-        if (new_miss || canon_miss) ++failures;
+        std::printf("SUITE B (100 cles, masque perturbe 1 bit): eq_fields rate=%d, fold identique=%d, "
+                    "canon_padding modifie=%d\n", mask_eq_diff, mask_fold_diff, fold_same);
+        if (mask_eq_diff || mask_fold_diff || fold_same) ++failures;
     }
 
-    /* Suite C -- plan dedup + file round-trip with dirty padding.
-     * 100 field-distinct keys, each appended 3x with different garbage tails
-     * (the sandbox file: 624 records / 68 distinct field-keys). Old dedup
-     * keeps duplicates; fixed dedup + canon collapses to 100 and the file
-     * reloads memcmp-clean. */
+    /* Suite C -- plan dedup + file round-trip (perf/bindlayout : plus de
+     * padding apres inputs, layout_mask est un champ nomme du plan).
+     * 100 field-distinct keys, each appended 3x identically. L'ancienne
+     * dedup memcmp gardait des doublons quand le padding etait sale
+     * (l'ancien format) ; sous le nouveau layout il n'y a plus de padding
+     * a salir, les deux dedup convergent -- le test verifie la convergence
+     * et la relecture fichier memcmp-clean. */
     {
         std::vector<PipeKey> distinct;
         for (int i = 0; i < 100; ++i) {
@@ -294,7 +305,7 @@ int main() {
         }
         std::vector<PipeKey> plan_old, plan_new;
         for (auto& k0 : distinct) for (int rep = 0; rep < 3; ++rep) {
-            PipeKey k = k0; tail32(k) = rng.next() | 1u;
+            PipeKey k = k0;   /* plus de tail32 : layout_mask est nomme */
             bool dup_o = false, dup_n = false;
             for (auto& o : plan_old) if (o == k) { dup_o = true; break; }
             if (!dup_o) plan_old.push_back(k);
@@ -325,14 +336,22 @@ int main() {
             }
             if (f) std::fclose(f);
         }
-        int file_dirty = 0;
-        for (auto& k : loaded) if (tail32(k) != 0) ++file_dirty;
-        std::printf("SUITE C: dedup ancien=%zu cles (doublons inclus), dedup corrige+canon=%zu, "
-                    "fichier relu: %zu cles, padding non nul=%d\n",
-                    plan_old.size(), plan_new.size(), loaded.size(), file_dirty);
-        if (plan_new.size() != distinct.size() || loaded.size() != distinct.size() || file_dirty) ++failures;
-        if (plan_old.size() == distinct.size()) {
-            std::printf("  !! l'ancienne dedup n'a pas garde de doublons: bug non reproduit\n"); ++failures;
+        int file_mismatch = 0;
+        if (loaded.size() == plan_new.size()) {
+            /* plan_new est canonise a l'insertion, loaded est relu tel quel :
+             * comparer apres canon_padding symetrique des deux cotes. */
+            std::vector<PipeKey> expect = plan_new;
+            for (auto& k : expect) k.canon_padding();
+            for (auto& k : loaded) k.canon_padding();
+            for (size_t i = 0; i < loaded.size(); ++i)
+                if (std::memcmp(&loaded[i], &expect[i], sizeof(PipeKey)) != 0) ++file_mismatch;
+        } else file_mismatch = 1;
+        std::printf("SUITE C: dedup ancien=%zu cles, dedup corrige+canon=%zu, "
+                    "fichier relu: %zu cles, mismatch memcmp=%d\n",
+                    plan_old.size(), plan_new.size(), loaded.size(), file_mismatch);
+        if (plan_new.size() != distinct.size() || loaded.size() != distinct.size() || file_mismatch) ++failures;
+        if (plan_old.size() != distinct.size()) {
+            std::printf("  !! sous le nouveau layout, l'ancienne dedup diverge elle aussi\n"); ++failures;
         }
         std::remove(path);
     }
