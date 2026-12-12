@@ -1,0 +1,35 @@
+17:14:14  verrou pris (ordre=BA), budget 2400s jusqu'à 17:54:14
+17:14:14  loadavg: 6.55 5.13 7.38
+17:14:14  A=/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll md5=c36ba73beeb2ce327c031a3249c4a6ff ; B source=/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll kind=local md5=587b4646ac44bceacf97ffc9d9621b49
+17:14:14  aucun Grove.exe actif
+17:14:22  DLL du partage: md5=c36ba73beeb2ce327c031a3249c4a6ff size=69076418
+17:14:22  === manche B (source=/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll md5=587b4646ac44bceacf97ffc9d9621b49 size=63689728 build-id attendu: bindlayout-clean-1435, manches restantes après: 1) ===
+17:14:32  DLL manche B vérifiée sur le partage: md5=587b4646ac44bceacf97ffc9d9621b49 size=63689728
+17:14:36  launch manche B http=200 (aumid=local.privategrove.unif_6w2t429x7kbpe!App)
+17:14:36  en cours manche B pid=3100
+17:16:03  monde atteint manche B: yes (draws=1105000 flips=2701 build_id=bindlayout-clean-1435)
+17:17:06  ps3base.log manche B 3785953 octets
+17:17:06  build-id manche B: bindlayout-clean-1435 ; t_inj(ly-) = 86.638467
+17:17:06  totaux fin manche B: draws=2755000 flips=4321
+17:17:09  aucun Grove.exe restant après manche B
+17:17:20  c36ba73b restaurée: md5=c36ba73beeb2ce327c031a3249c4a6ff (flux, aucune copie locale)
+17:17:20  === fin manche B (restaurée et prouvée) ===
+17:17:20  === manche A (source=/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll md5=c36ba73beeb2ce327c031a3249c4a6ff size=69076418 build-id attendu: unversioned, manches restantes après: 0) ===
+17:17:31  DLL manche A vérifiée sur le partage: md5=c36ba73beeb2ce327c031a3249c4a6ff size=69076418
+17:17:34  launch manche A http=200 (aumid=local.privategrove.unif_6w2t429x7kbpe!App)
+17:17:34  en cours manche A pid=7004
+17:19:02  monde atteint manche A: yes (draws=1200000 flips=2821 build_id=unversioned)
+17:20:14  ps3base.log manche A 5282324 octets
+17:20:14  build-id manche A: unversioned ; t_inj(ly-) = 88.114628
+17:20:14  totaux fin manche A: draws=2855000 flips=4441
+17:20:16  aucun Grove.exe restant après manche A
+17:20:28  c36ba73b restaurée: md5=c36ba73beeb2ce327c031a3249c4a6ff (flux, aucune copie locale)
+17:20:28  === fin manche A (restaurée et prouvée) ===
+17:20:28  aucun Grove.exe en fin de session
+17:20:35  partage final: c36ba73b prouvée (md5=c36ba73beeb2ce327c031a3249c4a6ff)
+17:20:35  build-id A='unversioned' B='bindlayout-clean-1435'
+17:20:35  verdict: python3 /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py --paired /root/Dev/ps3/xbox-proof/bindlayout-session/A/ps3base.log /root/Dev/ps3/xbox-proof/bindlayout-session/B/ps3base.log
+| build-id | unversioned | bindlayout-clean-1435 | |
+17:20:38  VERDICT: rejete
+17:20:38  lock released result=verdict=rejete id_a=unversioned id_b=bindlayout-clean-1435 ordre=BA
+17:20:38  fin de session result=verdict=rejete id_a=unversioned id_b=bindlayout-clean-1435 ordre=BA restore=ok

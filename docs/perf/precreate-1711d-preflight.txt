@@ -1,0 +1,71 @@
+DLL pré-session (dll-preflight.py)
+=================================
+fichier : /root/Dev/ps3/artifacts/xbox/precreate-1711d.dll
+taille  : 63588864 octets
+md5     : e1e2d7680966483fb318ad24f877b9f1
+
+PE
+  machine      : 0x8664 (AMD64)
+  sections     : 10
+    .text    offset=0x400 taille=0x39e1200 fin=0x39e1600
+    .data    offset=0x39e1600 taille=0x5800 fin=0x39e6e00
+    .rdata   offset=0x39e6e00 taille=0x16e800 fin=0x3b55600
+    .pdata   offset=0x3b55600 taille=0x9b400 fin=0x3bf0a00
+    .xdata   offset=0x3bf0a00 taille=0x9e200 fin=0x3c8ec00
+    .bss     offset=0x0 taille=0x0 fin=0x0
+    .edata   offset=0x3c8ec00 taille=0x200 fin=0x3c8ee00
+    .idata   offset=0x3c8ee00 taille=0x5800 fin=0x3c94600
+    .tls     offset=0x3c94600 taille=0x200 fin=0x3c94800
+    .reloc   offset=0x3c94800 taille=0x10200 fin=0x3ca4a00
+  dernier offset+taille : 63588864 (.reloc) ; taille fichier 63588864 ; delta = 0 ; table COFF PointerToSymbolTable=0 NumberOfSymbols=0 -> queue autre
+
+Imports (DLL : nombre de fonctions)
+  api-ms-win-core-synch-l1-2-0.dll 4
+  dbghelp.dll                      6
+  KERNEL32.dll                     77
+  libgcc_s_seh-1.dll               2
+  libstdc++-6.dll                  161
+  libwinpthread-1.dll              11
+  MFPlat.DLL                       5
+  msvcrt.dll                       88
+  ole32.dll                        4
+  USER32.dll                       22
+  wgpu_native.dll                  51  <-- requis (>=40)
+  WINMM.dll                        1
+  Modèle de threads MinGW : posix (libwinpthread-1.dll : présente ; KERNEL32=77 fonctions ; interdits KERNEL32 : aucun)
+  ABI threading : OK
+  Runtime livré : non fourni (--runtime absent) — cohérence non vérifiée ; en profil lego le verdict ne refuse pas sur le seul win32 (cf. AVERTISSEMENT ci-dessus)
+  Ensemble DLL (12 importées, 12 en référence 'gta') : OK
+
+Exports (6 nommés / 6 fonctions)
+  ps3base_build_id
+  ps3base_build_id_compact
+  ps3base_build_id_osd
+  ps3base_uwp_gpu_preinit
+  ps3base_uwp_main  <-- requis
+  ps3base_uwp_read_frame
+
+Build id
+  valeur : precreate-1711d  (méthode : chaîne adjacente à 'unversioned'/'id %s')
+  littéral 'build: id ' présent : non (construit : build + id %s)
+
+Toolchain GCC (.comment / chaînes)
+  étiquettes : 13-win32, 14-posix
+  note : '*-win32' anciens présents (artefacts), '14-posix' présent — toléré
+
+Variables d'environnement connues (présence dans le binaire)
+  GOWA_SPU_AOT_EPOCH       : absente
+  PS3BASE_SPU_BRTRACE      : absente
+  PS3BASE_SPURS_PROBE      : absente
+
+Contrôle
+  profil                   : gta (marqueurs: BLES02219, bin/gta) — ABI BLOQUANTE ; --allow-win32 non
+  delta PE == 0/COFF seule : OK
+  ps3base_uwp_main exporté    : OK
+  exports == 6             : OK
+  build id présent         : OK
+  wgpu_native.dll >= 40 fonctions      : OK (51)
+  modèle MinGW == posix (ou --allow-win32, profil gta) : OK — modèle détecté : posix
+  ensemble DLL == référence : OK
+
+VERDICT: OK — DLL admissible pour une session console

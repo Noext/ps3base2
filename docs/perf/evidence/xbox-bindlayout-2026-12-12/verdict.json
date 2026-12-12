@@ -1,0 +1,60 @@
+{
+  "verdict": "rejete",
+  "reasons": [
+    "degradation fps -1.39 %, draw +0.63 ms"
+  ],
+  "comparable": true,
+  "warnings": [],
+  "delta": {
+    "fps": -0.35,
+    "fps_pct": -1.392,
+    "draw_median_ms": 0.63,
+    "mirror_us_median": -3.0,
+    "before_us_median": 3.0,
+    "vblanks_per_flip": 0.0
+  },
+  "a": {
+    "fps": 25.14,
+    "draw_median_ms": 21.99,
+    "mirror_us_median": 18.0,
+    "before_us_median": 6.0,
+    "vblanks_per_flip": 2.38,
+    "build_id": "unversioned",
+    "duration_s": 57.28,
+    "draws_per_frame_avg": 1072.392,
+    "flips": 1440
+  },
+  "b": {
+    "fps": 24.79,
+    "draw_median_ms": 22.62,
+    "mirror_us_median": 15.0,
+    "before_us_median": 9.0,
+    "vblanks_per_flip": 2.38,
+    "build_id": "bindlayout-clean-1435",
+    "duration_s": 58.088,
+    "draws_per_frame_avg": 1144.957,
+    "flips": 1440
+  },
+  "bootstrap95": {
+    "draw_median": [
+      -1.05,
+      1.6
+    ],
+    "mirror_median": [
+      -3.0,
+      -3.0
+    ],
+    "before_median": [
+      3.0,
+      3.0
+    ],
+    "vblanks_median": [
+      -0.105,
+      0.175
+    ]
+  },
+  "a_log": "/root/Dev/ps3/xbox-proof/bindlayout-session/A/ps3base.log",
+  "b_log": "/root/Dev/ps3/xbox-proof/bindlayout-session/B/ps3base.log",
+  "window_seconds": 60.0,
+  "generated_at": "2026-12-12T16:20:38.842595+00:00"
+}

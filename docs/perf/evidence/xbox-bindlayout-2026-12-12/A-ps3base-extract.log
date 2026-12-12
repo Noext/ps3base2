@@ -1,0 +1,200 @@
+I   0.098483 [ 3700] build: id unversioned
+I   2.557693 [ 4988] rsx: flip 1 (buffer 0) worst 0.0 ms, >50ms 0, >100ms 0
+I   3.625143 [ 3976] input: vpad file: cross at 1.00s for 0.60s
+I   3.777786 [ 4988] slowframe: present gap 1234.1 ms: draw 20.4 (tex 0.0, hash 0.0), present 0.0, fence 0.0, draws 0, pipelines 0, uploads 0 (0.0 MB), copies 0
+I   4.029777 [ 4988] slowframe: present gap 241.1 ms: draw 219.2 (tex 2.2, hash 0.0), present 0.0, fence 0.0, draws 1, pipelines 0, uploads 3 (0.5 MB), copies 0
+I   5.655291 [ 4988] slowframe: present gap 509.5 ms: draw 321.3 (tex 1.0, hash 0.1), present 0.0, fence 0.0, draws 3, pipelines 0, uploads 2 (1.3 MB), copies 0
+I   5.948821 [ 4988] rsx: renderer per frame: draw 9.79 ms (textures 0.11 ms), present 0.00 ms, frame complete 0.13 ms, copy engine 0.00 ms
+I   5.967551 [ 4988] rsx: flip 61 (buffer 0) worst 1222.5 ms, >50ms 3, >100ms 3
+I   6.942229 [ 4988] rsx: renderer per frame: draw 0.47 ms (textures 0.00 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I   6.972467 [ 4988] rsx: flip 121 (buffer 0) worst 24.9 ms, >50ms 0, >100ms 0
+I   7.410480 [ 6160] rsx: vblank sonde 5s: n=300 flips=147 vblanks/flip=2.04 intervalle ms min 12.00 moy 16.68 max 20.01 | reveils en retard 117 max 0.97 ms
+I   7.472192 [ 4988] rsx: fifo 5s: busy 47.7%, idle 52.3%, semaphore wait 0.0% (0/s), 520 idle sleeps/s, methods 47.4% (25k/s)
+I   7.472208 [ 4988] rsx: fifo 5s packets: draw 12.5% (0k/s) flip 34.4% (0k/s) clear 0.3% (0k/s) bulk 0.0% (8k/s) other 0.1% (17k/s)
+I   7.752581 [ 4988] slowframe: present gap 64.7 ms: draw 24.9 (tex 1.1, hash 0.1), present 0.0, fence 0.0, draws 6, pipelines 0, uploads 2 (1.7 MB), copies 0
+I   7.971327 [ 4988] rsx: renderer per frame: draw 0.89 ms (textures 0.02 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I   8.001471 [ 4988] rsx: flip 181 (buffer 0) worst 46.1 ms, >50ms 0, >100ms 0
+I   8.967884 [ 4988] rsx: renderer per frame: draw 0.50 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I   9.001483 [ 4988] rsx: flip 241 (buffer 0) worst 21.0 ms, >50ms 0, >100ms 0
+I   9.971379 [ 4988] drawprof2: renderer draw: before mirror 21 us, mirror 564 us (per draw, 1200 draws)
+I   9.974654 [ 4988] rsx: renderer per frame: draw 0.50 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  10.002504 [ 4988] rsx: flip 301 (buffer 0) worst 22.6 ms, >50ms 0, >100ms 0
+I  10.968944 [ 4988] rsx: renderer per frame: draw 0.50 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  11.002478 [ 4988] rsx: flip 361 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  11.976058 [ 4988] rsx: renderer per frame: draw 0.51 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.05 ms, copy engine 0.00 ms
+I  12.005484 [ 4988] rsx: flip 421 (buffer 0) worst 24.2 ms, >50ms 0, >100ms 0
+I  12.416475 [ 6160] rsx: vblank sonde 5s: n=300 flips=298 vblanks/flip=1.01 intervalle ms min 14.97 moy 16.69 max 18.02 | reveils en retard 120 max 0.97 ms
+I  12.611713 [ 3976] input: vpad file: cross at 1.00s for 0.80s
+I  12.611722 [ 3976] input: vpad file: cross at 3.00s for 0.80s
+I  12.621037 [ 4988] rsx: fifo 5s: busy 99.7%, idle 0.3%, semaphore wait 0.0% (0/s), 3 idle sleeps/s, methods 99.5% (56k/s)
+I  12.621063 [ 4988] rsx: fifo 5s packets: draw 3.5% (1k/s) flip 95.3% (0k/s) clear 0.5% (0k/s) bulk 0.0% (19k/s) other 0.1% (36k/s)
+I  12.975794 [ 4988] rsx: renderer per frame: draw 0.55 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  13.005484 [ 4988] rsx: flip 481 (buffer 0) worst 22.0 ms, >50ms 0, >100ms 0
+I  13.338103 [ 4988] drawprof2: renderer draw: before mirror 16 us, mirror 319 us (per draw, 2400 draws)
+I  13.972938 [ 4988] rsx: renderer per frame: draw 0.53 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  14.007485 [ 4988] rsx: flip 541 (buffer 0) worst 22.0 ms, >50ms 0, >100ms 0
+I  14.978511 [ 4988] rsx: renderer per frame: draw 0.75 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  14.983794 [ 4988] rsx: renderer: 3282 draws, 2 skipped, 232556 vertices, 0 pipelines, 14 uploads, 8 textures, 3 surfaces
+I  15.007490 [ 4988] rsx: flip 601 (buffer 0) worst 23.7 ms, >50ms 0, >100ms 0
+I  15.190372 [ 4988] drawprof2: renderer draw: before mirror 13 us, mirror 230 us (per draw, 3600 draws)
+I  15.976469 [ 4988] rsx: renderer per frame: draw 0.71 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  15.988539 [ 4988] drawprof2: renderer draw: before mirror 11 us, mirror 178 us (per draw, 4800 draws)
+I  16.007482 [ 4988] rsx: flip 661 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  16.124056 [ 4988] wgpu: counters: draws 5000 textures 14 views 14 pipelines 3 (created 3) frame 4 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 0 us over 0)
+I  16.708461 [ 4988] drawprof2: renderer draw: before mirror 9 us, mirror 147 us (per draw, 6000 draws)
+I  16.976294 [ 4988] rsx: renderer per frame: draw 0.78 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  17.008476 [ 4988] rsx: flip 721 (buffer 0) worst 21.0 ms, >50ms 0, >100ms 0
+I  17.295736 [ 4988] drawprof2: renderer draw: before mirror 8 us, mirror 125 us (per draw, 7200 draws)
+I  17.420478 [ 6160] rsx: vblank sonde 5s: n=300 flips=300 vblanks/flip=1.00 intervalle ms min 14.97 moy 16.68 max 18.04 | reveils en retard 117 max 0.91 ms
+I  17.643239 [ 4988] rsx: fifo 5s: busy 99.9%, idle 0.1%, semaphore wait 0.0% (0/s), 1 idle sleeps/s, methods 99.7% (65k/s)
+I  17.643264 [ 4988] rsx: fifo 5s packets: draw 4.2% (2k/s) flip 95.1% (0k/s) clear 0.3% (0k/s) bulk 0.0% (20k/s) other 0.1% (43k/s)
+I  17.895348 [ 4988] drawprof2: renderer draw: before mirror 8 us, mirror 110 us (per draw, 8400 draws)
+I  17.978267 [ 4988] rsx: renderer per frame: draw 0.77 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  18.008480 [ 4988] rsx: flip 781 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  18.477463 [ 4988] drawprof2: renderer draw: before mirror 7 us, mirror 98 us (per draw, 9600 draws)
+I  18.677938 [ 4988] wgpu: counters: draws 10000 textures 16 views 16 pipelines 3 (created 3) frame 5 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 0 us over 0)
+I  18.978194 [ 4988] rsx: renderer per frame: draw 0.77 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.06 ms, copy engine 0.00 ms
+I  19.010481 [ 4988] rsx: flip 841 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  19.063622 [ 4988] drawprof2: renderer draw: before mirror 7 us, mirror 89 us (per draw, 10800 draws)
+I  19.645538 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 82 us (per draw, 12000 draws)
+I  19.980215 [ 4988] rsx: renderer per frame: draw 0.78 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  20.010476 [ 4988] rsx: flip 901 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  20.245273 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 76 us (per draw, 13200 draws)
+I  20.831535 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 72 us (per draw, 14400 draws)
+I  20.981233 [ 4988] rsx: renderer per frame: draw 0.77 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  21.012475 [ 4988] rsx: flip 961 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  21.131150 [ 4988] wgpu: counters: draws 15000 textures 16 views 16 pipelines 3 (created 3) frame 6 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 0 us over 0)
+I  21.414452 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 67 us (per draw, 15600 draws)
+I  21.984790 [ 4988] rsx: renderer per frame: draw 0.76 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  22.015487 [ 4988] rsx: flip 1021 (buffer 0) worst 24.0 ms, >50ms 0, >100ms 0
+I  22.016377 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 64 us (per draw, 16800 draws)
+I  22.426477 [ 6160] rsx: vblank sonde 5s: n=300 flips=300 vblanks/flip=1.00 intervalle ms min 14.98 moy 16.69 max 18.07 | reveils en retard 121 max 0.95 ms
+I  22.595331 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 61 us (per draw, 18000 draws)
+I  22.698161 [ 4988] rsx: fifo 5s: busy 100.0%, idle 0.0%, semaphore wait 0.0% (0/s), 0 idle sleeps/s, methods 99.8% (75k/s)
+I  22.698181 [ 4988] rsx: fifo 5s packets: draw 4.8% (4k/s) flip 94.6% (0k/s) clear 0.2% (0k/s) bulk 0.0% (21k/s) other 0.1% (50k/s)
+I  22.985918 [ 4988] rsx: renderer per frame: draw 0.80 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.04 ms, copy engine 0.00 ms
+I  23.016476 [ 4988] rsx: flip 1081 (buffer 0) worst 24.0 ms, >50ms 0, >100ms 0
+I  23.184017 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 58 us (per draw, 19200 draws)
+I  23.584177 [ 4988] wgpu: counters: draws 20000 textures 16 views 16 pipelines 3 (created 3) frame 6 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 0 us over 0)
+I  23.784312 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 56 us (per draw, 20400 draws)
+I  23.986695 [ 4988] rsx: renderer per frame: draw 0.76 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  24.017483 [ 4988] rsx: flip 1141 (buffer 0) worst 24.0 ms, >50ms 0, >100ms 0
+I  24.367429 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 53 us (per draw, 21600 draws)
+I  24.951422 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 52 us (per draw, 22800 draws)
+I  24.984264 [ 4988] rsx: renderer per frame: draw 0.77 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  24.989555 [ 4988] rsx: renderer: 22881 draws, 2 skipped, 527204 vertices, 0 pipelines, 16 uploads, 8 textures, 3 surfaces
+I  25.015484 [ 4988] rsx: flip 1201 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  25.111714 [ 3976] input: vpad file: cross at 1.00s for 0.80s
+I  25.111720 [ 3976] input: vpad file: cross at 3.00s for 0.80s
+I  25.111730 [ 3976] input: vpad file: cross at 5.00s for 0.80s
+I  25.536705 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 50 us (per draw, 24000 draws)
+I  25.985355 [ 4988] rsx: renderer per frame: draw 0.89 ms (textures 0.01 ms), present 0.00 ms, frame complete 0.06 ms, copy engine 0.00 ms
+I  26.016474 [ 4988] rsx: flip 1261 (buffer 0) worst 20.0 ms, >50ms 0, >100ms 0
+I  26.017158 [ 4988] wgpu: counters: draws 25000 textures 17 views 17 pipelines 3 (created 3) frame 7 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 0 us over 0)
+I  26.118419 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 49 us (per draw, 25200 draws)
+I  26.670640 [ 4988] drawprof2: renderer draw: before mirror 5 us, mirror 47 us (per draw, 26400 draws)
+I  27.235708 [ 4988] slowframe: present gap 282.3 ms: draw 28.0 (tex 0.0, hash 0.0), present 0.0, fence 0.0, draws 1, pipelines 0, uploads 0 (0.0 MB), copies 0
+I  27.252182 [ 4988] rsx: renderer per frame: draw 1.46 ms (textures 0.02 ms), present 0.00 ms, frame complete 0.01 ms, copy engine 0.00 ms
+I  27.405092 [ 4988] slowframe: present gap 152.9 ms: draw 1.4 (tex 0.1, hash 0.0), present 0.0, fence 0.0, draws 7, pipelines 0, uploads 0 (0.0 MB), copies 0
+I  27.405122 [ 4988] rsx: flip 1321 (buffer 0) worst 265.3 ms, >50ms 2, >100ms 2
+I  27.430467 [ 6160] rsx: vblank sonde 5s: n=300 flips=276 vblanks/flip=1.09 intervalle ms min 14.98 moy 16.68 max 18.06 | reveils en retard 116 max 0.97 ms
+...[3107 lignes omises sur 3306, extrait tronque a 200 lignes]...
+I 148.817994 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2769600 draws)
+I 148.824506 [ 4988] wgpu: counters: draws 2770000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7916 us over 5251)
+I 148.854242 [ 4988] rsx: renderer per frame: draw 21.45 ms (textures 0.24 ms), present 0.00 ms, frame complete 0.04 ms, copy engine 0.00 ms
+I 148.869937 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2770800 draws)
+I 148.890944 [ 4988] rsx: flip 4381 (buffer 0) worst 49.6 ms, >50ms 0, >100ms 0
+I 148.911399 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2772000 draws)
+I 148.957769 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2773200 draws)
+I 149.019391 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2774400 draws)
+I 149.032083 [ 4988] wgpu: counters: draws 2775000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7921 us over 5261)
+I 149.063320 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2775600 draws)
+I 149.107986 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2776800 draws)
+I 149.152652 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2778000 draws)
+I 149.195227 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2779200 draws)
+I 149.227918 [ 4988] wgpu: counters: draws 2780000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7924 us over 5271)
+I 149.255793 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2780400 draws)
+I 149.301127 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2781600 draws)
+I 149.345605 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2782800 draws)
+I 149.388918 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2784000 draws)
+I 149.426756 [ 4988] wgpu: counters: draws 2785000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7936 us over 5281)
+I 149.444440 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2785200 draws)
+I 149.492969 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2786400 draws)
+I 149.539891 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2787600 draws)
+I 149.577863 [ 4988] rsx: fifo 5s: busy 69.6%, idle 30.4%, semaphore wait 0.0% (0/s), 279 idle sleeps/s, methods 67.6% (804k/s)
+I 149.577939 [ 4988] rsx: fifo 5s packets: draw 55.4% (50k/s) flip 10.9% (0k/s) clear 0.2% (0k/s) bulk 0.4% (405k/s) other 0.5% (349k/s)
+I 149.582132 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2788800 draws)
+I 149.622867 [ 4988] wgpu: counters: draws 2790000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7944 us over 5291)
+I 149.625993 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2790000 draws)
+I 149.680406 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2791200 draws)
+I 149.736147 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2792400 draws)
+I 149.782073 [ 4988] slowframe: present gap 51.2 ms: draw 28.4 (tex 0.3, hash 0.0), present 0.0, fence 0.0, draws 994, pipelines 0, uploads 0 (0.0 MB), copies 0
+I 149.797773 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2793600 draws)
+I 149.840792 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2794800 draws)
+I 149.844212 [ 4988] wgpu: counters: draws 2795000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7955 us over 5301)
+I 149.888614 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2796000 draws)
+I 149.943756 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2797200 draws)
+I 149.992909 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2798400 draws)
+I 150.042760 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2799600 draws)
+I 150.049448 [ 4988] wgpu: counters: draws 2800000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7958 us over 5311)
+I 150.086246 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2800800 draws)
+I 150.131227 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2802000 draws)
+I 150.189284 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2803200 draws)
+I 150.235134 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2804400 draws)
+I 150.248367 [ 4988] wgpu: counters: draws 2805000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7963 us over 5321)
+I 150.278010 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2805600 draws)
+I 150.327354 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2806800 draws)
+I 150.373564 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2808000 draws)
+I 150.429351 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2809200 draws)
+I 150.447006 [ 4988] wgpu: counters: draws 2810000 textures 536 views 536 pipelines 107 (created 107) frame 47 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7967 us over 5331)
+I 150.474146 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2810400 draws)
+I 150.522148 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2811600 draws)
+I 150.570283 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2812800 draws)
+I 150.624690 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2814000 draws)
+I 150.659658 [ 4988] wgpu: counters: draws 2815000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7971 us over 5341)
+I 150.672271 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2815200 draws)
+I 150.723347 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2816400 draws)
+I 150.772626 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2817600 draws)
+I 150.816080 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2818800 draws)
+I 150.866152 [ 4988] wgpu: counters: draws 2820000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7982 us over 5352)
+I 150.870085 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2820000 draws)
+I 150.917546 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2821200 draws)
+I 150.968013 [ 4988] slowframe: present gap 57.4 ms: draw 50.6 (tex 0.3, hash 0.0), present 0.0, fence 0.0, draws 989, pipelines 0, uploads 0 (0.0 MB), copies 0
+I 151.000822 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2822400 draws)
+I 151.020202 [ 4988] slowframe: present gap 52.2 ms: draw 45.8 (tex 0.2, hash 0.0), present 0.0, fence 0.0, draws 989, pipelines 0, uploads 0 (0.0 MB), copies 0
+I 151.035743 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2823600 draws)
+I 151.070789 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2824800 draws)
+I 151.078855 [ 4988] wgpu: counters: draws 2825000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 7991 us over 5363)
+I 151.110768 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2826000 draws)
+I 151.155394 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2827200 draws)
+I 151.200154 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2828400 draws)
+I 151.242493 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2829600 draws)
+I 151.261397 [ 4988] rsx: renderer per frame: draw 22.72 ms (textures 0.24 ms), present 0.00 ms, frame complete 0.20 ms, copy engine 0.00 ms
+I 151.268668 [ 4988] wgpu: counters: draws 2830000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8005 us over 5373)
+I 151.301820 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2830800 draws)
+I 151.307384 [ 4988] rsx: flip 4441 (buffer 0) worst 57.4 ms, >50ms 3, >100ms 0
+I 151.352835 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2832000 draws)
+I 151.395276 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2833200 draws)
+I 151.439119 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2834400 draws)
+I 151.466974 [ 4988] wgpu: counters: draws 2835000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8017 us over 5383)
+I 151.481893 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2835600 draws)
+I 151.543394 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2836800 draws)
+I 151.593589 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2838000 draws)
+I 151.639108 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2839200 draws)
+I 151.673996 [ 4988] wgpu: counters: draws 2840000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8022 us over 5393)
+I 151.685405 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2840400 draws)
+I 151.734859 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2841600 draws)
+I 151.790510 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2842800 draws)
+I 151.834406 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2844000 draws)
+I 151.870944 [ 4988] wgpu: counters: draws 2845000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8025 us over 5403)
+I 151.878005 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2845200 draws)
+I 151.920237 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2846400 draws)
+I 151.964209 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2847600 draws)
+I 152.025688 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2848800 draws)
+I 152.067739 [ 4988] wgpu: counters: draws 2850000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8050 us over 5413)
+I 152.070401 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2850000 draws)
+I 152.117963 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2851200 draws)
+I 152.158390 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw, 2852400 draws)
+I 152.211939 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 16 us (per draw, 2853600 draws)
+I 152.259433 [ 4988] drawprof2: renderer draw: before mirror 6 us, mirror 16 us (per draw, 2854800 draws)
+I 152.262603 [ 4988] wgpu: counters: draws 2855000 textures 536 views 536 pipelines 107 (created 107) frame 48 | per draw: bind_for 0 us (of which poll 0 us), pre-t0 0 us (resize 8066 us over 5423)

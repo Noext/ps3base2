@@ -1,0 +1,50 @@
+I   0.098483 [ 3700] build: id unversioned
+I   0.147206 [ 3700] settings: applied: GOWA_TURBO=1 GOWA_RES_SCALE=1 GOWA_FULLSCREEN=0 GOWA_FPS_UNLOCK=1 GOWA_FPS_OSD=1 GOWA_MOTION_BLUR=1 GOWA_ASYNC_SHADERS=1 GOWA_DLSSG=0 GOWA_AUDIO=1 GOWA_AUDIO_LATENCY_MS=100 GOWA_SPU_PARK=0 GOWA_VDEC_HLE=1 PS3BASE_PPU_START_GATE=1 GOWA_SESSION=0
+I   0.147248 [ 3700] settings: environment overrides settings.ini: GOWA_PLACE PS3BASE_DISC_DIR PS3BASE_PATCH_DIR
+I   0.231016 [ 3700] codewatch: 22703 legal call targets registered: a text word that is one of them is a function pointer, not corruption
+W   0.238861 [ 3700] gpu: Vulkan loader not available, running headless
+I   0.245184 [ 3700] gpu: all Vulkan entry points are no-ops, decoding continues
+I   0.248043 [ 3700] main: ps3base: 9 images, 22703 functions, 361 imports, 781 exports, root Q:\Users\UserMgr0\AppData\Local\Packages\local.privategrove.unif_6w2t429x7kbpe\LocalState\
+I   0.430529 [ 3700] wgpu: instance created with SPIR-V + TimedWaitAny
+I   0.536846 [ 3700] wgpu: adapter choisi: device='SraKmd_arden' vendor='10.0.26100.9662' arch='' backend=4 type=2 deviceID=0xd000 vendorID=0x1414
+I   0.536892 [ 3700] wgpu: mode processus t0: GetActiveProcessorCount=8 groupes=1
+I   0.540517 [ 2876] wgpu: mode sonde: expandedresources.dll charge=0 HasExpandedResources ptr=0
+I   0.974806 [ 3700] wgpu: target clear initial: 0 0 0 1 (PRESENT_TEST unset)
+I   0.993904 [ 3700] passtrace: NEWDEPTH+CLEAR depth 00000249ff7c7ad0 off 0x0 1280x720 df 47 draw 0 (depthLoadOp Clear 1.0)
+I   0.997492 [ 3700] wgpu: device ready beside the Vulkan renderer
+I   1.007980 [ 3700] vm: guest base 0000024a00000000 (backing: os)
+I   1.011386 [ 3700] main: game profile: 'gta'
+I   1.032559 [ 3700] loader: PT_PROC_PARAM size 0x24 version 0x330000 sdk 0x475001 primary_prio 550 stack 0x40000 malloc 0x100000 ppc_seg 0x0
+I   1.032618 [ 3700] loader: loaded gta (bin/gta/EBOOT.elf) text 0x00010200-0x006fdb5c toc 0x007855e8 entry 0x0077b718
+I   1.033578 [ 3700] loader: loaded liblv2 (out-gta/gen/reloc/liblv2.elf) text 0x30000000-0x30013b68 toc 0x3001c620 entry 0x30013bd8
+I   1.033712 [ 3700] loader: loaded libsysmodule (out-gta/gen/reloc/libsysmodule.elf) text 0x31000000-0x31008a68 toc 0x31011e90 entry 0x31009900
+I   1.033722 [ 3700] main: sdk 0x475001 prio 550 stack 0x40000 malloc page 0x100000 tls 0x77e17c/0x17c/0x17c
+I   1.037404 [ 3700] stacks: thread 16777216 'main_thread' requested 0x40000 allocated 0x40000 range 0xd0010000..0xd0050000 guard 0xd0000000..0xd0010000 (adjacent)
+I   1.056727 [ 3700] vfs: disc Q:\Users\UserMgr0\AppData\Local\Packages\local.privategrove.unif_6w2t429x7kbpe\LocalState\disc (BLES02219 01.00), patch Q:\Users\UserMgr0\AppData\Local\Packages\local.privategrove.unif_6w2t429x7kbpe\LocalState\vfs\dev_hdd0\game\BLES02219 ()
+I   1.062909 [ 3700] main: argc 1
+I   1.066688 [ 3976] ppu: thread 0x1000000 'main_thread' start entry opd 0x30013bd8
+I   1.099326 [ 3976] vm: region 1 placed at 0x10000000
+I   1.099416 [ 3976] memory: sys_memory_allocate(0x10000 flags 0x200) -> 0x10000000 (used now 0x10000 / 0xd500000, 0 MiB)
+I   1.124541 [ 3976] memory: sys_memory_allocate(0x80000 flags 0x200) -> 0x10010000 (used now 0x90000 / 0xd500000, 1 MiB)
+I   1.142551 [ 3976] prx: load '/dev_flash/sys/external/libsysmodule.sprx' -> 0x23000a00 (LLE, start 0x31009900)
+I   1.164284 [ 3976] prx: load '/dev_flash/sys/external/libsysutil.sprx' -> 0x23000c00 (HLE, start 0x00000000)
+I   1.164618 [ 3976] loader: loaded libgcm_sys (out-gta/gen/reloc/libgcm_sys.elf) text 0x33000000-0x3300b730 toc 0x33014000 entry 0x3300bf3c
+I   1.167286 [ 3976] prx: load '/dev_flash/sys/external/libgcm_sys.sprx' -> 0x23000d00 (LLE, start 0x3300bf3c)
+I   1.167306 [ 3976] prx: load '/dev_flash/sys/external/libaudio.sprx' -> 0x23000e00 (HLE, start 0x00000000)
+I   1.167310 [ 3976] prx: load '/dev_flash/sys/external/libio.sprx' -> 0x23000f00 (HLE, start 0x00000000)
+I   1.167653 [ 3976] loader: loaded libsre (out-gta/gen/reloc/libsre.elf) text 0x32000000-0x3202e000 toc 0x32039ab0 entry 0x00000000
+I   1.167671 [ 3976] prx: load '/dev_flash/sys/external/libsre.sprx' -> 0x23001000 (LLE, start 0x00000000)
+I   1.167919 [ 3976] loader: loaded libfs (out-gta/gen/reloc/libfs.elf) text 0x34000000-0x3400fef0 toc 0x340194c0 entry 0x340103c0
+I   1.167930 [ 3976] prx: load '/dev_flash/sys/external/libfs.sprx' -> 0x23001100 (LLE, start 0x340103c0)
+I   1.167935 [ 3976] prx: load '/dev_flash/sys/external/libsysutil_np_trophy.sprx' -> 0x23001200 (HLE, start 0x00000000)
+I   1.168015 [ 3976] prx: libsysutil shared memory at 0x20000000
+I   1.168025 [ 3976] prx: started 'libsysutil.sprx'
+I   1.171278 [ 3976] prx: started 'libgcm_sys.sprx'
+I   1.171310 [ 3976] prx: started 'libaudio.sprx'
+I   1.171317 [ 3976] prx: started 'libio.sprx'
+I   1.171324 [ 3976] prx: started 'libsre.sprx'
+I   1.191537 [ 3976] prx: started 'libfs.sprx'
+I   1.191618 [ 3976] prx: started 'libsysutil_np_trophy.sprx'
+I   1.191660 [ 3976] memory: sys_memory_allocate(0x10000 flags 0x200) -> 0x10090000 (used now 0xa0000 / 0xd500000, 1 MiB)
+I   1.191669 [ 3976] prx: started 'libsysmodule.sprx'
+I   1.951922 [ 3976] sys: 348 sys_memory_allocate lr=0x006521c8 r3=0x200000 r4=0x400
