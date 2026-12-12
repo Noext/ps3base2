@@ -44,7 +44,12 @@ struct Row {
  * first hook call, which is after the sentinel has run. */
 bool env_on() {
     static const bool on = [] {
-        const char* e = std::getenv("GOWA_FRAMETIMELINE");
+        /* Canonical GOWA_FRAMES_HIST first, historical GOWA_FRAMETIMELINE
+         * alias identical. Both names come from frametimeline.h constants
+         * (single definition site); the canonical literal stays in the
+         * binary so the session scripts' pre-check accepts the DLL. */
+        const char* e = std::getenv(kEnvHist);
+        if (!e || !*e || e[0] == '0') e = std::getenv(kEnvHistAlt);
         return e && *e && e[0] != '0';
     }();
     return on;
