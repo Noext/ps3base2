@@ -510,6 +510,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                 SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
                 _putenv_s("GOWA_SESSION_DIR", narrow);
             }
+            /* Canonical GOWA_FRAMES_HIST + historical GOWA_FRAMETIMELINE,
+             * both from frametimeline.h constants (wide forms kept literal:
+             * the binary must carry the canonical name in UTF-16LE too, for
+             * the session scripts' pre-check). Sentinel alone arms: this
+             * runtime never reads env.txt, so no external setter is needed. */
+            SetEnvironmentVariableW(L"GOWA_FRAMES_HIST", L"1");
+            _putenv_s("GOWA_FRAMES_HIST", "1");
             SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
             _putenv_s("GOWA_FRAMETIMELINE", "1");
             SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");

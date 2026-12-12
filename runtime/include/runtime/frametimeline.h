@@ -2,19 +2,32 @@
 
 #include <cstdint>
 
+/* Arming variable names — ONE definition site for the probe (header
+ * constants, no .cpp): the canonical name is GOWA_FRAMES_HIST, the
+ * historical alias GOWA_FRAMETIMELINE is accepted identically. The
+ * session scripts pre-check the binary for the canonical string
+ * (xbox-fair-ab-session.sh --probe frames-hist refuses a DLL without it),
+ * so both literals must stay present in every probe build. Arming is by
+ * the LocalState\sessionframes sentinel ALONE (uwp_entry.cpp sets both
+ * variables + GOWA_SESSION_DIR); no env.txt is ever read by this runtime,
+ * so the sentinel suffices and neither variable needs an external setter. */
+inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
+inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
+
 /* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
  * the four FIFO-silence wait accumulators, armed only by the
- * LocalState\sessionframes sentinel (uwp_entry.cpp sets GOWA_FRAMETIMELINE=1
- * and a session dir). One clock for every stamp: steady_clock ns. Segments
- * are summed per image and printed next to the flip-to-flip gap, so the
- * residual proves (or refutes) that the measured waits cover the gap.
- * Measurement only: no hook changes what is rendered, queued or waited on.
- * While unarmed every entry point is one predictable branch on a static
- * const bool -- the same shape execute() already uses for its stats. */
+ * LocalState\sessionframes sentinel (uwp_entry.cpp sets the arming
+ * variables above and a session dir). One clock for every stamp:
+ * steady_clock ns. Segments are summed per image and printed next to the
+ * flip-to-flip gap, so the residual proves (or refutes) that the measured
+ * waits cover the gap. Measurement only: no hook changes what is
+ * rendered, queued or waited on. While unarmed every entry point is one
+ * predictable branch on a static const bool -- the same shape execute()
+ * already uses for its stats. */
 namespace frametimeline {
 
 bool enabled(); /* armed AND session began */
-bool armed();   /* GOWA_FRAMETIMELINE only; true before session::begin() */
+bool armed();   /* arming env only; true before session::begin() */
 int64_t now_ns();
 
 /* FIFO thread: one packet about to be dispatched, put = the guest value the
