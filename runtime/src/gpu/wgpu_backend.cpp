@@ -967,6 +967,238 @@ std::atomic<uint64_t> t_rsz_flush_us{0}, t_rsz_release_us{0}, t_rsz_create_us{0}
 std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{0}, t_rsz_clearrec_us{0}, t_rsz_clearsub_us{0};
 /* The relbuf subdivision accumulators are declared near the top of the file. */
 
+/* ---- PASSES VIVANTES PAR CIBLE (perf/passes, base 04734e67) ----
+ * Avant: un seul g.pass/g.encoder; chaque TARGET switch faisait
+ * end_pass()+begin_pass(), et chaque game clear ajoutait une passe de clear
+ * pleine surface, le tout sur l'encoder de la trame. Mesure GTA (handover):
+ * 156 switches/9 s, 123 clears/9 s, gel type 692 ms dont 656 ms dans draw.
+ * Maintenant: une passe vivante par (couleur, depth) sur son propre encoder.
+ * Un switch = un changement de pointeur (etat pipeline/blend sauvegarde par
+ * passe); aucun end/begin tant que la passe cible est ouverte. Les clears
+ * sont differees dans les loadOp de la prochaine ouverture de la passe visee
+ * (fusionnes: une surface nouvelle n'est effacee qu'une fois, a l'ouverture).
+ * Soumission: les encoders partent dans l'ordre de premiere ouverture du
+ * segment, aux frontieres chunk/trame/readback. Deux garde-fous preserv_ent
+ * l'ordre d'execution d'avant:
+ *  - une passe qui partage la meme texture couleur ou la meme texture depth
+ *    qu'une autre passe vivante est soumise avant que celle-ci ne reprenne
+ *    (meme couleur, zeta different: les blends restent dans l'ordre);
+ *  - guard_sampled_before_draw(): un draw qui echantillonne la surface
+ *    produite par une autre passe vivante soumet d'abord cette passe; un
+ *    draw qui s'echantillonne lui-meme ferme sa passe, copie la cible vers
+ *    un scratch et lie le scratch (jamais l'attachee dans sa propre passe). */
+struct PassKey {
+    TargetKey color;
+    DepthKey depth;
+    bool operator<(const PassKey& o) const {
+        if (color < o.color) return true;
+        if (o.color < color) return false;
+        return depth < o.depth;
+    }
+    bool operator==(const PassKey& o) const {
+        return !(color < o.color) && !(o.color < color) && !(depth < o.depth) && !(o.depth < depth);
+    }
+};
+struct LivePass {
+    WGPUCommandEncoder encoder = nullptr;
+    WGPURenderPassEncoder pass = nullptr;
+    WGPURenderPipeline cur_pipeline = nullptr;
+    bool blend_valid = false;
+    float blend[4] = {0, 0, 0, 0};
+};
+std::map<PassKey, LivePass> g_live_passes;
+std::vector<PassKey> g_live_order;   /* ordre de premiere ouverture du segment */
+LivePass* g_live_cur = nullptr;
+PassKey g_live_cur_key{};
+bool g_live_cur_valid = false;
+struct PendingClear {
+    bool color = false; float cr = 0, cg = 0, cb = 0, ca = 1;
+    bool depth = false; float dv = 1.0f;
+    bool stencil = false;
+};
+std::map<PassKey, PendingClear> g_pending_pass;
+std::map<DepthKey, PendingClear> g_pending_depth;
+void queue_pass_clear(const PassKey& pk, uint32_t mask, const float color[4], float depth) {
+    PendingClear& p = g_pending_pass[pk];
+    if (mask & 0xF0u) { p.color = true; p.cr = color[0]; p.cg = color[1]; p.cb = color[2]; p.ca = color[3]; }
+    if (mask & 0x1u) { p.depth = true; p.dv = depth; }
+    if (mask & 0x2u) { p.stencil = true; }
+}
+void queue_depth_clear(const DepthKey& dk) {
+    PendingClear& p = g_pending_depth[dk];
+    p.depth = true; p.dv = 1.0f; p.stencil = true;
+}
+void queue_initial_clear(const PassKey& pk, bool present_test) {
+    PendingClear& p = g_pending_pass[pk];
+    p.color = true;
+    p.cr = present_test ? 1.0f : 0.0f; p.cg = 0.0f; p.cb = present_test ? 1.0f : 0.0f; p.ca = 1.0f;
+    p.depth = true; p.dv = 1.0f; p.stencil = true;
+}
+/* Vues scratch d'auto-echantillonnage (unit -> vue), remplies par
+ * guard_sampled_before_draw, lues par bind_for, videes a chaque draw garde. */
+std::map<uint32_t, WGPUTextureView> g_self_scratch;
+static void live_sync_mirror() {
+    if (g_live_cur) { g.pass = g_live_cur->pass; g.encoder = g_live_cur->encoder; }
+    else { g.pass = nullptr; g.encoder = nullptr; }
+}
+static void live_save_state() {
+    if (!g_live_cur) return;
+    g_live_cur->cur_pipeline = g_cur_pipeline;
+    g_live_cur->blend_valid = g_cur_blend_valid;
+    for (int i = 0; i < 4; i++) g_live_cur->blend[i] = g_cur_blend[i];
+}
+static void live_restore_state() {
+    if (!g_live_cur) return;
+    g_cur_pipeline = g_live_cur->cur_pipeline;
+    g_cur_blend_valid = g_live_cur->blend_valid;
+    for (int i = 0; i < 4; i++) g_cur_blend[i] = g_live_cur->blend[i];
+}
+static void live_close_pass(LivePass& lp) {
+    if (lp.pass) {
+        /* combine-v1: passe fermee = bind group memoise invalide (il ne
+         * s'applique plus a aucune passe ouverte; a la reouverture le
+         * memo sera repose par bind_for). */
+        g_last_bg_valid = false;
+        wgpuRenderPassEncoderEnd(lp.pass);
+        wgpuRenderPassEncoderRelease(lp.pass);
+        lp.pass = nullptr;
+    }
+    live_sync_mirror();
+}
+/* Matérialise les clears différés d'une passe qui n'aura pas d'ouverture
+ * dans ce segment (clear en fin de frame, cible jamais dessinée): une passe
+ * de clear vide sur un encoder dédié, soumise dans l'ordre. Sans cela un
+ * clear game suivi d'aucun draw serait perdu, et une texture neuve resterait
+ * en contenu indéfini au premier Load. */
+static void materialize_pending_clears(const PassKey& pk) {
+    PendingClear pc;
+    auto dit = g_pending_depth.find(pk.depth);
+    if (dit != g_pending_depth.end()) {
+        if (dit->second.depth) { pc.depth = true; pc.dv = dit->second.dv; }
+        if (dit->second.stencil) pc.stencil = true;
+        g_pending_depth.erase(dit);
+    }
+    auto pit = g_pending_pass.find(pk);
+    if (pit != g_pending_pass.end()) {
+        if (pit->second.color) { pc.color = true; pc.cr = pit->second.cr; pc.cg = pit->second.cg; pc.cb = pit->second.cb; pc.ca = pit->second.ca; }
+        if (pit->second.depth) { pc.depth = true; pc.dv = pit->second.dv; }
+        if (pit->second.stencil) pc.stencil = true;
+        g_pending_pass.erase(pit);
+    }
+    if (!pc.color && !pc.depth && !pc.stencil) return;
+    auto tit = g_targets.find(pk.color);
+    auto dip = g_depths.find(pk.depth);
+    if (tit == g_targets.end() || dip == g_depths.end() || !tit->second.color_view || !dip->second.view) return;
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    if (!enc) return;
+    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    ca.view = tit->second.color_view;
+    ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+    ca.loadOp = pc.color ? WGPULoadOp_Clear : WGPULoadOp_Load;
+    ca.storeOp = WGPUStoreOp_Store;
+    ca.clearValue = {pc.cr, pc.cg, pc.cb, pc.ca};
+    WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+    da.view = dip->second.view;
+    da.depthLoadOp = pc.depth ? WGPULoadOp_Clear : WGPULoadOp_Load;
+    da.depthStoreOp = WGPUStoreOp_Store;
+    da.stencilLoadOp = pc.stencil ? WGPULoadOp_Clear : WGPULoadOp_Load;
+    da.stencilStoreOp = WGPUStoreOp_Store;
+    da.stencilClearValue = 0;
+    da.depthClearValue = pc.dv;
+    WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rp.colorAttachmentCount = 1;
+    rp.colorAttachments = &ca;
+    rp.depthStencilAttachment = &da;
+    WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+    wgpuRenderPassEncoderEnd(p);
+    wgpuRenderPassEncoderRelease(p);
+    stageu_flush();
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuCommandEncoderRelease(enc);
+    if (cb) {
+        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        wgpuQueueSubmit(g.queue, 1, &cb);
+        wgpuCommandBufferRelease(cb);
+    }
+}
+/* Ferme, termine et soumet l'encoder d'UNE passe vivante (queue order = submit
+ * order: tout draw enregistre ensuite dans un autre encoder qui echantillonne
+ * cette surface s'executera apres, comme dans l'encoder unique d'avant). */
+static void live_flush_pass(const PassKey& pk) {
+    auto it = g_live_passes.find(pk);
+    if (it == g_live_passes.end() || !it->second.encoder) return;
+    const bool was_cur = (g_live_cur == &it->second);
+    live_close_pass(it->second);
+    stageu_flush();
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(it->second.encoder, nullptr);
+    wgpuCommandEncoderRelease(it->second.encoder);
+    it->second.encoder = nullptr;
+    g_live_order.erase(std::remove(g_live_order.begin(), g_live_order.end(), pk), g_live_order.end());
+    if (cb) {
+        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        wgpuQueueSubmit(g.queue, 1, &cb);
+        ring_note_submit();
+        wgpuCommandBufferRelease(cb);
+    }
+    if (was_cur) {
+        g_live_cur = nullptr; g_live_cur_valid = false;
+        g_cur_pipeline = nullptr; g_cur_blend_valid = false;
+        g_last_bg_valid = false;  /* combine-v1: passe courante soumise */
+    }
+    live_sync_mirror();
+}
+/* Frontiere de segment (chunk / present_frame / readback): soumet tous les
+ * encoders vivants dans l'ordre de premiere ouverture du segment. */
+static void flush_all_live() {
+    const std::vector<PassKey> order = g_live_order;
+    for (const PassKey& pk : order) live_flush_pass(pk);
+    /* Clears différés sans ouverture ce segment: matérialisés après les
+     * draws du segment (l'ancien clear pass tournait à sa position dans la
+     * séquence; un clear final sans draw est donc appliqué en dernier,
+     * ce qui est le même effet visible). */
+    std::vector<PassKey> pend;
+    for (auto& kv : g_pending_pass) pend.push_back(kv.first);
+    for (auto& kv : g_pending_depth) {
+        bool seen = false;
+        for (const PassKey& k : pend) if (!(k.depth < kv.first) && !(kv.first < k.depth)) { seen = true; break; }
+        if (!seen) {
+            /* depth seule: une passe qui partage ce depth dans le segment
+             * suivant l'absorbera en loadOp; sinon materialiser sur une
+             * passe couleur de ce depth qui existe deja (jamais fabriquer
+             * une PassKey orpheline sans cible -- materialize la jetterait). */
+            for (auto& tp : g_targets) {
+                if (tp.first.offset != kv.first.offset || tp.first.main != kv.first.main ||
+                    tp.first.width != kv.first.width || tp.first.height != kv.first.height) continue;
+                const PassKey pk{tp.first, kv.first};
+                if (g_live_passes.find(pk) == g_live_passes.end()) pend.push_back(pk);
+                break;
+            }
+        }
+    }
+    for (const PassKey& pk : pend) materialize_pending_clears(pk);
+}
+/* Shutdown: ferme tout et jette les encoders non soumis (comme l'ancien
+ * end_pass() qui ne terminait rien). */
+static void live_close_all_discard() {
+    for (auto& kv : g_live_passes) {
+        if (kv.second.pass) { wgpuRenderPassEncoderEnd(kv.second.pass); wgpuRenderPassEncoderRelease(kv.second.pass); kv.second.pass = nullptr; }
+        if (kv.second.encoder) { wgpuCommandEncoderRelease(kv.second.encoder); kv.second.encoder = nullptr; }
+    }
+    g_live_order.clear();
+    g_live_cur = nullptr; g_live_cur_valid = false;
+    g_cur_pipeline = nullptr; g_cur_blend_valid = false;
+    g_last_bg_valid = false;  /* combine-v1: toutes les passes fermees */
+    live_sync_mirror();
+}
+static bool live_shares_target(const PassKey& a, const PassKey& b) {
+    const bool same_color = a.color.offset == b.color.offset && a.color.main == b.color.main &&
+        a.color.color_format == b.color.color_format && a.color.width == b.color.width && a.color.height == b.color.height;
+    const bool same_depth = a.depth.offset == b.depth.offset && a.depth.main == b.depth.main &&
+        a.depth.zeta_offset == b.depth.zeta_offset && a.depth.zeta_main == b.depth.zeta_main &&
+        a.depth.depth_format == b.depth.depth_format && a.depth.width == b.depth.width && a.depth.height == b.depth.height;
+    return same_color || same_depth;
+}
+
 /* 0.8.284.0: retrouve/cree l image depth du zeta et l installe dans g.depth.
  * clear_if_new: nouvelle image -> passe Load couleur / Clear depth 1.0 (ne
  * detruit pas la couleur). En creation de cible, clear_if_new=false: la passe
@@ -979,8 +1211,6 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
         g_cur_depth_key = &it->first;
         return;
     }
-    end_pass();
-    if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
     WGPUTextureDescriptor dz = WGPU_TEXTURE_DESCRIPTOR_INIT;
     dz.usage = WGPUTextureUsage_RenderAttachment;
     dz.dimension = WGPUTextureDimension_2D;
@@ -995,28 +1225,10 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
     g.depth = ins.first->second.texture;
     g.depth_view = ins.first->second.view;
     g_cur_depth_key = &ins.first->first;
-    if (clear_if_new && g.color_view && g.depth_view) {
-        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        ca.view = g.color_view;
-        ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        ca.loadOp = WGPULoadOp_Load;
-        ca.storeOp = WGPUStoreOp_Store;
-        WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        da.view = g.depth_view;
-        da.depthLoadOp = WGPULoadOp_Clear;
-        da.depthStoreOp = WGPUStoreOp_Store;
-        da.stencilLoadOp = WGPULoadOp_Clear;
-        da.stencilStoreOp = WGPUStoreOp_Store;
-        da.stencilClearValue = 0;
-        da.depthClearValue = 1.0f;
-        WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-        rp.colorAttachmentCount = 1;
-        rp.colorAttachments = &ca;
-        rp.depthStencilAttachment = &da;
-        WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
-        wgpuRenderPassEncoderEnd(p);
-        wgpuRenderPassEncoderRelease(p);
-    }
+    /* Nouvelle image depth: contenu indefini, l'ouverture de passe doit
+     * Clear (pas Load) -- differe dans le loadOp, aucune passe de clear
+     * enregistree ici (l'ancienne passait par l'encoder de trame ouvert). */
+    if (clear_if_new) queue_depth_clear(key);
 }
 
 void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
@@ -1033,7 +1245,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
      * aliased, 0.8.69.0 sonde); keying by surface keeps the saving. */
     auto tit = g_targets.find(key);
     if (tit != g_targets.end()) {
-        end_pass();   /* closes the pass on the previous target; encoder stays open */
+        /* perf/passes: pas d'end_pass au switch -- la passe de l'ancienne cible reste vivante. */
         g.color = tit->second.color;
         g.color_view = tit->second.color_view;
         make_depth(DepthKey{key.offset, key.main, zeta_offset, zeta_main,
@@ -1050,10 +1262,8 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     }
     if (resizes++ < 8) std::fprintf(stderr, "wgpu: new target %d -> %ux%u off 0x%x main %d cf %u df %u (encoder %p)\n",
                              resizes, width, height, key.offset, key.main ? 1 : 0, key.color_format, key.depth_format, (void*)g.encoder);
-    /* A new size: close the pass, keep the encoder, and record the clear into it
-     * so nothing has to be submitted. */
-    end_pass();
-    if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    /* perf/passes: nouvelle cible -- ni end_pass ni encoder global; le clear
+     * initial est differe dans le loadOp de la premiere ouverture (ci-dessous). */
     const auto release_begin = std::chrono::steady_clock::now();
     const auto create_begin = release_begin;
     t_rsz_release_us.fetch_add(seg_us(release_begin, create_begin), std::memory_order_relaxed);
@@ -1079,51 +1289,34 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     g.bound_color_format = key.color_format ? key.color_format : uint32_t(g.color_format);
     g.bound_depth_format = key.depth_format ? key.depth_format : uint32_t(g.depth_format);
     /* Clear both attachments once. A newly created texture has undefined
-     * contents and WebGPU REJECTS a pass that LOADs it ("Attachment without\n     * load"), which it reports at submit and then aborts on. Clearing here
+     * contents and WebGPU REJECTS a pass that LOADs it ("Attachment without
+     * load"), which it reports at submit and then aborts on. Clearing here
      * gives the pass something to load and matches what the Vulkan path does
      * before its first draw. */
     {
-        WGPUCommandEncoder enc = g.encoder;   /* the frame's encoder, kept open */
-        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        ca.view = g.color_view;
-        ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        ca.loadOp = WGPULoadOp_Clear;
-        ca.storeOp = WGPUStoreOp_Store;
-        /* magenta until the game has an image: a colour the UI never uses, so a
-         * capture showing it proves the runtime rendering path end to end. */
-        if (std::getenv("PS3BASE_WGPU_PRESENT_TEST")) ca.clearValue = {1.0f, 0.0f, 1.0f, 1.0f};
-        else ca.clearValue = {0.0f, 0.0f, 0.0f, 1.0f};
+        /* Clear initial differe: la premiere passe ouverte sur cette cible
+         * portera ces loadOp Clear. Aucune passe de clear enregistree, aucun
+         * submit -- comme avant ou le clear restait dans l'encoder de trame,
+         * mais sans end/begin a chaque switch ulterieur. */
+        const bool present_test = std::getenv("PS3BASE_WGPU_PRESENT_TEST") != nullptr;
+        const DepthKey dk{key.offset, key.main, zeta_offset, zeta_main,
+                          key.depth_format ? key.depth_format : uint32_t(g.depth_format),
+                          width, height};
+        queue_initial_clear(PassKey{key, dk}, present_test);
         {
             static std::atomic<uint32_t> nclr{0};
             if (nclr.fetch_add(1, std::memory_order_relaxed) < 12) {
-                LOG_INFO("wgpu", "target clear initial: %.0f %.0f %.0f %.0f (PRESENT_TEST %s)",
-                         ca.clearValue.r, ca.clearValue.g, ca.clearValue.b, ca.clearValue.a,
-                         std::getenv("PS3BASE_WGPU_PRESENT_TEST") ? "set" : "unset");
+                LOG_INFO("wgpu", "target clear initial: %.0f %.0f %.0f %.0f (PRESENT_TEST %s) [differe loadOp]",
+                         present_test ? 1.0 : 0.0, 0.0, present_test ? 1.0 : 0.0, 1.0,
+                         present_test ? "set" : "unset");
             }
         }
-        WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        da.view = g.depth_view;
-        da.depthLoadOp = WGPULoadOp_Clear;
-        da.depthStoreOp = WGPUStoreOp_Store;
-        da.stencilLoadOp = WGPULoadOp_Clear;
-        da.stencilStoreOp = WGPUStoreOp_Store;
-        da.stencilClearValue = 0;
-        da.depthClearValue = 1.0f;
-        WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-        rp.colorAttachmentCount = 1;
-        rp.colorAttachments = &ca;
-        rp.depthStencilAttachment = &da;
-        WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(enc, &rp);
-        wgpuRenderPassEncoderEnd(p);
-        wgpuRenderPassEncoderRelease(p);
         if (pass_trace_on() && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 300)
-            LOG_INFO("passtrace", "NEWDEPTH+CLEAR depth %p off 0x%x %ux%u df %u draw %llu (depthLoadOp Clear 1.0)",
+            LOG_INFO("passtrace", "NEWDEPTH+CLEAR depth %p off 0x%x %ux%u df %u draw %llu (depthLoadOp Clear 1.0, differe)",
                      (void*)g.depth, unsigned(key.offset), unsigned(width), unsigned(height),
                      unsigned(key.depth_format), (unsigned long long)s.draws);
-        /* The clear stays in the frame encoder: no finish, no QueueSubmit. */
         const auto make_end = std::chrono::steady_clock::now();
-        const uint64_t clear_total_us = seg_us(clear_begin, make_end);
-        t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
+        t_rsz_clear_us.fetch_add(seg_us(clear_begin, make_end), std::memory_order_relaxed);
     }
     /* Remember the target so the next change back to this size is free. */
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
@@ -1143,51 +1336,228 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
 }
 
 void begin_pass() {
-    if (g.pass) return;
-    if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    if (!g_cur_target_key || !g_cur_depth_key || !g.color_view) { g.pass = nullptr; return; }
+    const PassKey pk{*g_cur_target_key, *g_cur_depth_key};
+    /* Clears differees d'autres passes partageant une texture avec pk:
+     * elles doivent etre soumises AVANT les draws de pk sur cette texture
+     * (sinon, appliquees a la frontiere suivante, elles effaceraient ces
+     * draws -- cas GTA: meme couleur, deux zeta). Meme si la passe de pk
+     * est deja ouverte, il faut alors la fermer, soumettre, materialiser
+     * ces clears, puis la rouvrir en Load. */
+    std::vector<PassKey> share_pend;
+    for (auto& kv : g_pending_pass) {
+        if (kv.first == pk) continue;
+        if (live_shares_target(kv.first, pk)) share_pend.push_back(kv.first);
+    }
+    /* Meme passe deja ouverte: rien a faire (cas dominant apres perf/passes). */
+    if (g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass &&
+        share_pend.empty()) {
+        g.pass = g_live_cur->pass;
+        g.encoder = g_live_cur->encoder;
+        return;
+    }
+    if (!share_pend.empty() && g_live_cur_valid && g_live_cur_key == pk && g_live_cur &&
+        g_live_cur->pass)
+        live_flush_pass(pk);   /* nos draws precedents partent avant ces clears */
+    for (const PassKey& k : share_pend) {
+        live_flush_pass(k);            /* draws d'avant le clear, dans l'ordre */
+        materialize_pending_clears(k); /* le clear, avant nos draws a venir */
+    }
+    /* Une autre passe vivante partageant la meme texture couleur ou depth
+     * doit etre soumise avant: sinon l'ordre des blends sur cette texture
+     * changerait par rapport a l'encoder unique. */
+    {
+        std::vector<PassKey> share;
+        for (auto& kv : g_live_passes) {
+            if (kv.first == pk || !kv.second.encoder) continue;
+            if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+        }
+        for (const PassKey& k : share) live_flush_pass(k);
+    }
+    live_save_state();
+    LivePass& lp = g_live_passes[pk];
+    if (!lp.encoder) {
+        lp.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        if (lp.encoder) n_obj_encoder.fetch_add(1, std::memory_order_relaxed);
+        if (std::find(g_live_order.begin(), g_live_order.end(), pk) == g_live_order.end())
+            g_live_order.push_back(pk);
+    }
+    g_live_cur = &lp;
+    g_live_cur_key = pk;
+    g_live_cur_valid = true;
+    if (lp.pass) {   /* passe toujours ouverte: simple bascule de pointeur */
+        live_restore_state();
+        live_sync_mirror();
+        return;
+    }
+    /* Ouverture: les clears differees (initiale, game, depth nouvelle)
+     * deviennent les loadOp de CETTE passe -- aucune passe de clear separee.
+     * Fusion dans l'ordre d'enregistrement: d'abord le clear de depth
+     * nouvelle (mis en file par make_depth, AVANT le clear game/initial
+     * eventuel de la meme sequence), puis le clear de passe, qui gagne.
+     * L'ancien code enregistrait ses passes dans cet ordre sur l'encoder
+     * unique (clear depth 1.0, puis clear combine) -- même resultat final. */
+    PendingClear pc;
+    {
+        auto dit = g_pending_depth.find(pk.depth);
+        if (dit != g_pending_depth.end()) {
+            if (dit->second.depth) { pc.depth = true; pc.dv = dit->second.dv; }
+            if (dit->second.stencil) pc.stencil = true;
+            g_pending_depth.erase(dit);
+        }
+        auto pit = g_pending_pass.find(pk);
+        if (pit != g_pending_pass.end()) {
+            if (pit->second.color) { pc.color = true; pc.cr = pit->second.cr; pc.cg = pit->second.cg; pc.cb = pit->second.cb; pc.ca = pit->second.ca; }
+            if (pit->second.depth) { pc.depth = true; pc.dv = pit->second.dv; }
+            if (pit->second.stencil) pc.stencil = true;
+            g_pending_pass.erase(pit);
+        }
+    }
     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     ca.view = g.color_view;
     ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-    ca.loadOp = WGPULoadOp_Load;
+    ca.loadOp = pc.color ? WGPULoadOp_Clear : WGPULoadOp_Load;
     ca.storeOp = WGPUStoreOp_Store;
+    ca.clearValue = {pc.cr, pc.cg, pc.cb, pc.ca};
     WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
     da.view = g.depth_view;
-    da.depthLoadOp = WGPULoadOp_Load;
+    da.depthLoadOp = pc.depth ? WGPULoadOp_Clear : WGPULoadOp_Load;
     da.depthStoreOp = WGPUStoreOp_Store;
-    da.stencilLoadOp = WGPULoadOp_Load;
+    da.stencilLoadOp = pc.stencil ? WGPULoadOp_Clear : WGPULoadOp_Load;
     da.stencilStoreOp = WGPUStoreOp_Store;
+    da.stencilClearValue = 0;
+    da.depthClearValue = pc.dv;
     WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     rp.colorAttachmentCount = 1;
     rp.colorAttachments = &ca;
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
-    g.pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
+    lp.pass = wgpuCommandEncoderBeginRenderPass(lp.encoder, &rp);
     if (pass_trace_on() && g.width == 1280 && g.height == 720 &&
         g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 4000) {
         static WGPUTexture last_depth = nullptr;
         const bool newd = (g.depth != last_depth);
         last_depth = g.depth;
-        LOG_INFO("passtrace", "BEGINPASS draw %llu tgt 0x%x cf %u df %u %ux%u | depth %p new %u | loadOp Load",
+        LOG_INFO("passtrace", "BEGINPASS draw %llu tgt 0x%x cf %u df %u %ux%u | depth %p new %u | loadOp %s/%s",
                  (unsigned long long)s.draws,
                  g_cur_target_key ? unsigned(g_cur_target_key->offset) : 0u,
                  unsigned(g.color_format), unsigned(g.depth_format),
-                 unsigned(g.width), unsigned(g.height), (void*)g.depth, newd ? 1u : 0u);
+                 unsigned(g.width), unsigned(g.height), (void*)g.depth, newd ? 1u : 0u,
+                 pc.color ? "Clear" : "Load", pc.depth ? "Clear" : "Load");
     }
+    lp.cur_pipeline = nullptr; lp.blend_valid = false;
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
-    g_last_bg_valid = false;       /* perf/bind: nouvelle passe = aucun bind group lie */
+    /* combine-v1 (perf/passes + perf/bind): ouverture d'une passe fraiche =
+     * aucun bind group lie sur elle encore. A la bascule vers une passe
+     * deja ouverte (chemin rapide plus haut), le memo reste valide pour
+     * CETTE passe: live_restore_state ne le touche pas, g_last_pass
+     * identifie la passe, et le memo ne saute un set que si la cle exacte
+     * et les dyn correspondent sur la meme passe. */
+    g_last_bg_valid = false;
     g_last_pass = g.pass;
+    live_sync_mirror();
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
 }
 
 void end_pass() {
-    if (!g.pass) return;
-    { static uint64_t ends = 0; ends++; if (ends <= 6) std::fprintf(stderr, "wgpu: end pass %llu\n", (unsigned long long)ends); }
-    wgpuRenderPassEncoderEnd(g.pass);
-    wgpuRenderPassEncoderRelease(g.pass);
+    /* Ferme la passe courante seulement; son encoder reste ouvert et sa
+     * passe pourra etre rouvrete (loadOp) sans submit. flush_all_live()
+     * est la frontiere de soumission. */
+    if (g_live_cur && g_live_cur->pass) {
+        live_save_state();
+        live_close_pass(*g_live_cur);
+        g_cur_pipeline = nullptr;
+        g_cur_blend_valid = false;
+    }
     g.pass = nullptr;
+}
+
+/* Garde-fou feedback (appele dans draw() juste avant begin_pass). Un draw
+ * qui echantillonne une surface cible (.texture_offset) ne doit jamais
+ * s'executer dans un encoder soumis AVANT l'encoder de la passe qui a
+ * produit cette surface. Cross-cible: soumet la passe productrice.
+ * Auto-cible (eclaire la: le draw echantillonne sa propre attachee):
+ * soumet sa passe, copie la cible dans un scratch, lie le scratch. */
+void guard_sampled_before_draw(const DrawInputs& in) {
+    g_self_scratch.clear();
+    if (!g_cur_target_key || !g_cur_depth_key) return;
+    const PassKey draw_pk{*g_cur_target_key, *g_cur_depth_key};
+    /* Producteurs cross-cibles: surfaces echantillonnees != cible du draw.
+     * Le producteur doit etre soumis AVANT ce draw (l'ancien encoder unique
+     * garantissait cet ordre). Il faut aussi soumettre la passe du draw
+     * elle-meme avant ce flush si elle partage une texture avec le
+     * producteur (sinon ses draws precedents partiraient apres, sur une
+     * texture deja ecrasée par le producteur). Enfin les clears differees
+     * de textures partagees entre draw et producteur doivent passer
+     * avant le producteur (chronologie du clear vs draws du draw). */
+    {
+        std::vector<PassKey> flush;
+        for (uint32_t u = 0; u < 16; u++) {
+            if (!in.texture_offset[u]) continue;
+            for (auto& kv : g_live_passes) {
+                if (kv.first == draw_pk || !kv.second.encoder) continue;
+                if (kv.first.color.offset == in.texture_offset[u] &&
+                    kv.first.color.main == in.texture_main[u])
+                    flush.push_back(kv.first);
+            }
+        }
+        if (!flush.empty()) {
+            bool share_draw = false;
+            for (const PassKey& k : flush) if (live_shares_target(k, draw_pk)) { share_draw = true; break; }
+            if (share_draw) live_flush_pass(draw_pk);
+            for (const PassKey& k : flush) live_flush_pass(k);
+        }
+    }
+    /* Auto-echantillonnage de la passe ouverte du draw. */
+    auto self_it = g_live_passes.find(draw_pk);
+    if (self_it == g_live_passes.end() || !self_it->second.pass || !g.color) return;
+    bool self = false;
+    for (uint32_t u = 0; u < 16; u++) {
+        if (in.texture_offset[u] && in.texture_offset[u] == draw_pk.color.offset &&
+            in.texture_main[u] == draw_pk.color.main) { self = true; break; }
+    }
+    if (!self) return;
+    const uint32_t w = g.width, h = g.height;
+    if (!w || !h) return;
+    live_flush_pass(draw_pk);
+    WGPUTextureDescriptor sd = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    sd.usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
+    sd.dimension = WGPUTextureDimension_2D;
+    sd.size = {w, h, 1};
+    sd.format = WGPUTextureFormat(g.bound_color_format ? g.bound_color_format : uint32_t(g.color_format));
+    sd.mipLevelCount = 1;
+    sd.sampleCount = 1;
+    WGPUTexture scratch = wgpuDeviceCreateTexture(g.device, &sd);
+    if (!scratch) return;
+    WGPUTextureView sview = wgpuTextureCreateView(scratch, nullptr);
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = g.color;
+    src.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    dst.texture = scratch;
+    dst.aspect = WGPUTextureAspect_All;
+    WGPUExtent3D sz = {w, h, 1};
+    wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &sz);
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuCommandEncoderRelease(enc);
+    if (cb) {
+        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        wgpuQueueSubmit(g.queue, 1, &cb);
+        wgpuCommandBufferRelease(cb);
+    }
+    g_scratch_textures.push_back(scratch);
+    if (sview) {
+        g_scratch_views.push_back(sview);
+        for (uint32_t u = 0; u < 16; u++) {
+            if (in.texture_offset[u] && in.texture_offset[u] == draw_pk.color.offset &&
+                in.texture_main[u] == draw_pk.color.main)
+                g_self_scratch[u] = sview;
+        }
+    }
 }
 
 /* ---- plan des pipelines vus ------------------------------------------------
@@ -3705,6 +4075,8 @@ bool bind_for(const DrawInputs& in) {
                 const uint32_t toff = in.texture_offset[unit];
                 const bool tmain = in.texture_main[unit];
                 WGPUTextureView tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
+                { const auto ss = g_self_scratch.find(unit);   /* auto-echantillonnage: copie scratch, jamais l'attachee */
+                  if (ss != g_self_scratch.end()) tview = ss->second; }
                 static std::atomic<uint64_t> ntgt{0};
                 if (tview) {
                     if (mirror_probes_on && ntgt.fetch_add(1, std::memory_order_relaxed) < 8)
@@ -4413,10 +4785,9 @@ void draw(const DrawInputs& in) {
         const auto make_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.301.0 */
         make_targets(in.target_width, in.target_height, want_key, in.zeta_offset, in.zeta_main);
         const auto make_end = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.301.0 */
-        if (!g.encoder) {
-            g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
-            if (g.encoder) n_obj_encoder.fetch_add(1, std::memory_order_relaxed);
-        }
+        /* perf/passes: begin_pass cree l'encoder de la passe cible; aucun
+         * encoder global a creer ici (combine: le chemin mirror ne prenait
+         * pas d'horloge hors probe, on garde cette garde). */
         t_rsz_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(make_end - make_begin).count()), std::memory_order_relaxed);
     }
     {
@@ -4585,6 +4956,7 @@ void draw(const DrawInputs& in) {
         }
     }
     const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
+    guard_sampled_before_draw(in);   /* perf/passes: producteur soumis avant echantillonnage */
     begin_pass();
     if (!g.pass) return;
     if (pass_trace_on() && in.blend_enable && !in.depth_write && in.index_count > 6 &&
@@ -4864,18 +5236,7 @@ void draw(const DrawInputs& in) {
                 }
                 since = 0;
                 { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
-                if (g.encoder) {
-                    { end_pass(); }  /* 0.8.214.0 */
-                    WGPUCommandBuffer cb = nullptr;
-                    cb = wgpuCommandEncoderFinish(g.encoder, nullptr);  /* 0.8.214.0: horloge chunk gatee */
-                    wgpuCommandEncoderRelease(g.encoder);
-                    g.encoder = nullptr;
-                    if (cb) {
-                        { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0/0.8.214.0 */
-                        ring_note_submit();  /* 0.8.214.0 */
-                        wgpuCommandBufferRelease(cb);
-                    }
-                }
+                flush_all_live();   /* perf/passes: tous les encoders vivants, ordre d'ouverture */
             }
         }
     }
@@ -5035,36 +5396,26 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
             make_targets(width, height, want, zeta_offset, zeta_main);
     }
     if (!g.color_view) return;
+    if (g_cur_target_key && g_cur_depth_key) {
+        /* Clear differe: ferme la passe visee si ouverte (son encoder garde
+         * les draws precedents, dans l'ordre), puis le clear devient le
+         * loadOp de sa prochaine ouverture. Aucune passe de clear separee,
+         * aucun end/begin sur l'encoder global. Si la passe visee n'est pas
+         * encore ouverte ce segment, le clear ne coute rien du tout. */
+        const PassKey pk{*g_cur_target_key, *g_cur_depth_key};
+        auto pit = g_live_passes.find(pk);
+        if (pit != g_live_passes.end() && pit->second.pass) live_close_pass(pit->second);
+        g_last_bg_valid = false;  /* combine-v1: clear ferme/reprogramme la passe */
+        queue_pass_clear(pk, mask, color, depth);
+        return;
+    }
+    /* Repli ci-dessus inatteignable en pratique (les cles sont toujours
+     * posees par init/make_targets): on ferme la passe courante vivante
+     * plutot que de rouvrir un encoder global qui perdrait l'ordre. Le
+     * clear est alors matérialisé au prochain flush_all_live via le
+     * pending de la passe courante s'il existe, sinon simplement fermé --
+     * jamais un encoder global qui perdrait les draws déjà enregistrés. */
     end_pass();
-    /* Keep the frame's encoder: it already holds the draws before this
-     * clear, and releasing it would discard them. A clear is just another
-     * render pass in the same encoder, which WebGPU allows. */
-    if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
-    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-    ca.view = g.color_view;
-    ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-    /* The RSX mask says WHICH attachments to clear: bits 0xF0 are colour, 0x3
-     * depth and stencil. Clearing colour on a depth-only clear erased every
-     * draw already recorded -- a black frame with no validation error, which
-     * is exactly what the readback showed. */
-    ca.loadOp = (mask & 0xF0) ? WGPULoadOp_Clear : WGPULoadOp_Load;
-    ca.storeOp = WGPUStoreOp_Store;
-    ca.clearValue = {color[0], color[1], color[2], color[3]};
-    WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-    da.view = g.depth_view;
-    da.depthLoadOp = (mask & 0x1) ? WGPULoadOp_Clear : WGPULoadOp_Load;
-    da.depthStoreOp = WGPUStoreOp_Store;
-    da.stencilLoadOp = (mask & 0x2) ? WGPULoadOp_Clear : WGPULoadOp_Load;
-    da.stencilStoreOp = WGPUStoreOp_Store;
-    da.stencilClearValue = 0;
-    da.depthClearValue = depth;
-    WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-    rp.colorAttachmentCount = 1;
-    rp.colorAttachments = &ca;
-    rp.depthStencilAttachment = &da;
-    WGPURenderPassEncoder clear_pass = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
-    wgpuRenderPassEncoderEnd(clear_pass);
-    wgpuRenderPassEncoderRelease(clear_pass);
 }
 
 /* Submit what the frame recorded and read the colour target back. The readback
@@ -5078,18 +5429,17 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     /* The pass MUST be closed before the encoder is finished: an encoder with
      * an unfinished render pass is discarded as a whole, which is what made the
      * capture black while the draw counter kept climbing. */
-    end_pass();
-    if (!g.encoder) {
-        /* present_frame() already submitted the frame, so the encoder is gone
-         * while the target still holds the image: take a fresh one and copy
-         * from it, instead of failing the capture. With no draws at all there
-         * is nothing to copy and the capture is a black frame either way. */
-        g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
-        if (!g.encoder) {
-            std::fprintf(stderr, "wgpu: readback: no encoder (draws %llu)\n", (unsigned long long)s.draws);
-            return false;
-        }
+    flush_all_live();   /* perf/passes: soumet toutes les passes vivantes avant la copie */
+    /* Encoder dedie a la copie (l'ancien g.encoder global n'existe plus
+     * hors passe vivante): present_frame() a deja soumis la trame, la
+     * texture cible garde l'image, une copie neuve suffit. Sans aucun
+     * draw, la copie donne une frame noire comme avant. */
+    WGPUCommandEncoder rb_enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+    if (!rb_enc) {
+        std::fprintf(stderr, "wgpu: readback: no encoder (draws %llu)\n", (unsigned long long)s.draws);
+        return false;
     }
+    g.encoder = rb_enc;
     width = g.width;
     height = g.height;
     const uint64_t bytes_per_row = uint64_t(width) * 4;
@@ -5208,21 +5558,10 @@ void present_frame() {
         }
         presents++;
     }
-    end_pass();
     const auto tp0 = std::chrono::steady_clock::now();
-    if (g.encoder) {
-        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
-        wgpuCommandEncoderRelease(g.encoder);
-        g.encoder = nullptr;
-        if (cb) {
-            stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
-            LOG_INFO("wgpu", "submit(frame): enter");
-            { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
-            ring_note_submit();
-            LOG_INFO("wgpu", "submit(frame): exit");
-            wgpuCommandBufferRelease(cb);
-        }
-    }
+    LOG_INFO("wgpu", "submit(frame): enter");
+    flush_all_live();   /* perf/passes: encoders vivants soumis dans l'ordre d'ouverture */
+    LOG_INFO("wgpu", "submit(frame): exit");
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
     for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);
@@ -5846,7 +6185,7 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 void shutdown() {
     if (!g.ready) return;
     report_at_exit();
-    end_pass();
+    live_close_all_discard();   /* perf/passes: ferme les passes vivantes sans soumettre */
     release_frame_buffers();
     /* 0.8.101.0: vider les generations en attente a l arret. */
     for (int gi = 0; gi < 3; gi++) { for (WGPUBindGroup bg : g.bg_retiring[gi]) { wgpuBindGroupRelease(bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); g.m_bg_destroyed.fetch_add(1, std::memory_order_relaxed); } g.bg_retiring[gi].clear(); }
