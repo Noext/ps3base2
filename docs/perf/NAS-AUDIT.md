@@ -64,13 +64,16 @@ sont toujours là (+ `ppuprio-20261212`, `frames-timeline-2050` = 37).
 tgz (`wgpu-native-unifone`, `guestprio-*`, `out-gta-unifone`, `clearless-tree`) :
 pas des candidates, hors périmètre.
 
-**Build-id : résolu pour 2 leviers, restant pour 4 fichiers.** Cause prouvée
-(JSON des rebuilds) : un id >16 car. pousse le littéral `ID UNVERSIONED` dans
-la fenêtre `anchor+40` de `extract_build_id()` → faux « unversioned explicite »
-malgré des xrefs correctes. Corrigés (id ≤16 car., chaîne lue) :
-`async-20261212`, `ppuprio-20261212`. Restants (chaîne présente au binaire,
-extracteur trompé, smoke log exigé) : `asyncpipe-posix-2043`,
-`ppuprio-posix-2041`, `pollless-probe-2009`, `frames-timeline-2050`.
+**Build-id : clos (12/12, correctif extracteur).** Cause prouvée : un id
+≥17 car. poussait le littéral `ID UNVERSIONED` dans la fenêtre `anchor+40`
+de `extract_build_id()` → faux « unversioned explicite » malgré des xrefs
+correctes. Correctif : lecture à l'ancre exacte (chaîne adjacente à
+`unversioned`) — `async-20261212`, `ppuprio-20261212`, `asyncpipe-posix-2043`,
+`ppuprio-posix-2041`, `witness-1950` relus correctement en flux NAS ;
+`c36ba73b` reste « unversioned explicite » (accepté, aucun id adjacent).
+Tests : `tools/test_dll_preflight_build_id.py`. Les 4 fichiers longs ne
+sont plus suspects côté extracteur (`pollless-probe-2009`,
+`frames-timeline-2050` idem, vérifiés au même bloc de littéraux).
 
 ## Réellement lançables aujourd'hui (commande + md5 vérifié en flux)
 

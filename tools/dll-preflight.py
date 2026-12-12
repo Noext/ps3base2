@@ -15,7 +15,9 @@ Voir docs/perf/PREFLIGHT-ABI.md.
 
 Profil `gta` (défaut, ou auto-détecté si BLES02219/bin/gta présent) — BLOQUANT :
   - `libwinpthread-1.dll` importée ;
-  - `KERNEL32.dll` avec exactement 77 fonctions (réf. c36ba73b) ;
+  - `KERNEL32.dll` avec exactement 77 fonctions (réf. c36ba73b), ou 78
+    fonctions dont la seule ajoutée est `SetPriorityClass` (variante
+    procprio : classe processus ABOVE_NORMAL ; vérifiée par nom) ;
   - aucun de TlsAlloc/TlsSetValue/InitializeConditionVariable/
     WakeConditionVariable/SleepConditionVariable* dans les imports
     (signature GCC 14-win32 ; WakeAllConditionVariable inclus) ;
@@ -52,6 +54,9 @@ REQUIRED_EXPORT = "ps3base_uwp_main"
 MIN_WGPU_FUNCS = 40
 EXPECTED_EXPORTS = 6
 REF_KERNEL32_COUNT = 77
+# Variante procprio : seul import KERNEL32 supplémentaire toléré (vérifié
+# par nom, pas par simple comptage) — SetPriorityClass sur le processus.
+ALLOWED_EXTRA_KERNEL32 = frozenset({"SetPriorityClass"})
 
 # Signature GCC 14-win32 (thread model win32) : interdite en profil gta.
 FORBIDDEN_IMPORTS = frozenset({
@@ -127,32 +132,53 @@ def count_occurrences(data, needle):
 BUILD_ID_RE = re.compile(rb"[A-Za-z0-9][A-Za-z0-9._+\-]{1,80}")
 
 
+def _plausible_build_id(cand):
+    """Id plausible à l'ancre exacte : chaîne C complète, caractères
+    d'id usuels, hors littéraux de repli ('unversioned' n'est pas un id,
+    c'est le repli du site d'impression quand ps3base_build_id est nul)."""
+    if not cand or cand in (b"unversioned", b"ID UNVERSIONED", b"-dirty"):
+        return False
+    if not all(32 <= b <= 126 for b in cand):
+        return False
+    return BUILD_ID_RE.fullmatch(cand) is not None
+
+
 def extract_build_id(data):
     """Retourne (valeur | None, explicite_unversioned, méthode).
 
-    Le littéral 'build: id ' n'existe pas dans ces DLL (format construit :
-    'build' + 'id %s' + valeur) ; la valeur (<id>\\0unversioned\\0...\\0id %s\\0build\\0)
-    est lue par recherche bornée autour de ces ancres. Sans valeur avant
-    'unversioned', retourne None + explicite_unversioned=True : la
-    référence c36ba73b est construite ainsi (\\0unversioned\\0-dirty\\0id %s).
+    Structure réelle (observée sur 8 DLL, flux NAS + locales) : le bloc
+    de littéraux du site d'impression est
+        <ps3base_build_id>\\0unversioned\\0[-dirty\\0|ID UNVERSIONED\\0-dirty\\0]id %s\\0build\\0
+    suivi, aligné/loué ailleurs, du littéral décorrélé 'ID UNVERSIONED'.
+    ps3base_build_id est la chaîne **directement adjacente** avant
+    'unversioned' (lui-même directement adjacent à l'ancre 'id %s').
+    L'ancien test b"ID UNVERSIONED" dans data[unv:anchor+40] était faux
+    pour les ids longs (>=17 car.) : plus l'id est long, plus l'ancre
+    recule et plus la fenêtre arbitraire anchor+40 attrape ce littéral
+    décorrélé -> faux « unversioned explicite » (asyncpipe-posix-2043,
+    20 car. ; ppuprio-posix-2041, 18 car.). On ne déclare donc
+    'unversioned' explicite que si **aucun** id plausible n'est lu à
+    l'ancre exacte (chaîne adjacente à 'unversioned').
     """
     i = data.find(b"build: id ")
     if i >= 0:
-        tok = data[i + 11:].split(b"\x00")[0].split()[0] if data[i + 11:].split() else b""
+        tok = data[i + 10:].split(b"\x00")[0].split()[0] if data[i + 10:].split() else b""
         if tok and BUILD_ID_RE.fullmatch(tok):
             return tok.decode(), False, "littéral 'build: id <valeur>'"
     anchor = data.find(b"id %s\x00build\x00")
-    if anchor >= 0:
-        unv = data.rfind(b"\x00unversioned\x00", 0, anchor)
-        if unv >= 0:
-            prev_nul = data.rfind(b"\x00", 0, unv)
-            cand = data[prev_nul + 1:unv]
-            # Chaîne adjacente vide/improbable => build « unversioned » explicite.
-            if not cand or b"ID UNVERSIONED" in data[unv:anchor + 40]:
-                return None, True, "« unversioned » explicite (aucune valeur adjacente)"
-            if all(32 <= b <= 126 for b in cand) and BUILD_ID_RE.fullmatch(cand):
-                return cand.decode(), False, "chaîne adjacente à 'unversioned'/'id %s'"
-    return None, False, "introuvable (ni littéral 'build: id ', ni arrangement connu)"
+    if anchor < 0:
+        return None, False, "introuvable (ni littéral 'build: id ', ni ancre 'id %s')"
+    unv = data.rfind(b"\x00unversioned\x00", 0, anchor)
+    if unv < 0:
+        return None, False, "introuvable ('unversioned' absent avant l'ancre 'id %s')"
+    prev_nul = data.rfind(b"\x00", 0, unv)
+    cand = data[prev_nul + 1:unv]
+    if _plausible_build_id(cand):
+        return cand.decode(), False, "chaîne adjacente à 'unversioned'/'id %s' (ancre exacte)"
+    # Aucun id plausible à l'ancre exacte : repli explicite (c36ba73b :
+    # '..\\0unversioned\\0-dirty\\0id %s' / LEGO : id\\0unversioned\\0ID UNVERSIONED...).
+    return None, True, ("« unversioned » explicite (aucun id plausible adjacent : "
+                        f"chaîne adjacente={cand!r})")
 
 
 def coff_tail_ok(data, size, last_end, ptrsym, nsym):
@@ -324,9 +350,21 @@ def main(argv):
             abi_msgs.append("libwinpthread-1.dll absent des imports "
                             "(thread model MinGW win32, signature GCC 14-win32)")
         k32 = counts.get("kernel32.dll", 0)
-        if k32 != REF_KERNEL32_COUNT:
+        k32_funcs = next((v for kk, v in imports.items()
+                          if kk.lower() == "kernel32.dll"), [])
+        has_spc = "SetPriorityClass" in k32_funcs
+        # Tolérance ciblée procprio : 78 admis seulement si l'import
+        # supplémentaire est SetPriorityClass (vérifié par nom).
+        k32_ok = (k32 == REF_KERNEL32_COUNT
+                  or (k32 == REF_KERNEL32_COUNT + 1
+                      and has_spc
+                      and sum(1 for f in k32_funcs
+                              if f == "SetPriorityClass") == 1))
+        if not k32_ok:
             abi_msgs.append(f"KERNEL32.dll : {k32} fonctions "
-                            f"(77 attendues, référence c36ba73b/vtxcache2-1839 posix)")
+                            f"(77 attendues, référence c36ba73b/vtxcache2-1839 posix"
+                            f" ; 78 admis seulement avec SetPriorityClass"
+                            f" (procprio), SetPriorityClass présent : {has_spc})")
         if forbidden:
             abi_msgs.append("imports interdits (signature GCC 14-win32) présents : "
                             + ", ".join(forbidden))
@@ -432,7 +470,7 @@ def main(argv):
     print(f"  wgpu_native.dll >= {MIN_WGPU_FUNCS} fonctions      : "
           f"{'OK' if wgpu_ok else 'ÉCHEC'} ({wgpu})")
     abi_ok = not abi_msgs
-    print(f"  ABI posix (libwinpthread/KERNEL32=77/sans TLS-CondVar) : "
+    print(f"  ABI posix (libwinpthread/KERNEL32=77|78+SetPriorityClass/sans TLS-CondVar) : "
           f"{'OK' if abi_ok else 'ÉCHEC'}")
     print(f"  ensemble DLL == référence : {'OK' if dll_set_ok else 'ÉCHEC'}")
     for w in warnings:
