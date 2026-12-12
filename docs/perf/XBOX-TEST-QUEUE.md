@@ -27,6 +27,16 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V7 | threads de décodage 3 → 8 | texthreads | build | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
 
+## Dépôt des candidates (NAS, pas noext)
+
+Les DLL candidates vivent sur le NAS : `_candidates/gta/<build-id>.dll` +
+`<build-id>.json` (md5, taille, build-id, commit, sous-agent, ce qui change,
+ce qu'on doit voir, sortie préflight). Dépôt par le sous-agent :
+`curl -fsL <lien signé> | smbclient -A /root/.config/xbox-smb-rw.auth //192.168.100.100/xbox-dev -D _candidates/gta -c "put /dev/stdin <build-id>.dll"`,
+puis md5 relu en flux. Session : la DLL passe de `_candidates/gta/` à
+`gta-unif/` en flux (`get stdout | put stdin`), md5 relu, référence restaurée.
+Plus aucune DLL candidate sur noext.
+
 ## Préflight obligatoire (avant TOUTE session)
 
 Une DLL n'entre dans la file que si le sous-agent qui la livre fournit :
