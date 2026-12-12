@@ -23,7 +23,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
 | V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | dispatché | — |
 | V5 | réduction du `record` (levier médiane) | record | à dispatcher après diagnostic | — |
-| V8 | priorité hôte `ABOVE_NORMAL` threads PPU guest (`ppuprio`) | ppuprio | **DLL prête** `ppuprio-1811` md5 `64877ba5…` build-id `e458dfb0-2026-12-12` (voir VARIANT-PPUPRIO.md) | à tester |
+| V8 | priorité hôte `ABOVE_NORMAL` threads PPU guest (`ppuprio`) | ppuprio | **DLL prête (posix)** `ppuprio-posix-2041` md5 `80b0b453…` (63 579 136 o, `.text 0x39df000`, mingw 14-posix, préflight OK, NAS `_candidates/gta/`) ; `ppuprio-1811` (win32) **crashée au boot — ne pas tester** (voir VARIANT-PPUPRIO.md) | à tester |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
