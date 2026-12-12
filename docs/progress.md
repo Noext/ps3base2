@@ -1830,3 +1830,27 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## perf/bind -- bind group key and last-set memo (2026-12-12)
+
+**Criterion:** creation/set cost per draw measured on the GPU path, before and
+after, on the same sandbox in the same minute. Micro-bench
+`tools/perf-bind/perf_bind_bench.cpp` (wgpu-native v29.0.1.1, Vulkan/RADV in
+Harbor `perf-bind`, N=2224 draws, REP=20, three runs):
+
+```
+A create+set/draw        : best 17-21 us/draw
+B string+map+set         : best 1.4-1.6 us/draw   (before, 04734e67)
+C cle64+map+set          : best 0.8-1.1 us/draw   (after)
+D C+memo dernier set     : best 0.8-1.3 us/draw, 0 skipped (dyn changes per draw)
+```
+
+The 64-bit FNV key (ring + 44 resource identities) replaces the ~352-byte
+`std::string` key in `std::map`; the last-set memo (pass + key + dyn) skips a
+redundant `SetBindGroup` and is invalidated at every `begin_pass()`. Gain
+measured on Vulkan/RADV: ~0.6 us/draw. On the Xbox D3D12 backend the dominant
+cost remains `SetBindGroup` itself (0.52 ms/draw measured in 0.8.15.0): that
+number must be re-read on console with `PS3BASE_LEDGER_PROBE=1` and the new
+always-on `perf-bind fenetre` counter window. Full build not run here
+(`out/ppu/fw/disc` absent); syntax check on a minimal tree in Harbor: no
+errors on the patched lines.
