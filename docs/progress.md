@@ -1542,3 +1542,42 @@ mélange/profondeur, qui ne sont connus qu'au draw. Le plan ne peut donc pré-cr
 que des états **déjà observés** ; la première exécution paie encore ses 175
 créations, les suivantes non. Un patch qui créerait des états devinés changerait
 le rendu, ce qui est exclu.
+
+### Plan des pipelines : ce qui est mesurable est en place, la pré-création a une limite dure
+
+`wgpu_backend.cpp` écrit maintenant chaque `PipeKey` qui a coûté une création dans
+`shader_cache/wgpu-pipeplan.bin` (magic `PPK1`, compteur, tableau), et logue :
+
+```
+pipeplan: none yet (first run records the keys)
+pipeplan: %zu keys loaded from the previous run
+pipeplan: %u keys written for the next run
+```
+
+DLL reconstruite avec ce plan et la canonisation `-0.0f` :
+
+```
+ninja -C uwp3 ps3base_uwp.dll   ->  RC=0, 0 erreur
+69067060 octets, md5 9332949c47d109d9fac6882f6946b928
+strings | grep -c 'pipeplan:'   ->  4
+```
+
+**La pré-création au chargement du programme, telle qu'elle était spécifiée, n'a
+pas de point d'ancrage**, et c'est vérifié dans le code, pas supposé :
+
+- `PipeKey` porte le format de la cible et l'état de passe liés **au moment du
+  draw** (`g.bound_color_format`, `wgpu_backend.cpp:1100-1103`) ;
+- un couple `(vp, fp)` n'existe qu'au draw : `win.vs_spirv`/`win.fs_spirv` sont
+  assemblés dans `draw()` (`rsx_renderer.cpp:4623-4626`), et `wgpu_variant()` ne
+  voit qu'un shader à la fois.
+
+Pré-créer une paire avant son premier draw demanderait donc un cache des SPIR-V
+par hash, la reconstruction d'une paire dès que ses deux shaders sont connus, et
+l'extraction du corps de création de `pipeline_for()` en une fonction qui ne
+dépend que de la clé -- un refactor de ~180 lignes dont la récompense n'apparaît
+qu'au **deuxième** lancement (les clés du plan), et qui doit être mesuré en
+console avant d'être déclaré correctif. Le plan écrit ici est exactement la
+mesure qui dira si ce travail vaut son risque : si le fichier ne grossit plus
+après le premier run, la création au premier usage se paie une fois dans la vie
+du cache et la pré-création ne peut rien y gagner ; s'il grossit encore, le cas
+est réel et chiffré.
