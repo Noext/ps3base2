@@ -1609,9 +1609,46 @@ static void materialize_pending_clears(const PassKey& pk) {
         wgpuCommandBufferRelease(cb);
     }
 }
+/* perf/submitbatch (base76 0db9c388): une seule wgpuQueueSubmit par flush
+ * de segment. Les encoders fermes sont collectes dans l'ordre deja trie par
+ * l'appelant (first_seq) puis soumis en UN appel wgpuQueueSubmit(N buffers):
+ * l'ordre d'execution sur la queue wgpu est preserve (liste ordonnee),
+ * donc pixel-identique par construction. Kill-switch PS3BASE_SUBMIT_BATCH=0
+ * restaure le submit immediat par passe. Sans batch (drain nul), aucun
+ * changement. Le compteur c_submit compte les BUFFERS soumis (delta
+ * inchange quand batch=0 ; drain=1 compte N buffers pour 1 appel reel,
+ * voir g_submit_calls pour les appels reels). */
+static bool submit_batch_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_SUBMIT_BATCH");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+std::atomic<uint64_t> g_submit_calls{0};   /* appels reels wgpuQueueSubmit (batch inclus) */
+std::atomic<uint64_t> g_submit_buffers{0}; /* buffers soumis (== compteurs c_submit de ce chemin) */
+static std::vector<WGPUCommandBuffer> g_pending_cbs;
+static bool g_batch_active = false;
+static size_t g_batch_note_pending = 0; /* notes ring a poser apres le batch submit */
+
+static void submit_batch_flush() {
+    if (g_pending_cbs.empty()) { g_batch_active = false; g_batch_note_pending = 0; return; }
+    if (call_any_on) g_submit_calls.fetch_add(1, std::memory_order_relaxed);
+    wgpuQueueSubmit(g.queue, uint32_t(g_pending_cbs.size()), g_pending_cbs.data());
+    g_submit_buffers.fetch_add(g_pending_cbs.size(), std::memory_order_relaxed);
+    for (size_t i = 0; i < g_batch_note_pending; ++i) ring_note_submit();
+    g_batch_note_pending = 0;
+    for (WGPUCommandBuffer cb : g_pending_cbs) wgpuCommandBufferRelease(cb);
+    g_pending_cbs.clear();
+    g_batch_active = false;
+}
+
 /* Ferme, termine et soumet l'encoder d'UNE passe vivante (queue order = submit
  * order: tout draw enregistre ensuite dans un autre encoder qui echantillonne
- * cette surface s'executera apres, comme dans l'encoder unique d'avant). */
+ * cette surface s'executera apres, comme dans l'encoder unique d'avant).
+ * En mode batch, le buffer termine est mis en file et le submit reel a lieu
+ * au submit_batch_flush() de fin de flush (flush_all_live) ; le drain nul
+ * (chemin par passe hors flush_all_live) soumet immediatement. */
 static void live_flush_pass(const PassKey& pk) {
     auto it = g_live_passes.find(pk);
     if (it == g_live_passes.end() || !it->second.encoder) return;
@@ -1628,9 +1665,16 @@ static void live_flush_pass(const PassKey& pk) {
     g_live_order.erase(std::remove(g_live_order.begin(), g_live_order.end(), pk), g_live_order.end());
     if (cb) {
         if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed);
-        wgpuQueueSubmit(g.queue, 1, &cb);
-        ring_note_submit();
-        wgpuCommandBufferRelease(cb);
+        if (g_batch_active && submit_batch_on()) {
+            g_pending_cbs.push_back(cb);
+            ++g_batch_note_pending;
+        } else {
+            if (call_any_on) g_submit_calls.fetch_add(1, std::memory_order_relaxed);
+            g_submit_buffers.fetch_add(1, std::memory_order_relaxed);
+            wgpuQueueSubmit(g.queue, 1, &cb);
+            ring_note_submit();
+            wgpuCommandBufferRelease(cb);
+        }
     }
     if (was_cur) {
         g_live_cur = nullptr; g_live_cur_valid = false;
@@ -1656,7 +1700,13 @@ static void flush_all_live() {
         const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
         return fa < fb;
     });
+    /* perf/submitbatch: un seul QueueSubmit(N) pour tout le segment ;
+     * l'ordre first_seq est l'ordre de la liste, l'execution GPU est
+     * identique. Les clears materialises ci-dessous gardent leur submit
+     * immediat (apres le batch) : ordre buffer-par-buffer inchange. */
+    g_batch_active = submit_batch_on();
     for (const PassKey& pk : order) live_flush_pass(pk);
+    submit_batch_flush();
     /* Clears différés sans ouverture ce segment: matérialisés après les
      * draws du segment (l'ancien clear pass tournait à sa position dans la
      * séquence; un clear final sans draw est donc appliqué en dernier,
