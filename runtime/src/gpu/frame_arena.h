@@ -4,6 +4,29 @@
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
+/* MinGW's libstdc++ does not expose std::aligned_alloc; Windows has
+ * _aligned_malloc/_aligned_free, which must be paired. Kept here so the
+ * arena compiles for the UWP DLL as well as for the POSIX builds. */
+namespace gpu {
+inline void* arena_aligned_alloc(size_t n) {
+#if defined(_WIN32)
+    return _aligned_malloc(n, 256);
+#else
+    return std::aligned_alloc(256, n);
+#endif
+}
+inline void arena_aligned_free(void* p) {
+#if defined(_WIN32)
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+}  // namespace gpu
 
 /* FrameArena: a bump allocator for ALL the short-lived temporary buffers of
  * ONE draw. Everything handed out lives in pre-reserved blocks and is valid
@@ -38,8 +61,8 @@ public:
 
     ~FrameArena() {
         for (size_t i = 0; i < nblocks_; i++) {
-            if (i < kInline) std::free(blocks_[i]);
-            else if (overflow_) std::free(overflow_[i - kInline]);
+            if (i < kInline) arena_aligned_free(blocks_[i]);
+            else if (overflow_) arena_aligned_free(overflow_[i - kInline]);
         }
         std::free(overflow_);
         std::free(overflow_caps_);
@@ -56,7 +79,7 @@ public:
         const size_t need = bytes ? align_up(bytes, align) : align;
         if (head_ + need > cap_) {
             const size_t nb = need > kBlock ? need : kBlock;
-            uint8_t* b = static_cast<uint8_t*>(std::aligned_alloc(256, align_up(nb, 256)));
+            uint8_t* b = static_cast<uint8_t*>(arena_aligned_alloc(align_up(nb, 256)));
             if (!b) throw std::bad_alloc();
             register_block(b, nb);
             cur_ = b;
@@ -107,7 +130,7 @@ private:
         return i < kInline ? static_cast<size_t>(caps_[i]) : static_cast<size_t>(overflow_caps_[i - kInline]);
     }
     void register_block(uint8_t* b, size_t cap) {
-        if (nblocks_ >= kMaxBlocks) { std::free(b); throw std::bad_alloc(); }
+        if (nblocks_ >= kMaxBlocks) { arena_aligned_free(b); throw std::bad_alloc(); }
         if (nblocks_ < kInline) {
             blocks_[nblocks_] = b;
             caps_[nblocks_] = uint32_t(cap);
