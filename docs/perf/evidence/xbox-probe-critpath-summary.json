@@ -1,0 +1,138 @@
+{
+ "source_dir": "/tmp/opencode/xbox-proof/probe-session-critpath-ledger",
+ "log_lines_total": 43255,
+ "log_md5": "c04ea8361ee058fced8ade7472740bcd",
+ "log_size_bytes": 6182529,
+ "probe_dll_md5": "b03b49c68b281a64ad50c36bfe448643",
+ "probe_dll_size_bytes": 67831716,
+ "ref_dll_md5": "c36ba73beeb2ce327c031a3249c4a6ff",
+ "ref_dll_size_bytes": 69076418,
+ "critpath_bin": {
+  "format": "CPATH3",
+  "tsc_hz": 1745500000,
+  "threads": 13,
+  "events_total": 373225,
+  "ev_syscall": 369129,
+  "ev_flip": 4096,
+  "ev_wait": 0,
+  "ev_job": 0,
+  "file_size_bytes": 18281260,
+  "file_md5": "bbe2e9c5c8a89b94f6ebaf8c956f7bfa",
+  "span_ms_global": 148983.3,
+  "frame_marker_intervals_global_buggy_parser": 1,
+  "usleep_sys141": {
+   "calls": 356604,
+   "total_ms": 704690.3
+  },
+  "jobs_spu": {
+   "jobs": 0,
+   "busy_ms": 0.0
+  },
+  "flip_global": {
+   "median_interval_ms": 32.76,
+   "vblank_ms": 16.683,
+   "paliers_vb": {
+    "1": 1521,
+    "2": 1580,
+    "3": 823,
+    "4": 113,
+    "5": 14,
+    "6": 9,
+    "7": 2,
+    "8": 1,
+    "9": 2,
+    "10": 4,
+    "11": 2,
+    "12": 3,
+    "13": 1,
+    "14": 1,
+    "15": 1,
+    "16": 1,
+    "17": 2,
+    "18": 1,
+    "20": 2,
+    "21": 1,
+    "32": 1,
+    "34": 1,
+    "45": 1,
+    "46": 1,
+    "49": 1,
+    "65": 1,
+    "81": 2,
+    "88": 1,
+    "135": 1,
+    "144": 1
+   }
+  },
+  "note": "Walk-window critpath figures in XBOX-FRAME-DECOMP (71.6%, 48.48ms, 1278 intervalles) come from a separate RSX-thread EV_FLIP reparse; probe-report.txt global parse gives frame=148983ms (parser thread bug) and median flip 32.76ms. See manifest ecarts."
+ },
+ "walk_window_log": {
+  "window_s": [
+   86.897948,
+   148.897948
+  ],
+  "duration_s": 62.0,
+  "draw_ms": {
+   "n": 21,
+   "median": 31.31,
+   "mean": 31.175,
+   "min": 23.0,
+   "max": 49.43
+  },
+  "drawprof2": {
+   "n": 1348,
+   "before_us_median": 7.0,
+   "mirror_us_median": 20.0,
+   "mirror_us_mean": 19.906,
+   "mirror_min": 19,
+   "mirror_max": 22,
+   "before_dist": {
+    "7": 1348
+   },
+   "mirror_dist": {
+    "19": 669,
+    "20": 283,
+    "21": 250,
+    "22": 146
+   }
+  },
+  "vblank": {
+   "n": 13,
+   "median_vb_per_flip": 2.83
+  },
+  "fifo_busy_pct": {
+   "n": 12,
+   "median": 81.0,
+   "mean": 80.275,
+   "min": 70.2,
+   "max": 89.5
+  },
+  "usleep_lr_57268_sampled_lines": 757,
+  "usleep_lr_57268_est_s_x500x130us": 49.2,
+  "ledger_window_lines": 1618,
+  "bind_for_detail_lines": 324,
+  "bind_for_delta_us_per_draw_walk": {
+   "uniform": 2.3,
+   "units": 3.48,
+   "cachekey": 0.26,
+   "set": 0.1
+  },
+  "bind_for_cumulative_at_last_walk_line": {
+   "uniform_us": 6684255,
+   "units_us": 10285355,
+   "cachekey_us": 598617,
+   "set_us": 252078,
+   "draws_at_line": 2770000
+  },
+  "fps_counter_recalc": {
+   "avg": 21.44,
+   "avg_weighted": 20.875,
+   "min": 15.078,
+   "max": 28.387,
+   "n_segments": 22,
+   "flips_in_window": 1200,
+   "note": "from /tmp probe-critpath-ledger/recalc.py (same log); session totals draws=2790000 flips=4081"
+  }
+ },
+ "extract_lines_in_ps3base_probe_extract_md": 40
+}
