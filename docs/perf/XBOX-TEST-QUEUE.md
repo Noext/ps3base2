@@ -17,7 +17,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 
 | # | variante (un changement) | sous-agent | état | verdict |
 |---|---|---|---|---|
-| V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1659` md5 `a39bea11…` | à tester |
+| V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711` md5 `d0d6743e…` (review corrigée : snapshot plan, budget init 2 s, provenance `poll_wait.h`) | à tester |
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
 | V2 | découplage attente vblank du FIFO (`flipdecouple`) | flipdecouple | branche `ece7c9ca`, paquet à livrer | à tester |
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
