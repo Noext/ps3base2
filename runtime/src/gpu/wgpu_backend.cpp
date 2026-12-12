@@ -2559,16 +2559,26 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * et tout se comporte comme avant. Reflexion cachee par hash : un miss
      * ne paie le scan qu'une fois par programme. */
     if (layout_variants_on()) {
-        static std::unordered_map<uint64_t, uint32_t> refl_cache;
-        auto refl_of = [&](uint64_t h, const uint32_t* spv, size_t n, bool vert) {
-            auto it = refl_cache.find(h);
-            if (it != refl_cache.end()) return it->second;
-            uint32_t m = reflected_layout_mask(spv, n, vert);
-            refl_cache[h] = m;
-            return m;
-        };
-        k.layout_mask = refl_of(in.vp_hash, in.vs_spirv, in.vs_words, true)
-                      | refl_of(in.fp_hash, in.fs_spirv, in.fs_words, false);
+        /* combine-v4: priorite au masque DECOMPILE (fp_texture_mask, rempli par le
+         * renderer) -- connu meme quand le SPIR-V n'est pas fourni par le draw.
+         * Repli sur la reflexion SPIR-V cachee par hash (cas du rejeu de capture,
+         * ou vs_spirv/fs_spirv sont remplis depuis la table spv du fichier). */
+        uint32_t fm = 0;
+        if (in.fp_texture_mask) fm = in.fp_texture_mask & 0xFFFFu;
+        else if (in.fs_spirv && in.fs_words) {
+            static std::unordered_map<uint64_t, uint32_t> fcache;
+            auto it = fcache.find(in.fp_hash);
+            if (it != fcache.end()) fm = it->second;
+            else { fm = reflected_layout_mask(in.fs_spirv, in.fs_words, false); fcache[in.fp_hash] = fm; }
+        }
+        uint32_t vm = 0;
+        if (in.vs_spirv && in.vs_words) {
+            static std::unordered_map<uint64_t, uint32_t> vcache;
+            auto it = vcache.find(in.vp_hash);
+            if (it != vcache.end()) vm = it->second;
+            else { vm = reflected_layout_mask(in.vs_spirv, in.vs_words, true); vcache[in.vp_hash] = vm; }
+        }
+        k.layout_mask = vm | (fm << 4);
     }
     const uint64_t folded = fold_pipe_key(k);
     /* Memo 0.8.201.0, now revalidated: a memo hit is only trusted when the

@@ -175,6 +175,11 @@ struct DrawInputs {
      * the draw did not set is bound to the magenta dummy -- measured need, the
      * world came out uniformly magenta with no stand-in in use. */
     uint32_t fp_texture_mask = 0;
+    /* combine-v4 (bindlayout): NE PAS ajouter de champ ici -- DrawInputs est
+     * serialise verbatim dans les captures .gta (draw_capture), tout champ
+     * ajoute decale la lecture des captures existantes. Le masque vertex
+     * vient de la reflexion SPIR-V (vs_spirv rempli par le renderer et par
+     * le rejeu). */
     /* 0.8.209.0: ancien champ texture_scale retire. Il etait rempli a
      * chaque draw mais jamais lu par le backend (remplissage retire en
      * 0.8.208); les echelles texture voyagent dans fs.texscale du bloc

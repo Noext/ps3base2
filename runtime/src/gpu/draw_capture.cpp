@@ -434,6 +434,8 @@ int replay_capture(const char* path) {
             d.in.vs_words = (d.vs_id && vit != rep.spv.end()) ? vit->second.size() : 0;
             d.in.fs_spirv = (d.fs_id && fit != rep.spv.end()) ? fit->second.data() : nullptr;
             d.in.fs_words = (d.fs_id && fit != rep.spv.end()) ? fit->second.size() : 0;
+            /* combine-v4: fp_texture_mask absent des captures anciennes (0) ;
+             * pipeline_for retombe alors sur la reflexion SPIR-V ci-dessus. */
         }
     }
 
