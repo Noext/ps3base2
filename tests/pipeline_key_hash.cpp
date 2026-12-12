@@ -142,7 +142,8 @@ static void random_write(PipelineKeyBuilder& b, PipelineKey& cur, Rng& r) {
     }
 }
 
-static double bench_ns(uint64_t iters, volatile uint64_t& sink, auto&& fn) {
+template <typename Fn>
+static double bench_ns(uint64_t iters, volatile uint64_t& sink, Fn&& fn) {
     const auto t0 = std::chrono::steady_clock::now();
     for (uint64_t i = 0; i < iters; i++) sink += fn(i);
     const auto t1 = std::chrono::steady_clock::now();
@@ -261,7 +262,8 @@ int main() {
         std::vector<PipelineKey> keys;
         keys.reserve(2224);
         PipelineKey cur = random_key(r);
-        for (int i = 0; i < 2224; i++) { random_write(PipelineKeyBuilder(cur), cur, r); keys.push_back(cur); }
+        PipelineKeyBuilder tmp(cur);
+        for (int i = 0; i < 2224; i++) { random_write(tmp, cur, r); keys.push_back(cur); }
         volatile uint64_t sink = 0;
         const uint64_t N = 20000;        /* full-hash passes over the 2224-key frame */
         const double full_ns = bench_ns(N * 2224, sink, [&](uint64_t i) {
