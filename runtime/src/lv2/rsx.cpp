@@ -491,6 +491,63 @@ struct LineReader {
     }
 };
 
+/* V11 fifoaffinity: pin ONLY the FIFO (and vblank) thread to one dedicated
+ * core. GOWA_PLACE stays forced off (uwp_entry.cpp): placement.cpp pins from
+ * host-wide topology, which ignores the app-container CPU subset and starved
+ * threads before. Here the core is picked inside the PROCESS affinity mask
+ * (GetProcessAffinityMask), never core 0 when another core is available, and
+ * PPU/SPU/audio threads are left to the host scheduler untouched.
+ * PS3BASE_FIFO_AFFINITY=0 disables; PS3BASE_FIFO_AFFINITY_CORE=<n> forces. */
+static int fifo_pick_core(const char* role) {
+#if defined(_WIN32)
+    static const bool enabled = [] {
+        const char* e = std::getenv("PS3BASE_FIFO_AFFINITY");
+        return !(e && *e && std::string(e) != "0");
+    }();
+    if (!enabled) return -1;
+    DWORD_PTR proc = 0, sys = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys) || !proc) return -1;
+    int bits[64], n = 0;
+    for (int i = 0; i < 64; i++) if ((proc >> i) & 1) bits[n++] = i;
+    if (n < 2) return -1;
+    int fifo = bits[n - 1];
+    static const int forced = [] {
+        const char* e = std::getenv("PS3BASE_FIFO_AFFINITY_CORE");
+        return e ? std::atoi(e) : -1;
+    }();
+    if (forced >= 0 && forced < 64 && ((proc >> forced) & 1)) fifo = forced;
+    if (role && std::string(role) == "vblank") {
+        int idx = -1;
+        for (int i = 0; i < n; i++) if (bits[i] == fifo) idx = i;
+        if (idx < 0) return fifo;
+        int cand = bits[(idx - 1 + n) % n];
+        if (cand == 0 && n > 2) cand = bits[(idx - 2 + n) % n];
+        return cand;
+    }
+    return fifo;
+#else
+    (void)role;
+    return -1;
+#endif
+}
+
+static void fifo_pin_core(const char* role) {
+    const char* e = std::getenv("PS3BASE_FIFO_AFFINITY");
+    if (e && *e && std::string(e) == "0") {
+        LOG_INFO("rsx", "fifo-affinity: %s not pinned (PS3BASE_FIFO_AFFINITY=0)", role);
+        return;
+    }
+    int c = fifo_pick_core(role);
+    if (c < 0) return;
+#if defined(_WIN32)
+    const bool ok = host::set_affinity({c});
+    if (ok)
+        LOG_INFO("rsx", "fifo-affinity: %s pinned core %d (cpu now %u)", role, c, static_cast<unsigned>(GetCurrentProcessorNumber()));
+    else
+        LOG_WARN("rsx", "fifo-affinity: %s pin core %d failed (%d)", role, c, host::last_error());
+#endif
+}
+
 void fifo_thread() {
     host::set_thread_name("RSX FIFO");
     placement::apply("fifo");
@@ -508,6 +565,7 @@ void fifo_thread() {
 #  define THREAD_PRIORITY_HIGHEST 2
 #endif
     host::set_priority(THREAD_PRIORITY_HIGHEST);
+    fifo_pin_core("fifo");
     g_fifo_handle = host::current_native();
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
     LOG_INFO("rsx", "null RSX FIFO thread started");
@@ -852,6 +910,7 @@ void fifo_thread() {
 void vblank_thread() {
     host::set_thread_name("RSX VBlank");
     placement::apply("vblank");
+    fifo_pin_core("vblank");
     /* 59.94 Hz is the console's NTSC field rate, and it is what
      * cellVideoOutGetState reports (flag 0x0001). GOWA_VBLANK_HZ exists to
      * TEST the other case: this title is the European build, and several
