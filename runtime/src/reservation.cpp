@@ -346,6 +346,12 @@ void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
         e.ver.store(diff ? saved + 128 : saved, std::memory_order_release);
         unlock_group(gr);
         if (sleepers()) e.ver.notify_all();
+        /* The general path below wakes a parked SPU for every line it changed;
+         * this single-line fast path is what most PPU stores take, so leaving
+         * it silent parked the SPURS kernel with the workload already written:
+         * the version moved, no doorbell rang, and the kernel only woke on its
+         * 2 ms timeout. */
+        if (diff) watch_note(addr);
         return;
     }
 
