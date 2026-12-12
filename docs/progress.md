@@ -1903,3 +1903,25 @@ cette base, les chiffres ci-dessus sont l'encodage wgpu-native, pas le titre).
   +1,5 us/draw si contenu identique, -2,3 si variable (0 hit).
   Preuve : readback FNV identique `b8d44cde73ae5ce5` dans les 5
   variantes A/B, skipped=0. Voir docs/perf-uniform.md.
+
+## perf/combine-v2 — vslots + uniform sur v1 (texupload exclue)
+
+Base `perf/combine-v1` (`0d994d2c`), puis `perf/vslots` (`70365553`) et
+`perf/uniform` (`91b5af05`). Conflits gardés : mirror corrigé + passes
+dans `bind_for`/`pipeline_for` (cle exacte `BgKey`, memo invalide par
+generation, StageU manuel avec zero des queues, `be_buf[44]`) ; de
+`uniform` ne sont repris que la sonde ns et la reutilisation opt-in
+`PS3BASE_UNIFORM_REUSE` (defaut OFF), adaptees a `be_push`. L'entrelacement
+vslots est adapte au StageU manuel (repli WriteBuffer si alloc refusee).
+
+**`perf/texupload` (`7c4d5e50`) volontairement exclue de combine-v2.**
+Sa voie directe est prouvee sur RGBA8 (FNV identique, x2,94 sur le poste
+upload du micro-banc), mais pas sur les deux autres formats directs :
+(1) BGRA8 : l'ancien chemin convertit en RGBA8 (`texel_to_float` echange
+R/B explicitement) alors que le patch stocke une texture BGRA8Unorm mais
+la vue `bind_for` reste forcee en RGBA8Unorm — R/B inversés a l'echantillon,
+pas une preuve d'identite ; (2) RGBA16F : l'ancien chemin clamp/quantifie
+en RGBA8Unorm, le direct echantillonne des floats non bornes non quantifies
+— couleur rendue differente par construction hors [0,1]. A reintegrer
+seulement avec vue au format stocke (BGRA8 / sRGB coherent) + readback
+rendu (pas seulement octets source) par format, ou en la limitant a RGBA8.
