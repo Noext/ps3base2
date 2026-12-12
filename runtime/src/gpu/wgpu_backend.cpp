@@ -3225,7 +3225,7 @@ bool init(uint32_t width, uint32_t height) {
             }
             if (pm_off) pm_latency = 2;
             WGPUSurfaceConfigurationExtras pm_ext{};
-            pm_ext.chain.sType = WGPUSType_SurfaceConfigurationExtras;
+            pm_ext.chain.sType = static_cast<WGPUSType>(WGPUSType_SurfaceConfigurationExtras);
             pm_ext.chain.next = nullptr;
             pm_ext.desiredMaximumFrameLatency = pm_latency;
             WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
