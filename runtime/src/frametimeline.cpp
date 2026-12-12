@@ -138,7 +138,9 @@ void emit_pending(int64_t vb_after) {
         segments_ms, gap_ms - segments_ms);
     if (fd) g_prev_fd_ns = fd;
     g_has_pending = false;
-    if (g_frame_no % 120 == 0) std::fflush(g_out);
+    /* Flushed every row: a session that ends by killing the process must not
+     * lose its tail, and the histogram is read from this file alone. */
+    std::fflush(g_out);
     if (g_frame_no % 600 == 0) write_summary();
 }
 
