@@ -1,12 +1,10 @@
 # FIDELITY-MATRIX — risque pixel et preuve exigée par candidate
 
 Règle : aucun Δfps ne vaut adoption si les pixels divergent. Classe **a** :
-aucun impact attendu, verdict fps direct, captures archivées par la session
-suffisant ; toute diff nouvelle reclasserait en b+ et bloquerait l'adoption.
-Classe **b** : preuve concomitante à la session, adoption seulement si elle
-passe. Classes **c/d** : preuve pixel **avant** le verdict fps — en cas
-d'échec le Δfps est ignoré et la session ne vaut pas adoption, quelle que
-soit sa valeur.
+aucun impact attendu, verdict fps direct, captures de session suffisantes ;
+toute diff reclasserait en b+ et bloquerait. Classe **b** : preuve
+concomitante, adoption seulement si elle passe. Classes **c/d** : preuve
+pixel **avant** le verdict fps — en cas d'échec, le Δfps est ignoré.
 
 Sessions (`EXEC-PLAN.md`) : S0 A/A calibre le bruit fps **et** celui des
 captures témoins. S1 `statememo` et S3 `clearless` (b) se jugent en session
