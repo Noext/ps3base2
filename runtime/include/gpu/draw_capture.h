@@ -18,6 +18,11 @@
  * Replay: PS3BASE_DRAW_REPLAY=<path> replays the capture before the game loads,
  * through the real backend, and prints per-frame and per-stage microseconds.
  *   PS3BASE_DRAW_REPLAY_REPS=<n>        repetitions after a warm-up frame (default 5)
+ *   PS3BASE_DRAW_REPLAY_PPM=<path>      dump PPM of the final target after the
+ *                                       first measured rep (off timing);
+ *                                       _EACH=1 dumps every rep as <path>_rep<N>.ppm
+ *   PS3BASE_DRAW_REPLAY_FNV=1           FNV-1a of the readback pixels (log line
+ *                                       "replay pixel proof: frame=.. fnv=.. bytes=..")
  */
 #pragma once
 
