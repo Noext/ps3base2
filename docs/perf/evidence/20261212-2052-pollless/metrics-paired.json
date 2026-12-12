@@ -1,0 +1,64 @@
+{
+  "verdict": "adopte",
+  "reasons": [
+    "fps +9.57 % (>= +2 %)",
+    "draw -5.58 ms (<= -0,5 ms)",
+    "fenetres non comparables — verdict a relire avec prudence"
+  ],
+  "comparable": false,
+  "warnings": [
+    "draws/frame divergent >10 % (A=1291.156, B=1088.154) — monde/trajet differents ?"
+  ],
+  "delta": {
+    "fps": 2.192,
+    "fps_pct": 9.572,
+    "draw_median_ms": -5.58,
+    "mirror_us_median": 0.0,
+    "before_us_median": 0.0,
+    "vblanks_per_flip": -0.26
+  },
+  "a": {
+    "fps": 22.899,
+    "draw_median_ms": 30.08,
+    "mirror_us_median": 18.0,
+    "before_us_median": 6.0,
+    "vblanks_per_flip": 2.64,
+    "build_id": "unversioned",
+    "duration_s": 57.645,
+    "draws_per_frame_avg": 1291.156,
+    "flips": 1320
+  },
+  "b": {
+    "fps": 25.091,
+    "draw_median_ms": 24.5,
+    "mirror_us_median": 18.0,
+    "before_us_median": 6.0,
+    "vblanks_per_flip": 2.38,
+    "build_id": "pollless-1927",
+    "duration_s": 57.39,
+    "draws_per_frame_avg": 1088.154,
+    "flips": 1440
+  },
+  "bootstrap95": {
+    "draw_median": [
+      -7.44,
+      -1.43
+    ],
+    "mirror_median": [
+      0.0,
+      0.0
+    ],
+    "before_median": [
+      0.0,
+      0.0
+    ],
+    "vblanks_median": [
+      -0.39,
+      -0.13
+    ]
+  },
+  "a_log": "/root/Dev/ps3/xbox-proof/precreate-session/A/ps3base.log",
+  "b_log": "/root/Dev/ps3/xbox-proof/precreate-session/B/ps3base.log",
+  "window_seconds": 60.0,
+  "generated_at": "2026-12-12T19:59:14.024216+00:00"
+}
