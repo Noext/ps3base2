@@ -152,6 +152,18 @@ void set_env(const wchar_t* name, const wchar_t* dir, const wchar_t* leaf) {
     value[i] = 0;
     SetEnvironmentVariableW(name, value);
 }
+/* perf/ringsize: ring d'upload 64 -> 128 Mo (PS3BASE_WGPU_RING_MB force).
+ * Moins de wraps du ring -> moins d'attentes de fence sur le pool (le FIFO
+ * peut attendre la liberation d'un slot) et moins de recreations. Aucun
+ * changement de rendu : seuls les offsets d'allocation dans le ring changent.
+ * Kill-switch prioritaire : si PS3BASE_WGPU_RING_MB est deja present dans
+ * l'environnement (herite ou pose par l'hote), sa valeur est conservee
+ * (64 restaure le comportement de base sans rebuild). */
+void force_ring_mb_128() {
+    if (GetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", nullptr, 0)) return;
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"128");
+    _putenv_s("PS3BASE_WGPU_RING_MB", "128");
+}
 }  // namespace
 
 // Called by the shell on a worker thread once the SwapChainPanel exists.
@@ -204,8 +216,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"800");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "800");
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
-    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    force_ring_mb_128();
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
      * 7.1 -> 10.3 presentees/s, image correcte). Pose ici, avant init/main. */
     SetEnvironmentVariableW(L"PS3BASE_WGPU_BG_CACHE", L"1");
@@ -396,8 +407,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
-    _putenv_s("PS3BASE_WGPU_RING_MB", "64");
+    force_ring_mb_128();
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
      * position des draws d'ombre. Journal seul, aucun effet de rendu. */
     SetEnvironmentVariableW(L"GOWA_PASS_TRACE", L"1");
