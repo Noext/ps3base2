@@ -2034,6 +2034,15 @@ bool SpuThread::stop_and_signal(uint32_t code) {
         if (cp0) critpath::spu_waited(cp, cp0, critpath::SW_BLOCK);
         return true;
     }
+    case 0x000: {
+        /* `stop` with code 0 is the ordinary "stop and signal" a SPURS worker
+         * uses to end: the signal word is the outbound mailbox. It used to fall
+         * to the default branch, log "unknown stop code" and kill the thread
+         * without the exit accounting the group and its join expect -- the
+         * kernel died mid-dispatch and the whole SPURS chain stalled. */
+        exit_status = pop_out_mbox();
+        return false;
+    }
     case 0x100:
         return true;
     case 0x101: {
