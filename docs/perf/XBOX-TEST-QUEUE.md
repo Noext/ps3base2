@@ -99,3 +99,20 @@ Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→j
 | `vtxoffload-1916` | `17e72927…` | 63 583 232 | décodage vertex déporté | prête |
 | `fifoaffinity-1918` | `e1b2c015…` | 63 580 160 | affinité FIFO | prête |
 | `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié |
+
+## Ordre d'exécution (12/12 — voir QUEUE-ORDER.md)
+
+Rationale : médiane réf 39,8 ms, draw 22,0 (`record` 15,5), 2,8 % ≥50 ms ;
+objectif −6,4 ms + 0 ≥50 ms. `chunk800` **rejeté** (record ↓, 3 vb 13 %→57 %,
+cf. CHUNK800-REJECT.md) : ligne V3 ci-dessus périmée, ne pas retester.
+
+1. `precreate-probe-2021` (md5 `3395c736…`) — pics ≥100 ms corrélés `shader dumped` ; si plan non persisté → `asyncpipe-1931` à sa place.
+2. `statememo` — `record` (bind group + VB/IB) ; tranche le poste médiane.
+3. `pollless-1927` — polls de création supprimés, risque faible.
+4. `putspin` — latence de réveil FIFO (compteurs hits décisifs).
+5. `interleave-1720` — `vertices` 1,77 ms, cache décodage.
+6. `fifoaffinity-1918` — trous attente si famine confirmée.
+
+Non testés : `chunk0` (courbe 0/400/800 déjà tranchée, gain prédit négatif),
+`texthreads-1919` (réfuté, TEXTURE-DECODE-WAIT), `vtxoffload-1916` (doublon
+`interleave`), `ppuprio-posix` / `texbatch` (gain ≤1 ms non décisif).
