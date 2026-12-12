@@ -19,10 +19,13 @@ restauration `c36ba73b` prouvée, verdict automatique.
 |---|---|---|---|---|
 | V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711` md5 `d0d6743e…` (review corrigée : snapshot plan, budget init 2 s, provenance `poll_wait.h`) | à tester |
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
-| V2 | découplage attente vblank du FIFO (`flipdecouple`) | flipdecouple | branche `ece7c9ca`, paquet à livrer | à tester |
-| V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
-| V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | dispatché | — |
-| V5 | réduction du `record` (levier médiane) | record | à dispatcher après diagnostic | — |
+| V2 | découplage attente vblank du FIFO (`flipdecouple`) | flipdecouple | testée | **REJETÉ** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes |
+| V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | build | — |
+| V4 | cache de pipelines D3D12 persistant | pipecache | build | — |
+| V5 | cache interleave vertices | interleave | build | — |
+| V6 | chunk de submit 400 → 1600 | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` | à tester |
+| V7 | threads de décodage 3 → 8 | texthreads | build | — |
+| V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
