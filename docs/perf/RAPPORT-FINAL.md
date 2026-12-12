@@ -260,8 +260,8 @@ DLL optimisée a été **rejetée** ; `c36ba73b` restaurée sur le partage
 | Décision / état DLL | gardée (relu sur le partage) | **rejetée** ; `c36ba73b` restaurée (md5 `c36ba73bee…`, 69 076 418 o, relu 12/12 12:11) |
 | Monde atteint (draws > 1 M, flips > 2 000) | oui (1,22 M / 2 821) | **non** |
 | draws | 5 000 → 1 220 000 (entrée) ; 1 620 000/60 s | 5 000 → 11 663 en 308 s |
-| draws/frame | ~1 080 (1 620 000 / 1 500 flips) | **6** |
-| FPS avg | **26,37** (24,41 / 29,27 ; fenêtre 112,8–169,8 s) | **6,4** |
+| draws/frame | ~1 080 (moyenne agrégée, Δcompteur/Δflips ; médiane slowframe 1 035) | **6** |
+| FPS avg | **26,37** — 37,9 ms/image (24,41 / 29,27 ; fenêtre effective 114,1–168,7 s dans 112,8–169,8 s) | **6,4** |
 | SPIKE > 500 ms / gels > 500 ms | 0 / 0 (pire frame 171,5 ms) | sans objet (monde non atteint) |
 | pipelines / pré-création | — | 0 pipeline créé après 23 s ; plan vide ; 0 pré-création |
 | mouvement pixels t0→t30 / t30→t60 | **66,84 % / 9,77 %** (70,11 % +0,9/+16,3 s) | sans objet (pas de monde) |
@@ -279,6 +279,8 @@ ligne base76 (<<XBOX OPT>> non rempli, pour l'agent de synthèse).
 - Renderer 23,5 ms / mirror 16,7 ms (44 %) / présent 0.
 - PPU attend la RenderQueue 82-86 % du temps — le RSX est le chemin critique.
 - Trame quantifiée 2,3 vblanks ; cible `draw ≤10,3 ms` pour 60 fps (1 vblank).
+
+**Chemin critique : thread RSX/mirror 16 µs/draw (44 %) ; cible draw ≤10,3 ms pour 1 vblank / <26,5 ms pour 2 vblanks.**
 
 Session sonde en cours (DLL `probe-critpath-ledger`, mesure seule) : la
 sonde critpath a mesuré PPU/SPU sur la même fenêtre de marche — chiffres

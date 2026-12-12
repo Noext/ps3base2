@@ -6,22 +6,23 @@ Source : journaux console `run2-ref/ps3base.log` (référence `c36ba73b`) et
 ligne à ligne (horodatages cités dans l'audit) ; aucune optimisation n'est
 proposée ici, seul le découpage mesuré.
 
-## Référence `c36ba73b` — 26,09 fps, 38,3 ms/image
+## Référence `c36ba73b` — 26,37 fps, 37,9 ms/image
 
 | étage | mesure | part |
 |---|---|---|
 | Thread RSX **occupé** (FIFO busy 79,5 %) | **30,5 ms** | 80 % |
 | dont `draw()` complet | **23,5 ms** médian (20,9–25,7, n=25) | 61 % |
-| dont `before mirror` | 6 µs/draw × ~1 041 = **6,2 ms** | 16 % |
-| dont **mirror wgpu** | 16–17 µs/draw × ~1 041 = **16,7–17,7 ms** | **44 %** |
+| dont `before mirror` | 6 µs/draw × ~1 041 (moy. slowframe) = **6,2 ms** | 16 % |
+| dont **mirror wgpu** | 16–18 µs/draw, méd. 17 (réf) × ~1 041 = **16,7–18,7 ms** | **44–49 %** |
 | dont autres traitements RSX | ~7,0 ms (30,5 − 23,5) | 18 % |
 | Thread RSX **inactif** (idle 20,5 %) | **7,9 ms** (attente de travail/flip) | 21 % |
 | présentation / fence / submit | **0,00 ms** (`renderer per frame`, `present 0.0`, `fence 0.0`) | 0 % |
 | vblank | 2,17–2,54 vblanks/flip, 16,68 ms | flip quantifié |
 
 Les `slowframe` (29 dans la fenêtre) ont un gap médian de 53,7 ms, un `draw`
-médian de 23,6 ms et 938 à 1 161 draws. Le mirror est stable à 16–17 µs/draw
-(14 en fin de course quand les draws se raréfient).
+médian de 23,6 ms et 938 à 1 161 draws — **médiane slowframe 1 035** (moyenne
+agrégée sur la fenêtre : **1 080 draws/frame**). Le mirror est à
+**16–18 µs/draw, méd. 17 (réf)** (`drawprof2`, n=1 302).
 
 **Quantification par vblanks.** La référence tient le palier **2 vblanks** :
 92 % des trames à 2 vb, 8 % à 3, p50 38,0 ms, p99 49,8 ms, coût par draw
@@ -34,30 +35,32 @@ médian de 23,6 ms et 938 à 1 161 draws. Le mirror est stable à 16–17 µs/dr
 |---|---|
 | Thread RSX `draw()` | **26,2 ms** médian (20,8–35,0) |
 | `before mirror` | **9 µs/draw** (+3 µs vs référence) |
-| mirror | **16 µs/draw** (inchangé ; médiane 16, 14 en fin de course) |
-| draws/frame | 883–1 560, médiane **1 497** |
+| mirror | **14–19 µs/draw, méd. 16 (base76)** |
+| draws/frame | 883–1 560 ; médiane slowframe **1 498**, moyenne agrégée **1 207** |
 | FIFO busy | 71 % |
 | slowframes (>50 ms, fenêtre) | **231** (réf. 29 ; max 123 ms) |
 | trames à 2 / 3 / ≥4 vblanks | **31 / 68 / 1 %** (réf. 92 / 8 / 0) |
 | coût par draw | 22,2 µs (réf. 22,7 : identique) |
 
-Le mirror Xbox n'a pas bougé (14–16 vs 16–18) et le coût par draw est identique
-(22,2 vs 22,7 µs) ; ce sont **les draws/frame (1 037 → 1 203, +16 %)** qui
+Le mirror Xbox n'a pas bougé (16–18 méd. 17 (réf) ; 14–19 méd. 16 (base76)) et le coût par draw est identique
+(22,2 vs 22,7 µs) ; ce sont **les draws/frame (moyenne agrégée 1 080 → 1 207, +12 % ; médiane slowframe 1 035 → 1 498)** qui
 portent le `draw` de 23,5 à 26,2 ms et font franchir la falaise des 26,5 ms :
-68 % des trames passent à 3 vblanks. Décomposition de l'écart de 6,07 ms :
-**+3,24 ms de draw (53 %) + 2,83 ms de vblank (47 %)**. Le gain VM
+68 % des trames passent à 3 vblanks. Décomposition de l'écart de 6,5 ms (37,9 → 44,4 ms) :
+**+3,3 ms de draw (51 %) + 3,2 ms de vblank (49 %)**. Le gain VM
 (present/submit 10–19 → 0,25 µs) ne se transpose pas : sur Xbox `present`
 valait déjà 0,00 ms.
 
 ## Chemin critique et cible
 
-1. **Chemin critique : thread RSX, occupé 30,5 ms sur 38,3 (80 %)** ; à
-   l'intérieur, **le mirror wgpu pèse 16,7–17,7 ms (44 %)**, le `before mirror`
+**Chemin critique : thread RSX/mirror 16 µs/draw (44 %) ; cible draw ≤10,3 ms pour 1 vblank / <26,5 ms pour 2 vblanks.**
+
+1. **Chemin critique : thread RSX, occupé 30,5 ms sur 37,9 (80 %)** ; à
+   l'intérieur, **le mirror wgpu pèse 16,7–18,7 ms (44–49 %)**, le `before mirror`
    6,2 ms (16 %), les autres traitements RSX ~7,0 ms (18 %) ; le thread est
    inactif 7,9 ms (21 %) en attente de travail/flip.
 2. La trame est donc **renderer-bound**, pas limitée par le PPU/SPU : le guest
    tourne en parallèle et le RSX attend 7,9 ms. Le flip est quantifié par le
-   vblank (2,2–2,5 × 16,68 ms = 38,3 ms).
+   vblank (2,2–2,5 × 16,68 ms = 37,9 ms).
 3. **Prochaine cible** : les 16 µs/draw du mirror sur Xbox (appels wgpu/D3D12
    par draw), et le `before mirror` qui a regressé de 3 µs/draw ; pas le
    submit/present.
@@ -96,7 +99,7 @@ session sonde (avec la sonde `critpath`), puis `c36ba73b` est restaurée.
 **Régression `before mirror` de `base76`.** Elle est attribuée au cache vertex
 (`vtxcache`) : hit = 2 `unordered_map::find` + `std::list` erase/push
 (malloc/free) + memcpy, 3 781 hits/trame, **+1,5–2,3 µs/draw**, alors que le
-mirror *baisse* de 16 à 14 µs. Le cache coûte plus que le décodage SSE qu'il
+mirror est inchangé (14–19 µs/draw, méd. 16, contre 16–18, méd. 17 en référence). Le cache coûte plus que le décodage SSE qu'il
 remplace. Discriminant : `PS3BASE_VTXCACHE=0`.
 
 Une session console unique avec `critpath` + `ledger` reste la seule mesure
