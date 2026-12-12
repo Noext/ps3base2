@@ -20,6 +20,10 @@ Pas zéro : attente/résiduel → sondes `vblanksync`/`gpustamp`/`timers`.
   `unifone` même chunk ; `texmemo2`↔`bindmemo` bind. `constmemo`
   exclu (chevauche `unifone`).
 - **Arrêt** : Δ ≤ seuil A/A, p99 ↑, compteur nul, `DEVICE LOST` ⇒ rejet/rollback.
+  Seuils (`SPIKE-DECISION`) : 1 session −22 %, 2 sessions −16 % ;
+  `finishgate`/cumul prouvables en 1 session, `precreate`/`unifone`
+  en 2 ou kill-switch, `texmemo2`/`bindmemo` seuls sous le bruit.
+  p99 sans `frames.bin` : `n/a`.
 
 ## Session
 
