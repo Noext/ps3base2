@@ -96,6 +96,29 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+/* perf/ringbatch (sur 76ae9448): le stage CPU regroupe deja uniforms+vertices+
+ * index en gros (0.8.153/157), mais deux fuites emettent des ecritures queue
+ * supplementaires PAR CHUNK : (1) ring_upload() pose frame=0 ("declaration
+ * plus bas"), donc le flush de tete de bind_for (frame != g_frame_no) vide le
+ * tampon apres le PREMIER draw de chaque chunk de 400 (chunk flush puis
+ * bind_for suivant -> 1 ecriture de 1 draw + 1 de 399) ; (2) au wrap du ring,
+ * bind_for ecrit chaque bloc uniforme restant par un QueueWriteBuffer direct
+ * (jusqu au 4 par draw) au lieu de le tamponner sur le nouveau ring.
+ * Ici on supprime les deux fuites : le stage suit QUE le changement de ring
+ * (la trame g_frame_no ne delimite plus rien — le flush avant submit reste
+ * l unique frontiere), et le cas b != ring stagee est tamponne comme les
+ * autres avec bascule de base. Offsets/tailles/alignement 256 inchanges,
+ * octets verses identiques. Kill-switch PS3BASE_RING_BATCH=0 : historique
+ * exact (frame=0 + writes directs). Compteurs ringbatch: stages/flushes/
+ * directes/writes par flush publies en fenetre (voir appels/trame). */
+static bool ring_batch_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_RING_BATCH");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+std::atomic<uint64_t> g_rb_stages{0}, g_rb_flushes{0}, g_rb_directs{0}, g_rb_ctrl{0};
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -300,6 +323,7 @@ inline void stageu_flush() {
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
     gpu::overlay::stats::buf_upload(total);
+    if (ring_batch_on()) g_rb_flushes.fetch_add(1, std::memory_order_relaxed);
     g_stageu.buf.clear();
     g_stageu.active = false;
 }
@@ -616,9 +640,15 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             stageu_flush();
             g_stageu.base = g.ring_used;
             g_stageu.ring = g.ring;
-            g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
+            /* perf/ringbatch: frame=0 rendait tout le tampon "d une autre
+             * trame" pour le flush de tete de bind_for (1 ecriture parasite
+             * par chunk). En mode batch la frontiere est le ring + le flush
+             * avant submit ; le champ frame ne sert plus qu au chemin
+             * historique (kill-switch). */
+            g_stageu.frame = ring_batch_on() ? ~0ull : 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.buf.clear();
+            if (ring_batch_on()) g_rb_stages.fetch_add(1, std::memory_order_relaxed);
         }
         {
             const uint64_t rel = g.ring_used - g_stageu.base;
@@ -3347,9 +3377,11 @@ bool bind_for(const DrawInputs& in) {
                 {
                     static uint64_t p_wbuf, p_wtex, p_bg, p_tex, p_view, p_buf, p_samp, p_sub, p_poll, p_enc, p_pass;
                     static uint64_t p_frame;
+                    static uint64_t p_rbs, p_rbf, p_rbd;
                     const uint64_t fr_now = g_frame_no.load(std::memory_order_relaxed);
                     const uint64_t dfr = fr_now > p_frame ? fr_now - p_frame : 1;
                     const uint64_t cw = c_wbuf.load(std::memory_order_relaxed), ct = c_wtex.load(std::memory_order_relaxed);
+                    const uint64_t crs = g_rb_stages.load(std::memory_order_relaxed), crf = g_rb_flushes.load(std::memory_order_relaxed), crd = g_rb_directs.load(std::memory_order_relaxed);
                     const uint64_t cb = c_bgcrea.load(std::memory_order_relaxed), cx = c_texcrea.load(std::memory_order_relaxed);
                     const uint64_t cv = c_viewcrea.load(std::memory_order_relaxed), cf = c_bufcrea.load(std::memory_order_relaxed);
                     const uint64_t cs = c_samplercrea.load(std::memory_order_relaxed), cu = c_submit.load(std::memory_order_relaxed);
@@ -3366,8 +3398,16 @@ bool bind_for(const DrawInputs& in) {
                              (unsigned long long)((cp - p_poll) / dfr), (unsigned long long)((ce - p_enc) / dfr),
                              (unsigned long long)((ca - p_pass) / dfr),
                              (unsigned long long)dfr, (unsigned long long)fr_now);
+                    /* perf/ringbatch: fenetre courante uniquement (stages/
+                     * flushes/directes du delta). En base, flushes/trame =
+                     * chunks+presents (+1 parasite/chunk) ; ici flushes doit
+                     * tendre vers chunks+presents, directes -> 0. */
+                    LOG_INFO("wgpu", "ringbatch: stages=%llu flushes=%llu directs=%llu (delta fenetre / %llu trames, frame %llu)",
+                             (unsigned long long)(crs - p_rbs), (unsigned long long)(crf - p_rbf), (unsigned long long)(crd - p_rbd),
+                             (unsigned long long)dfr, (unsigned long long)fr_now);
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
+                    p_rbs = crs; p_rbf = crf; p_rbd = crd;
                 }
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
@@ -3424,11 +3464,20 @@ bool bind_for(const DrawInputs& in) {
         be.reserve(4 + 8 + 32);
         static uint8_t zeros[8192] = {};
         /* 0.8.153.0: flush du tampon uniforms si trame/ring changes. */
-        if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
-        /* 0.8.157.0: si la trame ou le ring a change depuis les uploads
-         * tamponnes, les verser AVANT de continuer (ils appartiennent a
-         * l ancienne trame, deja soumise en chunks ou en fin de trame). */
-        if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
+        /* perf/ringbatch: en mode batch, frontiere = ring seulement. Le
+         * tampon verse avant chaque submit (chunk/present/readback) couvre
+         * tous les draws de la trame : un changement de g_frame_no n impose
+         * aucun versement (les octets restent dans le meme ring tant que le
+         * ring ne change pas). Kill-switch = les deux flushes historiques. */
+        if (ring_batch_on()) {
+            if (g_stageu.active && g_stageu.ring != g.ring) stageu_flush();
+        } else {
+            if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
+            /* 0.8.157.0: si la trame ou le ring a change depuis les uploads
+             * tamponnes, les verser AVANT de continuer (ils appartiennent a
+             * l ancienne trame, deja soumise en chunks ou en fin de trame). */
+            if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
+        }
         const bool bgc = bg_cache_enabled();
         std::vector<uint32_t> dyn(4, 0);
         for (uint32_t bi = 0; bi < 4; bi++) {
@@ -3475,6 +3524,22 @@ bool bind_for(const DrawInputs& in) {
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                /* perf/ringbatch: b != ring stagee arrive au wrap du ring
+                 * (ring_reserve vient d allouer/pooler, les blocs precedents
+                 * du draw sont sur l ancien ring). Au lieu d une ecriture
+                 * directe par bloc (jusqu a 4/draw), on verse le tampon de
+                 * l ancien ring puis on bascule la base sur le nouveau : les
+                 * blocs restants du draw se tamponnent et partent en UN
+                 * ecriture au flush suivant. Offsets/tailles inchanges. */
+                if (ring_batch_on() && srcp && size && b != g_stageu.ring) {
+                    stageu_flush();
+                    g_stageu.base = boff;
+                    g_stageu.ring = b;
+                    g_stageu.frame = ~0ull;
+                    g_stageu.active = true;
+                    g_stageu.buf.clear();
+                    g_rb_stages.fetch_add(1, std::memory_order_relaxed);
+                }
                 if (!g_stageu.active) {
                     g_stageu.base = boff;
                     g_stageu.ring = b;
@@ -3487,6 +3552,7 @@ bool bind_for(const DrawInputs& in) {
                     std::memcpy(g_stageu.buf.data() + rel, srcp, size);
                 } else if (srcp && size) {
                     if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
+                    if (ring_batch_on()) g_rb_directs.fetch_add(1, std::memory_order_relaxed);
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
                 }
             }
