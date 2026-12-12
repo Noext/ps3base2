@@ -3,6 +3,8 @@
 Objectif : coût/draw RSX → WebGPU (réf. console : 19 µs, cible ≤9,5), sans draw
 supprimé/fusionné ni condition par jeu. Base initiale `04734e67` — réfutée
 comme base console en §3/§4 (rebase `perf/base76` sur `76ae9448`).
+Tête `perf-draws` : `6d0911f7` = `perf/base76` (`0db9c388`) + ce rapport et
+ses preuves.
 
 ## 1. Objectif et banc
 
@@ -75,17 +77,30 @@ rempli. Fold pipeline désormais **stocké** (avant : refold à chaque hit).
 Régression pipeplan : `precreate_planned` en ligne drainait ≤8 clés/création
 (4 148/5 000) → drain borné 1/present, compteurs total/ondemand séparés.
 
-**Cause racine console (trouvée après l'échec §5 bis).** La combinaison
-descendait de `04734e67`, commit de test qui remplace `wait_for` d'`object.h`
-par un sondage 1 ms (régression `5155a192` : 41 → 6–12 fps dès la passation).
-Ce sondage explique l'échec console sans levée de doute sur les optimisations :
-le drain et pipekeyfix sont **innocentés** (0 pré-création sur la session
-optimisée, dedup 624 → 68 = padding seul, 0 fusion de champ). Le crash Linux
-à 42 s (`std::_Rb_tree_increment`, `wgpu_backend.cpp:2054`) est un itérateur
-invalidé dans la boucle `g_pending_pass`, corrigé sur `perf/loadfix`
-(`57268ca`).
+**Cause racine console (trouvée après l'échec §5 bis).**
 
-## 4. Combinaison (`perf/combine-v3`, tête `6a34d5b2`)
+- Descendance : la première combinaison (`perf/combine-v3`, `6a34d5b2`)
+  descendait de `04734e67` (« test: base + object.h/poll_wait.h seulement
+  (attente lv2 en sondage) », 12/12 09:24). Ce commit remplace `wait_for`
+  d'`object.h` par un sondage de 1 ms (boucle `sleep_for(1 ms)`, verrou
+  relâché) — c'est la régression `5155a192` (« waits: poll with the lock
+  released », 41 → 6–12 fps dès la passation). Ce sondage explique l'échec
+  console sans levée de doute sur les optimisations : le drain et pipekeyfix
+  sont **innocentés** (0 pré-création sur la session optimisée, dedup
+  624 → 68 = padding seul, 0 fusion de champ).
+- Rebase : `perf/base76` (`14cb550a`) repose la combinaison (v3 + loadfix
+  `57268ca`) sur `76ae9448` (« base qui marche : 5afa2221 + fichiers gpu du
+  retrait du drain (= c36ba73b) », la DLL de référence prouvée). `object.h`
+  y est **restauré** à l'identique de `76ae9448` (`cv.wait`/`cv.wait_for`,
+  vérifié `...:object.h` des deux commits : aucun sondage) ; `poll_wait.h`
+  est **conservé** (nouveau fichier dans `14cb550a`, inclus par
+  `rsx_renderer.cpp:2` pour le renderer — il ne touche plus l'attente lv2).
+  Le correctif link `spu_live` (`0db9c388`, §4) s'ajoute par-dessus.
+- Crash Linux à 42 s (`std::_Rb_tree_increment`, `wgpu_backend.cpp:2054`) :
+  itérateur invalidé dans la boucle `g_pending_pass`, corrigé sur
+  `perf/loadfix` (`57268ca`), intégré dans `14cb550a`.
+
+## 4. Combinaison (`perf/base76`, tête `0db9c388` ; v3 d'origine `6a34d5b2`)
 
 v1→v2→v3 (+7 646/−796, 26 fichiers) : capture/rejeu ; mirror+audits ; passes
 (`62d95df3`) ; bind ; index ; vtxcache ; alloc ; pipe ; pipekeyfix ; vslots ;
@@ -98,17 +113,35 @@ finale : **0/921 600 pixels différents, erreur max 0, hash FNV
 `6b085c4656fedda4` identique, sha256 PPM identiques, `cmp` octet-à-octet**.
 Les optimisations ne changent pas l'image rendue.
 
-`check_no_game_conditions` : vert sur `perf-draws` (« clean: no title identity
-in 299 files outside game/ »). `ctest` complet : build de toutes les cibles sur
-la tête `6a34d5b2` en cours (résultat ajouté ici).
+**Rebase de la base (§3).** `perf/base76` (`14cb550a`) repose la combinaison
+sur `76ae9448` (= `c36ba73b`, la DLL de référence prouvée) : `object.h`
+restauré (sondage 1 ms de `04734e67` supprimé), `poll_wait.h` conservé pour
+le renderer, correctif loadfix `57268ca` intégré.
 
-**Rebase de la base.** Nouvelle branche `perf/base76` (`14cb550a`) : la
-combinaison est reposée sur `76ae9448` (= `c36ba73b`, la DLL de référence
-prouvée), `object.h` restauré (sondage 1 ms supprimé), `poll_wait.h` conservé
-pour le renderer, et le correctif loadfix `57268ca` intégré. La DLL console
-sera reconstruite depuis `perf/base76` **après** preuve de chargement du monde
-sous Linux ; tant que ce préalable n'est pas vert, aucune session console
-n'est lancée (§5 bis, §6).
+**Build complet + `ctest` sur base76.** Sans correctif, le build complet
+échoue au lien de `spu_live` (217 références indéfinies / 50 symboles wgpu :
+`spu_live` lie les objets runtime contenant `wgpu_backend.cpp`, seul
+`ps3base` recevait `libwgpu_native`). Correctif « link wgpu-native into
+spu_live too » (`CMakeLists.txt` seulement, bibliothèque résolue une fois
+`PS3BASE_WGPU_LIB` pour les deux binaires) : mesuré en sandbox sous le hash
+de patch `c7723331`, commité sur `perf/base76` comme `0db9c388` (même message,
+même diff `CMakeLists.txt` — vérifié par comparaison des lignes +/− du patch
+et du commit). Résultat (`ctest` sur `14cb550a`+correctif, build `build-gta`,
+`--output-on-failure`, preuve `/tmp/opencode/preuve-ctest-final/`) :
+
+| suite | résultat |
+|---|---|
+| `ctest` | **151 tests, 150 passés, 0 échec, 1 sauté** (`error_codes_ref`, code 77, `refs/rpcs3` absent — skip explicite), **exit 0**, 38,51 s |
+| `check_no_game_conditions` | **clean** (« no title identity in 299 files of runtime/src outside game/ ») |
+
+**Preuve Linux du monde (`docs/perf/evidence/linux-world-proof.md`, commité).**
+`perf/base76` (`14cb550a`) atteint le monde ouvert sous Linux (RADV wgpu) et
+y reste 260 s **sans aucun crash** (sortie propre `gpu: window closed,
+exiting`) : 2 829 flips, frame wgpu max 84, deux frames capturées de 1 032
+et 1 156 draws ; captures avant/après `ly-` non noires (`ly-` injecté à
+120 s, caméra déplacée, >95 % de pixels différents avant/après). À comparer :
+v3 seul plantait à 42 s puis 57 s (§3). Le préalable « preuve Linux avant
+session console » (§6) est donc vert.
 
 ## 5. Mesure finale
 
@@ -178,6 +211,21 @@ en suppressions de clears. Le cache de bind groups est un levier séparé :
 `create_bind` 1,0 → 0,0/draw, p50 31 → 11 µs quand on l'active sur v3 ; mais la
 base du rejeu l'avait déjà, donc il n'explique pas base→v3.
 
+**Revalidation D3D12 sur base76 (12/12).** Même rejeu réel sur la VM Windows
+(RX 6600, backend D3D12), bras base vs `perf/base76` :
+
+| métrique | base | base76 | ratio |
+|---|---|---|---|
+| p50 µs/draw | 22 | **11** | **2,0×** |
+| p95 µs/draw | 39–51 | 25–26 | — |
+| `present` µs/draw | 10–19 | 0,25–0,33 | — |
+
+15 passes, `create_bind` = 0 après warm-up, 0 erreur wgpu. La base mesurée ce
+jour donne un p50 de **22** (contre 24 le 11/12 et 25,0 en reproduction
+indépendante ci-dessus) : le ratio jour-contre-jour est donc **2,0×**, dans
+la même fourchette que les 2,17–2,18× de v3 — la base76 conserve le gain de
+la combinaison sur la base prouvée `76ae9448`.
+
 ## 5 bis. Preuve Xbox
 
 **Protocole (identique pour les deux DLL).** Paquet `local.privategrove.unif`
@@ -219,6 +267,15 @@ DLL optimisée a été **rejetée** ; `c36ba73b` restaurée sur le partage
 | mouvement pixels t0→t30 / t30→t60 | **66,84 % / 9,77 %** (70,11 % +0,9/+16,3 s) | sans objet (pas de monde) |
 | **verdict** | référence prouvée, restaurée | **échec de chargement**, cause racine §3 ; à rejouer depuis `perf/base76` après preuve Linux |
 
+**Session base76 (`run-base76`) : EN COURS.** Après la preuve Linux (§4),
+une session console depuis `perf/base76` a été lancée le 12/12 à 12:41
+(déploiement vérifié par md5 relu sur le partage, `fps_overlay=3`,
+`ly-@0.20:62`, lancement confirmé) : **aucun chiffre rapporté par l'agent
+console à ce jour** — le tableau ci-dessous reste donc sans ligne base76
+(<<XBOX OPT>> non rempli). La référence `c36ba73b` ci-dessus reste le point
+de comparaison ; la sauvegarde de la DLL précédente (`c36ba73b…`, 69 076 418 o)
+est conservée dans les artefacts de la manche pour restauration.
+
 ## 6. Limites et reproductibilité
 
 Frames : capture de travail 3 frames de 1 150–1 163 draws ; une capture plus
@@ -227,9 +284,10 @@ lourde a été obtenue après les gels (`compile stall`) : **3 frames de 1 484,
 1 526 draws. Les 2 224 draws du handover Xbox ne sont pas atteints hors
 console. Charges 22–90 → seuls les écarts appariés sont valides ; VM partagée
 → A/B, pas absolus. Piège : `wgpuInstanceWaitAny` absent (panic) →
-`ProcessEvents`. **Méthode console** : aucune session Xbox tant que le monde
-n'est pas atteint sous Linux ; la prochaine preuve console (depuis
-`perf/base76`) sera annoncée avant son lancement et rapportée après.
+`ProcessEvents`. **Méthode console** : le préalable (monde atteint sous
+Linux, §4) est vert ; la session base76 est **en cours** (§5 bis) et sera
+rapportée avec ses chiffres dès que l'agent console aura rendu son verdict
+— aucun <<XBOX OPT>> n'est rempli avant ce rapport.
 
 ```sh
 ./perf_draws_ab.sh --out /workspace/ab-base-cand --capture /workspace/capture-cutscene.gta \
