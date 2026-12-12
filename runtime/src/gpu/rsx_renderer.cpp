@@ -61,6 +61,7 @@
 #include <memory>
 #include <tuple>
 #include <unordered_map>
+#include <list>
 #include <vector>
 
 namespace lv2 {
@@ -551,6 +552,10 @@ struct Stats {
     uint64_t blit_slow = 0;
     uint64_t complete_ticks = 0;
     uint64_t copy_ticks = 0;
+    /* perf/vtxcache: decode d attributs (chemin generique uniquement). */
+    uint64_t vtx_hits = 0, vtx_miss = 0, vtx_decodes = 0;
+    uint64_t vtx_hash_bytes = 0, vtx_hash_ticks = 0, vtx_dec_ticks = 0, vtx_mem_ticks = 0;
+    uint64_t vtx_saved_bytes = 0;
 } g_stats;
 Stats g_slow_prev;
 
@@ -2783,6 +2788,180 @@ void decode_vertices(uint32_t type, uint32_t size, const uint8_t* p, uint32_t st
     if (done) return;
     for (uint32_t v = 0; v < count; v++, p += stride, out += 4) decode_attribute(type, size, p, out);
 }
+/* ---------------------------------------------------------------------------
+ * Cache de decode d attributs (perf/vtxcache).
+ *
+ * decode_vertices() re-decode vers le ring a chaque draw. Sur une scene
+ * statique la meme geometrie revient chaque frame: on memorise le resultat
+ * decode de la plage complete [0..count) par (EA source, type, size,
+ * stride, count) et on le recopie (memcpy) a l offset vmin tant que le
+ * contenu source n a pas change.
+ *
+ * Preuve de non-changement, dans l ordre de preference (miroir du cache de
+ * textures, bind_texture):
+ *   1. epoch de write-watch: vm::range_epoch() somme les compteurs par page
+ *      (memory.cpp: g_page_epoch, incremente par watch_fault, host_write et
+ *      watch_reset). Les pages sont armees apres insertion par
+ *      vm::watch_range() (PROT_READ): toute ecriture guest dans la source
+ *      fait defaut, libere la page et incremente l epoch. Meme epoch =
+ *      contenu identique, sans relire la source.
+ *   2. hash: si le watch est desactive, ou desarme apres churn (3
+ *      invalidations consecutives sur la meme EA: arret d armer, comme
+ *      nowatch_until des textures), on compare fast_hash(source).
+ *
+ * Le hit copie le decode memorise dans le ring (alloue par draw comme
+ * aujourd hui): offsets Vulkan et consommateurs vdata[] inchanges. Aucun
+ * draw supprime ni fusionne. Le miss decode la plage complete une fois,
+ * recopie la tranche [vmin..vmax] et memorise.
+ *
+ * Bornes: 4096 entrees, 64 Mio de decodes memorises, eligibilite <= 256 Kio
+ * de source et <= 262144 sommets. PS3BASE_VTXCACHE=0 desactive (chemin
+ * historique exact); PS3BASE_VTX_WATCH=0 force le hash seul.
+ * ------------------------------------------------------------------------- */
+uint32_t attribute_bytes(uint32_t type, uint32_t size);  /* defini juste apres */
+
+struct VtxCacheEntry {
+    uint32_t ea = 0, type = 0, size = 0, stride = 0, count = 0;
+    uint64_t hash = 0, epoch = 0;
+    bool watched = false;
+    std::vector<float> decoded;  /* count*4 floats */
+};
+struct VtxKey {
+    uint32_t ea = 0, type = 0, size = 0, stride = 0, count = 0;
+    bool operator==(const VtxKey& o) const {
+        return ea == o.ea && type == o.type && size == o.size && stride == o.stride && count == o.count;
+    }
+};
+struct VtxKeyHash {
+    size_t operator()(const VtxKey& k) const noexcept {
+        uint64_t h = k.ea + (uint64_t(k.type) << 40) + (uint64_t(k.size) << 44) + (uint64_t(k.stride) << 48) + (uint64_t(k.count) << 8);
+        h ^= h >> 29; h *= 0xbf58476d1ce4e5b9ull; h ^= h >> 32;
+        return size_t(h);
+    }
+};
+std::list<VtxCacheEntry> g_vtx_lru;  /* front = plus recemment utilise */
+std::unordered_map<VtxKey, std::list<VtxCacheEntry>::iterator, VtxKeyHash> g_vtx_cache;
+std::unordered_map<uint32_t, uint32_t> g_vtx_churn;  /* invalidations par EA */
+uint64_t g_vtx_bytes = 0;
+
+bool vtxcache_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_VTXCACHE");
+        return !e || std::string(e) != "0";
+    }();
+    return on;
+}
+bool vtxcache_watch_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_VTX_WATCH");
+        return !e || std::string(e) != "0";
+    }();
+    return on;
+}
+bool vtxcache_eligible(uint32_t type, uint32_t size, uint32_t stride, uint32_t count) {
+    if (!count || count > (1u << 18)) return false;
+    const uint64_t src = uint64_t(count - 1) * stride + attribute_bytes(type, size);
+    return src <= (256ull << 10);
+}
+/* Arme le write-watch sur la source, sauf churn (>=3 invalidations sur l EA:
+ * ne pas laisser les pages en PROT_READ sous un buffer dynamique). */
+bool vtx_arm(uint32_t ea, uint32_t src_bytes, uint64_t& epoch_out) {
+    epoch_out = 0;
+    if (!vtxcache_watch_on() || !vm::watch_enabled()) return false;
+    const auto it = g_vtx_churn.find(ea);
+    if (it != g_vtx_churn.end() && it->second >= 3) return false;
+    bool ok = false;
+    epoch_out = vm::watch_range(ea, src_bytes, ok);
+    return ok;
+}
+void vtx_touch(const VtxKey& key) {
+    const auto it = g_vtx_cache.find(key);
+    if (it == g_vtx_cache.end()) return;
+    VtxCacheEntry tmp = std::move(*it->second);
+    g_vtx_lru.erase(it->second);
+    g_vtx_lru.push_front(std::move(tmp));
+    it->second = g_vtx_lru.begin();
+}
+void vtx_invalidate(uint32_t ea) {
+    if (g_vtx_churn.size() > 8192) g_vtx_churn.clear();
+    g_vtx_churn[ea]++;
+}
+
+/* Hit prouve: copie la tranche [vmin, vmin+vcount) du decode memorise. */
+bool vtxcache_hit(uint32_t ea, uint32_t type, uint32_t size, uint32_t stride,
+                  uint32_t count, uint32_t vmin, uint32_t vcount, float* out) {
+    const VtxKey key{ea, type, size, stride, count};
+    const auto it = g_vtx_cache.find(key);
+    if (it == g_vtx_cache.end()) { g_stats.vtx_miss++; return false; }
+    VtxCacheEntry& e = *it->second;
+    const uint32_t src_bytes = uint32_t(uint64_t(count - 1) * stride + attribute_bytes(type, size));
+    bool ok = false;
+    bool via_hash = false;
+    if (e.watched) ok = (vm::range_epoch(ea, src_bytes) == e.epoch);
+    if (!ok) {
+        const uint64_t ht = ticks();
+        const uint64_t h = fast_hash(vm::ptr(ea), src_bytes);
+        g_stats.vtx_hash_ticks += ticks() - ht;
+        g_stats.vtx_hash_bytes += src_bytes;
+        ok = (h == e.hash);
+        via_hash = ok;
+    }
+    if (!ok) {
+        g_stats.vtx_miss++;
+        vtx_invalidate(ea);
+        return false;
+    }
+    g_vtx_churn.erase(ea);
+    if (via_hash) {
+        uint64_t ep = 0;
+        const bool armed = vtx_arm(ea, src_bytes, ep);
+        e.watched = armed;
+        if (armed) e.epoch = ep;
+    }
+    const uint64_t mt = ticks();
+    std::memcpy(out, e.decoded.data() + size_t(vmin) * 4, size_t(vcount) * 16);
+    g_stats.vtx_mem_ticks += ticks() - mt;
+    g_stats.vtx_hits++;
+    g_stats.vtx_saved_bytes += size_t(vcount) * 16;
+    vtx_touch(key);
+    return true;
+}
+
+/* Memorise le decode de la plage complete (apres un miss + decode). */
+void vtxcache_store(uint32_t ea, uint32_t type, uint32_t size, uint32_t stride,
+                    uint32_t count, const float* decoded) {
+    const uint32_t src_bytes = uint32_t(uint64_t(count - 1) * stride + attribute_bytes(type, size));
+    const uint64_t h = fast_hash(vm::ptr(ea), src_bytes);
+    uint64_t ep = 0;
+    const bool watched = vtx_arm(ea, src_bytes, ep);
+    const VtxKey key{ea, type, size, stride, count};
+    const auto it = g_vtx_cache.find(key);
+    if (it != g_vtx_cache.end()) {
+        VtxCacheEntry& e = *it->second;
+        g_vtx_bytes -= e.decoded.size() * 4;
+        e.decoded.assign(decoded, decoded + size_t(count) * 4);
+        e.hash = h; e.epoch = ep; e.watched = watched;
+        g_vtx_bytes += e.decoded.size() * 4;
+        vtx_touch(key);
+        return;
+    }
+    const uint64_t need = uint64_t(count) * 16;
+    while (g_vtx_cache.size() >= 4096 || g_vtx_bytes + need > (64ull << 20)) {
+        if (g_vtx_lru.empty()) break;
+        VtxCacheEntry& old = g_vtx_lru.back();
+        const VtxKey old_key{old.ea, old.type, old.size, old.stride, old.count};
+        g_vtx_bytes -= old.decoded.size() * 4;
+        g_vtx_cache.erase(old_key);
+        g_vtx_lru.pop_back();
+    }
+    VtxCacheEntry e;
+    e.ea = ea; e.type = type; e.size = size; e.stride = stride; e.count = count;
+    e.hash = h; e.epoch = ep; e.watched = watched;
+    e.decoded.assign(decoded, decoded + size_t(count) * 4);
+    g_vtx_lru.push_front(std::move(e));
+    g_vtx_cache.emplace(key, g_vtx_lru.begin());
+    g_vtx_bytes += need;
+}
 
 uint32_t attribute_bytes(uint32_t type, uint32_t size) {
     switch (type) {
@@ -3816,7 +3995,26 @@ bool draw() {
             uint32_t last = stride == 0 ? 0 : freq > 1 ? ((div_ops >> i) & 1 ? freq - 1 : vmax / freq) : vmax;
             if (!readable(base, uint64_t(last) * stride + attribute_bytes(type, size))) return skip(__LINE__);
             if (stride && freq <= 1) {
-                pending[npending++] = {type, size, stride, vm::ptr(base + vmin * stride), out};
+                /* perf/vtxcache: cache du decode sur la plage complete
+                 * [0..vmax]. Hit: le decode memorise est recopie a
+                 * l offset vmin. Miss: decode de la plage complete (une
+                 * fois par geometrie), recopie de la tranche [vmin..vmax]
+                 * dans le ring, memorisation. Hors eligibilite ou trace:
+                 * chemin historique (pending) inchange. */
+                const uint32_t full_count = vmax + 1;
+                if (!g_trace && vtxcache_enabled() && vtxcache_eligible(type, size, stride, full_count)) {
+                    if (!vtxcache_hit(base, type, size, stride, full_count, vmin, vcount, out)) {
+                        std::vector<float> full(size_t(full_count) * 4);
+                        const uint64_t dt0 = ticks();
+                        decode_vertices(type, size, vm::ptr(base), stride, full_count, full.data());
+                        g_stats.vtx_dec_ticks += ticks() - dt0;
+                        g_stats.vtx_decodes++;
+                        std::memcpy(out, full.data() + size_t(vmin) * 4, size_t(vcount) * 16);
+                        vtxcache_store(base, type, size, stride, full_count, full.data());
+                    }
+                } else {
+                    pending[npending++] = {type, size, stride, vm::ptr(base + vmin * stride), out};
+                }
             } else {
                 for (uint32_t v = 0; v < vcount; v++) {
                     uint32_t idx = vmin + v;
@@ -5839,6 +6037,16 @@ bool present(uint32_t buffer_id) {
         g_stats.copies = g_stats.copy_bytes = g_stats.redirects = 0;
         LOG_INFO("rsx", "  texture hash %.1f per frame (%.1f MB, %.2f ms), unchanged by watch %.1f, uploads %.1f (%.1f MB)", g_stats.hash_count / 60.0, g_stats.hash_bytes / 60.0 / 1048576.0, g_stats.hash_ticks * ms,
                  g_stats.watch_skips / 60.0, g_stats.upload_frame / 60.0, g_stats.upload_bytes / 60.0 / 1048576.0);
+        {
+            LOG_INFO("rsx", "  vtxcache %.1f hits %.1f miss (hash %.3f ms, decode %.3f ms, copy %.3f ms) saved %.1f MB, %zu entries (%.1f MB)",
+                     double(g_stats.vtx_hits) / 60.0, double(g_stats.vtx_miss) / 60.0,
+                     g_stats.vtx_hash_ticks * ms, g_stats.vtx_dec_ticks * ms, g_stats.vtx_mem_ticks * ms,
+                     double(g_stats.vtx_saved_bytes) / 60.0 / 1048576.0,
+                     g_vtx_cache.size(), double(g_vtx_bytes) / 1048576.0);
+            g_stats.vtx_hits = g_stats.vtx_miss = g_stats.vtx_decodes = 0;
+            g_stats.vtx_hash_bytes = g_stats.vtx_hash_ticks = g_stats.vtx_dec_ticks = g_stats.vtx_mem_ticks = 0;
+            g_stats.vtx_saved_bytes = 0;
+        }
         g_stats.watch_skips = 0;
         LOG_INFO("rsx", "  nv3089 blits %.1f fast %.1f slow per frame", g_stats.blit_fast / 60.0, g_stats.blit_slow / 60.0);
         {
