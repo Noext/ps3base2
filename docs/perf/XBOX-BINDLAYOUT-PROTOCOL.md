@@ -1,13 +1,33 @@
 # Xbox — A/B bindlayout vs `c36ba73b` (protocole prêt, non exécuté)
 
-**Statut : protocole prêt, build scellé, AUCUNE session console lancée.**
+**Statut : protocole prêt, build scellé (B propre), script de session final
+prêt, AUCUNE session console lancée.**
 Ce document prépare la session ; il ne vaut pas autorisation. Travaux en
 amont : `XBOX-CHUNK150-PROTOCOL.md`, `runbook-gta-critere-1212.md`,
-`/root/Dev/ps3/plan-mesure-gta-cand.md`, `BINDLAYOUT-BASE76.md`.
+`/root/Dev/ps3/plan-mesure-gta-cand.md`, `BINDLAYOUT-BASE76.md`,
+`BINDLAYOUT-CLEAN.md`, `BINDLAYOUT-CHUNK-D3D12.md`.
 
-Question : le layout réfléchi par masque (`perf/bl76-bindlayout` `4ac42364`,
-−1,80 µs/draw p50 apparié sur rejeu RADV, 44→14,8 entrées/draw) tient-il
-sur Xbox/D3D12 elle-même, contre la référence `c36ba73b` ?
+Question : le layout réfléchi par masque (`perf/bindlayout-clean`
+`6613a56c`, −1,80 µs/draw p50 apparié sur rejeu RADV, 44→14,8
+entrées/draw) tient-il sur Xbox/D3D12 elle-même, contre la référence
+`c36ba73b` ?
+
+Faits validés en amont (à ne pas redériver en session) :
+
+- **Chunk 400 par défaut, ne rien poser** : aucune sentinelle/env chunk
+  (ni 150, ni 400) — bras apparié A/B sur le défaut intégré 400
+  (`BINDLAYOUT-CHUNK-D3D12.md` : meilleur des deux côtés, interaction
+  nulle).
+- **D3D12, B propre** : p50 draw **13→7** µs (A défaut → B défaut).
+- **Monde Linux VERT** (`BINDLAYOUT-CLEAN.md`) : la B propre atteint le
+  monde — `t0` CJ en course Grove Street, HUD complet (07:13, $350,
+  radar), `t30`/`t60` CJ toujours en course (08:13), aucun noir/magenta ;
+  base76 appariée idem ; captures `evidence/bls-blclean-t0.jpg`,
+  `bls-blclean-t60.jpg` (+ base76 appariées). Journaux : 0 crash,
+  0 erreur wgpu.
+- **Rollback A après chaque manche** : restauration `c36ba73b` prouvée
+  par md5 relu (§3), rejouée par le script après chaque manche et en
+  trap `EXIT`.
 
 ### Provenance (vérifiée en lecture seule le 12/12)
 
@@ -29,12 +49,11 @@ sur Xbox/D3D12 elle-même, contre la référence `c36ba73b` ?
 
 | objet | valeur vérifiée |
 |---|---|
-| candidat | `perf/bl76-bindlayout` `4ac42364a810c0f45af5d54a37249f801163dd99`, parent `b410ec28` |
-| diff `b410ec28..4ac42364` | **3 fichiers** : `runtime/include/gpu/draw_capture.h`, `runtime/src/gpu/draw_capture.cpp`, `runtime/src/gpu/wgpu_backend.cpp` (279+/19−) |
-| « 7 fichiers » | le delta `0db9c388..adcdfdcb` compte 7 fichiers ; 4 (`CMakeLists.txt`, `docs/progress.md`, `object.h`, `tests/pipekey_roundtrip.cpp`) sont **déjà** dans `b410ec28`/`76ae9448` — le paquet livré est bien 3 fichiers |
-| arbre de base | `b410ec28` descend de `76ae9448` (= contenu `c36ba73b`) ; `0db9c388` n'en est **pas** un ancêtre (divergence `base76` parallèle) |
-| `uwp_entry.cpp` | diff **vide** vs `76ae9448` : mêmes défauts d'entrée que la référence |
-| correctif MinGW | `frame_arena.h` de `4ac42364` appelle `std::aligned_alloc` (absent MinGW) : la DLL ne compilait pas telle quelle. Le correctif `136ec542` (`_aligned_malloc` sous `_WIN32`, branche `perf-draws`) a été appliqué **localement au bac de build uniquement** — aucun autre fichier touché, aucune ligne bindlayout modifiée |
+| candidat | `perf/bindlayout-clean` `6613a56c47fe5d8b77e1316c561cbaa12fb5307f`, parent `0db9c388` (`perf/base76`) |
+| diff `0db9c388..6613a56c` | **3 fichiers GPU** : `runtime/include/gpu/draw_capture.h` (6), `runtime/src/gpu/draw_capture.cpp` (19), `runtime/src/gpu/wgpu_backend.cpp` (273) — 279+/19− ; **`runtime/src/lv2/` = 0 ligne** |
+| guard base76 | `grep guard` = **vide sur le diff** : guard base76 restauré (le paquet contaminé `4ac42364` — `object.h` + guard pré-fix + correctif MinGW local — est **abandonné**, remplacé par cette B propre) |
+| arbre de base | `0db9c388` (`perf/base76`) ; `uwp_entry.cpp` identique entre `perf/base76` et `c36ba73b` (voir provenance ci-dessus) — écart imputable = bindlayout seul |
+| build-id | `bindlayout-clean-1435` (profil `gta`/`BLES02219`, bac `unif-uwp-xl`, sondes OFF) |
 
 ### Sondes par défaut (prod, vérifié sur la DLL scellée)
 
@@ -53,17 +72,17 @@ fonctionnalité testée, désactivable par `PS3BASE_WGPU_LEGACY_LAYOUT=1`.
 ### Porte hôte de la DLL (faite, lecture seule)
 
 ```sh
-D=/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll
-md5sum "$D"          # 2596c37f4922f9f812229b18a6108369
-stat -c '%s' "$D"    # 63688192
-grep -a -c 'bindlayout-1411'            "$D"  # 1 (build-id en cache)
+D=/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll
+md5sum "$D"          # 587b4646ac44bceacf97ffc9d9621b49
+stat -c '%s' "$D"    # 63689728
+grep -a -c 'bindlayout-clean-1435'      "$D"  # 1 (build-id en cache)
 grep -a -c 'bin/gta/EBOOT.elf'          "$D"  # 1
 grep -a -c 'Game/EBOOT.elf'             "$D"  # 0
 grep -a -c 'BLES02219'                  "$D"  # 1
 grep -a -c 'out-gta'                    "$D"  # 1 ; out-lego : 0
-# machine 0x8664, 10 sections, symtab_ptr=0 (strippée --strip-all), delta=0,
-# export ps3base_uwp_main présent, imports identiques à c36ba73b
-# (11→12 DLL : +libwinpthread-1.dll, présent dans les deux)
+# pré-vol complet : /root/Dev/ps3/artifacts/xbox/bindlayout-clean-1435-preflight.txt
+# machine 0x8664, 10 sections, delta PE = 0, ps3base_uwp_main exporté,
+# wgpu_native.dll 53 fonctions — VERDICT OK (dll-preflight.py)
 ```
 
 ## 1. Constantes de session (reprises des protocoles validés)
@@ -75,8 +94,8 @@ grep -a -c 'out-gta'                    "$D"  # 1 ; out-lego : 0
 | paquet | `local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe`, AUMID `local.privategrove.unif_6w2t429x7kbpe!App` |
 | partage | `//192.168.100.100/xbox-dev`, dossier `gta-unif`, DLL `ps3base_uwp.dll` |
 | auth SMB | `/root/.xbox-smb` passé directement à `smbclient -A` (jamais affiché) ; aucun fichier temporaire créé |
-| référence A | `/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, **69 076 418 o** (md5 relu le 12/12) |
-| candidate B | build-id `bindlayout-1411`, md5 `2596c37f4922f9f812229b18a6108369`, **63 688 192 o** (§0) ; artefact durable `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll` |
+| référence A | `/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, **69 076 418 o** (md5 relu le 12/12) |
+| candidate B | build-id `bindlayout-clean-1435`, md5 `587b4646ac44bceacf97ffc9d9621b49`, **63 689 728 o** (§0) ; artefact durable `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll` |
 | nav / marche | `loop… cross@` jusqu'à `draws > 1 000 000` ET `flips > 2 000` ; marche `ly-@0.20:62`, 60 s (`t0/t30/t60`) |
 | budget | 1 200 s bout en bout, garde 240 s pour la restauration |
 | outil métriques | `/root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py` (lecture seule, figé) ; fenêtre = **dernière** injection `ly- … for 62`, fit `t_inj+5,20 → t_inj+62,20` |
@@ -85,57 +104,94 @@ Interdits (inchangés) : `local.privatelego.*`, `local.privategrove.shell`
 (étalon, aucun lancement). N'arrêter que le PFN `unif` ci-dessus ; refuser
 si un `Grove.exe` d'un autre paquet tourne.
 
-## 2. Séquence de session (à exécuter seulement après autorisation)
+## 2. Séquence de session — script final (à exécuter seulement après autorisation)
 
-Modèle : `scripts/xbox-chunk150-session.sh` / `probe-session.sh` du 12/12,
-même enchaînement, deux manches appariées dans la **même séance console**
-(règle projet : A/B dans la même minute autant que possible).
+Une seule session console, deux manches appariées dans la **même prise de
+verrou** (règle projet : A/B dans la même minute autant que possible),
+orchestrée par le script final :
 
-```sh
-# 2a. garde verrou (lecture seule — ne rien prendre soi-même ici)
-tail -n 1 /root/Dev/ps3/console.lock        # doit être 'free …'
-fuser /root/Dev/ps3/console.lock            # doit ne rien afficher
-ls -l /root/.xbox-smb                       # auth directe smbclient -A
-md5sum /root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll  # = c36ba73b…
-md5sum /root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll
+```
+/root/Dev/ps3/xbox-proof/scripts/xbox-bindlayout-ab-session.sh
 ```
 
-Pour **chaque** manche (A puis B), dans l'ordre :
+Usage :
 
-1. verrou `flock -n` (fd 9) + CSRF portail ; refus si `Grove.exe` étranger
-   actif ; arrêt du seul `unif` s'il traîne.
-2. porte d'entrée : relecture **en flux** du partage
-   (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale) — possession
-   `c36ba73b…` exigée avant la première manche (sinon : restauration
-   manuelle d'abord, aucune mesure).
-3. déploiement de la DLL de la manche par lien signé + pipe
-   (`curl -fsL <lien> | smbclient … -c "put /dev/stdin ps3base_uwp.dll"`)
-   + md5 relu en flux sur le partage ; ≠ attendu ⇒ abort, restauration §3.
-4. `fps_overlay=3`, `vpad.txt` `ly-@0.20:62` — chaque fichier déposé **et
-   relu** avant lancement. **Aucune** sentinelle de sonde (`probe_gpu`,
-   `ledger`, `critpath`) : DLL prod, mesures par les compteurs toujours
-   actifs (voir §4).
-5. lancement `unif`, nav `cross@` jusqu'au monde (`draws > 1 000 000` ET
-   `flips > 2 000`) ; `build: id bindlayout-1411` (B) / `unversioned` (A)
-   et `9 images, … fonctions` journalisés sinon manche invalide.
-6. marche 60 s à `ly-@0.20:62`, captures `t0/t30/t60.png`, récupération de
-   `ps3base.log` (requis) — `frameprof.csv`/`critpath.bin` ne doivent pas
-   exister (DLL prod) ; leur présence = manche contaminée, à refaire.
-7. arrêt du seul paquet, **restauration `c36ba73b` prouvée par md5 relu**
-   (§3), « aucun Grove », verrou rendu. Le trap `EXIT` (INT/TERM/HUP)
-   rejoue arrêt + restauration + verrou sur toute erreur ; restauration
-   non prouvée ⇒ code 3 et alarme.
+```sh
+# pré-contrôles seuls (fichiers, md5, outils), AUCUN contact console/SMB :
+xbox-bindlayout-ab-session.sh --dry-run
+# session réelle (après autorisation §9) :
+xbox-bindlayout-ab-session.sh [--tag <suffixe>] [--order AB|BA] [lien-signe-B|dll-locale-B]
+```
 
-Ordre recommandé : **A (`c36ba73b`) d'abord, B (`bindlayout-1411`) ensuite**,
-dans la même prise de verrou, sans pause entre les deux manches. Si le
-verrou est repris par LEGO entre les deux, refaire A après B (ABBA) et ne
-comparer que les paires de la même séance.
+Options (script) :
+
+| option / variable | défaut | effet |
+|---|---|---|
+| `[B-source]` (1er arg. libre) | `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll` | lien signé http(s) (pipe `curl\|smbclient`, md5 attendu requis) ou DLL locale durable ; jamais de copie dans `/tmp` |
+| `[tag]` (2e arg. libre) | — | suffixe de sortie `/root/Dev/ps3/xbox-proof/bindlayout-session[-tag]` et de ligne de verrou |
+| `--order AB\|BA` / `ORDER=` | `AB` | ordre des manches : A (`c36ba73b`) puis B (`bindlayout-clean-1435`), sans pause ; `BA` inverse (porte d'entrée `c36ba73b` exigée quand même) |
+| `--dry-run` | — | pré-contrôles seuls : aucun contact console/SMB, aucun verrou ; source B absente/illisible ou md5 manquant pour un lien ⇒ exit 2 ; affiche le plan |
+| `B_MD5=` / `B_SIZE=` | `587b4646ac44bceacf97ffc9d9621b49` / `63689728` | md5/taille attendus de B (lien signé : md5 obligatoire, 32 hex) |
+| `A_DLL=` | `/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll` | référence A (md5/taille `c36ba73bee…`/`69076418` **fixes**, validés contre le fichier) |
+| `EXPECT_B_ID=` | `bindlayout-clean-1435` | build-id attendu dans le log B (`EXPECT_A_ID=unversioned` pour A) |
+| `NAV_SECONDS=` / `BUDGET=` | `300` / `2400` | délai nav→monde par manche / budget total deux manches |
+| `WALK_SCHED=` | `ly-@0.20:62` | marche mesurée 60 s |
+| `OUT=` | `/root/Dev/ps3/xbox-proof/bindlayout-session[-tag]` | sorties : `{session.log,prev-md5.txt,verdict.json,verdict.md,A\|B/{ps3base.log,t0.png,t30.png,t60.png,share-md5.txt,nav.log}}` |
+| `METRICS_PY=`, `BASE=`, `PFN=`, `AUMID=`, `SMB_AUTH=` | voir l'en-tête du script | outil métriques, portail, paquet/AUMID, auth SMB (défaut `/root/.xbox-smb` passé en direct à `smbclient -A`) |
+
+Codes retour : `0` session ok + verdict adopte/neutre/rejete ;
+`1` abort en cours (restauration tentée par le trap) ; `2` pré-contrôle
+refusé (rien touché) ; `3` restauration `c36ba73b` **non prouvée**
+(alarme) ; `4` verdict invalide/indéterminé (build-id identiques inclus).
+
+### Ordre AB/BA et garde-fous (automatiques)
+
+1. **Porte d'entrée** : md5 du partage relu en flux tar (`smbclient -Tc -
+   | tar -xOf - | md5sum`, aucune copie locale) — possession `c36ba73b…`
+   exigée avant la première manche (sinon refus, restauration manuelle §3
+   d'abord, aucune mesure).
+2. **Verrou** `flock -n` fd 9 sur `/root/Dev/ps3/console.lock` + CSRF
+   portail ; refus si un `Grove.exe` d'un **autre paquet** tourne ; arrêt
+   du seul `unif` s'il traîne.
+3. **Par manche** (ordre `AB` par défaut, `BA` possible) : nettoyage des
+   sentinelles/sondes d'une session précédente (`chunk150`, `ledger`,
+   `frameprof.csv`, `critpath.bin`) ; déploiement de la DLL de la manche
+   (lien signé + pipe `curl | smbclient put /dev/stdin`, ou fichier local
+   durable — jamais `/tmp`) ; md5 relu en flux sur le partage, ≠ attendu
+   ⇒ abort + restauration ; `fps_overlay=3` + `vpad.txt` `ly-@0.20:62`
+   déposés **et relus** (LocalState) ; **aucune** sentinelle de sonde
+   (`probe_gpu`, `ledger`, `critpath`) — DLL prod ; **chunk : ne rien
+   poser** (défaut intégré 400, bras apparié) ; lancement `unif`, nav
+   `cross@` jusqu'au monde (`draws > 1 000 000` ET `flips > 2 000`) avec
+   build-id journalisé vérifié (`bindlayout-clean-1435` en B,
+   `unversioned` en A — autre valeur = manche invalide) ; marche 60 s,
+   captures `t0/t30/t60.png`, `ps3base.log` récupéré (requis —
+   `frameprof.csv`/`critpath.bin` présents = manche contaminée, abort) ;
+   arrêt du seul paquet, « aucun Grove » confirmé.
+4. **Rollback A après chaque manche** : restauration `c36ba73b` prouvée
+   par md5 relu en flux après **chaque** manche et en trap `EXIT`
+   (INT/TERM/HUP rejoue arrêt + restauration + verrou ; non prouvée ⇒
+   code 3 et alarme).
+5. **Fin de session** : refus si les build-id des deux logs sont
+   **identiques** (même binaire des deux côtés ⇒ A/B invalide, exit 4) ;
+   puis **verdict automatique** :
+
+   ```sh
+   python3 /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py --paired \
+       "$OUT/A/ps3base.log" "$OUT/B/ps3base.log" --markdown --out "$OUT/verdict.json"
+   ```
+
+   critère §5 : fps **≥ +2 %** stable **ou** `draw` **−0,5 ms/image**,
+   0 crash → `verdict.json`/`verdict.md` sous `$OUT`.
+
+La procédure manuelle équivalente (secours si le script est indisponible)
+est conservée en **annexe A** ci-dessous.
 
 ## 3. Sauvegarde / restauration `c36ba73b` (obligatoire, même en échec)
 
 ```sh
 AUTH=/root/.xbox-smb   # smbclient -A en direct ; aucun fichier créé
-REF=/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll
+REF=/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll
 for i in 1 2 3; do
   timeout 240 smbclient -A "$AUTH" //192.168.100.100/xbox-dev -D gta-unif \
     -c "put $REF ps3base_uwp.dll" || true
@@ -151,9 +207,11 @@ done
 ```
 
 - **Preuve** : md5 relu `c36ba73b…` + 69 076 418 o sur le partage, après
-  **chaque** manche et en sortie de session.
+  **chaque** manche et en sortie de session. Le script final (§2) rejoue
+  cette restauration automatiquement après chaque manche et en trap
+  `EXIT` ; le bloc ci-dessus reste la procédure manuelle en annexe A.
 - **Échec après 3 essais** : alarme, ne plus lancer de manche, signaler le
-  partage au superviseur (équivalent `probe-session.sh` : exit 3).
+  partage au superviseur (script : exit 3).
 
 ## 4. Métriques (même outil, même fenêtre, deux manches)
 
@@ -242,9 +300,9 @@ même fenêtre d'extraction.
 3. Suppression des sentinelles déposées (`fps_overlay`, `vpad.txt` et
    toute sentinelle ajoutée en session), relecture du partage.
 4. Verrou rendu (`free …`), session close avec md5 relu, captures et
-   logs archivés sous `/root/Dev/ps3/xbox-proof/bindlayout/<run>/`
-   (artefacts durables ; aucun fichier > 50 Mo dans `/tmp`, temporaires
-   purgés au trap).
+   logs archivés sous `/root/Dev/ps3/xbox-proof/bindlayout-session[-tag]/`
+   (sortie `$OUT` du script §2 ; artefacts durables, aucun fichier
+   > 50 Mo dans `/tmp`, temporaires purgés au trap).
 
 En cas d'échec de restauration après 3 essais : **arrêt complet**, alarme
 superviseur, aucune autre manche avant réparation du partage.
@@ -252,14 +310,62 @@ superviseur, aucune autre manche avant réparation du partage.
 ## 8. Phrase d'alerte (à envoyer au superviseur AVANT la session)
 
 > Session Xbox A/B bindlayout demandée : A=`c36ba73b`
-> (md5 `c36ba73bee…`, 69 076 418 o) puis B=`bindlayout-1411`
-> (md5 `2596c37f…`, 63 688 192 o) sur `gta-unif`, même séance, marche
-> `ly-@0.20:62` 60 s ×2, restauration `c36ba73b` prouvée par md5 relu
-> après chaque manche, verrou `console.lock` à prendre. Critère :
-> ≥2 % fps stable ou `draw` −0,5 ms, 0 crash. Autorisation ? (rien
-> déployé pour l'instant)
+> (md5 `c36ba73bee…`, 69 076 418 o) puis B=`bindlayout-clean-1435`
+> (md5 `587b4646…`, 63 689 728 o) sur `gta-unif`, même séance via
+> `xbox-bindlayout-ab-session.sh` (AB, verdict auto `--paired`), marche
+> `ly-@0.20:62` 60 s ×2, chunk par défaut (ne rien poser), restauration
+> `c36ba73b` prouvée par md5 relu après chaque manche, verrou
+> `console.lock` à prendre. Critère : fps ≥ +2 % stable ou `draw` −0,5 ms,
+> 0 crash. Autorisation ? (rien déployé pour l'instant)
 
 ## 9. Autorisation
 
 ☐ **Autorisation du superviseur obtenue le : ____** (à cocher avant tout
 contact console/SMB ; ce protocole seul ne vaut pas autorisation).
+
+## Annexe A — procédure manuelle (secours, si le script est indisponible)
+
+Modèle : `scripts/xbox-chunk150-session.sh` / `probe-session.sh` du 12/12,
+même enchaînement, deux manches appariées dans la **même séance console**
+(règle projet : A/B dans la même minute autant que possible).
+
+```sh
+# A. garde verrou (lecture seule — ne rien prendre soi-même ici)
+tail -n 1 /root/Dev/ps3/console.lock        # doit être 'free …'
+fuser /root/Dev/ps3/console.lock            # doit ne rien afficher
+ls -l /root/.xbox-smb                       # auth directe smbclient -A
+md5sum /root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll  # = c36ba73b…
+md5sum /root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll
+```
+
+Pour **chaque** manche (A puis B), dans l'ordre :
+
+1. verrou `flock -n` (fd 9) + CSRF portail ; refus si `Grove.exe` étranger
+   actif ; arrêt du seul `unif` s'il traîne.
+2. porte d'entrée : relecture **en flux** du partage
+   (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale) —
+   possession `c36ba73b…` exigée avant la première manche (sinon :
+   restauration manuelle d'abord, aucune mesure).
+3. déploiement de la DLL de la manche par lien signé + pipe
+   (`curl -fsL <lien> | smbclient … -c "put /dev/stdin ps3base_uwp.dll"`)
+   + md5 relu en flux sur le partage ; ≠ attendu ⇒ abort, restauration §3.
+4. `fps_overlay=3`, `vpad.txt` `ly-@0.20:62` — chaque fichier déposé **et
+   relu** avant lancement. **Aucune** sentinelle de sonde (`probe_gpu`,
+   `ledger`, `critpath`) ni de chunk (défaut 400 intégré, ne rien poser) :
+   DLL prod, mesures par les compteurs toujours actifs (voir §4).
+5. lancement `unif`, nav `cross@` jusqu'au monde (`draws > 1 000 000` ET
+   `flips > 2 000`) ; `build: id bindlayout-clean-1435` (B) /
+   `unversioned` (A) et `9 images, … fonctions` journalisés sinon manche
+   invalide.
+6. marche 60 s à `ly-@0.20:62`, captures `t0/t30/t60.png`, récupération de
+   `ps3base.log` (requis) — `frameprof.csv`/`critpath.bin` ne doivent pas
+   exister (DLL prod) ; leur présence = manche contaminée, à refaire.
+7. arrêt du seul paquet, **restauration `c36ba73b` prouvée par md5 relu**
+   (§3), « aucun Grove », verrou rendu. Le trap `EXIT` (INT/TERM/HUP)
+   rejoue arrêt + restauration + verrou sur toute erreur ; restauration
+   non prouvée ⇒ code 3 et alarme.
+
+Ordre recommandé : **A (`c36ba73b`) d'abord, B (`bindlayout-clean-1435`)
+ensuite**, dans la même prise de verrou, sans pause entre les deux
+manches. Si le verrou est repris par LEGO entre les deux, refaire A
+après B (ABBA) et ne comparer que les paires de la même séance.
