@@ -33,6 +33,9 @@ struct EventQueue : Object {
     uint64_t delivered = 0;
     uint64_t received = 0;
     uint64_t refused = 0;
+    uint64_t stolen = 0;
+    uint64_t drained = 0;
+    uint64_t discarded = 0;
 };
 
 /* What sys_event_queue_tryreceive must refuse, pulled out of the handler so a

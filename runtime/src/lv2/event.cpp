@@ -87,11 +87,14 @@ void queue_counts_report(const char* where) {
             continue;
         }
         std::lock_guard ql(q->m);
-        LOG_INFO("queuecount", "  q=0x%x key=0x%llx name='%s' size=%u delivered=%llu received=%llu refused=%llu waiters=%u pending=%zu",
+        LOG_INFO("queuecount", "  q=0x%x key=0x%llx name='%s' size=%u delivered=%llu received=%llu refused=%llu stolen=%llu drained=%llu discarded=%llu waiters=%u pending=%zu",
                  id, static_cast<unsigned long long>(q->key), q->name.c_str(), q->size,
                  static_cast<unsigned long long>(q->delivered),
                  static_cast<unsigned long long>(q->received),
                  static_cast<unsigned long long>(q->refused),
+                 static_cast<unsigned long long>(q->stolen),
+                 static_cast<unsigned long long>(q->drained),
+                 static_cast<unsigned long long>(q->discarded),
                  q->waiters, q->events.size());
     }
 }
@@ -159,6 +162,7 @@ LV2_SYSCALL(129, sys_event_queue_destroy) {
     {
         std::lock_guard lk(q->m);
         if (q->waiters && mode != 1) return CELL_EBUSY;
+        if (!q->events.empty()) q->discarded += q->events.size();
         q->destroyed = true;
         q->cv.notify_all();
     }
@@ -230,6 +234,7 @@ LV2_SYSCALL(131, sys_event_queue_tryreceive) {
      * Both ends are now computed in 64 bits and bounded before any access. */
     if (const int32_t rc = event_tryreceive_check(size, arr, number)) return rc;
     std::lock_guard lk(q->m);
+    if (q->waiters && !q->events.empty()) q->stolen++;
     int32_t n = 0;
     while (n < size && !q->events.empty()) {
         const Event& e = q->events.front();
@@ -250,6 +255,7 @@ LV2_SYSCALL(133, sys_event_queue_drain) {
     auto q = get<EventQueue>(u32arg(ctx, 0));
     if (!q) return CELL_ESRCH;
     std::lock_guard lk(q->m);
+    if (!q->events.empty()) q->drained += q->events.size();
     q->events.clear();
     return CELL_OK;
 }
