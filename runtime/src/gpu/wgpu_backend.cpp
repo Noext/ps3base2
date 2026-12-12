@@ -5403,7 +5403,7 @@ void draw(const DrawInputs& in) {
              * ring_upload), meme geometrie entrelacee. */
             g_stageu.ensure(size_t(rel + total));
             if (!g_stageu.buf || rel + total > g_stageu.cap) {
-                std::vector<uint8_t> tmp(size_t(total));
+                std::vector<uint8_t> tmp(size_t(total) ? size_t(total) : 1);
                 float* td = reinterpret_cast<float*>(tmp.data());
                 uint32_t kk2 = 0;
                 for (uint32_t ii = 0; ii < 16; ii++) {
