@@ -77,6 +77,10 @@ struct RsxState {
     std::atomic<uint32_t> waiting_addr{0};
     std::atomic<uint32_t> waiting_value{0};
     std::atomic<int64_t> pending_flip{-1};
+    std::atomic<int64_t> next_vblank_ns{0};
+    std::atomic<bool> vblank_deadline_valid{false};
+    std::atomic<uint64_t> fifospin_spins{0};
+    std::atomic<uint64_t> fifospin_sleeps{0};
 };
 
 RsxState g_rsx;
@@ -197,6 +201,18 @@ void flip_done(uint32_t buffer) {
         LOG_INFO("rsx", "flip %llu (buffer %u) worst %.1f ms, >50ms %u, >100ms %u", static_cast<unsigned long long>(g_rsx.flips), buffer, worst, over50, over100);
         worst = 0.0;
         over50 = over100 = 0;
+        {
+            static const bool fifospin_on_log = [&] {
+                const char* e = std::getenv("PS3BASE_FIFO_SPIN");
+                return !(e && e[0] == '0' && e[1] == '\0');
+            }();
+            if (fifospin_on_log) {
+                const uint64_t spins = g_rsx.fifospin_spins.exchange(0, std::memory_order_relaxed);
+                const uint64_t sleeps = g_rsx.fifospin_sleeps.exchange(0, std::memory_order_relaxed);
+                LOG_INFO("rsx", "fifospin: spins=%llu sleeps=%llu", static_cast<unsigned long long>(spins),
+                         static_cast<unsigned long long>(sleeps));
+            }
+        }
     }
     send_event(1u << 4);
 }
@@ -262,8 +278,47 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             flip_done(buffer);
             return CELL_OK;
         }
+        /* PS3BASE_FIFO_SPIN (defaut: actif, PS3BASE_FIFO_SPIN=0 coupe =
+         * historique exact): attente active de pending_flip. Loin de
+         * l'echeance vblank publiee par vblank_thread, sleep_until_ns
+         * (pas de coeur brule); a moins de 1 ms de l'echeance (ou
+         * echeance imminente depassee), spin borne pause/YieldProcessor
+         * au lieu de dormir: un reveil d'ordonnancement peut couter
+         * plusieurs ms et produire les trous 40-64 ms. Sans echeance
+         * connue, repli sur l'historique (sleep_ms(0)). Compteurs
+         * fifospin: spins/sleeps logges toutes les 5 s (fenetre flips). */
+        static const bool fifospin_on = [&] {
+            const char* e = std::getenv("PS3BASE_FIFO_SPIN");
+            return !(e && e[0] == '0' && e[1] == '\0');
+        }();
+        if (!fifospin_on) {
+            g_rsx.pending_flip = buffer;
+            while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
+            return CELL_OK;
+        }
         g_rsx.pending_flip = buffer;
-        while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
+        while (g_rsx.pending_flip >= 0 && g_rsx.running) {
+            const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const int64_t deadline = g_rsx.next_vblank_ns.load(std::memory_order_relaxed);
+            const bool have_deadline = g_rsx.vblank_deadline_valid.load(std::memory_order_relaxed)
+                && deadline != 0;
+            const int64_t remain_ns = have_deadline ? deadline - now_ns : INT64_MAX;
+            if (have_deadline && remain_ns > 1000000) {
+                host::sleep_until_ns(deadline - 1000000);
+                g_rsx.fifospin_sleeps.fetch_add(1, std::memory_order_relaxed);
+            } else if (have_deadline && remain_ns >= -100000) {
+                g_rsx.fifospin_spins.fetch_add(1, std::memory_order_relaxed);
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+                _mm_pause();
+#else
+                std::this_thread::yield();
+#endif
+            } else {
+                host::sleep_ms(0);
+                g_rsx.fifospin_sleeps.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
         return CELL_OK;
     }
     case 0x103: {
@@ -890,6 +945,18 @@ void vblank_thread() {
     auto next = std::chrono::steady_clock::now();
     while (g_rsx.running) {
         next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
+        {
+            static const bool fifospin_on_vb = [&] {
+                const char* e = std::getenv("PS3BASE_FIFO_SPIN");
+                return !(e && e[0] == '0' && e[1] == '\0');
+            }();
+            if (fifospin_on_vb) {
+                g_rsx.next_vblank_ns.store(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count(),
+                    std::memory_order_relaxed);
+                g_rsx.vblank_deadline_valid.store(true, std::memory_order_relaxed);
+            }
+        }
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
         {  /* 0.8.172.0 sonde intervalles vblank */
             const auto _now = std::chrono::steady_clock::now();
