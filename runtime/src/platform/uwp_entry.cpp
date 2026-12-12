@@ -484,6 +484,21 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\probe_gpu found, GPU probe ARMED (stderr)");
         }
     }
+    /* Variante ppuprio, kill-switch: meme patron sentinelle que probe_gpu.
+     * Un fichier LocalState\ppuprio_off (vide) pose PS3BASE_PPU_PRIO=0 avant
+     * le premier thread PPU, ce qui laisse les threads guest en priorite
+     * normale (comportement c36ba73b). Absent = ABOVE_NORMAL actif. */
+    if (writable_dir) {
+        wchar_t po[1024];
+        swprintf(po, 1024, L"%ls\\ppuprio_off", writable_dir);
+        void* h = CreateFileW(po, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            SetEnvironmentVariableW(L"PS3BASE_PPU_PRIO", L"0");
+            _putenv_s("PS3BASE_PPU_PRIO", "0");
+            say("runtime: LocalState\\ppuprio_off found, PS3BASE_PPU_PRIO=0 (guest threads stay NORMAL)");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");

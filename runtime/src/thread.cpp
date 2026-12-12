@@ -83,6 +83,27 @@ void body(std::shared_ptr<Thread> t) {
     t_current = t.get();
     t->native = host::current_native();
     host::set_thread_name("PPU " + t->name);
+    /* Variante ppuprio (un seul changement): priorite hote ABOVE_NORMAL pour
+     * les threads PPU guest. Le FIFO tourne deja en HIGHEST (rsx.cpp) alors
+     * que le producteur guest (MainThread/RenderQueue) reste en NORMAL: le
+     * put tardif attend la CPU derriere le fond. ABOVE_NORMAL le rapproche
+     * du FIFO sans l'egaler. Aucune affinite: le masque du conteneur reste
+     * libre (placement est force off sur Xbox). Kill-switch
+     * PS3BASE_PPU_PRIO=0 (sentinelle LocalState\ppuprio_off sur Xbox, car
+     * env.txt n'est pas lu par le runtime). */
+    {
+        static const bool prio_off = [] {
+            const char* e = std::getenv("PS3BASE_PPU_PRIO");
+            return e && e[0] == '0';
+        }();
+        if (!prio_off) {
+#ifdef _WIN32
+            host::set_priority(THREAD_PRIORITY_ABOVE_NORMAL);
+#else
+            host::set_priority(1);
+#endif
+        }
+    }
     placement::apply("ppu:" + t->name);
     if (const char* e = std::getenv("GOWA_PROFILE_PPU")) {
         if (t->name == e) {
