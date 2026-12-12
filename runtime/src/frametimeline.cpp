@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 /* One clock for every stamp (steady_clock ns). FIFO-thread functions own the
@@ -31,6 +33,10 @@ struct Row {
     int64_t prod_first = 0, prod_last = 0, put_first_ns = 0, put_last_ns = 0;
     int64_t draw_first = 0, draw_last = 0, submit_begin = 0, submit_end = 0;
     int64_t flip_req = 0, present_done = 0;
+    /* vblanksync (GVBS1): tick stamps bracketing flip_done, so the reader
+     * can tell a missed tick from a long grid wait (see frametimeline.h). */
+    int64_t vb_before = 0, vb_before_prev = 0;
+    uint64_t vb_seq_before = 0;
     /* Microsecond accumulators for the four FIFO-silence candidates. */
     int64_t put_wait_us = 0, sema_wait_us = 0, sync_wait_us = 0;
     int64_t stageu_us = 0, submit_us = 0, live_flush_us = 0;
@@ -62,6 +68,9 @@ std::atomic<int64_t> g_fd_ns{0};        /* flip_done stamp */
 std::atomic<int64_t> g_fd_vb_before{0}; /* tick stamp of the flip_done tick */
 std::atomic<uint64_t> g_fd_vb_seq{0};
 std::atomic<uint64_t> g_fd_seq{0};
+/* vblanksync: previous tick stamp (vblank thread), so a flip_done between
+ * two ticks yields the expected next tick = vb_last + (vb_last - vb_prev). */
+std::atomic<int64_t> g_vb_prev{0};
 
 /* FIFO-thread owned state (packet/draw/flip/submit all run there). */
 Row g_cur, g_pending;
@@ -72,6 +81,15 @@ bool g_open_tried = false;
 uint64_t g_frame_no = 0;
 int64_t g_prev_fd_ns = 0;
 std::vector<int64_t> g_gaps; /* flip-to-flip ns, for the summary histogram */
+
+/* vblanksync: stash of GFRM1 images by present index (FIFO thread only).
+ * rsx_renderer calls stash_gfrm() at present time; emit_pending writes
+ * GFRM1[n] then GVBS1[n] adjacently, so frames.bin has one writer and one
+ * cursor and the alternation never breaks. A present whose stash is missing
+ * (emit before the first present, or fps-unlock flip without a present)
+ * writes a zero GFRM1[n] placeholder. */
+std::unordered_map<uint64_t, std::vector<unsigned char>> g_gfrm_stash;
+uint64_t g_gfrm_next = 0;
 
 double ms_of(int64_t a, int64_t b) { return (a && b) ? double(b - a) * 1e-6 : 0.0; }
 
@@ -166,7 +184,7 @@ void emit_pending(int64_t vb_after) {
     if (!g_out || !g_has_pending) return;
     const Row& r = g_pending;
     const int64_t fd = g_fd_ns.load(std::memory_order_acquire);
-    const int64_t vb_before = g_fd_vb_before.load(std::memory_order_acquire);
+    const int64_t vb_before = r.vb_before; /* latched at flip_done, see vblank_stamp */
     const uint64_t fseq = g_fd_seq.load(std::memory_order_acquire);
     const int64_t gap_ns = (fd && g_prev_fd_ns) ? fd - g_prev_fd_ns : 0;
     if (gap_ns > 0 && g_gaps.size() < 1000000) g_gaps.push_back(gap_ns);
@@ -196,6 +214,67 @@ void emit_pending(int64_t vb_after) {
         segments_ms, gap_ms - segments_ms);
     if (fd) g_prev_fd_ns = fd;
     g_has_pending = false;
+    /* vblanksync (GVBS1): emit_pending is the single writer of frames.bin
+     * when armed. It writes the stashed GFRM1[n] then GVBS1[n] adjacently --
+     * one cursor, index-aligned -- once flip_done has closed the row (the
+     * only point where t_flip_done is known). rsx_renderer wrote the GFRM1
+     * header at its first present; until then frames.bin may not exist, so
+     * the file is opened here with wb and the header emitted if absent.
+     * Flushed with each pair because the console app is stopped from the
+     * portal. Pair n is the n-th emitted flip (flip_seq == CSV 'frame'). */
+    {
+        struct {
+            int64_t t_now, t_submit_done, t_present_done, t_flip_done;
+            int64_t attendu_vblank_us, attente_pre_submit_us, attente_post_submit_us;
+            uint64_t nb_vb_depuis_flip_precedent, vb_seq_at_flip_done;
+            uint32_t flip_seq;
+            uint32_t reserved;
+        } vbs{-1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0};
+        static FILE* g_frames_out = nullptr;
+        static bool g_frames_tried = false;
+        if (!g_frames_tried) {
+            g_frames_tried = true;
+            const std::string p = session::dir() + "/frames.bin";
+            g_frames_out = std::fopen(p.c_str(), "wb");
+            if (!g_frames_out) LOG_WARN("frametimeline", "vblanksync: cannot open %s", p.c_str());
+            else {
+                const char magic[8] = {'G', 'F', 'R', 'M', '1', 0, 0, 0};
+                std::fwrite(magic, 1, 8, g_frames_out);
+                std::fflush(g_frames_out);
+                LOG_INFO("frametimeline", "vblanksync: frames.bin GFRM1+GVBS1 stream open (%s)", p.c_str());
+            }
+        }
+        if (g_frames_out && fd) {
+            static const unsigned char zero80[80] = {};
+            auto it = g_gfrm_stash.find(g_frame_no - 1);
+            if (it != g_gfrm_stash.end() && it->second.size() == 80) {
+                std::fwrite(it->second.data(), 1, 80, g_frames_out);
+                g_gfrm_stash.erase(it);
+            } else {
+                std::fwrite(zero80, 1, 80, g_frames_out);
+            }
+            vbs.t_now = r.flip_req;
+            vbs.t_submit_done = r.submit_end;
+            vbs.t_present_done = r.present_done;
+            vbs.t_flip_done = fd;
+            /* Expected next tick from the two ticks bracketing flip_done. */
+            if (r.vb_before && r.vb_before_prev && r.vb_before > r.vb_before_prev) {
+                const int64_t expected = r.vb_before + (r.vb_before - r.vb_before_prev);
+                vbs.attendu_vblank_us = (fd - expected) / 1000;
+            }
+            vbs.attente_pre_submit_us = (r.submit_begin && r.flip_req) ? (r.submit_begin - r.flip_req) / 1000 : 0;
+            vbs.attente_post_submit_us = (r.submit_end && r.present_done) ? (r.present_done - r.submit_end) / 1000 : 0;
+            static uint64_t prev_seq = 0;
+            static bool have_prev = false;
+            if (have_prev) vbs.nb_vb_depuis_flip_precedent = r.vb_seq_before >= prev_seq ? r.vb_seq_before - prev_seq : 0;
+            prev_seq = r.vb_seq_before;
+            have_prev = true;
+            vbs.vb_seq_at_flip_done = r.vb_seq_before;
+            vbs.flip_seq = uint32_t(g_frame_no);
+            std::fwrite(&vbs, sizeof vbs, 1, g_frames_out);
+            std::fflush(g_frames_out);
+        }
+    }
     /* Flush at least every 60 rows, and in fact every emitted row: the
      * console app is usually stopped from the portal, never exits cleanly,
      * so anything left in the stdio buffer is lost. A row is ~250 bytes;
@@ -216,6 +295,20 @@ int64_t read_pending() {
 }
 
 }  // namespace
+
+void stash_gfrm(const void* rec, size_t bytes) {
+    if (!env_on()) return;
+    auto& slot = g_gfrm_stash[g_gfrm_next++];
+    slot.assign(static_cast<const unsigned char*>(rec),
+                static_cast<const unsigned char*>(rec) + bytes);
+    if (g_gfrm_stash.size() > 4096) {
+        /* Bounded memory: drop the oldest stashes (reader sees holes). */
+        for (auto it = g_gfrm_stash.begin(); it != g_gfrm_stash.end() && g_gfrm_stash.size() > 2048;) {
+            if (it->first + 1024 < g_gfrm_next) it = g_gfrm_stash.erase(it);
+            else ++it;
+        }
+    }
+}
 
 bool enabled() { return env_on() && session::active(); }
 bool armed() { return env_on(); } /* before session::begin() runs; see header */
@@ -314,6 +407,15 @@ void present_done() {
 
 void flip_done(uint32_t /*buffer*/) {
     if (!env_on()) return;
+    /* vblanksync: latch the bracketing ticks so the GVBS1 record can compute
+     * attendu_vblank = flip_done - (vb_last + last period). g_pending is the
+     * row flip_requested latched; flip_done may run on the vblank thread,
+     * hence the atomics stay the only cross-thread state. The pending row is
+     * only read here when a flip is in flight (g_has_pending), and the value
+     * is re-read on the FIFO thread at emit. */
+    g_pending.vb_before = g_vb_last.load(std::memory_order_relaxed);
+    g_pending.vb_before_prev = g_vb_prev.load(std::memory_order_relaxed);
+    g_pending.vb_seq_before = g_vb_seq.load(std::memory_order_relaxed);
     g_fd_vb_before.store(g_vb_last.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_fd_vb_seq.store(g_vb_seq.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_fd_ns.store(now_ns(), std::memory_order_release);
@@ -327,8 +429,28 @@ void flip_done(uint32_t /*buffer*/) {
 
 void vblank_tick() {
     if (!env_on()) return;
-    g_vb_last.store(now_ns(), std::memory_order_release);
+    const int64_t now = now_ns();
+    g_vb_prev.store(g_vb_last.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_vb_last.store(now, std::memory_order_release);
     g_vb_seq.fetch_add(1, std::memory_order_release);
+}
+
+VblankStamp vblank_stamp() {
+    /* Zero-stamp accessor for the pending row (kept for symmetry with the
+     * hooks; emit_pending computes the GVBS1 fields itself). */
+    VblankStamp s;
+    if (!env_on() || !g_has_pending) return s;
+    const Row& r = g_pending;
+    const int64_t fd = g_fd_ns.load(std::memory_order_acquire);
+    if (!fd || fd < r.flip_req) return s;
+    s.t_flip_req = r.flip_req;
+    s.t_submit_begin = r.submit_begin;
+    s.t_submit_done = r.submit_end;
+    s.t_present_done = r.present_done;
+    s.t_flip_done = fd;
+    s.vb_before = r.vb_before;
+    s.vb_seq_at_flip_done = r.vb_seq_before;
+    return s;
 }
 
 }  // namespace frametimeline
