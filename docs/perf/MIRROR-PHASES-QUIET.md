@@ -1,6 +1,9 @@
 # Mirror-phases — à hôte calme
 
 Base76 `0db9c388` (`8d7c9335…`), mirror `5f862751` (`2dbd1251…`).
+**Machine : RTX 4060, PC de Maxime (noext)** — mesure tolérée avant la règle
+du 12/12 16:15 ; **absolus relatifs à cette machine uniquement** (un jeu ne
+tourne plus sur noext ; mesures désormais en bac Harbor GPU, claim d'exclusivité).
 `capture-cutscene.gta` (md5 `b672331b…`), `WGPU`+`BG_CACHE`+
 `LEDGER_PROBE`, 4 reps, entrelacé ABBA 14:49Z. Load1 6,4–7,7 ;
 sclk 2370 MHz constant. Résidu 0. Médianes chunk=0 (n=4) :
