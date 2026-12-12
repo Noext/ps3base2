@@ -1108,9 +1108,10 @@ void pipeplan_load() {
     std::FILE* f = std::fopen("shader_cache/wgpu-pipeplan.bin", "rb");
     if (!f) { LOG_INFO("wgpu", "pipeplan: none yet (first run records the keys)"); return; }
     char magic[4] = {};
-    uint32_t n = 0;
-    if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "PPK1", 4) != 0 ||
-        std::fread(&n, sizeof n, 1, f) != 1 || n > 100000 ||
+    uint32_t n = 0, rec = 0;
+    if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "PPK2", 4) != 0 ||
+        std::fread(&n, sizeof n, 1, f) != 1 || std::fread(&rec, sizeof rec, 1, f) != 1 ||
+        rec != sizeof(Device::PipeKey) || n > 100000 ||
         n * sizeof(Device::PipeKey) > (64u << 20)) {
         std::fclose(f);
         LOG_WARN("wgpu", "pipeplan: unreadable, ignored");
@@ -1123,12 +1124,19 @@ void pipeplan_load() {
     LOG_INFO("wgpu", "pipeplan: %zu keys loaded from the previous run", g_pipeplan.size());
 }
 
+void pipeplan_save();
+
 void pipeplan_add(const Device::PipeKey& k) {
     pipeplan_load();
     for (const Device::PipeKey& o : g_pipeplan)
         if (o == k) return;
     g_pipeplan.push_back(k);
     g_pipeplan_dirty = true;
+    /* The console kills the process; a plan written only at static destruction
+     * would never exist and the second run could never be measured. One write
+     * per 16 new keys costs nothing next to the pipeline it records. */
+    static uint32_t since_save = 0;
+    if (++since_save >= 16) { since_save = 0; pipeplan_save(); }
 }
 
 void pipeplan_save() {
@@ -1136,8 +1144,10 @@ void pipeplan_save() {
     std::FILE* f = std::fopen("shader_cache/wgpu-pipeplan.bin", "wb");
     if (!f) return;
     const uint32_t n = uint32_t(g_pipeplan.size());
-    std::fwrite("PPK1", 1, 4, f);
+    const uint32_t rec = sizeof(Device::PipeKey);
+    std::fwrite("PPK2", 1, 4, f);
     std::fwrite(&n, sizeof n, 1, f);
+    std::fwrite(&rec, sizeof rec, 1, f);
     std::fwrite(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
     std::fclose(f);
     g_pipeplan_dirty = false;
@@ -1175,10 +1185,19 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     for (const Device::PipeKey& p : g_pipeplan) {
         if (p.vs != vs_hash || p.fs != fs_hash) continue;
         if (g.pipelines.count(p)) continue;
+        /* pipeline_for takes the colour/depth format from the BOUND pass, not
+         * from the DrawInputs. Pre-creating a key recorded under another format
+         * would build a different pipeline, cache it and write that phantom back
+         * into the plan. Skip it here; its first real draw will build it. */
+        if ((g.bound_color_format && p.color_format != g.bound_color_format) ||
+            (g.bound_depth_format && p.depth_format != g.bound_depth_format))
+            continue;
         todo.push_back(p);
+        if (todo.size() >= 8) break;   /* bounded: never a hundred in one draw */
     }
     if (todo.empty()) return false;
     warming = true;
+    const uint64_t created_before = g_pipe_created.load(std::memory_order_relaxed);
     uint32_t made = 0;
     for (const Device::PipeKey& p : todo) {
         DrawInputs x{};
@@ -1196,9 +1215,10 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
         x.depth_compare = p.depth_compare;
         x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
         x.vertex_inputs = p.inputs;
-        if (pipeline_for(x)) ++made;
+        pipeline_for(x);
     }
     warming = false;
+    made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - created_before);
     if (made) LOG_INFO("wgpu", "pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx",
                        made, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
     return made != 0;
