@@ -464,10 +464,11 @@ int replay_capture(const char* path) {
     if (csv)
         std::fprintf(csv, "rep,frames,draws,draw_us_total,us_per_draw_p50,us_per_draw_p95,"
                           "stage_draw_us,stage_pre_us,stage_bind_us,stage_uniform_us,stage_units_us,"
-                          "stage_upload_us,stage_key_us,stage_set_us,stage_present_us\n");
+                          "stage_upload_us,stage_key_us,stage_set_us,stage_present_us,"
+                          "stage_bgcreate_us,bg_entries_per_draw,layouts_created,layout_entries_created\n");
 
     for (uint32_t rep_i = 0; rep_i < reps; ++rep_i) {
-        uint64_t c0[10], c1[10];
+        uint64_t c0[15], c1[15];
         replay_counters(c0);
         std::vector<uint32_t> per_draw;
         per_draw.reserve(draws);
@@ -488,13 +489,19 @@ int replay_capture(const char* path) {
         const double p50 = per_draw.empty() ? 0.0 : per_draw[per_draw.size() / 2] / 1000.0;
         const double p95 = per_draw.empty() ? 0.0 : per_draw[size_t(per_draw.size() * 95 / 100)] / 1000.0;
         auto d = [&](int i) { return double(c1[i] - c0[i]) / double(draws); };
-        std::printf("replay rep %u: wall %.1f us/frame, %.2f us/draw p50 %.2f p95 %.2f | stages us/draw: draw %.2f pre %.2f bind %.2f uniform %.2f units %.2f upload %.2f key %.2f set %.2f present %.2f\n",
+        const double bg_entries_pd = (c1[12] > c0[12]) ? double(c1[11] - c0[11]) / double(c1[12] - c0[12]) : 0.0;
+        const uint64_t layouts_delta = c1[13] - c0[13];
+        const uint64_t layout_entries_delta = c1[14] - c0[14];
+        std::printf("replay rep %u: wall %.1f us/frame, %.2f us/draw p50 %.2f p95 %.2f | stages us/draw: draw %.2f pre %.2f bind %.2f uniform %.2f units %.2f upload %.2f key %.2f set %.2f present %.2f | bindlayout: bgcreate %.2f bgentries/draw %.2f layouts +%llu (entries +%llu)\n",
                     rep_i, wall_us / double(rep.frames.size()), wall_us / double(draws), p50, p95,
-                    d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
+                    d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8),
+                    d(10), bg_entries_pd,
+                    (unsigned long long)layouts_delta, (unsigned long long)layout_entries_delta);
         if (csv)
-            std::fprintf(csv, "%u,%zu,%zu,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+            std::fprintf(csv, "%u,%zu,%zu,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu\n",
                          rep_i, rep.frames.size(), draws, wall_us, p50, p95,
-                         d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
+                         d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8), d(10), bg_entries_pd,
+                         (unsigned long long)layouts_delta, (unsigned long long)layout_entries_delta);
     }
     if (csv) std::fclose(csv);
     return 0;
