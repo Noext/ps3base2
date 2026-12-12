@@ -4089,7 +4089,78 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+/* perf/slowdraw sonde: horloge CPU par draw() (2 lectures steady_clock par
+ * draw, cout assume et documente dans VARIANT-SLOWDRAW.md), top 10 par
+ * seconde et percentiles par fenetre de 60 frames. Aucun levier: aucun
+ * changement de comportement ni de rendu. Kill-switch PS3BASE_SLOWDRAW=0. */
+static bool slowdraw_cached() { static const bool on = [] { const char* e = std::getenv("PS3BASE_SLOWDRAW"); return !e || e[0] != '0'; }(); return on; }
+struct SlowDrawGuard {
+    struct Ent { uint64_t us = 0; uint32_t units = 0, verts = 0, idx = 0, pipe = 0, chunk = 0; uint64_t draw_idx = 0; };
+    /* Ring fenêtre courante (60 frames): échantillons triables pour p50/p95/p99. */
+    static constexpr uint32_t kCap = 60u * 4096u;  /* 60 frames * ~2000 draws/frame max + marge */
+    static uint32_t* samples() { static uint32_t* p = new uint32_t[kCap](); return p; }
+    static Ent* top() { static Ent* p = new Ent[10](); return p; }
+    static uint64_t* nwin() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* frame0() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* maxus() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* since() { static uint64_t* p = new uint64_t(0); return p; }
+    static int64_t* win_start_ms() { static int64_t* p = new int64_t(0); return p; }
+    const DrawInputs* in_;
+    std::chrono::steady_clock::time_point t0_;
+    bool on_;
+    explicit SlowDrawGuard(const DrawInputs& in) : in_(&in), on_(slowdraw_cached()) {
+        if (on_) t0_ = std::chrono::steady_clock::now();
+    }
+    ~SlowDrawGuard() {
+        if (!on_) return;
+        const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0_).count());
+        const DrawInputs& in = *in_;
+        uint32_t units = 0; for (uint32_t u = 0; u < 16; ++u) if (in.texture_mask & (1u << u)) ++units;
+        const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
+        if (*frame0() == 0) *frame0() = fr;
+        const uint64_t n = (*nwin())++;
+        if (n < kCap) samples()[n] = uint32_t(us);
+        if (us > *maxus()) *maxus() = us;
+        /* Top 10 de la fenêtre courante (par seconde): insertion si us dépasse le plus petit. */
+        Ent* tp = top();
+        uint32_t worst = 0; for (uint32_t i = 1; i < 10; ++i) if (tp[i].us < tp[worst].us) worst = i;
+        if (us > tp[worst].us) {
+            tp[worst] = Ent{us, units, in.vertex_count, in.index_count,
+                            uint32_t(in.vp_hash ^ in.fp_hash), uint32_t(fr), g_draw_count.load(std::memory_order_relaxed)};
+        }
+        /* Flush: fenêtre de 60 frames OU seconde écoulée (le plus tôt des deux). */
+        const int64_t now_ms = int64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (*win_start_ms() == 0) *win_start_ms() = now_ms;
+        const bool frame_window = (fr >= *frame0() + 60);
+        const bool time_window = (now_ms - *win_start_ms() >= 1000);
+        if ((frame_window || time_window) && n > 0) {
+            /* Percentiles sur la fenêtre (tri partiel via nth_element-like simple: copie + tri std::sort borné). */
+            const uint32_t cnt = uint32_t(std::min<uint64_t>(n, kCap));
+            std::vector<uint32_t> v(samples(), samples() + cnt);
+            auto pct = [&](double q) -> uint32_t { if (v.empty()) return 0; std::sort(v.begin(), v.end()); size_t i = size_t(q * double(v.size() - 1)); return v[i]; };
+            const uint32_t p50 = pct(0.50), p95 = pct(0.95), p99 = pct(0.99);
+            LOG_INFO("wgpu", "slowdraw: p50/p95/p99/max us %u/%u/%u/%llu (n=%llu frames=%llu)", p50, p95, p99, (unsigned long long)*maxus(), (unsigned long long)n, (unsigned long long)(fr - *frame0() + 1));
+            Ent* t = top();
+            /* Tri décroissant du top 10 pour l'émission. */
+            std::sort(t, t + 10, [](const Ent& a, const Ent& b) { return a.us > b.us; });
+            for (uint32_t i = 0; i < 10; ++i) {
+                if (!t[i].us) continue;
+                LOG_INFO("wgpu", "slowdraw: t=%llu us=%llu units=%u verts=%u pipe=0x%x draw=%llu chunk=%u idx=%u",
+                         (unsigned long long)now_ms, (unsigned long long)t[i].us, t[i].units, t[i].verts, t[i].pipe,
+                         (unsigned long long)t[i].draw_idx, t[i].chunk, t[i].idx);
+            }
+            /* Reset fenêtre. */
+            for (uint32_t i = 0; i < 10; ++i) t[i] = Ent{};
+            *nwin() = 0; *maxus() = 0; *since() = 0; *frame0() = fr; *win_start_ms() = now_ms;
+            /* Réinsérer l'échantillon courant dans la nouvelle fenêtre. */
+            samples()[0] = uint32_t(us); *nwin() = 1; *maxus() = us;
+            tp[0] = Ent{us, units, in.vertex_count, in.index_count, uint32_t(in.vp_hash ^ in.fp_hash), uint32_t(fr), g_draw_count.load(std::memory_order_relaxed)};
+        }
+    }
+};
+
 void draw(const DrawInputs& in) {
+    SlowDrawGuard _sd(in);
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
