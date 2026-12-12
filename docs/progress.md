@@ -1830,3 +1830,37 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## perf/hash -- incremental pipeline-key hash
+
+**Criterion:** an incrementally maintained hash (one subtract+add per RSX
+method write) is bit-identical to a full recomputation, and a draw that
+changes nothing costs one finaliser instead of a full-field pass.
+
+```
+$ g++ -O2 -std=c++17 -Iruntime/include -o /tmp/pkh tests/pipeline_key_hash.cpp && /tmp/pkh
+walk seed 1: 200000 steps, 0 mismatches
+walk seed 12345: 200000 steps, 0 mismatches
+walk seed 3735928559: 200000 steps, 0 mismatches
+pipeline_key_hash: 0 failures
+$ grep -n 'hash_key' runtime/include/runtime/pipeline_key.h
+(raw = sum of mix64(word_i ^ salt_i); hash = fmix64(raw))
+```
+
+Micro-bench (Harbor `perf-state`, `gpu:true`, 2 224 states x 10 000
+frames, two runs in the same minute, loadavg ~40):
+
+```
+full recompute : ~56 ns/state   (~0.125 us/draw of hashing alone)
+incr + read    : ~25 ns/state   (1 field write + 1 read per draw)
+read only      : ~2.4 ns/state  (unchanged draw: one fmix64)
+FIFO 1 write   : ~21 ns/method-write (incremental maintenance cost)
+```
+
+Honest scope: against the 19 us/draw median (6 us pre-mirror + 15 us
+mirror, target <= 9.5 us), hashing is ~0.1 us/draw -- the incremental
+hash saves ~0.07 us/draw at most. It does NOT move the global number;
+the lever stays the per-call work in `wgpu::draw`. No runtime caller
+switched yet: `PipelineCache` keeps calling `hash_key` (now additive);
+adopting `PipelineKeyBuilder` in `rsx_renderer.cpp method()` /
+`pipeline_for` is a follow-up that must be measured on a GPU run.
