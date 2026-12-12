@@ -1581,3 +1581,32 @@ mesure qui dira si ce travail vaut son risque : si le fichier ne grossit plus
 après le premier run, la création au premier usage se paie une fois dans la vie
 du cache et la pré-création ne peut rien y gagner ; s'il grossit encore, le cas
 est réel et chiffré.
+
+### Pré-création des clés planifiées : écrite, compilée
+
+`pipeline_for` garde les mots SPIR-V par hash au premier usage et, dès qu'une
+paire `(vp, fp)` a servi une fois, crée les autres clés du plan qui portent ce
+couple :
+
+```
+wgpu: pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx
+```
+
+Les états pré-créés sont **ceux déjà observés** (le plan) ; une clé absente du
+plan n'est jamais devinée, parce qu'un état inventé changerait le rendu.
+`pipeline_for` reste le chemin pour une clé jamais vue, et une garde
+`thread_local` empêche la récursion.
+
+DLL reconstruite :
+
+```
+ninja -C uwp3 ps3base_uwp.dll   ->  RC=0, 0 erreur
+69073746 octets, md5 f4e1e04e08b0d637ffc5396f4b2179b4
+strings | grep -c 'planned pipelines'  ->  1
+```
+
+**Conséquence opérationnelle : le gain apparaît au deuxième lancement.** Le
+premier run remplit `shader_cache/wgpu-pipeplan.bin` (les 175 clés), le second
+les pré-crée au moment où chaque paire apparaît. La mesure en console doit donc
+être : run 1 (plan vide, référence), run 2 (plan plein) et comparer les lignes
+`SLOWCREATE pipeline` et le champ `PIPE` du panneau.
