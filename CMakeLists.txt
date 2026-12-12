@@ -1076,7 +1076,7 @@ if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
     # gpu::wgpu::draw (audit-uaf + audit-stageu integres, lectures FNV) ;
     # perf_bind_bench mesure le bind group isole (44 entrees, variantes A-D).
     # Ils tournent sur le device RADV comme rsx_vslotsbench/wgpu_smoke.
-    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp $<TARGET_OBJECTS:ps3base_runtime>)
+    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
     target_include_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/include" runtime/include)
     target_compile_definitions(perf_mirror_bench PRIVATE PS3BASE_HAVE_WGPU=1)
     target_link_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/lib")
