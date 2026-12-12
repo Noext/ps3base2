@@ -484,6 +484,38 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\probe_gpu found, GPU probe ARMED (stderr)");
         }
     }
+    /* Per-image session probe, same sentinel mechanism: LocalState\sessionframes
+     * arms session::begin() (frames.bin GFRM1 + frametimeline.csv, one
+     * steady_clock), drops the slow-frame threshold to 33 ms, and forces
+     * critpath OFF (its cost would perturb the gaps it measures). Measurement
+     * only: nothing here touches the render, the chunk size or any binding. */
+    if (writable_dir) {
+        wchar_t sf[1024];
+        swprintf(sf, 1024, L"%ls\\sessionframes", writable_dir);
+        void* h = CreateFileW(sf, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            wchar_t sdir[1024];
+            swprintf(sdir, 1024, L"%ls\\session", writable_dir);
+            {
+                char narrow[2048];
+                size_t k = 0;
+                for (; sdir[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(sdir[k]);
+                narrow[k] = 0;
+                SetEnvironmentVariableW(L"GOWA_SESSION", L"1");
+                _putenv_s("GOWA_SESSION", "1");
+                SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
+                _putenv_s("GOWA_SESSION_DIR", narrow);
+            }
+            SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
+            _putenv_s("GOWA_FRAMETIMELINE", "1");
+            SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"33");
+            _putenv_s("GOWA_SLOW_FRAME_MS", "33");
+            SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
+            _putenv_s("GOWA_CRITPATH", "0");
+            say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + slowframe>=33 ms");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
