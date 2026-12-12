@@ -2,7 +2,12 @@
 
 **Objectif unique : AUCUN SPIKE.** Critère de succès unique, route identique
 (`ly-@0.20:62`, marche 60 s) : **images ≥50 ms par minute** et **p99** —
-fps moyen secondaire, jamais critère d'adoption. Référence A fixe =
+fps moyen secondaire, jamais critère d'adoption. **Règle de verdict de la
+nuit (13/12)** : mécanisme d'abord (une session suffit), `max` et `p99.9`
+systématiques, `spikes/min` secondaire, fps hors jugement, exclusion des
+manches à `draws/flip` divergent >12 % (`MECHANISM-VERDICT.md`). Preuves :
+`WTEX-CORRELATION.md` (uploads écartés), `PIPECACHE-MISSES.md` (cache correct
+mais non représentatif : 7 états nouveaux), `PIPECACHE-PERSISTENCE.md`. Référence A fixe =
 `c36ba73b` (= `76ae9448`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`,
 69 076 418 o) ; chaque B = **un levier seul** sur `76ae9448` (jamais base76),
 source `smb:_candidates/gta/<id>.dll` (`smbclient //192.168.100.100/xbox-dev`,
@@ -29,12 +34,13 @@ fps moyen sans baisse des spikes est un échec pour ce plan.**
 - **Restauration `c36ba73b` prouvée** (md5 relu en flux) après chaque manche
   (trap EXIT ; exit 3 = alarme : restaurer à la main, ne pas relancer).
 - **Verdict par image** : `% ≥50 ms`, nombre d'images ≥50 ms, nombre
-  d'images ≥100 ms, `p99`, `max` ; `draws/flip` = contrôle de comparabilité
-  (alerte 25 %, jamais porte).
-- **Seuil d'adoption (recadré)** : **≥50 ms/min ↓ ≥30 % relatif ET p99 ↓**
-  (route identique, dérive A1↔A2 ≤4 %) ; fps moyen rapporté à titre
-  secondaire. Manche de référence >5 % sous la médiane des références
-  connues = alerte, pas effet.
+  d'images ≥100 ms, `p99`, `max`, **`p99.9`** (systématique, nuit 13/12) ;
+  `draws/flip` divergent >12 % entre jumelles = manche exclue du pool
+  (`--exclude`/`--arms`, `MECHANISM-VERDICT.md`).
+- **Seuil d'adoption (recadré nuit)** : **mécanisme d'abord, une session** —
+  Δgap IC95 excluant 0 et |Δ| ≥1 ms/image, `max`/`p99.9` sans régression ;
+  `spikes/min` secondaire, fps jamais critère. Manche de référence >5 % sous
+  la médiane des références connues = alerte, pas effet.
 - Build-id `unversioned` au log = session invalide d'avance (smoke-tester
   avant tout A/B dans ce cas).
 
@@ -76,17 +82,22 @@ l'écrasement, pas de mkdir côté wgpu) — corrigé `b5ec04d4` sur
 `perf/precreate`, absent de `perf-final`. Deux candidates, un seul levier
 par session.
 
-### A1 — `precreate-probe-2021` (cache persistant `LocalState` + préchauffage au chargement)
+### A1 — `pipecache` puis `precreate-walk-0030` (ordre 1, mécanisme confirmé)
 
-Plan PPK2 + mots SPIR-V persistés (`LocalState\wgpu-pipeplan.bin`,
-`shader_cache/wgpu-words.bin`), `precreate_at_load()` en fin d'`init()` hors
-chemin de draw, budget `PS3BASE_PRECREATE_BUDGET_MS` (défaut 2000 ms),
-repli on-demand conservé. Kill-switch `PS3BASE_PRECREATE=0`. **État : bâtie**
-(branche `perf/precreate-probe`, commit `cbca494d` ; DLL NAS
-`_candidates/gta/precreate-probe-2021.dll`, md5 `3395c7362078aae876d88ba1ad8d9538`,
-63 601 664 o) — préflight « strings » seul : **préflight complet exigé avant
-la session** (`dll-preflight.py --profile gta`). Protocole **warmcache**
-obligatoire (deux lancements sans purge entre eux ; l1 amorce, l2 mesurée) :
+`pipecache` : **confirmé** 13/12 (`MECHANISM-VERDICT.md`, session
+`20261213-0016` A1/B1 propre, B2 exclue draws/flip −13,8 %) : Δgap
+**−1,83 ms/image, IC95 [−3,19 ; −0,66] excluant 0** ; `max` 581→180 ms,
+`p99.9` 172→139 ms. Cache correct mais session non représentative :
+`PIPECACHE-MISSES.md` (7 créations B2 = états nouveaux), survie entre boots
+prouvée `PIPECACHE-PERSISTENCE.md`. Même levier, `precreate-walk-0030`
+(branche `perf/precreate-walk`, ~30/41 paires de B2 couvertes, aucune à
+programme nouveau) — réduction attendue, pas 0.
+
+Ancien A1 `precreate-probe-2021` (plan PPK2 + `precreate_at_load()`, kill-switch
+`PS3BASE_PRECREATE=0`, bâtie `cbca494d`, préflight complet exigé) : **remplacé
+par `pipecache`** ci-dessus (même famille, preuve mesurée supérieure).
+Protocole **warmcache** obligatoire (deux lancements sans purge ; l1 amorce,
+l2 mesurée) :
 
 ```sh
 AA_NOISE_FILE=/root/Dev/ps3/xbox-proof/fair-session-aa/aa-noise.json FAIR_VPAD_FILE=/root/Dev/ps3/xbox-proof/vpad-frozen.txt \
@@ -230,7 +241,12 @@ les spikes §2, mais la rafale initiale `wtex` (945, A 40–50 s,
 début de marche (94–108 s = 20 premières secondes, la moitié des spikes).
 Levier : budget cache textures élargi, kill-switch = valeur héritée.
 
-### C1 — `texbudget-2145` (`PS3BASE_WGPU_TEX_BUDGET_MB` 512 → 768)
+### C1 — `texbudget-mech` (ordre 5, conditionnel) — `texbudget-2145` gelée
+
+**Réfutée comme levier spikes** par `WTEX-CORRELATION.md` : uploads écartés
+(83–95 % des ≥50 ms sans upload, r poolé +0,01). Ne lancer que si le compteur
+`evict` bouge effectivement (`texbudget-mech`, branche `perf/texbudget-mech`) ;
+`texbudget-2145` (512→768 Mo) ne sort **pas** sans cette preuve.
 
 `set_tex_budget_default()` pose 768 Mo si la variable n'est pas déjà
 présente ; consommateur `upload_texture()` inchangé. Kill-switch :
@@ -286,7 +302,8 @@ réfutés, pas les spikes mesurés.
 
 `pollless`, `pollonce`, `putspin`, `statememo`, `bindlayout`,
 `clearless`, `ringbatch`, `submitbatch2`, `unifone`, `constmemo`,
-`bindmemo`, `pipememo`, `finishgate`, `fifospin`, `vslots2`, `texmemo2`,
+`bindmemo`, `pipememo`, `finishgate` (hors `finishgate-fix` instrumenté,
+ordre 2), `fifospin`, `vslots2`, `texmemo2`,
 `guestprio`, `procprio`, `fifoaffinity`, `interleave`, `vtxoffload`,
 `chunk*` (chunk0, chunk800 rejeté, chunk1600, chunkbudget, chunks).
 
@@ -321,18 +338,26 @@ lancer dans ce cadre) : `earlypresent`, `sublock`, `ppuprio-posix`,
 uniquement), sondes `frames-timeline-2050`/`frames-hist-2155` (remplacées
 par B1–B3 ci-dessus).
 
-## Ordre d'exécution
+## Ordre d'exécution (réordonné nuit 13/12, preuves réelles)
 
-0. **S0 A/A** `witness-1950` (ci-dessus) — seuil de bruit ≥50 ms/min + p99.
-1. **A1** `precreate-probe-2021` (warmcache, préflight complet d'abord).
-2. **A2** `asyncpipe-posix-2043` — seulement si A1 rejetée, ou en appoint
-   pour les clés jamais vues (smoke-test build-id d'abord).
-3. **B1 → B2 → B3** sondes (une manche chacune, ≤10 min) — cause exacte de
-   la famille 2 ; **B4** construite ensuite sur la cause nommée.
-4. **C1** `texbudget-2145` (ABBA fair, surveillance VRAM).
-5. Re-mesure A de référence ; adoption candidate par candidate sur
-   **≥50 ms/min ↓ et p99 ↓**, route identique. Aucun empilement avant que
-   chaque levier ait son verdict propre.
+0. **S0 A/A** `witness-1950` — seuil de bruit ; verdict nuit ci-dessus
+   (`max`/`p99.9` systématiques, exclusion `draws/flip` >12 %).
+1. **`pipecache`** (confirmé : `max` 581→180, `p99.9` 172→139, Δgap
+   −1,83 ms/image, IC excluant 0) puis **`precreate-walk-0030`** (~30/41
+   paires) — warmcache, `PIPECACHE-MISSES.md` + `PIPECACHE-PERSISTENCE.md`.
+   `precreate-probe`/`asyncpipe` : seulement en appoint si rejet.
+2. **`finishgate-fix` instrumenté** (`waits50`, `wait_ms_max`) — ancien gel
+   levé par l'instrumentation ; sans compteurs, ne pas lancer.
+3. **`gridanchor`/`timeres`** (dérive de grille vblank ; `timeres-2345`,
+   compteur `wake_err_us`).
+4. **`vblanksync`** pour nommer la cause de la famille 2 (sonde GVBS1 ≤10 min).
+5. **`texbudget-mech` seulement si le compteur `evict` bouge** — uploads
+   écartés (`WTEX-CORRELATION.md`) ; `texbudget-2145` gelée hors preuve `evict`.
+
+Retirés de l'ordre actif : tout réfuté (uploads, GC/alloc/I/O, chunk — voir
+`SPIKE-FAMILIES-ALL.md` §Réfutations) ou gelé (section GELÉ). Re-mesure A de
+référence ; adoption candidate par candidate sur le verdict nuit. Aucun
+empilement avant verdict propre par levier.
 
 ## À l'exécution (rappels)
 
