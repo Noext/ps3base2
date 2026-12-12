@@ -23,7 +23,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | dispatché | — |
 | V4 | cache de pipelines D3D12 persistant (si wgpu le permet) | pipecache | dispatché | — |
 | V5 | réduction du `record` (levier médiane) | record | à dispatcher après diagnostic | — |
-| V6 | chunk de submit 400 → 1600 (moins de flushs que V3) | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` build-id `b4d4af04-2026-12-12` (branche `perf/chunk1600`) | à tester |
+| V6 | chunk de submit 400 → 1600 (moins de flushs que V3) | chunk1600 | **DLL prête (rebuild)** `chunk1600-1812` md5 `d806128d2dbf53bf4bf0ac1eb1c34fc3`, 63 578 624 o, build-id `chunk1600-1812`, NAS `_candidates/gta/` (branche `perf/chunk1600`). NB : `chunk1600-1811` (`b4d4af04`, build win32/cache contaminé) crashait au boot — écartée | à tester |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
