@@ -1,7 +1,7 @@
 # V2 — découplage vblank + sonde
 
-Base `76ae9448` (`ece7c9ca` + sonde `c96b3134` corrigée), branche
-`perf/flipdecouple-probe`, build Harbor `flipdecouple-probe-1815`, aucun run.
+Base `76ae9448` (`ece7c9ca` + sonde `08d3889e`), branche
+`perf/flipdecouple-probe`, build Harbor `flipdecouple-probe-1835`, aucun run.
 
 Changement unique : en `GOWA_FPS_UNLOCK=1`, `sleep_until(next_flip)` +
 `flip_done` quittent le thread FIFO pour un thread dédié (file bornée 2,
