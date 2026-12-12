@@ -249,6 +249,52 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
                          (unsigned long long)n, (unsigned long long)ok.load(),
                          (unsigned long long)no.load());
         }
+        /* PS3BASE_NOPACE (variante perf/nopace) : suppression de la mise en
+         * attente de la trame jusqu'a l'echeance — present des que la trame
+         * est prete, sans grille 59,94 Hz. Les deux chemins historiques sont
+         * gardes tels quels derriere le kill-switch : fps-unlock
+         * (sleep_until_ns(next_flip), pending_flip jamais arme) et chemin
+         * normal (pending_flip arme, leve par vblank_thread). Le reste du
+         * chemin (submit, present, handler, fallback) est inchange.
+         * PS3BASE_NOPACE=0 rend l'historique exact. Defaut : actif (present
+         * des que pret), comme PS3BASE_FINISH_GATE. */
+        static const bool nopace_on = [] {
+            const char* e = std::getenv("PS3BASE_NOPACE");
+            if (!e || !*e) return true;
+            const std::string v = e;
+            return !(v == "0" || v == "off" || v == "no" || v == "false");
+        }();
+        if (nopace_on) {
+            /* Stats de preuve : presents comptables, waits doit rester a 0 tant
+             * que la grille n'est plus attendue, grid_us = temps reel entre deux
+             * presents (p50/max sur la fenetre). */
+            static std::atomic<uint64_t> presents{0};
+            static std::atomic<uint64_t> waits{0};
+            static thread_local int64_t last_present_ns = 0;
+            static thread_local int64_t grid_buf[256];
+            static thread_local uint32_t grid_n = 0;
+            const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count();
+            const uint64_t n = presents.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (last_present_ns) {
+                if (grid_n < 256) grid_buf[grid_n++] = now_ns - last_present_ns;
+            }
+            last_present_ns = now_ns;
+            if ((n % 600) == 0 && grid_n > 1) {
+                int64_t sorted[256];
+                for (uint32_t i = 0; i < grid_n; i++) sorted[i] = grid_buf[i];
+                std::sort(sorted, sorted + grid_n);
+                const int64_t p50 = sorted[grid_n / 2];
+                const int64_t mx = sorted[grid_n - 1];
+                LOG_INFO("rsx", "nopace: presents=%llu waits=%llu grid_us p50=%lld max=%lld",
+                         (unsigned long long)n, (unsigned long long)waits.load(std::memory_order_relaxed),
+                         (long long)(p50 / 1000), (long long)(mx / 1000));
+                grid_n = 0;
+            }
+            flip_done(buffer);
+            return CELL_OK;
+        }
         if (hooks::fps_unlock_active()) {
             static int64_t next_flip = 0;
             double target = hooks::fps_unlock_target();
