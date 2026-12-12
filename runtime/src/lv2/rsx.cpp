@@ -311,17 +311,18 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
  * even when it is ~0, so the distribution is real. Cost when unarmed: one
  * branch at entry and exit. */
 struct SemaWaitTimer {
-    std::chrono::steady_clock::time_point t0;
+    bool on = frametimeline::armed();
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
     ~SemaWaitTimer() {
-        frametimeline::add_sema_wait_us(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - t0).count());
+        if (on)
+            frametimeline::add_sema_wait_us(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - t0).count());
     }
 };
 
 void semaphore_wait(uint32_t addr, uint32_t value) {
     SemaWaitTimer _ft;
-    _ft.t0 = std::chrono::steady_clock::now();
     static const uint64_t tdr_us = std::getenv("GOWA_TDR_US") ? std::strtoull(std::getenv("GOWA_TDR_US"), nullptr, 10) : 1000000;
     g_rsx.waiting_addr = addr;
     g_rsx.waiting_value = value;
