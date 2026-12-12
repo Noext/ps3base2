@@ -315,7 +315,11 @@ void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVi
     std::fflush(stderr);
     /* Defined by the DRED patch inside wgpu-native: prints GetDeviceRemovedReason
      * and the DRED breadcrumbs. Looked up at run time, so a wgpu_native.dll without
-     * the patch still works (the line above is then the only trace). */
+     * the patch still works (the line above is then the only trace). The lookup
+     * is a Win32 one; on a POSIX host the DLL is a shared object and this
+     * diagnostic is not built (perf/linux-wgpu: the block used to be compiled
+     * unconditionally and stopped the Linux wgpu build at HMODULE). */
+#if defined(_WIN32)
     static void (*report)(void) = nullptr;
     static bool looked = false;
     if (!looked) {
@@ -324,6 +328,7 @@ void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVi
         if (m) report = reinterpret_cast<void (*)(void)>(GetProcAddress(m, "wgpu_dred_report_lost"));
     }
     if (report) report();
+#endif
 }
 
 void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
@@ -3051,6 +3056,7 @@ bool init(uint32_t width, uint32_t height) {
      * conclure. 148: thread sonde qui re-echantillonne a +2 s/+10 s,
      * journalise le chargement de l API, et liste les CPU sets de CE
      * thread (assignes par le systeme) via GetThreadCpuSetInformation. */
+#if defined(_WIN32)
     {
         typedef BOOL(WINAPI* HasFn)(void);
 #ifdef _WIN32
@@ -3088,6 +3094,11 @@ bool init(uint32_t width, uint32_t height) {
         if (ht) CloseHandle(ht);
 #endif
     }
+#else
+    /* perf/linux-wgpu: the expanded-resources probe is a Win32 diagnostic; on a
+     * POSIX host there is nothing to sample and the block does not compile. */
+    LOG_INFO("wgpu", "mode processus: sonde Windows absente sur cet hote");
+#endif
 
     DeviceResult dr;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
