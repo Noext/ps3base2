@@ -51,7 +51,9 @@
 #include <cstdlib>
 #include <vector>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <set>
 
@@ -224,8 +226,41 @@ struct Device {
         float depth_bias_slope = 0.0f;
         uint32_t cw = 0;
         uint32_t inputs = 0;
-        bool operator<(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
-        bool operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
+        /* Zero the tail padding [92,96) so the pipeplan file is deterministic
+         * (and any memcmp-based order is stable). Fields end at inputs [88,92);
+         * sizeof is 96 for 8-byte alignment. */
+        void canon_padding() {
+            unsigned char* p = reinterpret_cast<unsigned char*>(this);
+            std::memset(p + 92, 0, sizeof *this - 92);
+        }
+        /* Field-by-field equality, NEVER memcmp over the whole struct: the
+         * tail padding above is unspecified, and `PipeKey k{}` does NOT
+         * reliably zero it -- g++ memsets padding for {}, clang leaves stack
+         * bytes in it (measured: the clang sandbox pipeplan file carried 12
+         * distinct garbage paddings, 556 of 624 records field-duplicates
+         * differing only there). operator< compares canonical copies, so map
+         * equivalence (a<b and b<a both false) coincides with == below on
+         * every key that can exist (depth_bias_slope is canonicalised to
+         * +0.0f before storing, see pipeline_for). */
+        bool operator<(const PipeKey& o) const {
+            PipeKey a = *this, b = o;
+            a.canon_padding();
+            b.canon_padding();
+            return std::memcmp(&a, &b, sizeof *this) < 0;
+        }
+        bool operator==(const PipeKey& o) const {
+            return vs == o.vs && fs == o.fs &&
+                   color_format == o.color_format && depth_format == o.depth_format &&
+                   topology == o.topology && cull == o.cull &&
+                   blend_enable == o.blend_enable && sfactor == o.sfactor &&
+                   dfactor == o.dfactor && equation == o.equation &&
+                   sfactor_alpha == o.sfactor_alpha && dfactor_alpha == o.dfactor_alpha &&
+                   equation_alpha == o.equation_alpha && write_mask == o.write_mask &&
+                   depth_test == o.depth_test && depth_write == o.depth_write &&
+                   depth_compare == o.depth_compare && depth_bias == o.depth_bias &&
+                   depth_bias_slope == o.depth_bias_slope && cw == o.cw &&
+                   inputs == o.inputs;
+        }
     };
     std::map<PipeKey, WGPURenderPipeline> pipelines;
     /* 0.8.201.0 MEMO DERNIER PIPELINE: les draws consecutifs reutilisent
@@ -1102,6 +1137,21 @@ void end_pass() {
 std::vector<Device::PipeKey> g_pipeplan;
 bool g_pipeplan_dirty = false;
 
+/* The shader directory is created by shader_compiler.cpp (glslang) and by the
+ * Vulkan pipeline-cache saver, never by this backend before now: on a first
+ * run or a clean LocalState, `shader_cache/` may not exist when the first
+ * pipeline is created, and the old `fopen(".../wgpu-pipeplan.tmp", "wb")`
+ * returned null with no log -- the plan stayed at 0 keys forever and nobody
+ * could tell why. Create it here, and LOG the failure. */
+void pipeplan_ensure_dir() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    std::error_code ec;
+    std::filesystem::create_directories("shader_cache", ec);
+    if (ec) LOG_WARN("wgpu", "pipeplan: cannot create shader_cache (%s)", ec.message().c_str());
+}
+
 void pipeplan_load() {
     static bool once = false;
     if (once) return;
@@ -1122,6 +1172,24 @@ void pipeplan_load() {
     const size_t got = std::fread(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
     std::fclose(f);
     g_pipeplan.resize(got);
+    /* Canonicalise + dedup field-duplicates (old clang builds persisted
+     * garbage tail padding; memcmp-equality saw them as distinct keys). */
+    for (Device::PipeKey& k : g_pipeplan) k.canon_padding();
+    {
+        std::vector<Device::PipeKey> uniq;
+        uniq.reserve(g_pipeplan.size());
+        for (const Device::PipeKey& k : g_pipeplan) {
+            bool dup = false;
+            for (const Device::PipeKey& o : uniq) if (o == k) { dup = true; break; }
+            if (!dup) uniq.push_back(k);
+        }
+        if (uniq.size() != g_pipeplan.size())
+            LOG_INFO("wgpu", "pipeplan: %zu duplicate-padding records dropped", g_pipeplan.size() - uniq.size());
+        g_pipeplan.swap(uniq);
+    }
+    /* A dirty plan file read back at load is rewritten canonical on the next
+     * tick (drop the duplicates). */
+    g_pipeplan_dirty = true;
     LOG_INFO("wgpu", "pipeplan: %zu keys loaded from the previous run", g_pipeplan.size());
 }
 
@@ -1131,7 +1199,9 @@ void pipeplan_add(const Device::PipeKey& k) {
     pipeplan_load();
     for (const Device::PipeKey& o : g_pipeplan)
         if (o == k) return;
-    g_pipeplan.push_back(k);
+    Device::PipeKey c = k;
+    c.canon_padding();
+    g_pipeplan.push_back(c);
     g_pipeplan_dirty = true;
     /* The console kills the process; a plan written only at static destruction
      * would never exist and the second run could never be measured. One write
@@ -1147,8 +1217,12 @@ void pipeplan_save() {
      * cette ecriture doit survivre. */
     const char* kTmp = "shader_cache/wgpu-pipeplan.tmp";
     const char* kBin = "shader_cache/wgpu-pipeplan.bin";
+    pipeplan_ensure_dir();
     std::FILE* f = std::fopen(kTmp, "wb");
-    if (!f) return;
+    if (!f) {
+        LOG_WARN("wgpu", "pipeplan: write failed: cannot open %s", kTmp);
+        return;
+    }
     const uint32_t n = uint32_t(g_pipeplan.size());
     const uint32_t rec = sizeof(Device::PipeKey);
     bool ok = std::fwrite("PPK2", 1, 4, f) == 4 &&
@@ -1156,8 +1230,30 @@ void pipeplan_save() {
               std::fwrite(&rec, sizeof rec, 1, f) == 1 &&
               std::fwrite(g_pipeplan.data(), sizeof(Device::PipeKey), n, f) == n;
     ok = (std::fclose(f) == 0) && ok;
-    if (!ok) { std::remove(kTmp); return; }
-    if (std::rename(kTmp, kBin) != 0) { std::remove(kTmp); return; }
+    if (!ok) {
+        LOG_WARN("wgpu", "pipeplan: write failed: short write to %s", kTmp);
+        std::remove(kTmp);
+        return;
+    }
+    /* std::rename (CRT Windows) refuses to OVERWRITE an existing destination:
+     * once wgpu-pipeplan.bin existed, every later save failed silently and the
+     * plan stayed frozen at its first write ("1 keys loaded" forever while ~100
+     * pipelines were created). std::filesystem::rename replaces, like the
+     * shader-cache writes elsewhere in this codebase. Fallback: remove the
+     * target and retry; LOG either way -- a silent save is how this went
+     * unnoticed for months. */
+    std::error_code ec;
+    std::filesystem::rename(kTmp, kBin, ec);
+    if (ec) {
+        std::remove(kBin);
+        ec.clear();
+        std::filesystem::rename(kTmp, kBin, ec);
+    }
+    if (ec) {
+        std::remove(kTmp);
+        LOG_WARN("wgpu", "pipeplan: write failed: %s", ec.message().c_str());
+        return;
+    }
     g_pipeplan_dirty = false;
     LOG_INFO("wgpu", "pipeplan: %u keys written for the next run", n);
 }
@@ -1167,6 +1263,111 @@ void pipeplan_save() {
  * Une copie par hash, prise au premier usage, suffit (les mots sont petits
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
+
+/* Persistent SPIR-V words by PROGRAM hash (the PipeKey half), so the
+ * pre-creation pass can create modules and pipelines at device init WITHOUT
+ * any draw -- which is the whole point: the spikes are the first-use creations
+ * on the RSX thread (median 139-144 ms, max ~700 ms; 59/61 shader dumps within
+ * +-1.5 s of a >=100 ms draw). The shader_compiler cache is keyed by GLSL
+ * source, not by program hash, so it cannot be looked up from a PipeKey alone;
+ * these words are the in-draw `spirv_wgpu` vectors, persisted once per program.
+ *
+ * File format: "PPW1", u32 count, then per entry: char stage ('V'/'F'),
+ * u64 program hash, u32 word count, u32 words. Recorded at first use inside
+ * pipeline_for (bounded to the draws already existing), never rewritten.
+ * Failure to open/write is LOGGED, never silent. */
+bool precreate_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_PRECREATE");
+        const bool v = !(e && e[0] == '0');
+        LOG_INFO("wgpu", "precreate: %s (PS3BASE_PRECREATE=%s)", v ? "on" : "OFF",
+                 e ? e : "(unset)");
+        return v;
+    }();
+    return on;
+}
+
+/* File format (append-only, no header to maintain across runs):
+ *   "PPW1" (written once when the file is created), then a stream of records:
+ *   u8 stage ('V'/'F'), u64 program hash, u32 word count, u32 words.
+ * Loaded by walking records to EOF; a truncated record stops the walk and the
+ * already-read entries are kept. Appended at first use of each program, and
+ * only once: a program never changes its SPIR-V within a run, and across runs
+ * the first record wins (the load keeps the first entry per hash). */
+bool precreate_load_words() {
+    static bool once = false;
+    if (once) return true;
+    once = true;
+    std::FILE* f = std::fopen("shader_cache/wgpu-words.bin", "rb");
+    if (!f) { LOG_INFO("wgpu", "precreate: no saved SPIR-V words yet"); return false; }
+    char magic[4] = {};
+    if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "PPW1", 4) != 0) {
+        std::fclose(f);
+        LOG_WARN("wgpu", "precreate: words file has bad magic, ignored");
+        return false;
+    }
+    size_t loaded = 0;
+    for (;;) {
+        char stage = 0;
+        uint64_t hash = 0;
+        uint32_t wc = 0;
+        if (std::fgetc(f) == EOF) break;  /* clean EOF at a record boundary */
+        std::fseek(f, -1, SEEK_CUR);
+        if (std::fread(&stage, 1, 1, f) != 1 || std::fread(&hash, sizeof hash, 1, f) != 1 ||
+            std::fread(&wc, sizeof wc, 1, f) != 1 || wc > (8u << 20)) {
+            LOG_WARN("wgpu", "precreate: words record %zu truncated, keeping %zu", loaded, loaded);
+            break;
+        }
+        std::vector<uint32_t> words(wc);
+        if (wc && std::fread(words.data(), sizeof(uint32_t), wc, f) != wc) {
+            LOG_WARN("wgpu", "precreate: words record %zu short, keeping %zu", loaded, loaded);
+            break;
+        }
+        if (words.empty() || words[0] != 0x07230203u ||
+            (stage != 'V' && stage != 'F')) {
+            LOG_WARN("wgpu", "precreate: words record %zu invalid, keeping %zu", loaded, loaded);
+            break;
+        }
+        std::map<uint64_t, std::vector<uint32_t>>& dst = stage == 'V' ? g_vs_words : g_fs_words;
+        if (!dst.count(hash)) dst[hash] = std::move(words);  /* first record wins */
+        ++loaded;
+    }
+    std::fclose(f);
+    LOG_INFO("wgpu", "precreate: %zu SPIR-V word records loaded (vs %zu fs %zu)", loaded,
+             g_vs_words.size(), g_fs_words.size());
+    return true;
+}
+
+/* Append one program's words at its first use. `fresh` is the caller saying
+ * this hash was not in the in-memory map before this draw; the file append
+ * happens only then, so each program is written once per lifetime of the
+ * file. Returns true when the record was appended. */
+bool precreate_append_words(char stage, uint64_t hash, const uint32_t* words, size_t count) {
+    if (!words || !count) return false;
+    pipeplan_ensure_dir();
+    /* Create the file with its magic on first append. */
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists("shader_cache/wgpu-words.bin", ec)) {
+            std::FILE* cf = std::fopen("shader_cache/wgpu-words.bin", "wb");
+            if (!cf) {
+                LOG_WARN("wgpu", "precreate: cannot create words file (%s)",
+                         ec.message().c_str());
+                return false;
+            }
+            std::fwrite("PPW1", 1, 4, cf);
+            std::fclose(cf);
+        }
+    }
+    std::FILE* f = std::fopen("shader_cache/wgpu-words.bin", "ab");
+    if (!f) { LOG_WARN("wgpu", "precreate: cannot append words for %016llx", (unsigned long long)hash); return false; }
+    bool ok = std::fwrite(&stage, 1, 1, f) == 1 && std::fwrite(&hash, sizeof hash, 1, f) == 1;
+    const uint32_t wc = uint32_t(count);
+    ok = ok && std::fwrite(&wc, sizeof wc, 1, f) == 1 && std::fwrite(words, sizeof(uint32_t), wc, f) == wc;
+    ok = (std::fclose(f) == 0) && ok;
+    if (!ok) LOG_WARN("wgpu", "precreate: words append failed for %016llx", (unsigned long long)hash);
+    return ok;
+}
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 /* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
  * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
@@ -1240,14 +1441,76 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     return made != 0;
 }
 
+/* Pre-creation pass at load, run once after the device (and pipe_layout) exist
+ * and BEFORE the first guest draw: every plan key that is COMPLETE (both
+ * programs' SPIR-V words known, from the words file or already seen) is
+ * created here, off the RSX thread's draw path. A key is complete exactly
+ * when the plan carries everything a pipeline needs -- the PipeKey IS the
+ * full state (both shader hashes, color/depth formats, topology, cull, front
+ * face, blend blend/depth write/compare/bias/write-mask, vertex inputs) --
+ * plus the two SPIR-V word vectors, which the on-disk words file supplies by
+ * program hash. Anything the plan does not carry must stay on-demand:
+ *   - a program whose words were never recorded (new/changed shader);
+ *   - a key whose bound formats differ from what a pre-pass would guess
+ *     (no pass is bound at init, so pipeline_for stamps the KEY's formats --
+ *     exactly what a later draw in a matching pass will ask for).
+ * Fallback on-demand is untouched: pipeline_for below is the same function,
+ * called with the key's state. No rendering change: pre-creation only builds
+ * the same pipelines earlier. Kill-switch: PS3BASE_PRECREATE=0. */
+void precreate_at_load() {
+    if (!g.ready || !g.device || !g.pipe_layout) return;
+    if (!precreate_enabled()) { LOG_INFO("wgpu", "precreate: disabled by PS3BASE_PRECREATE=0"); return; }
+    pipeplan_load();
+    precreate_load_words();
+    size_t complete = 0, skipped_no_words = 0;
+    uint64_t made = 0;
+    for (const Device::PipeKey& p : g_pipeplan) {
+        if (g.pipelines.count(p)) continue;
+        auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
+        if (vw == g_vs_words.end() || fw == g_fs_words.end()) { skipped_no_words++; continue; }
+        DrawInputs x{};
+        /* No pass is bound at init: pipeline_for stamps the KEY's formats
+         * (in.color_format) when g.bound_* are 0 -- exactly the formats a
+         * later draw in a matching pass asks for. */
+        x.vp_hash = p.vs; x.fp_hash = p.fs;
+        x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
+        x.fs_spirv = fw->second.data(); x.fs_words = fw->second.size();
+        x.color_format = p.color_format; x.depth_format = p.depth_format;
+        x.topology = p.topology; x.cull = p.cull; x.front_face_cw = p.cw != 0;
+        x.blend_enable = p.blend_enable;
+        x.sfactor = p.sfactor; x.dfactor = p.dfactor; x.equation = p.equation;
+        x.sfactor_alpha = p.sfactor_alpha; x.dfactor_alpha = p.dfactor_alpha;
+        x.equation_alpha = p.equation_alpha;
+        x.write_mask = p.write_mask;
+        x.depth_test = p.depth_test != 0; x.depth_write = p.depth_write != 0;
+        x.depth_compare = p.depth_compare;
+        x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
+        x.vertex_inputs = p.inputs;
+        const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
+        pipeline_for(x);
+        if (g_pipe_created.load(std::memory_order_relaxed) > before) { complete++; made++; }
+        else if (g.pipelines.count(p)) complete++;
+    }
+    LOG_INFO("wgpu", "precreate: %llu pipelines created at load, %zu complete keys, %zu "
+                     "skipped (no saved SPIR-V words; created on demand)",
+             (unsigned long long)made, complete, skipped_no_words);
+}
+
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     /* Cache the SPIR-V words the first time this program is seen: the planned
      * pairs are created later from here, when pipeline_for is no longer in the
-     * call. */
-    if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash))
+     * call. First use also APPENDS the words to the persistent file (once per
+     * program per file lifetime), so the next run can pre-create at load. */
+    if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash)) {
         g_vs_words[in.vp_hash].assign(in.vs_spirv, in.vs_spirv + in.vs_words);
-    if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
+        if (precreate_enabled())
+            precreate_append_words('V', in.vp_hash, in.vs_spirv, in.vs_words);
+    }
+    if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash)) {
         g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
+        if (precreate_enabled())
+            precreate_append_words('F', in.fp_hash, in.fs_spirv, in.fs_words);
+    }
 
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
@@ -3212,6 +3475,16 @@ bool init(uint32_t width, uint32_t height) {
 
     g.ready = true;
     start_watchdog();
+    /* Pre-create every complete planned pipeline now, before the first draw:
+     * the device and pipe_layout exist, the plan and the saved SPIR-V words
+     * are on disk, and the RSX thread has not drawn yet. Each key's state
+     * comes from the plan itself (formats, blend, depth, inputs), so no pass
+     * needs to be bound and nothing is guessed. Runs on the init caller, not
+     * a wgpu thread: a background thread would need its own device-poll discipline
+     * (wgpuDevicePoll is not documented thread-safe against the draw path), and
+     * the init caller is exactly the off-draw-path moment the spikes need.
+     * PS3BASE_PRECREATE=0 disables it; pipeline_for stays the on-demand path. */
+    precreate_at_load();
     /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
      * full-screen triangle. If the target becomes non-black, the pipeline and
      * the draw path are fine and any black image comes from the game data. */
