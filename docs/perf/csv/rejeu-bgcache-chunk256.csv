@@ -1,0 +1,4 @@
+rep,frames,draws,draw_us_total,us_per_draw_p50,us_per_draw_p95,stage_draw_us,stage_pre_us,stage_bind_us,stage_uniform_us,stage_units_us,stage_upload_us,stage_key_us,stage_set_us,stage_present_us
+0,4,3470,130050.4,10.191,23.286,36.005,0.151,5.839,3.190,4.410,0.014,0.255,0.036,0.877
+1,4,3470,97377.6,9.811,21.562,26.021,0.149,5.899,3.173,4.342,0.015,0.429,0.017,1.456
+2,4,3470,92200.4,9.714,21.504,24.745,0.141,5.620,3.082,4.270,0.016,0.237,0.012,1.225

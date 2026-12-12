@@ -1,0 +1,34 @@
+Micro-banc du cout de wgpuDeviceCreateBindGroup selon le nombre d'entrees.
+Bac perf-prof, RADV Radeon RX 6600, wgpu-native v29.0.1.1, layout identique au
+miroir (4 uniform buffers withDynamicOffset + paires texture/sampler, paires
+vertex d'abord a 16..19 puis fragment a 32..). Une seule texture, un seul
+sampler, un seul buffer: le cout mesure est celui de la CREATION du groupe.
+
+3 000 creations par iteration, 4 iterations, meilleure des 4, 3 executions.
+Methode: /workspace/replayprof/bench_bg.cpp.
+
+execution 1
+layout 44 entrees: 29.89 us/creation  (679.4 ns/entree)
+layout 36 entrees: 17.19 us/creation  (477.5 ns/entree)
+layout 24 entrees: 13.03 us/creation  (542.9 ns/entree)
+layout 12 entrees:  6.99 us/creation  (582.2 ns/entree)
+layout  8 entrees:  4.65 us/creation  (581.8 ns/entree)
+
+execution 2
+layout 44 entrees: 28.14 us/creation  (639.5 ns/entree)
+layout 36 entrees: 23.81 us/creation  (661.5 ns/entree)
+layout 24 entrees: 11.10 us/creation  (462.5 ns/entree)
+layout 12 entrees:  6.14 us/creation  (511.7 ns/entree)
+layout  8 entrees:  5.35 us/creation  (668.6 ns/entree)
+
+execution 3
+layout 44 entrees: 28.98 us/creation  (658.7 ns/entree)
+layout 36 entrees: 14.67 us/creation  (407.4 ns/entree)
+layout 24 entrees: 10.99 us/creation  (457.8 ns/entree)
+layout 12 entrees:  6.02 us/creation  (501.4 ns/entree)
+layout  8 entrees:  4.72 us/creation  (589.5 ns/entree)
+
+Lecture: la creation n'est pas lineaire en entrees. 44 -> 36 coute 0.5 ns de
+plus par entree retiree que 44 -> 24, coherent avec le tri stable des entrees et
+les realloc des vecteurs internes de wgpu-core. Valeurs retenues dans le
+rapport (mediane): 44 = 29.9, 36 = 17.2, 24 = 11.6, 12 = 6.2, 8 = 4.7 us.

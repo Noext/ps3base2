@@ -1,0 +1,25 @@
+symbol,self_pct,children_pct,note
+gpu::wgpu::replay_capture(char const*),0.06,85.38,programme du rejeu
+gpu::wgpu::draw(gpu::wgpu::DrawInputs const&),1.59,57.05,un draw complet
+gpu::wgpu::bind_for(gpu::wgpu::DrawInputs const&),1.34,45.58,89 pour cent de draw
+wgpuDeviceCreateBindGroup,0.11,34.01,un groupe neuf par draw
+wgpu_core::...::device_create_bind_group,0.17,32.53,entree wgpu-core
+wgpu_core::device::resource::Device::create_bind_group,3.63,29.13,ventilation section 2
+gpu::wgpu::present_frame(),0.00,20.11,finish+submit+releases
+wgpu_core::command::render::encode_render_pass,0.92,8.93,rejeu des 868 draws
+wgpu_hal::vulkan::...::create_bind_group,3.84,8.28,dont DescriptorAllocator 1.72
+alloc::raw_vec::RawVecInner::finish_grow,0.59,8.37,realloc des vecteurs Rust
+realloc,1.80,7.13,allocation par binding
+gpu::wgpu::(anonymous namespace)::ring_upload(...),0.18,5.28,copie sommets+indices
+std::vector<unsigned char>::_M_default_append,0.62,5.18,resize qui zero-remplit (stage)
+Device::create_texture_binding,1.42,5.14,20 appels par draw
+wgpuQueueWriteBuffer,0.00,5.11,flush du tampon stage
+release_frame_buffers,0.06,4.95,destruction des 868 groupes
+cfree,1.16,4.90,liberation
+Device::create_sampler_binding,0.80,2.27,20 appels par draw
+gpu::wgpu::pipeline_for(gpu::wgpu::DrawInputs const&),0.40,2.21,recherche pipeline
+wgpu_core::weak_vec::WeakVec<T>::push,1.21,1.48,allocation wgpu-core
+Device::create_buffer_binding,0.30,1.24,dont hashbrown rehash 0.49
+core::slice::sort::stable::driftsort_main,0.20,1.23,tri des entrees par creation
+wgpuQueueSubmit,0.00,1.31,dont ioctl amdgpu 0.33
+asm_exc_page_fault,0.08,8.83,dont do_anonymous_page 2.89
