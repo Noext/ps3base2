@@ -416,8 +416,12 @@ struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
  * suite de uint64_t construite sur la pile, sans allocation. */
 struct BgKey {
     /* 0.8.303.0 combine-v3/audit perf/mirror e732ac37: 45 + 4 tailles
-     * uniformes (binding a taille exacte, voir bind_for). */
-    uint64_t v[49] = {};
+     * uniformes (binding a taille exacte, voir bind_for).
+     * perf/bindlayout: + 1 mot masque de layout. Borne exacte: 44 entrees
+     * + 4 tailles + ring + masque = 50 ; 56 laisse une marge pour les
+     * extensions futures sans re-ecraser 'n' (deborde de v[49] observe en
+     * legacy a be_n=44: le 50e mot ecrasait le compteur). */
+    uint64_t v[56] = {};
     uint32_t n = 0;
     bool operator<(const BgKey& o) const {
         if (n != o.n) return n < o.n;
@@ -614,6 +618,14 @@ struct Device {
 
     WGPUBindGroupLayout bind_layout = nullptr;
     WGPUPipelineLayout pipe_layout = nullptr;
+    /* perf/bindlayout: variantes de layout par masque de paires declarees
+     * (reflection SPIR-V). Cle = masque 20 bits (4 vertex + 16 fragment).
+     * pipe_layouts caches par masque ; bind_layout (44) reste le legacy. */
+    std::unordered_map<uint32_t, WGPUBindGroupLayout> bind_layouts;
+    std::unordered_map<uint32_t, WGPUPipelineLayout> pipe_layouts;
+    WGPUBindGroupLayout curr_layout = nullptr;
+    uint32_t curr_layout_mask = 0xFFFFFFFFu;
+    uint64_t bg_entries_total = 0, bg_entries_draws = 0, layouts_created = 0;
     /* WebGPU has no sampler-anisotropy FEATURE and no limits entry for it: the
      * descriptor field is always accepted, so the RSX anisotropy level is
      * honoured unconditionally. The flag stays so a backend that grows the
@@ -637,6 +649,11 @@ struct Device {
         float depth_bias_slope = 0.0f;
         uint32_t cw = 0;
         uint32_t inputs = 0;
+        /* perf/bindlayout: masque des paires texture/sampler declarees par les
+         * SPIR-V (reflection, l.2237 sqq). La cle porte le LAYOUT : deux
+         * pipelines de meme etat mais de masques differents utilisent deux
+         * pipe-layouts distincts. 0 = mode legacy (layout unique 44). */
+        uint32_t layout_mask = 0;
         /* Field-by-field, NEVER memcmp over the whole struct: the tail
          * padding (bytes 92..95 here; sizeof is 96 for 8-byte alignment) is
          * unspecified. `PipeKey k{}` does NOT reliably zero it -- measured
@@ -663,7 +680,7 @@ struct Device {
                    depth_test == o.depth_test && depth_write == o.depth_write &&
                    depth_compare == o.depth_compare && depth_bias == o.depth_bias &&
                    depth_bias_slope == o.depth_bias_slope && cw == o.cw &&
-                   inputs == o.inputs;
+                   inputs == o.inputs && layout_mask == o.layout_mask;
         }
         /* Zero the padding bytes so the raw bytes written to the pipeplan
          * file (and any residual memcmp reader) are deterministic. Named-field
@@ -671,7 +688,10 @@ struct Device {
          * offsetof(inputs)+4 (= 92); padding is [92,96). */
         void canon_padding() {
             unsigned char* base = reinterpret_cast<unsigned char*>(this);
-            const size_t payload_end = offsetof(PipeKey, inputs) + sizeof(inputs);
+            /* perf/bindlayout: layout_mask (ajoute apres inputs) est le
+             * dernier champ nomme ; le payload se termine apres lui
+             * (offsetof+4 = 96 = sizeof: plus de padding de queue). */
+            const size_t payload_end = offsetof(PipeKey, layout_mask) + sizeof(layout_mask);
             if (payload_end < sizeof *this)
                 std::memset(base + payload_end, 0, sizeof *this - payload_end);
         }
@@ -2241,6 +2261,24 @@ std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
  * zero-initialised before filling, and the fold reads only named fields), so
  * the same state always folds the same way. The fold is a checksum, not an
  * identity: the stored PipeKey still decides every hit. */
+/* perf/bindlayout (profil-rejeu, rec. 2+3): reflexion SPIR-V minimale des
+ * bindings declares. Pour chaque module (VS puis FS, caches par hash de
+ * programme), collecte les OpDecorate <id> Binding <n> (DecorationBinding
+ * = 33, spirv.hpp:531 ; DecorationDescriptorSet = 34, l.532) sur les
+ * variables OpVariable (59) de classe Uniform (2) / UniformConstant (0)
+ * du groupe 0. Le masque resultant (bits 0..3 = paires vertex 16+t/80+t,
+ * bits 4..19 = paires fragment 32+u/96+u) definit le layout MINIMAL du
+ * draw : 4 uniformes (toujours lus ou mandates) + une paire par bit pose.
+ * Aucune donnee de jeu : seul le SPIR-V que le backend doit honorer.
+ * Illisible (magic, taille, ids hors bornes) -> 0 = repli legacy. */
+uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_stage);
+
+bool layout_variants_on() {
+    /* Defaut ON ; PS3BASE_WGPU_LEGACY_LAYOUT=1 restaure le layout unique. */
+    static const bool on = std::getenv("PS3BASE_WGPU_LEGACY_LAYOUT") == nullptr;
+    return on;
+}
+
 uint64_t fold_pipe_key(const Device::PipeKey& k);
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 /* combine-v3 fix (cause racine de la regression) : la pre-creation n'est PLUS
@@ -2295,6 +2333,9 @@ bool precreate_drain_one() {
         x.depth_compare = p.depth_compare;
         x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
         x.vertex_inputs = p.inputs;
+        /* perf/bindlayout: aucun champ DrawInputs ne porte le masque
+         * reflechi ; pipeline_for le recalcule depuis les mots SPIR-V
+         * caches (g_vs_words/g_fs_words), comme pour un draw reel. */
         g_pipe_warming.store(true, std::memory_order_relaxed);
         const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
         pipeline_for(x);
@@ -2307,6 +2348,146 @@ bool precreate_drain_one() {
         return made != 0;
     }
     return false;
+}
+
+uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_stage) {
+    if (!spv || words < 5 || spv[0] != 0x07230203u) return 0;
+    const uint32_t bound = spv[3];
+    if (bound == 0 || bound > (1u << 24)) return 0;
+    /* Deux passes : OpDecorate precede OpVariable dans le flux glslang, un
+     * seul passage manquerait les decorations. Ids < bound exiges. */
+    std::unordered_map<uint32_t, uint32_t> var_bind;
+    /* SPIR-V: bits 0..15 = opcode, bits 16..31 = word count (inverse de
+     * l'ordre intuitif -- un premier jet les lisait a l'envers et le
+     * parcours cassait au premier mot, masque toujours nul). */
+    for (size_t i = 5; i < words; ) {
+        const uint32_t op = spv[i] & 0xFFFFu, wc = (spv[i] >> 16) & 0xFFFFu;
+        if (wc == 0 || i + wc > words) break;
+        if (op == 71 && wc >= 4) {  /* OpDecorate <id> <deco> <operande...> */
+            const uint32_t id = spv[i + 1], deco = spv[i + 2];
+            if (id < bound) {
+                if (deco == 33) var_bind[id] = spv[i + 3];  /* Binding = 33 (spirv.hpp:531) */
+                else if (deco == 34 && spv[i + 3] != 0) var_bind[id] = 0xFFFFFFFEu;  /* DescriptorSet = 34 */
+            }
+        }
+        i += wc;
+    }
+    for (size_t i = 5; i < words; ) {
+        const uint32_t op = spv[i] & 0xFFFFu, wc = (spv[i] >> 16) & 0xFFFFu;
+        if (wc == 0 || i + wc > words) break;
+        if (op == 59 && wc >= 4) {  /* OpVariable <type> <id> <storage> [<init>] */
+            const uint32_t id = spv[i + 2], sc = spv[i + 3];
+            if (id < bound && sc != 0 && sc != 2) {
+                auto it = var_bind.find(id);
+                if (it != var_bind.end()) it->second = 0xFFFFFFFEu;  /* hors Uniform/UniformConstant */
+            }
+        }
+        i += wc;
+    }
+    uint32_t mask = 0;
+    for (const auto& kv : var_bind) {
+        const uint32_t b = kv.second;
+        if (b == 0xFFFFFFFFu || b == 0xFFFFFFFEu) continue;
+        if (vertex_stage) {
+            if (b >= 16 && b < 20) mask |= 1u << (b - 16);
+            else if (b >= 80 && b < 84) mask |= 1u << (b - 80);
+        } else {
+            if (b >= 32 && b < 48) mask |= 1u << (4 + (b - 32));
+            else if (b >= 96 && b < 112) mask |= 1u << (4 + (b - 96));
+        }
+    }
+    return mask;
+}
+
+/* perf/bindlayout: pose le layout courant du draw (appele sur TOUT chemin
+ * de pipeline_for : hits memo/table ET creation). Sans cela, bind_for
+ * heriterait du masque du draw precedent create. Legacy (env / masque nul
+ * apres creation d'une variante refusee) : layout unique 44. */
+/* perf/bindlayout: compteurs du banc (deplaces ici : make_mask_layouts les
+ * incremente, definition plus bas dans le fichier). */
+/* perf/bindlayout: compteurs declares pres de make_mask_layouts (plus haut). */
+
+/* perf/bindlayout: definition plus bas (apres reflected_layout_mask). */
+std::atomic<uint64_t> bg_layout_entries_created{0}, mask_layout_created_total{0};
+
+void make_mask_layouts(uint32_t mask, WGPUBindGroupLayout& bl_out, WGPUPipelineLayout& pl_out);
+
+void set_curr_layout(uint32_t mask) {
+    if (!layout_variants_on() || mask == 0) {
+        g.curr_layout = g.bind_layout;
+        g.curr_layout_mask = 0;
+        return;
+    }
+    WGPUBindGroupLayout bl_tmp = nullptr;
+    WGPUPipelineLayout pl_tmp = nullptr;
+    make_mask_layouts(mask, bl_tmp, pl_tmp);
+    g.curr_layout = bl_tmp;
+    g.curr_layout_mask = (bl_tmp && bl_tmp != g.bind_layout) ? mask : 0;
+}
+
+/* perf/bindlayout: layout + pipeline-layout d'une variante (masque reflechi).
+ * Entrees identiques au legacy (init()): binding 0..3 uniforms (visibilite
+ * et hasDynamicOffset inchanges), puis une paire texture/sampler par bit
+ * du masque, dimension 1D pour l'unite fragment 7 comme le legacy.
+ * Cree une fois par masque, cache dans Device. */
+void make_mask_layouts(uint32_t mask, WGPUBindGroupLayout& bl_out, WGPUPipelineLayout& pl_out) {
+    auto bit = g.bind_layouts.find(mask);
+    if (bit != g.bind_layouts.end()) {
+        bl_out = bit->second;
+        pl_out = g.pipe_layouts[mask];
+        return;
+    }
+    std::vector<WGPUBindGroupLayoutEntry> entries;
+    for (uint32_t i = 0; i < 4; i++) {
+        WGPUBindGroupLayoutEntry e = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+        e.binding = i;
+        e.visibility = i < 2 ? WGPUShaderStage_Vertex : WGPUShaderStage_Fragment;
+        e.buffer.type = WGPUBufferBindingType_Uniform;
+        if (bg_cache_enabled()) e.buffer.hasDynamicOffset = true;
+        entries.push_back(e);
+    }
+    for (uint32_t p = 0; p < 20; p++) {
+        if (!(mask & (1u << p))) continue;
+        const bool vert = p < 4;
+        const uint32_t unit = vert ? p : p - 4;
+        const uint32_t tb = vert ? 16 + unit : 32 + unit;
+        WGPUBindGroupLayoutEntry t = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+        t.binding = tb;
+        t.visibility = vert ? WGPUShaderStage_Vertex : WGPUShaderStage_Fragment;
+        t.texture.sampleType = WGPUTextureSampleType_Float;
+        t.texture.viewDimension = (!vert && unit == 7) ? WGPUTextureViewDimension_1D : WGPUTextureViewDimension_2D;
+        entries.push_back(t);
+        WGPUBindGroupLayoutEntry sm = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+        sm.binding = tb + 64;
+        sm.visibility = vert ? WGPUShaderStage_Vertex : WGPUShaderStage_Fragment;
+        sm.sampler.type = WGPUSamplerBindingType_Filtering;
+        entries.push_back(sm);
+    }
+    WGPUBindGroupLayoutDescriptor bl = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    bl.entryCount = uint32_t(entries.size());
+    bl.entries = entries.data();
+    WGPUBindGroupLayout blh = wgpuDeviceCreateBindGroupLayout(g.device, &bl);
+    WGPUPipelineLayout plh = nullptr;
+    if (blh) {
+        WGPUPipelineLayoutDescriptor pl = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+        pl.bindGroupLayoutCount = 1;
+        pl.bindGroupLayouts = &blh;
+        plh = wgpuDeviceCreatePipelineLayout(g.device, &pl);
+    }
+    if (!blh || !plh) {
+        if (blh) wgpuBindGroupLayoutRelease(blh);
+        LOG_WARN("wgpu", "bindlayout: variante masque 0x%x refusee, repli legacy 44", mask);
+        bl_out = g.bind_layout;
+        pl_out = g.pipe_layout;
+        return;
+    }
+    g.bind_layouts[mask] = blh;
+    g.pipe_layouts[mask] = plh;
+    g.layouts_created++;
+    mask_layout_created_total.fetch_add(1, std::memory_order_relaxed);
+    bg_layout_entries_created.fetch_add(uint64_t(entries.size()), std::memory_order_relaxed);
+    bl_out = blh;
+    pl_out = plh;
 }
 
 uint64_t fold_pipe_key(const Device::PipeKey& k) {
@@ -2330,7 +2511,7 @@ uint64_t fold_pipe_key(const Device::PipeKey& k) {
     uint64_t l3 = mix64(0x13198A2E03707344ull ^ pack4(k.blend_enable, k.sfactor, k.dfactor, k.equation));
     uint64_t l4 = mix64(0xA4093822299F31D0ull ^ pack4(k.sfactor_alpha, k.dfactor_alpha, k.equation_alpha, k.write_mask));
     uint64_t l5 = mix64(0x082EFA98EC4E6C89ull ^ pack4(k.depth_test, k.depth_write, k.depth_compare, k.cw) ^
-                        (uint64_t(k.inputs) << 32));
+                        (uint64_t(k.inputs) << 32) ^ mix64(uint64_t(k.layout_mask) + 0x9E3779B97F4A7C15ull));
     uint64_t l6 = mix64(0x452821E638D01377ull ^ uint64_t(uint32_t(k.depth_bias)) ^
                         (uint64_t(slope_bits) << 32));
     return mix64(l0 ^ l1 ^ l2 ^ l3 ^ l4 ^ l5 ^ l6);
@@ -2386,6 +2567,22 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the pipeline, or the draw is rejected.
      */
     k.inputs = in.vertex_inputs;
+    /* perf/bindlayout: le masque REFLECHI (SPIR-V de ce draw) entre dans la
+     * cle -- il determine le pipe-layout. En mode legacy (env) il reste 0
+     * et tout se comporte comme avant. Reflexion cachee par hash : un miss
+     * ne paie le scan qu'une fois par programme. */
+    if (layout_variants_on()) {
+        static std::unordered_map<uint64_t, uint32_t> refl_cache;
+        auto refl_of = [&](uint64_t h, const uint32_t* spv, size_t n, bool vert) {
+            auto it = refl_cache.find(h);
+            if (it != refl_cache.end()) return it->second;
+            uint32_t m = reflected_layout_mask(spv, n, vert);
+            refl_cache[h] = m;
+            return m;
+        };
+        k.layout_mask = refl_of(in.vp_hash, in.vs_spirv, in.vs_words, true)
+                      | refl_of(in.fp_hash, in.fs_spirv, in.fs_words, false);
+    }
     const uint64_t folded = fold_pipe_key(k);
     /* Memo 0.8.201.0, now revalidated: a memo hit is only trusted when the
      * table still holds exactly this key for the remembered pipeline, so a
@@ -2399,12 +2596,15 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         auto mit = g.pipelines.find(mfold);
         return mit != g.pipelines.end() && mit->second.pipe == mp && mit->second.key == k;
     };
-    if (g.pipe_memo && g.pipe_memo_fold == folded && g.pipe_memo_key == k && memo_valid(g.pipe_memo_fold, g.pipe_memo))
+    if (g.pipe_memo && g.pipe_memo_fold == folded && g.pipe_memo_key == k && memo_valid(g.pipe_memo_fold, g.pipe_memo)) {
+        set_curr_layout(k.layout_mask);  /* perf/bindlayout: tout chemin pose le masque */
         return g.pipe_memo;  /* 0.8.201.0 */
+    }
     if (g.pipe_memo2 && g.pipe_memo_fold2 == folded && g.pipe_memo_key2 == k && memo_valid(g.pipe_memo_fold2, g.pipe_memo2)) {
         Device::PipeKey tk = g.pipe_memo_key; WGPURenderPipeline tp = g.pipe_memo; uint64_t tf = g.pipe_memo_fold;
         g.pipe_memo_key = g.pipe_memo_key2; g.pipe_memo = g.pipe_memo2; g.pipe_memo_fold = g.pipe_memo_fold2;
         g.pipe_memo_key2 = tk; g.pipe_memo2 = tp; g.pipe_memo_fold2 = tf;
+        set_curr_layout(k.layout_mask);  /* perf/bindlayout */
         return g.pipe_memo;
     }
     auto pit = g.pipelines.find(folded);
@@ -2423,6 +2623,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         }
         g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo; g.pipe_memo_fold2 = g.pipe_memo_fold;  /* 0.8.201.0 */
         g.pipe_memo_key = k; g.pipe_memo = pit->second.pipe; g.pipe_memo_fold = folded;  /* 0.8.201.0 */
+        set_curr_layout(k.layout_mask);  /* perf/bindlayout */
         return pit->second.pipe;
     }
     if (pit != g.pipelines.end() && !(pit->second.key == k)) {
@@ -2774,7 +2975,22 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     if (std::getenv("PS3BASE_WGPU_NO_BLEND")) ct.blend = nullptr;
 
     WGPURenderPipelineDescriptor rp = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    rp.layout = g.pipe_layout;
+    /* perf/bindlayout: pipe-layout de la variante du masque (legacy si
+     * mode legacy ou masque nul). set_curr_layout pose aussi le layout
+     * courant lu par bind_for ; rp.layout suit le meme aiguillage. */
+    if (layout_variants_on() && k.layout_mask) {
+        WGPUBindGroupLayout bl_tmp = nullptr;
+        WGPUPipelineLayout pl_tmp = nullptr;
+        make_mask_layouts(k.layout_mask, bl_tmp, pl_tmp);
+        rp.layout = pl_tmp;
+        /* Variante refusee (repli legacy) : masque effectif nul. */
+        g.curr_layout = bl_tmp;
+        g.curr_layout_mask = (bl_tmp && bl_tmp != g.bind_layout) ? k.layout_mask : 0;
+    } else {
+        rp.layout = g.pipe_layout;
+        g.curr_layout = g.bind_layout;
+        g.curr_layout_mask = 0;
+    }
     rp.vertex = vstate;
     rp.primitive = ps;
     rp.depthStencil = no_depth ? nullptr : &ds;
@@ -4595,6 +4811,7 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
  * pendant la lecture des compteurs t_bf_*. Celui-ci tourne toujours:
  * les deltas par fenetre donnent les microsecondes par draw sans probe. */
 std::atomic<uint64_t> g_draws_seen{0}, g_bg_memo_hits{0}, g_set_skipped{0};
+/* perf/bindlayout: compteurs du banc (lus par replay_counters). */
 
 bool bind_for(const DrawInputs& in) {
     if (!g.pass) return false;
@@ -5144,7 +5361,16 @@ bool bind_for(const DrawInputs& in) {
          * entries for the FRAGMENT units): indexing 16..19 read past the array and
          * put garbage views in the group. The mirror does not mirror vertex
          * textures, so those slots get the dummy. */
+        /* perf/bindlayout: en variante (masque != 0), seules les paires
+         * DECLAREES par les SPIR-V sont liees -- une entree pour un binding
+         * absent du layout serait invalide, une entree omise pour un
+         * binding present laisserait le groupe incomplet. Le dummy lie
+         * reste identique sur les paires presentes ; les paires absentes
+         * n'etaient lues par aucun shader. En legacy (masque 0), boucle
+         * historique intacte. */
+        const bool use_mask = g.curr_layout_mask != 0;
         for (uint32_t v = 0; v < 4; v++) {
+            if (use_mask && !(g.curr_layout_mask & (1u << v))) continue;
             WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
             te.binding = 16 + v;
             te.textureView = dummy2d;
@@ -5154,7 +5380,10 @@ bool bind_for(const DrawInputs& in) {
             se.sampler = dsampler;
             be_push(se);
         }
-        for (uint32_t tu = 0; tu < 16; tu++) add_pair(32 + tu, tu);
+        for (uint32_t tu = 0; tu < 16; tu++) {
+            if (use_mask && !(g.curr_layout_mask & (1u << (4 + tu)))) continue;
+            add_pair(32 + tu, tu);
+        }
         /* NDC BIND PROBE (log only). The NDC fullscreen quad samples unit 0
          * (fptex 0x1) with omask 0x34020. Print the FINAL view state for
          * unit 0 at this draw's bind, past the first occurrences. */
@@ -5233,6 +5462,10 @@ bool bind_for(const DrawInputs& in) {
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
+        /* perf/bindlayout: entrees du groupe de ce draw (avant tout retour
+         * hit du cache : la moyenne doit compter tous les draws lies). */
+        g.bg_entries_total += be_n;
+        g.bg_entries_draws++;
         if (be_overflow) return false;  /* 0.8.302.0: jamais de cle tronquee ni de groupe invalide */
         BgKey bkey{};
         if (bgc && be_n <= 44) {
@@ -5248,9 +5481,13 @@ bool bind_for(const DrawInputs& in) {
             }
             /* 0.8.303.0: tailles des 4 blocs uniformes dans la cle (binding a
              * taille exacte). Sans elles, un groupe cache declare une taille
-             * qui n est pas celle du draw courant. */
+             * qui n est pas celle du draw courant.
+             * perf/bindlayout: + mot masque de layout (meme jeu de vues, deux
+             * layouts distincts = deux groupes). Borne: v[56] (44+4+1+1=50). */
+            if (bkey.n + 6 > sizeof(bkey.v) / sizeof(bkey.v[0])) return false;
             for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
+            bkey.v[bkey.n++] = uint64_t(g.curr_layout_mask) | (uint64_t(1) << 40);
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             BgCacheEntry* cit = bg_cache_find(bkey);
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
@@ -5283,7 +5520,7 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-        bg.layout = g.bind_layout;
+        bg.layout = g.curr_layout ? g.curr_layout : g.bind_layout;  /* perf/bindlayout: variante courante */
         bg.entryCount = be_n;
         bg.entries = be_buf;
         /* Scoped so a rejection reports WHY instead of aborting on the next
@@ -7301,6 +7538,13 @@ void shutdown() {
     g.pipelines.clear();
     g.pipe_memo = nullptr; g.pipe_memo_fold = 0;  /* 0.8.201.0: memo invalide avec le cache */
     g.pipe_memo2 = nullptr; g.pipe_memo_fold2 = 0;
+    /* perf/bindlayout: layouts de variantes caches par masque. */
+    for (auto& kv : g.pipe_layouts) wgpuPipelineLayoutRelease(kv.second);
+    g.pipe_layouts.clear();
+    for (auto& kv : g.bind_layouts) wgpuBindGroupLayoutRelease(kv.second);
+    g.bind_layouts.clear();
+    g.curr_layout = nullptr;
+    g.curr_layout_mask = 0xFFFFFFFFu;
     for (auto& kv : g.vs_modules) wgpuShaderModuleRelease(kv.second);
     g.vs_modules.clear();
     for (auto& kv : g.fs_modules) wgpuShaderModuleRelease(kv.second);
@@ -7331,7 +7575,7 @@ Stats stats() {
 /* perf-draws: per-stage sums for the capture replay. Same counters the console
  * ledger already prints, exposed so the replay can report a delta per
  * repetition without parsing a log. */
-void replay_counters(uint64_t out[10]) {
+void replay_counters(uint64_t out[15]) {
     if (!out) return;
     out[0] = t_draw_us.load(std::memory_order_relaxed);
     out[1] = t_pre_t0_us.load(std::memory_order_relaxed);
@@ -7343,6 +7587,13 @@ void replay_counters(uint64_t out[10]) {
     out[7] = t_bf_set_us.load(std::memory_order_relaxed);
     out[8] = t_present_us.load(std::memory_order_relaxed);
     out[9] = g_draw_count.load(std::memory_order_relaxed);
+    /* perf/bindlayout: [10] creation bind group, [11] entrees cumulees,
+     * [12] draws lies, [13] variantes creees, [14] entrees creees. */
+    out[10] = t_bg_create_us.load(std::memory_order_relaxed);
+    out[11] = g.bg_entries_total;
+    out[12] = g.bg_entries_draws;
+    out[13] = g.layouts_created;
+    out[14] = bg_layout_entries_created.load(std::memory_order_relaxed);
 }
 
 /* perf/uniform (combine-v2): ns breakdown read by the bench under
