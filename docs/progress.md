@@ -1925,3 +1925,35 @@ en RGBA8Unorm, le direct echantillonne des floats non bornes non quantifies
 — couleur rendue differente par construction hors [0,1]. A reintegrer
 seulement avec vue au format stocke (BGRA8 / sRGB coherent) + readback
 rendu (pas seulement octets source) par format, ou en la limitant a RGBA8.
+
+## perf/callcount -- comptage par appel, par draw et par trame (2026-12-12)
+
+Base `perf/combine-v2` (`aacd4f32`), oriente D3D12 (xbox/VM Windows). Gate
+`PS3BASE_CALL_PERF=1` ; sortie `PS3BASE_CALL_PERF_CSV` (defaut
+`callperf.csv`), une ligne par trame ecrite au bord de `present_frame()` :
+`frame,draws,passes,set_bind,create_bind,set_vb,set_ib,set_pipe,draw_indexed,submit,poll,clear,wtex,wbuf`.
+Les hits/miss/skip de `SetBindGroup`, les hits de `SetPipeline` et les stats
+par draw (somme, max, draws>1) vont sur stderr, pour ne pas changer le format.
+
+Preuve : rejeu reel du backend wgpu (Linux, Vulkan, RTX 4060) d'une capture
+de 1 trame x 40 draws ecrite par `draw_capture.cpp` puis rejouee par
+`replay_capture` (`PS3BASE_DRAW_REPLAY_REPS=1`), avec
+`PS3BASE_WGPU_BG_CACHE=1` :
+
+```
+frame,draws,passes,set_bind,create_bind,set_vb,set_ib,set_pipe,draw_indexed,submit,poll,clear,wtex,wbuf
+0,0,1,0,0,0,0,0,0,1,0,0,0,0
+1,40,1,40,1,40,40,1,40,1,4,0,3,1
+2,0,0,0,0,0,0,0,0,0,0,0,0,0
+3,40,1,40,1,40,40,1,40,1,1,0,0,1
+
+callperf: coherence somme(trames) == globaux au dernier present: OK
+callperf: par draw: set_bind somme 80 max 1 draws>1 0
+```
+
+Sans cache de bind groups : `create_bind` = 40/trame et 0 hit ; avec cache :
+40 -> 1 creation par trame, 78 hits, `set_bind` reste 40 (1/draw), `set_pipe`
+1/draw puis 39 sautes. Sans `PS3BASE_CALL_PERF`, aucun CSV ni ligne
+`callperf` (rejeu identique). Compile-check : `clang++ -std=c++20
+-fsyntax-only -DPS3BASE_HAVE_WGPU=1` + link et rejeu ci-dessus ; pas de build
+complet (`out/ppu` absent).

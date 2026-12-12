@@ -109,6 +109,279 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
 
+/* perf/callcount: COMPTAGE PAR APPEL, PAR DRAW ET PAR TRAME, oriente D3D12.
+ *
+ * Sur Xbox et sur la VM Windows chaque appel wgpu devient un appel D3D12
+ * paravirtualise, alors qu'il est bon marche sur Vulkan : ce que l'on veut
+ * mesurer, c'est le NOMBRE d'appels, pas leur temps CPU hote. Les compteurs
+ * 0.8.151 ci-dessus sont agreges par fenetre de 5000 draws et ne disent rien
+ * d'un draw ni d'une trame ; ceux-ci sont incrementes aux sites d'emission
+ * reels, lus en delta autour de draw() (par draw) et au bord de trame (par
+ * trame).
+ *
+ * Gate: PS3BASE_CALL_PERF=1. Sans la variable, chaque site chaud ne paie
+ * qu'une branche statique (call_perf_on est un const bool non mutable), donc
+ * le chemin par defaut est inchange.
+ *
+ * Sortie: PS3BASE_CALL_PERF_CSV (defaut callperf.csv), une ligne par trame,
+ * en-tete exacte:
+ *   frame,draws,passes,set_bind,create_bind,set_vb,set_ib,set_pipe,
+ *   draw_indexed,submit,poll,clear,wtex,wbuf
+ * hits/miss/skip de SetBindGroup, hits de SetPipeline et les statistiques
+ * par draw vont sur stderr (fin de run, et toutes les 100 trames) pour ne pas
+ * changer le format du CSV. */
+std::atomic<uint64_t> c_set_bind{0}, c_set_bind_hit{0}, c_set_bind_miss{0}, c_set_bind_skip{0};
+std::atomic<uint64_t> c_set_pipe{0}, c_set_pipe_hit{0};
+std::atomic<uint64_t> c_set_vb{0}, c_set_ib{0}, c_begin_pass{0}, c_end_pass{0};
+std::atomic<uint64_t> c_clear{0}, c_draw_indexed{0}, c_draw_calls{0};
+static const bool call_perf_on = std::getenv("PS3BASE_CALL_PERF") != nullptr;
+/* Les compteurs 0.8.151 existent deja et alimentent le CSV: ils doivent
+ * tourner sous PERF comme sous COUNTERS, sans second site d'increment. */
+static const bool call_any_on = call_counters_on || call_perf_on;
+
+namespace {
+
+/* Instantane des compteurs qui composent une ligne de CSV. */
+struct CallPerfSnap {
+    uint64_t set_bind, create_bind, set_vb, set_ib, set_pipe, begin_pass, end_pass,
+             draw_indexed, submit, poll, clear, wtex, wbuf;
+};
+
+inline CallPerfSnap call_perf_snap() {
+    CallPerfSnap s;
+    s.set_bind     = c_set_bind.load(std::memory_order_relaxed);
+    s.create_bind  = c_bgcrea.load(std::memory_order_relaxed);
+    s.set_vb       = c_set_vb.load(std::memory_order_relaxed);
+    s.set_ib       = c_set_ib.load(std::memory_order_relaxed);
+    s.set_pipe     = c_set_pipe.load(std::memory_order_relaxed);
+    s.begin_pass   = c_begin_pass.load(std::memory_order_relaxed);
+    s.end_pass     = c_end_pass.load(std::memory_order_relaxed);
+    s.draw_indexed = c_draw_indexed.load(std::memory_order_relaxed);
+    s.submit       = c_submit.load(std::memory_order_relaxed);
+    s.poll         = c_poll.load(std::memory_order_relaxed);
+    s.clear        = c_clear.load(std::memory_order_relaxed);
+    s.wtex         = c_wtex.load(std::memory_order_relaxed);
+    s.wbuf         = c_wbuf.load(std::memory_order_relaxed);
+    return s;
+}
+inline CallPerfSnap call_perf_delta(const CallPerfSnap& a, const CallPerfSnap& b) {
+    CallPerfSnap d;
+    d.set_bind     = b.set_bind - a.set_bind;
+    d.create_bind  = b.create_bind - a.create_bind;
+    d.set_vb       = b.set_vb - a.set_vb;
+    d.set_ib       = b.set_ib - a.set_ib;
+    d.set_pipe     = b.set_pipe - a.set_pipe;
+    d.begin_pass   = b.begin_pass - a.begin_pass;
+    d.end_pass     = b.end_pass - a.end_pass;
+    d.draw_indexed = b.draw_indexed - a.draw_indexed;
+    d.submit       = b.submit - a.submit;
+    d.poll         = b.poll - a.poll;
+    d.clear        = b.clear - a.clear;
+    d.wtex         = b.wtex - a.wtex;
+    d.wbuf         = b.wbuf - a.wbuf;
+    return d;
+}
+inline void call_perf_mul_add(CallPerfSnap& a, const CallPerfSnap& d) {
+    a.set_bind += d.set_bind; a.create_bind += d.create_bind; a.set_vb += d.set_vb;
+    a.set_ib += d.set_ib; a.set_pipe += d.set_pipe; a.begin_pass += d.begin_pass;
+    a.end_pass += d.end_pass; a.draw_indexed += d.draw_indexed; a.submit += d.submit;
+    a.poll += d.poll; a.clear += d.clear; a.wtex += d.wtex; a.wbuf += d.wbuf;
+}
+inline void call_perf_max(std::atomic<uint64_t>& m, uint64_t v) {
+    uint64_t c = m.load(std::memory_order_relaxed);
+    while (v > c && !m.compare_exchange_weak(c, v, std::memory_order_relaxed)) {}
+}
+
+/* Statistiques PAR DRAW (delta autour de draw()), atomiques: draw et
+ * present_frame peuvent etre sur deux fils. */
+std::atomic<uint64_t> g_cp_pd_draws{0}, g_cp_pd_bind_sum{0}, g_cp_pd_bind_max{0}, g_cp_pd_bind_gt1{0};
+std::atomic<uint64_t> g_cp_pd_create_sum{0}, g_cp_pd_pipe_sum{0}, g_cp_pd_pipe_max{0};
+std::atomic<uint64_t> g_cp_pd_vb_sum{0}, g_cp_pd_vb_max{0}, g_cp_pd_drawidx_sum{0};
+
+/* Etat de la fenetre de trame; seuls end_frame() et le rapport final y
+ * touchent, sur le fil qui presente. */
+struct CallPerfState {
+    bool started = false;
+    bool csv_tried = false;
+    bool reported = false;
+    FILE* csv = nullptr;
+    uint64_t frames = 0;
+    uint64_t prev_draws = 0;
+    uint64_t prev_hit = 0, prev_miss = 0, prev_skip = 0, prev_pipe_hit = 0;
+    CallPerfSnap prev{};
+    CallPerfSnap last{};  /* globaux au dernier bord de trame */
+    CallPerfSnap sum{};   /* somme des deltas de trame, pour la coherence */
+};
+CallPerfState g_cp;
+
+void call_perf_report() {
+    if (!call_perf_on || g_cp.reported) return;
+    g_cp.reported = true;
+    if (g_cp.csv) { std::fflush(g_cp.csv); std::fclose(g_cp.csv); g_cp.csv = nullptr; }
+    const CallPerfSnap now = call_perf_snap();
+    const uint64_t hit = c_set_bind_hit.load(std::memory_order_relaxed);
+    const uint64_t miss = c_set_bind_miss.load(std::memory_order_relaxed);
+    const uint64_t skip = c_set_bind_skip.load(std::memory_order_relaxed);
+    const uint64_t phit = c_set_pipe_hit.load(std::memory_order_relaxed);
+    const uint64_t draws = c_draw_calls.load(std::memory_order_relaxed);
+    std::fprintf(stderr,
+        "callperf: trames %llu draws %llu | set_bind %llu (hit %llu = set %llu + skip %llu, miss %llu) "
+        "set_pipe %llu (hit/saute %llu) create_bind %llu set_vb %llu set_ib %llu drawidx %llu "
+        "passes begin %llu end %llu clear %llu submit %llu poll %llu wtex %llu wbuf %llu\n",
+        (unsigned long long)g_cp.frames, (unsigned long long)draws,
+        (unsigned long long)now.set_bind, (unsigned long long)hit,
+        (unsigned long long)(now.set_bind + skip), (unsigned long long)skip, (unsigned long long)miss,
+        (unsigned long long)now.set_pipe, (unsigned long long)phit,
+        (unsigned long long)now.create_bind, (unsigned long long)now.set_vb,
+        (unsigned long long)now.set_ib, (unsigned long long)now.draw_indexed,
+        (unsigned long long)now.begin_pass, (unsigned long long)now.end_pass,
+        (unsigned long long)now.clear, (unsigned long long)now.submit,
+        (unsigned long long)now.poll, (unsigned long long)now.wtex, (unsigned long long)now.wbuf);
+    std::fprintf(stderr,
+        "callperf: par draw: set_bind somme %llu max %llu draws>1 %llu | create_bind somme %llu | "
+        "set_pipe somme %llu max %llu | set_vb somme %llu max %llu | drawidx somme %llu\n",
+        (unsigned long long)g_cp_pd_bind_sum.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_bind_max.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_bind_gt1.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_create_sum.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_pipe_sum.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_pipe_max.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_vb_sum.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_vb_max.load(std::memory_order_relaxed),
+        (unsigned long long)g_cp_pd_drawidx_sum.load(std::memory_order_relaxed));
+    /* Coherence: la somme des lignes doit egaler les compteurs globaux au
+     * dernier bord de trame. L'ecart eventuel (calls apres le dernier
+     * present, ou avant le premier) est nomme, pas masque. */
+    const CallPerfSnap& s = g_cp.sum;
+    const CallPerfSnap& l = g_cp.last;
+    const bool same =
+        s.set_bind == l.set_bind && s.create_bind == l.create_bind && s.set_vb == l.set_vb &&
+        s.set_ib == l.set_ib && s.set_pipe == l.set_pipe && s.begin_pass == l.begin_pass &&
+        s.end_pass == l.end_pass && s.draw_indexed == l.draw_indexed && s.submit == l.submit &&
+        s.poll == l.poll && s.clear == l.clear && s.wtex == l.wtex && s.wbuf == l.wbuf;
+    std::fprintf(stderr,
+        "callperf: coherence somme(trames) == globaux au dernier present: %s (set_bind %llu/%llu create_bind %llu/%llu "
+        "set_pipe %llu/%llu set_vb %llu/%llu set_ib %llu/%llu drawidx %llu/%llu submit %llu/%llu "
+        "poll %llu/%llu clear %llu/%llu wtex %llu/%llu wbuf %llu/%llu passes %llu/%llu)\n",
+        same ? "OK" : "ECART",
+        (unsigned long long)s.set_bind, (unsigned long long)l.set_bind,
+        (unsigned long long)s.create_bind, (unsigned long long)l.create_bind,
+        (unsigned long long)s.set_pipe, (unsigned long long)l.set_pipe,
+        (unsigned long long)s.set_vb, (unsigned long long)l.set_vb,
+        (unsigned long long)s.set_ib, (unsigned long long)l.set_ib,
+        (unsigned long long)s.draw_indexed, (unsigned long long)l.draw_indexed,
+        (unsigned long long)s.submit, (unsigned long long)l.submit,
+        (unsigned long long)s.poll, (unsigned long long)l.poll,
+        (unsigned long long)s.clear, (unsigned long long)l.clear,
+        (unsigned long long)s.wtex, (unsigned long long)l.wtex,
+        (unsigned long long)s.wbuf, (unsigned long long)l.wbuf,
+        (unsigned long long)s.begin_pass, (unsigned long long)l.begin_pass);
+    std::fprintf(stderr,
+        "callperf: apres le dernier present (arret): +set_bind %llu, +submit %llu, +poll %llu, +wbuf %llu, "
+        "+wtex %llu, +create_bind %llu, +passes %llu\n",
+        (unsigned long long)(now.set_bind - l.set_bind), (unsigned long long)(now.submit - l.submit),
+        (unsigned long long)(now.poll - l.poll), (unsigned long long)(now.wbuf - l.wbuf),
+        (unsigned long long)(now.wtex - l.wtex), (unsigned long long)(now.create_bind - l.create_bind),
+        (unsigned long long)(now.begin_pass - l.begin_pass));
+}
+
+inline void call_perf_open() {
+    if (g_cp.csv_tried) return;
+    g_cp.csv_tried = true;
+    const char* p = std::getenv("PS3BASE_CALL_PERF_CSV");
+    if (!p || !*p) p = "callperf.csv";
+    g_cp.csv = std::fopen(p, "wb");
+    if (!g_cp.csv) { std::fprintf(stderr, "callperf: ouverture impossible de %s\n", p); return; }
+    std::fprintf(g_cp.csv, "frame,draws,passes,set_bind,create_bind,set_vb,set_ib,set_pipe,draw_indexed,submit,poll,clear,wtex,wbuf\n");
+    std::fflush(g_cp.csv);
+    std::fprintf(stderr, "callperf: CSV %s\n", p);
+}
+
+/* Bord de trame: ecrit la ligne de la trame qui vient de se terminer. Le
+ * premier appel inclut ce qui a ete emis avant lui (init, boot), et le
+ * dernier present ferme la fenetre; les deux sont dits dans le rapport. */
+void call_perf_end_frame() {
+    if (!call_perf_on) return;
+    CallPerfState& st = g_cp;
+    if (!st.started) {
+        st.started = true;
+        call_perf_open();
+        std::atexit(call_perf_report);
+    }
+    const CallPerfSnap cur = call_perf_snap();
+    const CallPerfSnap d = call_perf_delta(st.prev, cur);
+    const uint64_t draws_now = c_draw_calls.load(std::memory_order_relaxed);
+    const uint64_t draws = draws_now - st.prev_draws;
+    if (st.csv)
+        std::fprintf(st.csv, "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+                     (unsigned long long)st.frames, (unsigned long long)draws,
+                     (unsigned long long)d.begin_pass, (unsigned long long)d.set_bind,
+                     (unsigned long long)d.create_bind, (unsigned long long)d.set_vb,
+                     (unsigned long long)d.set_ib, (unsigned long long)d.set_pipe,
+                     (unsigned long long)d.draw_indexed, (unsigned long long)d.submit,
+                     (unsigned long long)d.poll, (unsigned long long)d.clear,
+                     (unsigned long long)d.wtex, (unsigned long long)d.wbuf);
+    if (st.csv) std::fflush(st.csv);
+    call_perf_mul_add(st.sum, d);
+    st.prev = cur;
+    st.last = cur;
+    st.prev_draws = draws_now;
+    ++st.frames;
+    /* Hits visibles separement, hors CSV (format impose): une ligne toutes
+     * les 100 trames donne la valeur sans noyer le journal. */
+    const uint64_t hit = c_set_bind_hit.load(std::memory_order_relaxed);
+    const uint64_t miss = c_set_bind_miss.load(std::memory_order_relaxed);
+    const uint64_t skip = c_set_bind_skip.load(std::memory_order_relaxed);
+    const uint64_t phit = c_set_pipe_hit.load(std::memory_order_relaxed);
+    if ((st.frames % 100) == 0) {
+        std::fprintf(stderr,
+            "callperf trame %llu: draws %llu passes %llu set_bind %llu (hit %llu miss %llu skip %llu) "
+            "create_bind %llu set_vb %llu set_ib %llu set_pipe %llu (hit %llu) drawidx %llu submit %llu poll %llu clear %llu\n",
+            (unsigned long long)(st.frames - 1), (unsigned long long)draws,
+            (unsigned long long)d.begin_pass, (unsigned long long)d.set_bind,
+            (unsigned long long)(hit - st.prev_hit), (unsigned long long)(miss - st.prev_miss),
+            (unsigned long long)(skip - st.prev_skip), (unsigned long long)d.create_bind,
+            (unsigned long long)d.set_vb, (unsigned long long)d.set_ib,
+            (unsigned long long)d.set_pipe, (unsigned long long)(phit - st.prev_pipe_hit),
+            (unsigned long long)d.draw_indexed, (unsigned long long)d.submit,
+            (unsigned long long)d.poll, (unsigned long long)d.clear);
+    }
+    st.prev_hit = hit; st.prev_miss = miss; st.prev_skip = skip; st.prev_pipe_hit = phit;
+}
+
+/* Note un draw: delta exact des compteurs autour de draw(), accumule dans
+ * les statistiques par draw. Cout nul quand PERF est absent. */
+inline void call_perf_note_draw(const CallPerfSnap& a, const CallPerfSnap& b) {
+    const CallPerfSnap d = call_perf_delta(a, b);
+    c_draw_calls.fetch_add(1, std::memory_order_relaxed);
+    g_cp_pd_draws.fetch_add(1, std::memory_order_relaxed);
+    g_cp_pd_bind_sum.fetch_add(d.set_bind, std::memory_order_relaxed);
+    call_perf_max(g_cp_pd_bind_max, d.set_bind);
+    if (d.set_bind > 1) g_cp_pd_bind_gt1.fetch_add(1, std::memory_order_relaxed);
+    g_cp_pd_create_sum.fetch_add(d.create_bind, std::memory_order_relaxed);
+    g_cp_pd_pipe_sum.fetch_add(d.set_pipe, std::memory_order_relaxed);
+    call_perf_max(g_cp_pd_pipe_max, d.set_pipe);
+    g_cp_pd_vb_sum.fetch_add(d.set_vb, std::memory_order_relaxed);
+    call_perf_max(g_cp_pd_vb_max, d.set_vb);
+    g_cp_pd_drawidx_sum.fetch_add(d.draw_indexed, std::memory_order_relaxed);
+}
+
+/* RAII: le destructeur tourne a CHAQUE sortie de draw(), y compris les
+ * retours anticipes, donc le delta est toujours celui du draw complet. */
+struct CallPerfDrawGuard {
+    CallPerfSnap a{};
+    bool on;
+    CallPerfDrawGuard() : on(call_perf_on) { if (on) a = call_perf_snap(); }
+    ~CallPerfDrawGuard() { if (on) call_perf_note_draw(a, call_perf_snap()); }
+};
+/* RAII equivalent pour present_frame(): sa sortie est le bord de trame,
+ * quelle que soit la branche de retour (surface absente incluse). */
+struct CallPerfFrameGuard {
+    ~CallPerfFrameGuard() { call_perf_end_frame(); }
+};
+
+}  // namespace
+
 namespace {
 /* 0.8.301.0 (perf/mirror): coupe des sondes de diagnostic par draw.
  * Ces sondes impriment les premiers draws mais restent executees a
@@ -482,7 +755,7 @@ static bool g_stageu_zero_done[4] = {false, false, false, false};
 inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.size;
-    if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf, size_t(total)); }  /* 0.8.153.0 */
+    if (total) { if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf, size_t(total)); }  /* 0.8.153.0 */
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear();
     g_stageu.active = false;
@@ -712,7 +985,7 @@ void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void
 /* 0.8.117.0: UN poll non bloquant -- fait avancer les callbacks deja
  * completes, ne bloque jamais. Appele en tete de trame seulement. */
 void ring_poll_done_once() {
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     wgpuInstanceProcessEvents(g.instance);
 }
 /* 0.8.117.0: prend un ring du pool dont la derniere soumission est VRAIMENT
@@ -822,7 +1095,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
                 std::memcpy(g_stageu.buf + rel, data, size_t(size));
             } else {
                 /* alloc echouee : ecriture directe, aucun octet perdu */
-                if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
                 wgpuQueueWriteBuffer(g.queue, buf, offset, data, size_t(size));
             }
         }
@@ -1164,6 +1437,7 @@ static void live_close_pass(LivePass& lp) {
          * memo sera repose par bind_for). */
         g_last_bg_valid = false;
         wgpuRenderPassEncoderEnd(lp.pass);
+        if (call_perf_on) c_end_pass.fetch_add(1, std::memory_order_relaxed);
         wgpuRenderPassEncoderRelease(lp.pass);
         lp.pass = nullptr;
     }
@@ -1214,13 +1488,15 @@ static void materialize_pending_clears(const PassKey& pk) {
     rp.colorAttachments = &ca;
     rp.depthStencilAttachment = &da;
     WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+    if (call_perf_on) c_begin_pass.fetch_add(1, std::memory_order_relaxed);
     wgpuRenderPassEncoderEnd(p);
+    if (call_perf_on) c_end_pass.fetch_add(1, std::memory_order_relaxed);
     wgpuRenderPassEncoderRelease(p);
     stageu_flush();
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
     if (cb) {
-        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed);
         wgpuQueueSubmit(g.queue, 1, &cb);
         wgpuCommandBufferRelease(cb);
     }
@@ -1239,7 +1515,7 @@ static void live_flush_pass(const PassKey& pk) {
     it->second.encoder = nullptr;
     g_live_order.erase(std::remove(g_live_order.begin(), g_live_order.end(), pk), g_live_order.end());
     if (cb) {
-        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed);
         wgpuQueueSubmit(g.queue, 1, &cb);
         ring_note_submit();
         wgpuCommandBufferRelease(cb);
@@ -1285,7 +1561,9 @@ static void flush_all_live() {
  * end_pass() qui ne terminait rien). */
 static void live_close_all_discard() {
     for (auto& kv : g_live_passes) {
-        if (kv.second.pass) { wgpuRenderPassEncoderEnd(kv.second.pass); wgpuRenderPassEncoderRelease(kv.second.pass); kv.second.pass = nullptr; }
+        if (kv.second.pass) { wgpuRenderPassEncoderEnd(kv.second.pass);
+            if (call_perf_on) c_end_pass.fetch_add(1, std::memory_order_relaxed);
+            wgpuRenderPassEncoderRelease(kv.second.pass); kv.second.pass = nullptr; }
         if (kv.second.encoder) { wgpuCommandEncoderRelease(kv.second.encoder); kv.second.encoder = nullptr; }
     }
     g_live_order.clear();
@@ -1324,6 +1602,7 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
     dz.sampleCount = 1;
     DepthImage img;
     img.texture = wgpuDeviceCreateTexture(g.device, &dz);
+    if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
     if (img.texture) img.view = wgpuTextureCreateView(img.texture, nullptr);
     auto ins = g_depths.emplace(key, img);
     g.depth = ins.first->second.texture;
@@ -1379,6 +1658,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     td.mipLevelCount = 1;
     td.sampleCount = 1;
     g.color = wgpuDeviceCreateTexture(g.device, &td);
+    if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
     if (g.color) g.color_view = wgpuTextureCreateView(g.color, nullptr);
 
     /* 0.8.284.0: l image depth vient de make_depth (clee par le zeta); la
@@ -1537,6 +1817,7 @@ void begin_pass() {
     static const bool nd = std::getenv("PS3BASE_WGPU_NO_DEPTH") != nullptr;
     rp.depthStencilAttachment = nd ? nullptr : &da;
     lp.pass = wgpuCommandEncoderBeginRenderPass(lp.encoder, &rp);
+    if (call_perf_on) c_begin_pass.fetch_add(1, std::memory_order_relaxed);
     if (pass_trace_on() && g.width == 1280 && g.height == 720 &&
         g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 4000) {
         static WGPUTexture last_depth = nullptr;
@@ -1635,6 +1916,7 @@ void guard_sampled_before_draw(const DrawInputs& in) {
     sd.mipLevelCount = 1;
     sd.sampleCount = 1;
     WGPUTexture scratch = wgpuDeviceCreateTexture(g.device, &sd);
+    if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
     if (!scratch) return;
     WGPUTextureView sview = wgpuTextureCreateView(scratch, nullptr);
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -1649,7 +1931,7 @@ void guard_sampled_before_draw(const DrawInputs& in) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
     if (cb) {
-        if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+        if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed);
         wgpuQueueSubmit(g.queue, 1, &cb);
         wgpuCommandBufferRelease(cb);
     }
@@ -2011,7 +2293,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
             sd.nextInChain = &wg.chain;
             module = wgpuDeviceCreateShaderModule(g.device, &sd);
-            { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+            { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         }
         vs = module;
     } else if (vit != g.vs_modules.end()) {
@@ -2019,7 +2301,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     } else {
         const int before = g.errors;
         vs = module_from_spirv(in.vs_spirv, in.vs_words);
-        { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+        { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         if (!vs || g.errors != before) {
             s.skipped++;
             return nullptr;
@@ -2062,7 +2344,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         } else {
             const int before = g.errors;
             fs = module_from_spirv(in.fs_spirv, in.fs_words);
-            { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+            { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
             if (!fs || g.errors != before) {
                 if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
                     LOG_INFO("wgpu", "composite module CREATE FAILED: fs %p errors %d -> %d first: %s",
@@ -2316,7 +2598,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         std::fprintf(stderr, "PROBE render_pipeline end %p errors %d\n", (void*)p, g.errors);
         std::fflush(stderr);
     }
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     /* The console reported "0 pipelines" while still drawing thousands of times,
      * which cannot both be true: log the first creations so the run says whether
      * D3D12 refuses them, and with which message. */
@@ -2597,6 +2879,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     td.mipLevelCount = 1;
     td.sampleCount = 1;
     WGPUTexture t = wgpuDeviceCreateTexture(g.device, &td);
+    if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
     if (!t) return nullptr;
     /* Magenta, not transparent black: a black dummy is indistinguishable from a
      * correctly bound texture whose content happens to be black.
@@ -2616,7 +2899,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     layout.bytesPerRow = 4;
     layout.rowsPerImage = 1;
     WGPUExtent3D size = {1, 1, 1};
-    { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 */
+    { if (call_any_on) c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 */
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = WGPUTextureFormat_RGBA8Unorm;
     vd.dimension = dim;
@@ -2856,7 +3139,7 @@ WGPUSampler sampler_for(const DrawInputs::Texture::RsxSampler& rs, uint32_t unit
         return m.s;
     }
     const SamplerDesc d = derive_sampler(rs);
-    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd); c_samplercrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd); if (call_any_on) c_samplercrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
     if (s) n_obj_sampler.fetch_add(1, std::memory_order_relaxed);
     if (!s) {
         std::fprintf(stderr, "wgpu: sampler rejected for unit %u (addr 0x%x c0 0x%x filter 0x%x levels %u shadow %d)\n", unit, rs.address, rs.control0, rs.filter, rs.levels,
@@ -3142,6 +3425,7 @@ WGPUTexture fallback_texture(const char* why) {
     td.format = WGPUTextureFormat_RGBA8Unorm;
     td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     t = wgpuDeviceCreateTexture(g.device, &td);
+    if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
     if (t) {
         const uint8_t white[4] = {255, 255, 255, 255};
         WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -3151,7 +3435,7 @@ WGPUTexture fallback_texture(const char* why) {
         lay.bytesPerRow = 4;
         lay.rowsPerImage = 1;
         WGPUExtent3D sz = {1, 1, 1};
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 */
+        { if (call_any_on) c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 */
     }
     return t;
 }
@@ -3472,7 +3756,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * image worse than the dummy it replaced. */
     td.mipLevelCount = levels;
     td.sampleCount = 1;
-    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); c_texcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
     if (!tex) {
         /* The device refused another texture (measured on the console: a Dev Mode
          * UWP APP gets 1 GB of memory and a share of the GPU, and
@@ -3501,7 +3785,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         layout.rowsPerImage = one_d ? 1 : lh;
         WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
         const size_t bytes = size_t(lw) * lh * 4;
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
+        { if (call_any_on) c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
         level_off += bytes;
     }
     s.upload_bytes += rgba.size();
@@ -3998,7 +4282,7 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
     rp.depthStencil = &pds;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (p && g.errors == before) {
         cache[in.vp_hash] = p;
         return p;
@@ -4330,7 +4614,7 @@ bool bind_for(const DrawInputs& in) {
                     }
                 }
                 if (!un_staged && srcp && size) {
-                    if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
+                    if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
                     if (uniform_probe_on()) n_un_stage_fallback.fetch_add(1, std::memory_order_relaxed);
                 }
@@ -4665,11 +4949,19 @@ bool bind_for(const DrawInputs& in) {
                     std::memcmp(g_last_dyn, dyn, 4 * sizeof(uint32_t)) == 0) {
                     g_bg_memo_hits.fetch_add(1, std::memory_order_relaxed);
                     g_set_skipped.fetch_add(1, std::memory_order_relaxed);
+                    if (call_perf_on) {
+                        c_set_bind_hit.fetch_add(1, std::memory_order_relaxed);
+                        c_set_bind_skip.fetch_add(1, std::memory_order_relaxed);
+                    }
                     return true;
                 }
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
                 if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn);  /* 0.8.220.0 */
+                if (call_perf_on) {
+                    c_set_bind.fetch_add(1, std::memory_order_relaxed);
+                    c_set_bind_hit.fetch_add(1, std::memory_order_relaxed);
+                }
                 g_last_pass = g.pass; g_last_bkey = bkey; g_last_bg_valid = true;
                 std::memcpy(g_last_dyn, dyn, 4 * sizeof(uint32_t));
                 return true;
@@ -4774,7 +5066,8 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         const auto bg_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
-        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); if (call_any_on) c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+        if (call_perf_on) c_set_bind_miss.fetch_add(1, std::memory_order_relaxed);  /* creation = miss */
         if (ledger_probe_on) t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
             if (bgc) bg_cache_store(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
@@ -4795,6 +5088,7 @@ bool bind_for(const DrawInputs& in) {
         if (!group) return false;
         const auto set_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
         wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
+        if (call_perf_on) c_set_bind.fetch_add(1, std::memory_order_relaxed);
         if (ledger_probe_on) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
         /* perf/bind: le groupe fraichement cree est desormais lie dans cette
          * passe avec ces dyn (voir le fast path sur hit). */
@@ -4843,7 +5137,7 @@ WGPURenderPipeline simple_pipeline() {
     pds.depthCompare = WGPUCompareFunction_Always;
     rp.depthStencil = &pds;
     cached = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     return cached;
 }
 
@@ -4885,7 +5179,7 @@ void self_test() {
     rp.fragment = &fs;
     const int before = g.errors;
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (!p || g.errors != before) { std::fprintf(stderr, "wgpu: self-test pipeline refused: %s\n", g.first_error); return; }
 
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -4899,15 +5193,17 @@ void self_test() {
     desc.colorAttachmentCount = 1;
     desc.colorAttachments = &ca;
     WGPURenderPassEncoder pe = wgpuCommandEncoderBeginRenderPass(enc, &desc);
+    if (call_perf_on) c_begin_pass.fetch_add(1, std::memory_order_relaxed);
     wgpuRenderPassEncoderSetPipeline(pe, p);
     wgpuRenderPassEncoderDraw(pe, 3, 1, 0, 0);
     wgpuRenderPassEncoderEnd(pe);
+    if (call_perf_on) c_end_pass.fetch_add(1, std::memory_order_relaxed);
     wgpuRenderPassEncoderRelease(pe);
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
-    { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+    { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
-    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     std::fprintf(stderr, "wgpu: self-test drew a GREEN full-screen triangle (by design) (errors %d)\n", g.errors);
     /* Read the target back with a copy of its own, on a fresh encoder: this runs
      * before any renderer code and is the only way to tell a broken readback from
@@ -4931,7 +5227,7 @@ void self_test() {
         wgpuCommandEncoderCopyTextureToBuffer(e2, &src, &dstb, &csz);
         WGPUCommandBuffer cb2 = wgpuCommandEncoderFinish(e2, nullptr);
         wgpuCommandEncoderRelease(e2);
-        { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb2); }  /* 0.8.151.0 */
+        { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb2); }  /* 0.8.151.0 */
         wgpuCommandBufferRelease(cb2);
         bool mapped = false;
         WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
@@ -4980,6 +5276,7 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
+    CallPerfDrawGuard _cp_draw;   /* perf/callcount: delta autour de ce draw */
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
      * Appele seulement quand aucun ring n est alloue (premier tirage). */
@@ -5320,7 +5617,8 @@ void draw(const DrawInputs& in) {
     if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
         wgpuRenderPassEncoderSetPipeline(g.pass, p);
         g_cur_pipeline = p;
-    }
+        if (call_perf_on) c_set_pipe.fetch_add(1, std::memory_order_relaxed);
+    } else if (call_perf_on) c_set_pipe_hit.fetch_add(1, std::memory_order_relaxed);
 
     /* EVERY slot the pipeline declares is bound, with a stand-in when the draw
      * carries no data for it.
@@ -5414,7 +5712,7 @@ void draw(const DrawInputs& in) {
                     if (ss) s.upload_bytes += vert_bytes;
                     kk2++;
                 }
-                if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
                 wgpuQueueWriteBuffer(g.queue, vb, voff, tmp.data(), size_t(total));
             } else {
                 if (rel + total > g_stageu.size) g_stageu.size = size_t(rel + total);
@@ -5443,6 +5741,7 @@ void draw(const DrawInputs& in) {
                              kk, (void*)vb, (unsigned long long)total, n);
         }
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, 0, vb, voff, total);
+        if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         g_vslots_draws.fetch_add(1, std::memory_order_relaxed);
         g_vslots_saved.fetch_add(uint64_t(n - 1), std::memory_order_relaxed);
@@ -5494,6 +5793,7 @@ void draw(const DrawInputs& in) {
                              bind_slot == i ? "" : "  <-- DENSE");
         }
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
+        if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         if (src) s.upload_bytes += bytes;
     }
@@ -5503,6 +5803,7 @@ void draw(const DrawInputs& in) {
         uint64_t ioff = 0;
         if (!ring_upload(uint64_t(in.index_count) * 4, in.indices, ib, ioff)) return;
         wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(in.index_count) * 4);
+        if (call_perf_on) c_set_ib.fetch_add(1, std::memory_order_relaxed);
     }
     /* Segment boundaries AFTER the index upload. The earlier accounting closed at t3,
      * before the per-draw probe, bind_for and DrawIndexed; those stages were therefore
@@ -5589,6 +5890,7 @@ void draw(const DrawInputs& in) {
     const auto t4 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
     if (ledger_probe_on) prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
+    if (call_perf_on) c_draw_indexed.fetch_add(1, std::memory_order_relaxed);
     if (ledger_probe_on) {
         static double td = 0;
         static uint64_t nd = 0;
@@ -5806,6 +6108,7 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
            uint32_t width, uint32_t height,
            uint32_t color_format, uint32_t depth_format,
            uint32_t zeta_offset, bool zeta_main) {
+    if (call_perf_on) c_clear.fetch_add(1, std::memory_order_relaxed);  /* clear logique (devient loadOp) */
     static uint64_t nclears = 0;
     nclears++;
     if (nclears <= 4) std::fprintf(stderr, "wgpu: clear %llu mask 0x%x color %.2f %.2f %.2f %.2f depth %.2f (draws %llu)\n",
@@ -5916,7 +6219,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     wgpuCommandEncoderRelease(g.encoder);
     g.encoder = nullptr;
     stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de lecture */
-    { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+    { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
     /* The frame is closed. A new one starts at the next clear(). */
 
@@ -5931,7 +6234,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     /* Same reason as poll_until: WaitAny does not work in this wgpu-native, so
      * the map completion is awaited by driving ProcessEvents. */
     poll_until(ok);
-    if (ok) { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    if (ok) { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (!ok) { std::fprintf(stderr, "wgpu: readback: map failed\n"); wgpuBufferRelease(rb); return false; }
     const uint8_t* p = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(rb, 0, pitch * height));
     if (!p) { std::fprintf(stderr, "wgpu: readback: no mapped range\n");
@@ -5977,6 +6280,7 @@ void pipeplan_tick() {
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
+    CallPerfFrameGuard _cp_frame;   /* perf/callcount: bord de trame, toutes branches */
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
         const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -6207,13 +6511,14 @@ void present_frame() {
                     rpd.vertex = vst; rpd.fragment = &fst;
                     rpd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
                     fps_pipe = wgpuDeviceCreateRenderPipeline(g.device, &rpd);
-                    { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+                    { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
                 }
                 WGPUTextureDescriptor td2 = WGPU_TEXTURE_DESCRIPTOR_INIT;
                 td2.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
                 td2.dimension = WGPUTextureDimension_2D; td2.size = {240, 80, 1};
                 td2.format = WGPUTextureFormat_RGBA8Unorm; td2.mipLevelCount = 1; td2.sampleCount = 1;
                 fps_tex = wgpuDeviceCreateTexture(g.device, &td2);
+                if (call_any_on) c_texcrea.fetch_add(1, std::memory_order_relaxed);
                 LOG_INFO("wgpu", "fps overlay pipeline: %p", (void*)fps_pipe);
             }
             if (fps_pipe && fps_tex) {
@@ -6251,7 +6556,7 @@ void present_frame() {
                 WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
                 lay.bytesPerRow = 240 * 4; lay.rowsPerImage = 80;
                 WGPUExtent3D sz2 = {240, 80, 1};
-                { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2); }  /* 0.8.151.0 */
+                { if (call_any_on) c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2); }  /* 0.8.151.0 */
                 WGPURenderPassColorAttachment ca2 = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
                 ca2.view = wgpuTextureCreateView(st.texture, nullptr);
                 ca2.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
@@ -6260,6 +6565,7 @@ void present_frame() {
                 WGPURenderPassDescriptor rd2 = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
                 rd2.colorAttachmentCount = 1; rd2.colorAttachments = &ca2;
                 WGPURenderPassEncoder pe2 = wgpuCommandEncoderBeginRenderPass(e, &rd2);
+                if (call_perf_on) c_begin_pass.fetch_add(1, std::memory_order_relaxed);
                 wgpuRenderPassEncoderSetPipeline(pe2, fps_pipe);
                 WGPUTextureView tv = wgpuTextureCreateView(fps_tex, nullptr);
                 WGPUBindGroupEntry be2[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
@@ -6268,9 +6574,11 @@ void present_frame() {
                 WGPUBindGroupDescriptor bd2 = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
                 bd2.layout = fps_layout; bd2.entryCount = 2; bd2.entries = be2;
                 WGPUBindGroup bg2 = wgpuDeviceCreateBindGroup(g.device, &bd2);
+                if (call_any_on) c_bgcrea.fetch_add(1, std::memory_order_relaxed);
                 if (bg2) { wgpuRenderPassEncoderSetBindGroup(pe2, 0, bg2, 0, nullptr); wgpuRenderPassEncoderDraw(pe2, 3, 1, 0, 0); wgpuBindGroupRelease(bg2); }
                 if (tv) wgpuTextureViewRelease(tv);
                 wgpuRenderPassEncoderEnd(pe2);
+                if (call_perf_on) c_end_pass.fetch_add(1, std::memory_order_relaxed);
                 wgpuRenderPassEncoderRelease(pe2);
                 if (ca2.view) wgpuTextureViewRelease(ca2.view);
             }
@@ -6278,7 +6586,7 @@ void present_frame() {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(e, nullptr);
         wgpuCommandEncoderRelease(e);
         if (cb) {
-            { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
             wgpuCommandBufferRelease(cb);
         }
     } else {
@@ -6464,7 +6772,7 @@ void capture_frame_for_host() {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
     if (!cb) { wgpuBufferRelease(buf); return; }
-    { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }
+    { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }
     wgpuCommandBufferRelease(cb);
     sl.buf = buf; sl.w = g.width; sl.h = g.height; sl.size = size; sl.in_use = true; sl.done = false; sl.ok = false;
     /* Fence de cette soumission: le map ne sera demande qu a la boucle
@@ -6545,7 +6853,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &sz);
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuCommandEncoderRelease(enc);
-    if (cb) { { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */ wgpuCommandBufferRelease(cb); }
+    if (cb) { { if (call_any_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */ wgpuCommandBufferRelease(cb); }
     /* The map has to be REQUESTED and completed before the range can be read:
      * asking for the mapped range without it PANICS ("Buffer is not mapped"),
      * and a panic here aborts the process. wgpu-native delivers the callback
@@ -6566,7 +6874,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     /* DO NOT SKIP FRAMES: every image the game produces must reach the screen, so the
      * copy is always waited for. What may change is HOW the copy is taken (contiguous
      * memcpy, double-buffered or asynchronous readback), never whether it is taken. */
-    for (int i = 0; i < 50 && !map_cb.done; i++) { { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
+    for (int i = 0; i < 50 && !map_cb.done; i++) { { if (call_any_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         std::this_thread::sleep_for(std::chrono::milliseconds(1)); }   /* 2000 polls froze the game thread: one frame published in 35 s */
     if (!map_cb.ok) { wgpuBufferRelease(buf); return false; }
     const void* mapped = wgpuBufferGetConstMappedRange(buf, 0, size);
