@@ -62,6 +62,15 @@ valait déjà 0,00 ms.
    par draw), et le `before mirror` qui a regressé de 3 µs/draw ; pas le
    submit/present.
 
+**Modèle et marge.** Le temps de trame suit
+`frame = ceil((draw + 6,3) / 16,68) × 16,68` (MAE 0,38 vblank sur 64 fenêtres).
+Le seuil 2→3 vblanks est à **26,5–27,0 ms de draw** : la référence a 4,3 ms de
+marge, `base76` seulement 1,6 ms (47 % de ses fenêtres ≥ 2,5 vb). Pour sécuriser
+30 fps il faut `draw < 26,5 ms` ; pour atteindre 60 fps (1 vblank) il faut
+`draw ≤ 10,3 ms`, soit **−12,4 ms sur la référence et −15,1 ms sur base76
+(−59 %)**. Le gain à viser est de cet ordre, pas de 3 ms : le mirror (16,7 ms à
+lui seul) est la cible.
+
 ## Ce qui n'est pas dans les journaux
 
 Le temps PPU calcul vs attente et l'occupation SPU ne sont pas loggés (le
