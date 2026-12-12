@@ -2,9 +2,16 @@
 """Verdict mécanisme d'une session fair Xbox — exactement 3 lignes superviseur.
 
 Usage : xbox-mechanism-verdict.py SESSION [--short] [--json]
+        [--bootstrap N] [--delta-ms X] [--exclude NOM ...]
+        xbox-mechanism-verdict.py --arms DIR_A DIR_B [--short] [--json]
         [--bootstrap N] [--delta-ms X]
 
-SESSION contient A1/ B1/ B2/ A2/ (ABBA) ou A/ B/. Produit, dans l'ordre :
+SESSION contient A1/ B1/ B2/ A2/ (ABBA) ou A/ B/.
+`--exclude NOM` (répétable) écarte une manche du pool (ex. B2 à scène
+divergée : draws/flip divergent de plus de 12 % → manche exclue).
+`--arms DIR_A DIR_B` compare deux manches choisies arbitraires
+(Δ = DIR_B − DIR_A), au lieu du pool par bras.
+Produit, dans l'ordre :
   1. `Δ draw/gap moyen`  : Δ moyen B−A (ms/image, et %) de la durée/image.
   2. `IC`                : IC bootstrap 95 % du Δ (bornes, exclut/inclut 0).
   3. `conclusion mécanisme` : mécanisme confirmé / non concluant.
@@ -319,9 +326,12 @@ def analyze_leg(root, leg):
 
 def describe(vals, n_iter, seed, delta_ms):
     mean, sd = mean_sd(vals)
+    svals = sorted(vals) if vals else []
     return {"n": len(vals) or None, "mean_ms": mean,
             "median_ms": round(median_of(vals), 4) if vals else None,
             "sd_ms": sd,
+            "max_ms": round(max(vals), 4) if vals else None,
+            "p99_9_ms": round(quantile(svals, 0.999), 4) if vals else None,
             "mean_ci95": bootstrap_mean_ci(vals, n_iter, seed),
             "n_required": n_required(sd, delta_ms)}
 
@@ -330,11 +340,22 @@ def ci_excludes_zero(ci):
     return ci is not None and (ci[0] > 0 or ci[1] < 0)
 
 
-def build(root, n_iter, delta_ms):
+def analyze_arm_dir(path):
+    """Manche arbitraire (DIR_A/DIR_B de --arms) : nom = basename."""
+    leg = os.path.basename(os.path.abspath(path)) or "?"
+    d = analyze_leg(os.path.dirname(os.path.abspath(path)), leg)
+    d["path"] = os.path.abspath(path)
+    return leg, d
+
+
+def build(root, n_iter, delta_ms, exclude=()):
     present = {n for n in ABBA if os.path.isdir(os.path.join(root, n))}
     abba = bool(present)
-    expected = list(ABBA) if abba else list(SIMPLE)
-    legs = {n: analyze_leg(root, n) for n in expected}
+    expected_all = list(ABBA) if abba else list(SIMPLE)
+    # manches exclues (--exclude) : hors pool, mais tracées dans la preuve
+    excluded = [n for n in expected_all if n in exclude]
+    expected = [n for n in expected_all if n not in exclude]
+    legs = {n: analyze_leg(root, n) for n in expected_all}
     metrics = ("gap", "draw_ms", "wait_ms", "submit_ms")
 
     leg_stats, pools = {}, {"A": {m: [] for m in metrics},
@@ -346,8 +367,13 @@ def build(root, n_iter, delta_ms):
             vals = legs[n]["values"][m]
             pools[arm][m].extend(vals)
             # graine par manche/métrique : reproductible, décorrélée
-            seed = SEED + (expected.index(n) * 131 + metrics.index(m) * 17)
+            seed = SEED + (expected_all.index(n) * 131 + metrics.index(m) * 17)
             leg_stats[n][m] = describe(vals, n_iter, seed, delta_ms)
+    for n in excluded:
+        leg_stats[n] = {}
+        for m in metrics:
+            seed = SEED + (expected_all.index(n) * 131 + metrics.index(m) * 17)
+            leg_stats[n][m] = describe(legs[n]["values"][m], n_iter, seed, delta_ms)
 
     arms, deltas = {}, {}
     for arm in ("A", "B"):
@@ -381,7 +407,59 @@ def build(root, n_iter, delta_ms):
     return {"legs": legs, "leg_stats": leg_stats, "arms": arms,
             "deltas": deltas, "primary": primary, "verdict": verdict,
             "confirmed": confirmed, "issues": issues, "expected": expected,
-            "abba": abba, "pools": pools}
+            "expected_all": expected_all, "excluded": excluded,
+            "abba": abba, "pools": pools, "mode": "session"}
+
+
+def build_arms(dir_a, dir_b, n_iter, delta_ms):
+    """Verdict Δ = DIR_B − DIR_A sur deux manches choisies (--arms)."""
+    metrics = ("gap", "draw_ms", "wait_ms", "submit_ms")
+    name_a, leg_a = analyze_arm_dir(dir_a)
+    name_b, leg_b = analyze_arm_dir(dir_b)
+    legs = {name_a: leg_a, name_b: leg_b}
+    expected = [name_a, name_b]
+
+    leg_stats = {}
+    for idx, name in enumerate(expected):
+        leg_stats[name] = {}
+        for m in metrics:
+            seed = SEED + (idx * 131 + metrics.index(m) * 17)
+            leg_stats[name][m] = describe(legs[name]["values"][m],
+                                          n_iter, seed, delta_ms)
+    arms = {"A": leg_stats[name_a], "B": leg_stats[name_b]}
+    pools = {"A": {m: legs[name_a]["values"][m] for m in metrics},
+             "B": {m: legs[name_b]["values"][m] for m in metrics}}
+
+    deltas = {}
+    for m in metrics:
+        ma, mb = arms["A"][m]["mean_ms"], arms["B"][m]["mean_ms"]
+        delta = round(mb - ma, 4) if (ma is not None and mb is not None) else None
+        pct = round(100.0 * (mb - ma) / ma, 3) if (delta is not None and ma) else None
+        deltas[m] = {"delta_ms": delta, "delta_pct": pct,
+                     "ci95": bootstrap_delta_ci(pools["A"][m], pools["B"][m],
+                                                n_iter, SEED + metrics.index(m) * 17),
+                     "mean_A_ms": ma, "mean_B_ms": mb}
+
+    primary = "gap" if deltas["gap"]["delta_ms"] is not None else (
+        "draw_ms" if deltas["draw_ms"]["delta_ms"] is not None else None)
+    confirmed = (primary is not None
+                 and ci_excludes_zero(deltas[primary]["ci95"])
+                 and abs(deltas[primary]["delta_ms"]) >= DELTA_MIN_MS)
+    verdict = "mécanisme confirmé" if confirmed else "non concluant"
+
+    issues = []
+    for name in expected:
+        if not legs[name]["present"]:
+            issues.append("%s absente (%s)" % (name, legs[name].get("path", name)))
+        elif legs[name]["issues"]:
+            issues.append("%s: %s" % (name, "; ".join(legs[name]["issues"])))
+
+    return {"legs": legs, "leg_stats": leg_stats, "arms": arms,
+            "deltas": deltas, "primary": primary, "verdict": verdict,
+            "confirmed": confirmed, "issues": issues, "expected": expected,
+            "expected_all": expected, "excluded": [], "abba": False,
+            "pools": pools, "mode": "arms",
+            "arm_dirs": {"A": os.path.abspath(dir_a), "B": os.path.abspath(dir_b)}}
 
 
 def fmt_ci(ci):
@@ -440,31 +518,44 @@ def fmt_sign_pct(v):
 
 
 def proof_lines(res, delta_ms, n_iter):
+    mode = res.get("mode", "session")
+    if mode == "arms":
+        cmp_txt = "Δ = manche B (%s) − manche A (%s)" % (
+            res.get("arm_dirs", {}).get("B", NA), res.get("arm_dirs", {}).get("A", NA))
+    else:
+        cmp_txt = "Δ = pool B − pool A"
+        if res.get("excluded"):
+            cmp_txt += " (hors pool : %s)" % ", ".join(res["excluded"])
     out = ["--- preuve détaillée ---",
            "bootstrap blocs circulaires L=%d, %d itérations, graine fixe ; "
-           "IC = moyenne ; Δ = pool B − pool A ; n requis = (1,96·σ/δ)², δ=%s ms"
-           % (BLOCK, n_iter, fmt(delta_ms))]
+           "IC = moyenne ; %s ; n requis = (1,96·σ/δ)², δ=%s ms ; "
+           "max/p99.9 par bras ci-dessous"
+           % (BLOCK, n_iter, cmp_txt, fmt(delta_ms))]
     for n in res["expected"]:
         leg = res["legs"][n]
         w = leg["window"]
         wtxt = ("fenêtre %s [%s..%s]" % (w["source"], fmt(w["lo"], 2), fmt(w["hi"], 2))
                 if w else "fenêtre n/a")
-        out.append("%s %s | %s" % (n, "ABSENTE" if not leg["present"] else "présente", wtxt))
+        tag = " EXCLUE" if n in res.get("excluded", []) else ""
+        out.append("%s %s%s | %s" % (n, "ABSENTE" if not leg["present"] else "présente", tag, wtxt))
         for m in ("gap", "draw_ms", "wait_ms", "submit_ms"):
             s = res["leg_stats"][n][m]
-            out.append("  %s : n=%s moy=%s ms méd=%s ms σ=%s IC95 moy=%s n_req=%s" % (
+            out.append("  %s : n=%s moy=%s ms méd=%s ms σ=%s max=%s ms p99.9=%s ms IC95 moy=%s n_req=%s" % (
                 m, s["n"] if s["n"] is not None else NA, fmt(s["mean_ms"]),
-                fmt(s["median_ms"]), fmt(s["sd_ms"]), fmt_ci(s["mean_ci95"]),
+                fmt(s["median_ms"]), fmt(s["sd_ms"]), fmt(s.get("max_ms")),
+                fmt(s.get("p99_9_ms")), fmt_ci(s["mean_ci95"]),
                 s["n_required"] if s["n_required"] is not None else NA))
         if leg["notes"]:
             out.append("  notes : " + "; ".join(leg["notes"]))
     for arm in ("A", "B"):
-        out.append("bras %s (pool) :" % arm)
+        lbl = "bras %s (manche choisie) :" % arm if mode == "arms" else "bras %s (pool) :" % arm
+        out.append(lbl)
         for m in ("gap", "draw_ms", "wait_ms", "submit_ms"):
             s = res["arms"][arm][m]
-            out.append("  %s : n=%s moy=%s ms méd=%s ms σ=%s IC95 moy=%s n_req=%s" % (
+            out.append("  %s : n=%s moy=%s ms méd=%s ms σ=%s max=%s ms p99.9=%s ms IC95 moy=%s n_req=%s" % (
                 m, s["n"] if s["n"] is not None else NA, fmt(s["mean_ms"]),
-                fmt(s["median_ms"]), fmt(s["sd_ms"]), fmt_ci(s["mean_ci95"]),
+                fmt(s["median_ms"]), fmt(s["sd_ms"]), fmt(s.get("max_ms")),
+                fmt(s.get("p99_9_ms")), fmt_ci(s["mean_ci95"]),
                 s["n_required"] if s["n_required"] is not None else NA))
     out.append("Δ B−A par métrique :")
     for m in ("gap", "draw_ms", "wait_ms", "submit_ms"):
@@ -481,7 +572,14 @@ def proof_lines(res, delta_ms, n_iter):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Verdict mécanisme (3 lignes) d'une session fair Xbox.")
-    ap.add_argument("session", help="dossier de session (A1/B1/B2/A2 ou A/B)")
+    ap.add_argument("session", nargs="?", default=None,
+                    help="dossier de session (A1/B1/B2/A2 ou A/B) ; "
+                         "inutile avec --arms")
+    ap.add_argument("--arms", nargs=2, metavar=("DIR_A", "DIR_B"), default=None,
+                    help="comparer deux manches choisies : Δ = DIR_B − DIR_A "
+                         "(répertoires arbitraires, ex. .../A1 .../B1)")
+    ap.add_argument("--exclude", action="append", default=[], metavar="NOM",
+                    help="écarter une manche du pool (répétable, ex. --exclude B2)")
     ap.add_argument("--short", action="store_true",
                     help="imprimer seulement les 3 lignes (sans la preuve)")
     ap.add_argument("--json", action="store_true", help="sortie JSON au lieu du texte")
@@ -490,21 +588,32 @@ def main(argv=None):
     ap.add_argument("--delta-ms", type=float, default=DELTA_MIN_MS,
                     help="précision δ (ms/image) pour n requis (défaut 1.0)")
     args = ap.parse_args(argv)
+    if args.arms:
+        if args.session is not None:
+            ap.error("SESSION et --arms sont exclusifs")
+        if args.exclude:
+            ap.error("--exclude est sans objet avec --arms")
+    elif not args.session:
+        ap.error("il faut SESSION ou --arms DIR_A DIR_B")
     n_iter = max(0, args.bootstrap)
     delta_ms = args.delta_ms if args.delta_ms and args.delta_ms > 0 else DELTA_MIN_MS
     try:
-        if os.path.isdir(args.session):
-            res = build(args.session, n_iter, delta_ms)
+        if args.arms:
+            res = build_arms(args.arms[0], args.arms[1], n_iter, delta_ms)
+        elif os.path.isdir(args.session):
+            res = build(args.session, n_iter, delta_ms, exclude=tuple(args.exclude))
             res["issues"] = list(res["issues"])
         else:
             res = {"legs": {}, "leg_stats": {}, "arms": {"A": {}, "B": {}},
                    "deltas": {}, "primary": None, "verdict": "non concluant",
                    "confirmed": False,
                    "issues": ["dossier de session absent : %s" % args.session],
-                   "expected": list(SIMPLE), "abba": False}
+                   "expected": list(SIMPLE), "expected_all": list(SIMPLE),
+                   "excluded": [], "abba": False, "mode": "session"}
             for m in ("gap", "draw_ms", "wait_ms", "submit_ms"):
                 res["arms"]["A"][m] = res["arms"]["B"][m] = {
                     "n": None, "mean_ms": None, "median_ms": None, "sd_ms": None,
+                    "max_ms": None, "p99_9_ms": None,
                     "mean_ci95": None, "n_required": None}
                 res["deltas"][m] = {"delta_ms": None, "delta_pct": None,
                                     "ci95": None, "mean_A_ms": None, "mean_B_ms": None}
@@ -516,7 +625,12 @@ def main(argv=None):
                  "conclusion mécanisme : non concluant (erreur interne: %s)" % exc]
 
     if args.json:
-        payload = {"session": os.path.basename(os.path.abspath(args.session)),
+        sess_name = (os.path.basename(os.path.abspath(args.session))
+                     if args.session else "arms")
+        payload = {"session": sess_name,
+                   "mode": (res or {}).get("mode"),
+                   "arms": (res or {}).get("arm_dirs"),
+                   "excluded": (res or {}).get("excluded", []),
                    "primary": (res or {}).get("primary"),
                    "verdict": (res or {}).get("verdict", "non concluant"),
                    "confirmed": (res or {}).get("confirmed", False),
