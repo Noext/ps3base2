@@ -1,5 +1,10 @@
 # File de tests Xbox — variantes de DLL
 
+> **Seuil de verdict (12/12, recalcul `VERDICTS-RECALC.md`) : gain ≥5 % apparié
+> (`--match-draws 10`) avec IC95 excluant 0, ABBA obligatoire, draws/flip ≤12 %.**
+> Le bruit A/A à code identique est de +4,75 % (IC95 −2,13 → +6,29) : tout verdict
+> antérieur entre 2 % et 5 % est dans le bruit et doit être rejoué.
+
 Règle : une variante = **un seul** changement par rapport à `c36ba73b` (`76ae9448`).
 Chaque sous-agent patche, build dans son bac Harbor, vérifie (md5, taille,
 build-id, `diff --stat` sans `lv2/` sauf but explicite), livre un paquet de
@@ -19,10 +24,10 @@ restauration `c36ba73b` prouvée, verdict automatique.
 |---|---|---|---|---|
 | V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711d` md5 `e1e2d768…`, 63 588 864 o, `.text 0x39e1180`, mingw **posix**, arbre vierge `76ae9448`+patch seul, préflight **OK**, NAS `_candidates/gta/precreate-1711d.dll(.json)` ; `1711b`/`1711c` (win32) crashées au boot | à tester (smoke) |
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
-| V2 | découplage attente vblank du FIFO (`flipdecouple`) + sonde corrigée | flipdecouple-probe | **DLL prête** `flipdecouple-probe-1835` md5 `a146ca2e…` (63 596 032 o) ; variante seule déjà **REJETÉE** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes — diagnostic histo par image | à retester avec sonde |
-| V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | **DLL prête** `chunk800-1807` md5 `1ca387d1…` (63 578 624 o, NAS `_candidates/gta/`) | à tester |
+| V2 | découplage attente vblank du FIFO (`flipdecouple`) + sonde corrigée | flipdecouple-probe | **DLL prête** `flipdecouple-probe-1835` md5 `a146ca2e…` (63 596 032 o) ; variante seule déjà **REJETÉE** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes — diagnostic histo par image ; recalcul apparié sur archive `session-precreate1711b` (logs `flipdecouple-1656`) : `−14,53 %`, perte confirmée | à retester avec sonde |
+| V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | **DLL prête** `chunk800-1807` md5 `1ca387d1…` (63 578 624 o, NAS `_candidates/gta/`) ; session 20:37 rejetée (`CHUNK800-REJECT.md`), logs écrasés non archivés → **n/a recalcul** | rejeté (maintenu) |
 | V4 | cache de pipelines D3D12 persistant | pipecache | build | — |
-| V5 | cache interleave vertices | interleave | build | — |
+| V5 | cache interleave vertices | interleave | **DLL prête** `interleave-1720` (NAS `_candidates/gta/`) ; session 20:44 compteurs seuls, logs écrasés non archivés → **n/a recalcul** | à rejouer en ABBA |
 | V6 | chunk de submit 400 → 1600 | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` | à tester |
 | V7 | threads de décodage 3 → 8 | texthreads | build | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
@@ -98,7 +103,7 @@ Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→j
 | `texthreads-1919` | `c4aa47fc…` | 63 579 136 | 8 threads décodage | prête |
 | `vtxoffload-1916` | `17e72927…` | 63 583 232 | décodage vertex déporté | prête |
 | `fifoaffinity-1918` | `e1b2c015…` | 63 580 160 | affinité FIFO | prête |
-| `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié |
+| `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié (<5 %, cf. `VERDICTS-RECALC.md`) |
 | `chunk0-2050` | `a7711871…` | 63 578 624 | chunk 0 (1 submit/trame) | prête (courbe 0/400/800, cf. VARIANT-CHUNK0.md) |
 | `chunkbudget-2056` | `ed7c509e…` | 63 578 624 | flush chunk adaptatif a budget temps (`PS3BASE_CHUNK_US`, def. 8000 us, plafond draws 400 ; 0=ref exacte) | prête (cf. VARIANT-CHUNKBUDGET.md) |
 
@@ -110,9 +115,9 @@ cf. CHUNK800-REJECT.md) : ligne V3 ci-dessus périmée, ne pas retester.
 
 1. `precreate-probe-2021` (md5 `3395c736…`) — pics ≥100 ms corrélés `shader dumped` ; si plan non persisté → `asyncpipe-1931` à sa place.
 2. `statememo` — `record` (bind group + VB/IB) ; tranche le poste médiane.
-3. `pollless-1927` — polls de création supprimés, risque faible.
+3. `pollless-1927` — polls de création supprimés, risque faible ; session 2052 recalculée : `+6,64 %` apparié IC ∌0 mais draws/flip −14,2 % → **invalide, à rejouer en ABBA** (cf. `VERDICTS-RECALC.md`).
 4. `putspin` — latence de réveil FIFO (compteurs hits décisifs).
-5. `interleave-1720` — `vertices` 1,77 ms, cache décodage.
+5. `interleave-1720` — `vertices` 1,77 ms, cache décodage ; session 20:44 non archivée (logs écrasés) → à rejouer en ABBA.
 6. `fifoaffinity-1918` — trous attente si famine confirmée.
 
 Non testés : `chunk0` (courbe 0/400/800 déjà tranchée, gain prédit négatif),
