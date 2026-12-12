@@ -15,7 +15,7 @@ optimisation n'est proposée ici : uniquement la décomposition mesurée.
 | présentation / fence / submit | **0,00 ms** (`renderer per frame`, `present 0.0`, `fence 0.0`) | 0 % |
 | FIFO RSX | busy **79,5 %**, idle 20,5 % | — |
 | vblank | 2,2–2,5 vblanks/flip, intervalle 16,68 ms | le flip attend le renderer |
-| reste (PPU calcul/attentes + SPU + divers) | **~14,9 ms** | 39 % |
+| reste = attente du prochain vblank | **~14,9 ms** (38,4 = 2,3 vblanks × 16,68) | 39 % |
 
 Les `slowframe` de la fenêtre (33) ont un gap médian de 54,3 ms, un `draw` médian
 de 23,6 ms et 938–989 draws : le renderer est déjà à ~24 ms sur ces images.
@@ -44,11 +44,18 @@ valait déjà 0,00 ms.
    draw), pas le submit/present ; et supprimer la régression de 3 µs/draw du
    `before mirror` de la combinaison.
 
-## Ce que les journaux ne donnent pas — sonde à ajouter
+## Lecture du budget
 
-Les logs ne portent ni temps PPU calcul vs attente, ni occupation SPU. Pour
-fermer les 14,9 ms, une **session console unique avec une DLL de sonde** (même
-code `c36ba73b`, timers seuls) doit enregistrer par image :
+La trame fait **2,3 vblanks** (2,2–2,5 mesurés, 16,68 ms chacun) : le renderer
+termine ses 23,5 ms au milieu d'une période vblank et le flip attend le suivant.
+Le PPU et les SPU tournent en parallèle (CPU 295 %, FIFO idle 20 %, 763
+`usleep 130` RenderQueue par 60 s) ; ils ne sont pas sur le chemin critique
+tant que le renderer reste au-dessus de 16,7 ms. La cible est donc le renderer :
+mirror 16,7 ms + before 6,2 ms. Une sonde PPU/SPU reste utile pour confirmer la
+marge, mais elle n'est pas nécessaire pour nommer le chemin critique.
+
+Pour la détailer, une **session console unique avec une DLL de sonde** (même
+code `c36ba73b`, timers seuls) enregistrerait par image :
 
 - PPU : temps de calcul guest vs temps passé dans `sys_timer_usleep`, l'attente
   de flip et les attentes LV2 (le runtime a déjà `PS3BASE_CRITPATH=1` pour les
