@@ -1,9 +1,11 @@
 # V9 — création asynchrone des pipelines
 
-Base `76ae9448`, branche `perf/asyncpipe`, Harbor `asyncpipe-1837`,
-aucun run. NAS `_candidates/gta/asyncpipe-1837.dll` (64 486 400 o),
-md5 `28d1a0b6…`, préflight OK. Seul diff : `wgpu_backend.cpp`
-(+113 l., aucun `lv2/`).
+Base `76ae9448`, branche `perf/asyncpipe`, Harbor `asyncpipe-1931`,
+aucun run. NAS `_candidates/gta/asyncpipe-1931.dll` (63 584 768 o,
+`.text 0x39e02c0`), md5 `32e5ba46…`, préflight OK. Seul diff :
+`wgpu_backend.cpp` (+113 l., aucun `lv2/`). Recette `flipdecouple-1656`
+(GCC 14-posix) : imports identiques à la référence qui démarre, au seul
+async près.
 
 `wgpuDeviceCreateRenderPipelineAsync` existe (wgpu-native v29,
 `webgpu.h:6313`) ; `PipelineCache` DX12 toujours absent (V4). Dans
