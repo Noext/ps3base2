@@ -416,8 +416,12 @@ struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
  * suite de uint64_t construite sur la pile, sans allocation. */
 struct BgKey {
     /* 0.8.303.0 combine-v3/audit perf/mirror e732ac37: 45 + 4 tailles
-     * uniformes (binding a taille exacte, voir bind_for). */
-    uint64_t v[49] = {};
+     * uniformes (binding a taille exacte, voir bind_for).
+     * perf/bindlayout: + 1 mot masque de layout. Borne exacte: 44 entrees
+     * + 4 tailles + ring + masque = 50 ; 56 laisse une marge pour les
+     * extensions futures sans re-ecraser 'n' (deborde de v[49] observe en
+     * legacy a be_n=44: le 50e mot ecrasait le compteur). */
+    uint64_t v[56] = {};
     uint32_t n = 0;
     bool operator<(const BgKey& o) const {
         if (n != o.n) return n < o.n;
@@ -2348,8 +2352,11 @@ uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_st
     /* Deux passes : OpDecorate precede OpVariable dans le flux glslang, un
      * seul passage manquerait les decorations. Ids < bound exiges. */
     std::unordered_map<uint32_t, uint32_t> var_bind;
+    /* SPIR-V: bits 0..15 = opcode, bits 16..31 = word count (inverse de
+     * l'ordre intuitif -- un premier jet les lisait a l'envers et le
+     * parcours cassait au premier mot, masque toujours nul). */
     for (size_t i = 5; i < words; ) {
-        const uint32_t wc = spv[i] & 0xFFFFu, op = (spv[i] >> 16) & 0xFFFFu;
+        const uint32_t op = spv[i] & 0xFFFFu, wc = (spv[i] >> 16) & 0xFFFFu;
         if (wc == 0 || i + wc > words) break;
         if (op == 71 && wc >= 4) {  /* OpDecorate <id> <deco> <operande...> */
             const uint32_t id = spv[i + 1], deco = spv[i + 2];
@@ -2361,7 +2368,7 @@ uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_st
         i += wc;
     }
     for (size_t i = 5; i < words; ) {
-        const uint32_t wc = spv[i] & 0xFFFFu, op = (spv[i] >> 16) & 0xFFFFu;
+        const uint32_t op = spv[i] & 0xFFFFu, wc = (spv[i] >> 16) & 0xFFFFu;
         if (wc == 0 || i + wc > words) break;
         if (op == 59 && wc >= 4) {  /* OpVariable <type> <id> <storage> [<init>] */
             const uint32_t id = spv[i + 2], sc = spv[i + 3];
@@ -2391,6 +2398,15 @@ uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_st
  * de pipeline_for : hits memo/table ET creation). Sans cela, bind_for
  * heriterait du masque du draw precedent create. Legacy (env / masque nul
  * apres creation d'une variante refusee) : layout unique 44. */
+/* perf/bindlayout: compteurs du banc (deplaces ici : make_mask_layouts les
+ * incremente, definition plus bas dans le fichier). */
+/* perf/bindlayout: compteurs declares pres de make_mask_layouts (plus haut). */
+
+/* perf/bindlayout: definition plus bas (apres reflected_layout_mask). */
+std::atomic<uint64_t> bg_layout_entries_created{0}, mask_layout_created_total{0};
+
+void make_mask_layouts(uint32_t mask, WGPUBindGroupLayout& bl_out, WGPUPipelineLayout& pl_out);
+
 void set_curr_layout(uint32_t mask) {
     if (!layout_variants_on() || mask == 0) {
         g.curr_layout = g.bind_layout;
@@ -4791,7 +4807,6 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
  * les deltas par fenetre donnent les microsecondes par draw sans probe. */
 std::atomic<uint64_t> g_draws_seen{0}, g_bg_memo_hits{0}, g_set_skipped{0};
 /* perf/bindlayout: compteurs du banc (lus par replay_counters). */
-std::atomic<uint64_t> bg_layout_entries_created{0}, mask_layout_created_total{0};
 
 bool bind_for(const DrawInputs& in) {
     if (!g.pass) return false;
@@ -5461,11 +5476,12 @@ bool bind_for(const DrawInputs& in) {
             }
             /* 0.8.303.0: tailles des 4 blocs uniformes dans la cle (binding a
              * taille exacte). Sans elles, un groupe cache declare une taille
-             * qui n est pas celle du draw courant. */
+             * qui n est pas celle du draw courant.
+             * perf/bindlayout: + mot masque de layout (meme jeu de vues, deux
+             * layouts distincts = deux groupes). Borne: v[56] (44+4+1+1=50). */
+            if (bkey.n + 6 > sizeof(bkey.v) / sizeof(bkey.v[0])) return false;
             for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
-            /* perf/bindlayout: le masque de layout dans la cle -- meme jeu de
-             * vues, deux layouts distincts = deux groupes. */
             bkey.v[bkey.n++] = uint64_t(g.curr_layout_mask) | (uint64_t(1) << 40);
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             BgCacheEntry* cit = bg_cache_find(bkey);
