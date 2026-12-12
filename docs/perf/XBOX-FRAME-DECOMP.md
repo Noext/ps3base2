@@ -71,12 +71,34 @@ marge, `base76` seulement 1,6 ms (47 % de ses fenêtres ≥ 2,5 vb). Pour sécur
 (−59 %)**. Le gain à viser est de cet ordre, pas de 3 ms : le mirror (16,7 ms à
 lui seul) est la cible.
 
-## Ce qui n'est pas dans les journaux
+## PPU, SPU et composition du mirror — ce que les journaux donnent
 
-Le temps PPU calcul vs attente et l'occupation SPU ne sont pas loggés (le
-`CPU 295 %` vient de l'overlay, pas du journal) ; ils ne sont pas nécessaires
-pour nommer le chemin critique puisque le RSX est occupé 80 % et attend 21 %.
-Une session console unique avec une DLL de sonde (`frameprof.csv` : PPU
-compute/usleep/flipwait/LV2, SPU busy/idle, RSX before/mirror/submit) reste
-possible pour confirmer la marge, sans changer le rendu ; `c36ba73b` reste sur
-`gta-unif` (md5 `c36ba73bee…`, 69 076 418 o).
+**Attentes PPU (mesurées).** `lv2: usleep caller` est échantillonné 1/500 ; en
+multipliant par 500, le site **`0x57268` (RenderQueue) = 723 appels × 500 ×
+130 µs ≈ 47,0 s sur 57 s de marche (82 %)**, et `base76` 750 × 500 × 130 ≈
+48,8 s (86 %). L'audio `0x103c8` dort 95 % (pacing, pas une attente du jeu) ;
+les autres sites (stream, main, term) sont < 3 %. **Le PPU passe l'essentiel de
+la marche à attendre la RenderQueue, pas à calculer** : c'est le RSX qui est le
+chemin critique, pas le PPU.
+
+**SPU.** Aucune ligne SPU dans les journaux (pas de thread SPU instrumenté) ;
+il n'est pas sur le chemin critique puisque le PPU attend le RSX et que le RSX
+est occupé 80 %.
+
+**Composition du mirror.** Les journaux n'ont pas les compteurs par appel :
+`bind_for detail`, `bind cost`, `appels/trame` et `drawprof` sont à zéro car
+`PS3BASE_LEDGER_PROBE`/`PS3BASE_CALL_COUNTERS` ne sont pas armés. Il suffit de
+déposer un fichier vide `LocalState\ledger` pour que `uwp_entry` pose
+`PS3BASE_LEDGER_PROBE=1` et logge `set_bind`, `set_vb`, `set_ib`, `set_pipe`,
+`draw_indexed`, `bind cost` et les 5 tranches `drawprof` — c'est fait dans la
+session sonde (avec la sonde `critpath`), puis `c36ba73b` est restaurée.
+
+**Régression `before mirror` de `base76`.** Elle est attribuée au cache vertex
+(`vtxcache`) : hit = 2 `unordered_map::find` + `std::list` erase/push
+(malloc/free) + memcpy, 3 781 hits/trame, **+1,5–2,3 µs/draw**, alors que le
+mirror *baisse* de 16 à 14 µs. Le cache coûte plus que le décodage SSE qu'il
+remplace. Discriminant : `PS3BASE_VTXCACHE=0`.
+
+Une session console unique avec `critpath` + `ledger` reste la seule mesure
+manquante (SPU et détail par appel) ; elle ne change pas le rendu et restaure
+`c36ba73b` (md5 `c36ba73bee…`, 69 076 418 o).
