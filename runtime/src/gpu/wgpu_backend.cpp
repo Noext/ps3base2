@@ -2021,7 +2021,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         if (occ >= 5 && occ < 9) {
             LOG_INFO("wgpu", "ndc module occ %llu trivial_fs %d fs %p pipeline_cache_hit %d",
                      (unsigned long long)occ, trivial_fs ? 1 : 0, (void*)fs,
-                     it != g.pipelines.end() ? 1 : 0);
+                     pit != g.pipelines.end() ? 1 : 0);
         }
     }
     /* COMPOSITE MODULE BIND PROBE (log only). The compiled GLSL for fp
@@ -4443,7 +4443,7 @@ bool bind_for(const DrawInputs& in) {
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
         if (be_overflow) return false;  /* 0.8.302.0: jamais de cle tronquee ni de groupe invalide */
-        BgKey bkey;
+        BgKey bkey{};
         if (bgc && be_n <= 44) {
             /* combine-v1: mirror's exact fixed-array key (no 2^-64 collision
              * risk) + bind's redundant-set elision. The memo stores the exact
@@ -4476,9 +4476,6 @@ bool bind_for(const DrawInputs& in) {
                 if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn);  /* 0.8.220.0 */
                 g_last_pass = g.pass; g_last_bkey = bkey; g_last_bg_valid = true;
                 std::memcpy(g_last_dyn, dyn, 4 * sizeof(uint32_t));
-                return true;
-            }
-        }
                 return true;
             }
         }

@@ -28,7 +28,7 @@
 #include "gpu/rsx.h"
 #include "runtime/log.h"
 #include "runtime/trace.h"
-#include "gpu/rsx_index_bench.h"
+#include "rsx_index_bench.h"
 #include "runtime/memory.h"
 #include "runtime/regions.h"
 #include "fp_decompiler.h"
