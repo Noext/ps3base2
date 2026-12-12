@@ -159,10 +159,19 @@ void bg_cache_store(const BgKey& key, const BgCacheEntry& ent) {
     g_bg_cache_map.emplace(key, ent);
 }
 size_t bg_cache_size() { return g_bg_cache_map.size(); }
+/* perf/bind memo du dernier SetBindGroup (combine: cle exacte BgKey de mirror).
+ * DECLARE AVANT clear_bind_cache pour pouvoir l'invalider quand le cache
+ * est purge en pleine passe (ring remplace, texture evincee) : sinon le
+ * memo references un groupe libere. begin_pass() l'invalide aussi. */
+WGPURenderPassEncoder g_last_pass = nullptr;
+BgKey g_last_bkey;
+bool g_last_bg_valid = false;
+uint32_t g_last_dyn[4] = {0, 0, 0, 0};
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
 void clear_bind_cache(const char* why) {
+    g_last_bg_valid = false;  /* combine-v1: le groupe memoise vient d etre libere */
     if (g_bg_cache_map.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache_map.size();
@@ -515,7 +524,7 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
          * this failure, so the evidence has to be produced without any switch. */
         static std::atomic<uint32_t> n{0};
         if (n.fetch_add(1, std::memory_order_relaxed) < 64) {
-            uint64_t h = 1469598103934665603ull;
+            uint64_t h = 14695981039346656037ull;
             for (size_t i = 0; i < count; ++i) { h ^= words[i]; h *= 1099511628211ull; }
             char name[64];
             std::snprintf(name, sizeof name, "shader_%016llx.spv", (unsigned long long)h);
@@ -894,6 +903,10 @@ const TargetKey* g_cur_target_key = nullptr;
  * MissingPipeline and wgpu-native panics inside QueueSubmit (measured in
  * stderr.log of 0.8.67.0: thread stops, panel frozen). */
 WGPURenderPipeline g_cur_pipeline = nullptr;
+/* perf/bind: dernier passe + dernier set, pour sauter un SetBindGroup
+ * redondant (voir bind_for). Declares ici, pres de g_cur_pipeline:
+ * begin_pass() les invalide et precede bind_for() dans le fichier. */
+/* combine-v1: memo declarations move up next to BgKey so clear_bind_cache() can invalidate them too. */
 /* 0.8.276.0 PASSTRACE (diagnostic ombres): liste des passes ouvertes (cible
  * couleur, image depth, loadOp) + position des draws d'ombre, pour verifier si
  * la passe des ombres a bien le depth de la scene et son contenu, ou si une
@@ -1162,6 +1175,8 @@ void begin_pass() {
     }
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
+    g_last_bg_valid = false;       /* perf/bind: nouvelle passe = aucun bind group lie */
+    g_last_pass = g.pass;
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
@@ -2615,7 +2630,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     if (t.content_hash) {
         h = t.content_hash;  /* 0.8.193.0: hash source du renderer, pas de re-hash par draw */
     } else {
-        h = 1469598103934665603ull;
+        h = 14695981039346656037ull;
         for (size_t i = 0; i < limit; i += 97) {  /* sampled: a full hash per texture per draw is the wrong trade */
             h ^= t.pixels[i];
             h *= 1099511628211ull;
@@ -3410,8 +3425,49 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
  * set at index 0"), which aborts the whole process -- measured on the console as
  * the app disappearing after ~9 s with no crash report in our log. A draw that
  * cannot be bound is skipped, not fatal. */
+/* perf/bind: memo du dernier passe + dernier set (declarations pres de
+ * g_cur_pipeline, ~l.814). WebGPU est un modele d'etat explicite dans la
+ * passe: rien d'autre (SetPipeline, SetVertexBuffer, un draw sans bind)
+ * ne reinitialise le slot 0; seule une nouvelle passe le fait. clear_bind_
+ * cache() ne touche pas a cette memo: le groupe peut etre libere alors
+ * qu'elle le reference, mais elle est invalidee a chaque begin_pass(). */
+/* perf/bind: compteur de fenetres SANS horloge. L'ancien bloc (n % 5000)
+ * reste derriere PS3BASE_LEDGER_PROBE, parce qu'il fait 5 LOG_INFO par
+ * fenetre: le laisser actif en production ferait des ecritures de log
+ * pendant la lecture des compteurs t_bf_*. Celui-ci tourne toujours:
+ * les deltas par fenetre donnent les microsecondes par draw sans probe. */
+std::atomic<uint64_t> g_draws_seen{0}, g_bg_memo_hits{0}, g_set_skipped{0};
+
 bool bind_for(const DrawInputs& in) {
     if (!g.pass) return false;
+    /* perf/bind: fenetre compteur sans horloge (voir g_draws_seen). A
+     * l'entree, avant tout retour hit du cache: sinon le compteur sous-
+     * compterait exactement les draws que le fast path saute. */
+    {
+        const uint64_t n = g_draws_seen.fetch_add(1, std::memory_order_relaxed) + 1;
+        if ((n % 5000) == 0) {
+            static uint64_t p_memo = 0, p_skip = 0, p_hit = 0, p_miss = 0;
+            const uint64_t memo = g_bg_memo_hits.load(std::memory_order_relaxed);
+            const uint64_t skip = g_set_skipped.load(std::memory_order_relaxed);
+            const uint64_t hits = n_bf_hits.load(std::memory_order_relaxed);
+            const uint64_t miss = n_bf_miss.load(std::memory_order_relaxed);
+            LOG_INFO("wgpu", "perf-bind fenetre %llu draws: memo %llu | set sautes %llu | bg hits %llu miss %llu (totaux hits %llu miss %llu, clears %llu)",
+                     (unsigned long long)n / 5000,
+                     (unsigned long long)(memo - p_memo),
+                     (unsigned long long)(skip - p_skip),
+                     (unsigned long long)(hits - p_hit), (unsigned long long)(miss - p_miss),
+                     (unsigned long long)hits, (unsigned long long)miss,
+                     (unsigned long long)g_bg_clear_count.load(std::memory_order_relaxed));
+            LOG_INFO("wgpu", "perf-bind t_bf totaux (probe seulement): uniform %llu us, units %llu us, cachekey %llu us, set %llu us | bg create %llu us, bg set %llu us",
+                     (unsigned long long)t_bf_uniform_us.load(std::memory_order_relaxed),
+                     (unsigned long long)t_bf_units_us.load(std::memory_order_relaxed),
+                     (unsigned long long)t_bf_cachekey_us.load(std::memory_order_relaxed),
+                     (unsigned long long)t_bf_set_us.load(std::memory_order_relaxed),
+                     (unsigned long long)t_bg_create_us.load(std::memory_order_relaxed),
+                     (unsigned long long)t_bg_set_us.load(std::memory_order_relaxed));
+            p_memo = memo; p_skip = skip; p_hit = hits; p_miss = miss;
+        }
+    }
     /* 0.8.163.0 SONDE FENETRE: compteurs imprimes ICI, avant tout retour hit du cache BG (mesure 0.8.160/162: une seule ligne au boot, le hit retournait avant le bloc). Mesure seule. */
                 {
             const uint64_t n = g_draw_count.load(std::memory_order_relaxed);  /* 0.8.163.0: fenetre sur tous les draws */
@@ -3864,10 +3920,9 @@ bool bind_for(const DrawInputs& in) {
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
         BgKey bkey;
         if (bgc) {
-            /* 0.8.301.0 perf/mirror: cle = suite de pointeurs (textureView ou
-             * sampler par entree, dans l'ordre des bindings) + pointeur ring,
-             * sans allocation. Meme contenu que l ancienne cle std::string :
-             * textures/samplers seuls, offsets dynamiques hors cle (0.8.154). */
+            /* combine-v1: mirror's exact fixed-array key (no 2^-64 collision
+             * risk) + bind's redundant-set elision. The memo stores the exact
+             * BgKey, not a hash, so a hit can only skip a truly identical set. */
             bkey.n = be_n < 44 ? be_n : 44;
             for (uint32_t bei = 0; bei < bkey.n; bei++) { const WGPUBindGroupEntry& e = be_buf[bei];
                 bkey.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
@@ -3881,9 +3936,22 @@ bool bind_for(const DrawInputs& in) {
             n_bf_miss.fetch_add(cit ? 0 : 1, std::memory_order_relaxed);
             if (cit) {
                 cit->last_tick = g_bg_tick.load(std::memory_order_relaxed);
+                /* perf/bind: skip a redundant SetBindGroup only when the same
+                 * exact key AND dyn offsets are already bound on this pass. */
+                if (g_last_bg_valid && g_last_pass == g.pass && g_last_bkey == bkey &&
+                    std::memcmp(g_last_dyn, dyn, 4 * sizeof(uint32_t)) == 0) {
+                    g_bg_memo_hits.fetch_add(1, std::memory_order_relaxed);
+                    g_set_skipped.fetch_add(1, std::memory_order_relaxed);
+                    return true;
+                }
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
                 if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn);  /* 0.8.220.0 */
+                g_last_pass = g.pass; g_last_bkey = bkey; g_last_bg_valid = true;
+                std::memcpy(g_last_dyn, dyn, 4 * sizeof(uint32_t));
+                return true;
+            }
+        }
                 return true;
             }
         }
@@ -4008,6 +4076,9 @@ bool bind_for(const DrawInputs& in) {
         const auto set_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
         wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
         if (ledger_probe_on) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
+        /* perf/bind: le groupe fraichement cree est desormais lie dans cette
+         * passe avec ces dyn (voir le fast path sur hit). */
+        if (bgc) { g_last_pass = g.pass; g_last_bkey = bkey; g_last_bg_valid = true; std::memcpy(g_last_dyn, dyn, 4 * sizeof(uint32_t)); }
     }
     return true;
 }
@@ -5727,7 +5798,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
      * du precedent; publie toutes les 1000. Mesure pure, aucun rendu change. */
     {
         static uint64_t ph = 0, tot = 0, diff = 0;
-        uint64_t hh = 1469598103934665603ull;
+        uint64_t hh = 14695981039346656037ull;
         for (uint8_t b : rgba) { hh ^= b; hh *= 1099511628211ull; }
         if (tot && hh != ph) diff++;
         ph = hh; tot++;
