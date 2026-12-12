@@ -212,7 +212,9 @@ int main() {
         check(a.write(PF_BLEND, nxt), "write(PF_BLEND) reports change");
         check(a.write(PF_TOPOLOGY, nxt), "write(PF_TOPOLOGY) reports change");
         check(a.write(PF_COLOR_FORMAT, nxt), "write(PF_COLOR_FORMAT) reports change");
-        check(a.write(PF_DEPTH_STENCIL, nxt), "write(PF_DEPTH_STENCIL) reports change");
+        /* The DS change lives only in the HI word (front_pass/back_pass):
+         * write(PF_DEPTH_STENCIL) must still apply it. */
+        check(a.write(PF_DEPTH_STENCIL, nxt), "write(PF_DEPTH_STENCIL) reports HI-word change");
         nxt.blend = cur.blend; nxt.topology = cur.topology;
         nxt.color_format = cur.color_format; nxt.depth_stencil = cur.depth_stencil;
         b.set_blend(a.key().blend); b.set_topology(a.key().topology);

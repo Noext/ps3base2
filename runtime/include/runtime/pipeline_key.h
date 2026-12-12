@@ -283,9 +283,23 @@ public:
         return replace(PF_COLOR_FORMAT, [&] { key_.color_format = v; });
     }
 
-    /* Group-level update by ordinal (PF_*): subtract old, add new. */
+    /* Group-level update by ordinal (PF_*): subtract old, add new.
+     * DepthStencilState spans two words (PF_DEPTH_STENCIL /
+     * PF_DEPTH_STENCIL_HI): writing either ordinal reapplies both, so a
+     * change confined to the high word is never silently dropped. */
     bool write(unsigned field, const PipelineKey& changed) {
         if (field >= PF_TOTAL) return false;
+        if (field == PF_DEPTH_STENCIL || field == PF_DEPTH_STENCIL_HI) {
+            const uint64_t ow_lo = pipeline_field_word2(key_, PF_DEPTH_STENCIL);
+            const uint64_t ow_hi = pipeline_field_word2(key_, PF_DEPTH_STENCIL_HI);
+            const uint64_t nw_lo = pipeline_field_word2(changed, PF_DEPTH_STENCIL);
+            const uint64_t nw_hi = pipeline_field_word2(changed, PF_DEPTH_STENCIL_HI);
+            if (nw_lo == ow_lo && nw_hi == ow_hi) return false;
+            if (nw_lo != ow_lo) apply_word(PF_DEPTH_STENCIL, ow_lo, nw_lo);
+            if (nw_hi != ow_hi) apply_word(PF_DEPTH_STENCIL_HI, ow_hi, nw_hi);
+            key_.depth_stencil = changed.depth_stencil;
+            return true;
+        }
         const uint64_t nw = pipeline_field_word2(changed, field);
         const uint64_t ow = pipeline_field_word2(key_, field);
         if (nw == ow) return false;
