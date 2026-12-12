@@ -1624,3 +1624,41 @@ python3 tools/check_no_game_conditions.py
 Ce run est postérieur aux commits du plan (`d72e6865`, `7b60c0d1`) et de la
 pré-création (`c7ec4755`, `e9118303`) : la suite et le test d'identité restent
 verts avec le correctif.
+
+## Milestone: le plan de pipelines agit en jeu, et la DLL corrigée tourne
+
+**Critère :** la DLL du correctif est dans le partage, elle joue en jeu, et le
+journal montre le plan lu puis les paires pré-créées.
+
+```
+$ smbclient get ps3base_uwp.dll ; md5sum      -> c8deeafe15b86fd7f9b6a2781f2bd4b0
+$ md5sum /tmp/unif/preuve/console-fix-c8deeafe-en-jeu.png
+  e4945e5b6c8911b3738d7c2ecacaf766 (capture ouverte, 1920x1080)
+
+run 2 (plan déjà rempli par le run 1) :
+I 5.864594 wgpu: pipeplan: 96 keys loaded from the previous run
+I 21.314371 wgpu: pipeplan: 8 planned pipelines pre-created for vp 1123da4b… fp 88f36af…
+I 21.528593 wgpu: pipeplan: 8 planned pipelines pre-created for vp c4de2e7c… fp d962a5a2…
+I 151.888008 wgpu: counters: draws 710000 … pipelines 107 (created 107)
+```
+
+Capture ouverte et décrite : la scène d'intro dans le monde (CJ au sol, les deux
+policiers au-dessus de lui, la voiture de police) avec le panneau **niveau 3** :
+`FPS 29 43MS`, `MIN 33 AVG 41 MAX 69 MS`, `CPU 213% THR 16 MEM 71MB`,
+`DRAW 800 TOT 680800 SINCE L3`, **`PIPE 0/106 SHAD 0/59`**,
+`TEX 0N/1581N 0/664720KB BUF 6N/14375N 31571/26622373KB`,
+`READ 0F 0KB TOT 8131F 74560KB`, `SLOWSC 18/79102 WORST #141 9991US`,
+`SPUGRP 0`, la ligne rouge `LVL 3 SPIKE 608MS/1F …`.
+
+Comparé au run de référence (`3abc867e`, même scène, même panneau) :
+
+| | référence `87c793b2` | corrigée `c8deeafe` |
+|---|---|---|
+| pipelines créés | **175** | **107** |
+| modules de shader | 73 | 59 |
+| `MAX` dans la fenêtre d'une seconde | 300 ms | **69 ms** |
+
+Le plan est donc lu, les paires sont pré-créées par grappes de 8, et le nombre de
+pipelines créés baisse de 39 % sur la même séquence — la fragmentation `-0.0f`
+plus la pré-creation. Aucune régression visible : même scène, même HUD, même
+panneau, aucun écran noir, aucune image figée.
