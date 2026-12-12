@@ -83,6 +83,29 @@ void body(std::shared_ptr<Thread> t) {
     t_current = t.get();
     t->native = host::current_native();
     host::set_thread_name("PPU " + t->name);
+    /* Variante guestprio (un seul changement vs c36ba73b): priorite hote
+     * ABOVE_NORMAL uniquement pour MainThread et RenderQueue, les deux
+     * producteurs guest du FIFO RSX. Tous les autres threads PPU guest
+     * (audio, workers, spurs) restent en NORMAL, contrairement a ppuprio
+     * qui les montait tous. Le FIFO tourne deja en HIGHEST (rsx.cpp) alors
+     * que le producteur restait en NORMAL: le put tardif attendait la CPU
+     * derriere le fond. Aucune affinite: le masque du conteneur reste libre
+     * (placement est force off sur Xbox). Kill-switch
+     * PS3BASE_GUEST_PRIO=0 (sentinelle LocalState\guestprio_off sur Xbox,
+     * car env.txt n'est pas lu par le runtime). */
+    {
+        static const bool prio_off = [] {
+            const char* e = std::getenv("PS3BASE_GUEST_PRIO");
+            return e && e[0] == '0';
+        }();
+        if (!prio_off && (t->name == "MainThread" || t->name == "RenderQueue")) {
+#ifdef _WIN32
+            host::set_priority(THREAD_PRIORITY_ABOVE_NORMAL);
+#else
+            host::set_priority(1);
+#endif
+        }
+    }
     placement::apply("ppu:" + t->name);
     if (const char* e = std::getenv("GOWA_PROFILE_PPU")) {
         if (t->name == e) {
