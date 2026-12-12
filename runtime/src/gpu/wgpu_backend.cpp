@@ -114,13 +114,32 @@ static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nul
  * blocs restants ne partent plus en ecritures directes). Kill-switch
  * PS3BASE_UNIF_ONE=0 = historique exact (4 reserves + copies par bloc).
  * Compteurs unifone: reserves/directes publies en fenetre (voir appels/
- * trame); en mode one, reserves == draws et directes == 0. */
-static bool unif_one_on() {
-    static const bool on = [] {
-        const char* e = std::getenv("PS3BASE_UNIF_ONE");
-        return !(e && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
+ * trame); en mode one, reserves == draws et directes == 0.
+ *
+ * LIVE (variante perf/unifone-live, base 8eee2f81): le static const bool
+ * devient un atomic<bool> relu en vol -- la console n'est reproductible
+ * qu'a +-10 % entre demarrages, seule une mesure intra-session a camera
+ * fixe est fiable, et unifone doit etre basculable sans restart.
+ * PS3BASE_UNIF_ONE=0 reste honore AU BOOT (unif_one_boot, appele depuis
+ * init() ; s il est pose, la sentinelle ne peut pas reactiver le mode on).
+ * La sentinelle LocalState\unifone_off (presence = off, absence = on) est
+ * relue toutes les 60 frames dans present_frame() (unifone_live_tick,
+ * apres stageu_flush) ; a chaque bascule le tampon stageu en cours est
+ * verse AVANT le changement de mode (aucun bloc coupe en deux), puis
+ * 'unifone live: mode=on|off frame=N reserves=... directes=...' est
+ * journalise avec les cumuls. Le levier lui-meme est inchange. */
+static std::atomic<bool> g_uo_on{true};
+static bool g_uo_boot_off = false;  /* PS3BASE_UNIF_ONE=0 au premier init */
+inline bool unif_one_on() { return g_uo_on.load(std::memory_order_relaxed); }
+static void unif_one_boot() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const char* e = std::getenv("PS3BASE_UNIF_ONE");
+    g_uo_boot_off = (e && e[0] == '0' && e[1] == '\0');
+    g_uo_on.store(!g_uo_boot_off, std::memory_order_relaxed);
+    LOG_INFO("wgpu", "unifone live: boot mode=%s (PS3BASE_UNIF_ONE=%s)",
+             unif_one_on() ? "on" : "off", e ? e : "(unset)");
 }
 std::atomic<uint64_t> g_uo_reserves{0}, g_uo_directs{0};
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
@@ -329,6 +348,39 @@ inline void stageu_flush() {
     gpu::overlay::stats::buf_upload(total);
     g_stageu.buf.clear();
     g_stageu.active = false;
+}
+/* perf/unifone-live: relecture de la sentinelle LocalState\unifone_off
+ * (presence = off) toutes les 60 presents, appelee depuis present_frame()
+ * juste apres le flush de fin de trame (et apres stageu_flush explicite
+ * sur une bascule reelle: le bloc stageu en cours est termine proprement
+ * avant le changement de mode, aucun octet perdu ni coupe). La cadence
+ * compte les presents (un par appel): g_frame_no n avance que dans le
+ * bloc presentprof (~3 s), inutilisable pour un protocole 60 s.
+ * Le dossier LocalState vient de PS3BASE_LOCAL_STATE pose par uwp_entry ;
+ * absent => mode inchange (console non empaquetee, desktop).
+ * PS3BASE_UNIF_ONE=0 au boot laisse g_uo_boot_off vrai : la sentinelle ne
+ * peut alors pas reactiver le mode on. */
+static void unifone_live_tick() {
+    static uint64_t presents = 0;
+    if (++presents % 60 != 0) return;
+    unif_one_boot();
+    const uint64_t fr = presents;
+    const char* ls = std::getenv("PS3BASE_LOCAL_STATE");
+    if (!ls || !ls[0]) return;
+    char path[1024];
+    std::snprintf(path, sizeof path, "%s\\unifone_off", ls);
+    FILE* f = std::fopen(path, "rb");
+    const bool sentinel_off = (f != nullptr);
+    if (f) std::fclose(f);
+    bool want = !sentinel_off;
+    if (g_uo_boot_off) want = false;
+    if (want == unif_one_on()) return;
+    stageu_flush();  /* bloc en cours termine avant de changer de mode */
+    g_uo_on.store(want, std::memory_order_relaxed);
+    LOG_INFO("wgpu", "unifone live: mode=%s frame=%llu reserves=%llu directes=%llu",
+             want ? "on" : "off", (unsigned long long)fr,
+             (unsigned long long)g_uo_reserves.load(std::memory_order_relaxed),
+             (unsigned long long)g_uo_directs.load(std::memory_order_relaxed));
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -2954,6 +3006,7 @@ bool init(uint32_t width, uint32_t height) {
      * instrumentation (DRED, probes) is untouched. */
     if (g.ready) return true;
     if (!enabled()) return false;
+    unif_one_boot();  /* perf/unifone-live: etat initial (PS3BASE_UNIF_ONE=0 honore au boot) */
 
     /* TWO instance features, and both are load-bearing:
      *
@@ -5165,6 +5218,7 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    unifone_live_tick();  /* perf/unifone-live: sentinelle relue toutes les 60 frames, apres le flush de fin de trame */
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
     for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);

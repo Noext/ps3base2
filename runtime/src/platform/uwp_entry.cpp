@@ -379,6 +379,18 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         narrow[k] = 0;
         SetEnvironmentVariableW(L"PS3BASE_VPAD_FILE", vpad);
         _putenv_s("PS3BASE_VPAD_FILE", narrow);
+        /* perf/unifone-live: le dossier LocalState est publie pour que
+         * wgpu_backend relise LocalState\unifone_off toutes les 60 frames
+         * (presence = unifone coupe en vol, absent = actif ; PS3BASE_UNIF_ONE=0
+         * au boot reste prioritaire et ne peut pas etre reactive en vol). */
+        {
+            char ldir[2048];
+            size_t j = 0;
+            for (; writable_dir[j] && j + 1 < sizeof ldir; ++j) ldir[j] = char(writable_dir[j]);
+            ldir[j] = 0;
+            SetEnvironmentVariableW(L"PS3BASE_LOCAL_STATE", writable_dir);
+            _putenv_s("PS3BASE_LOCAL_STATE", ldir);
+        }
     }
     /* 512 MiB, not 192: the old value was chosen while the package ran as an APP
      * (1 GB limit) and the game asks for about 478 MiB of textures in game. Now that
