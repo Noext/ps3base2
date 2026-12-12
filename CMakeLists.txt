@@ -579,6 +579,13 @@ target_include_directories(var_import PRIVATE runtime/include)
 target_compile_options(var_import PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(var_import PRIVATE ps3base_ppu_ops)
 add_test(NAME var_import COMMAND var_import)
+# index_parity: the fused index/attribute kernels in rsx_index_bench.h vs the
+# pre-fusion build_indices/expand/decode code at 04734e67, copied verbatim
+# into the header. Self-contained: kernels only, no renderer link.
+add_executable(index_parity tests/index_parity.cpp)
+target_include_directories(index_parity PRIVATE runtime/include runtime/src)
+target_compile_options(index_parity PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME index_parity COMMAND index_parity)
 # var_link: the write half of link_variable_imports, driven directly (that
 # function lives in ppu_runtime.cpp, which a test cannot link alone). Pins the
 # measured type 1 (32-bit big-endian), the 16-bit halves of 4/6, the 14-bit

@@ -28,6 +28,7 @@
 #include "gpu/rsx.h"
 #include "runtime/log.h"
 #include "runtime/trace.h"
+#include "gpu/rsx_index_bench.h"
 #include "runtime/memory.h"
 #include "runtime/regions.h"
 #include "fp_decompiler.h"
@@ -71,6 +72,16 @@ uint32_t rsx_io_to_ea(uint32_t io);
 namespace gpu::rsx {
 
 namespace {
+
+/* Fused index/attribute kernels: guest big-endian index conversion,
+ * primitive expansion and vertex decode in one pass each, no intermediate
+ * raw vector. The parity test (tests/index_parity.cpp) pins them bit-for-
+ * bit against the pre-fusion code. */
+using rsxidx::Topo;
+using rsxidx::convert_indices_new;
+using rsxidx::convert_raw_new;
+using rsxidx::decode_vertices_new;
+using rsxidx::bswap_stream_new;
 
 enum : uint32_t {
     SURFACE_CLIP_HORIZONTAL = 0x0200,
@@ -2690,98 +2701,12 @@ void decode_attribute(uint32_t type, uint32_t size, const uint8_t* p, float* out
     }
 }
 
-#define SPU_VDEC_INLINE inline __attribute__((always_inline))
-template <uint32_t Bytes>
-SPU_VDEC_INLINE __m128i load_attr(const uint8_t* p) {
-    if constexpr (Bytes == 16) return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-    else if constexpr (Bytes == 8) return _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
-    else if constexpr (Bytes == 4) {
-        int32_t v;
-        std::memcpy(&v, p, 4);
-        return _mm_cvtsi32_si128(v);
-    } else {
-        alignas(16) uint8_t t[16] = {};
-        std::memcpy(t, p, Bytes);
-        return _mm_load_si128(reinterpret_cast<const __m128i*>(t));
-    }
-}
-
-template <uint32_t Size>
-SPU_VDEC_INLINE __m128 keep_lanes(__m128 v) {
-    const __m128 def = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);
-    if constexpr (Size >= 4) return v;
-#if defined(__wasm__)
-    else {
-        /* _mm_blend_ps(def, v, mask) takes lane i from v when bit i is set. */
-        alignas(16) float d[4], s2[4], r[4];
-        std::memcpy(d, &def, 16);
-        std::memcpy(s2, &v, 16);
-        for (uint32_t i = 0; i < 4; i++) r[i] = ((1u << Size) - 1u) & (1u << i) ? s2[i] : d[i];
-        __m128 out;
-        std::memcpy(&out, r, 16);
-        return out;
-    }
-#else
-    else return _mm_blend_ps(def, v, (1 << Size) - 1);
-#endif
-}
-
-template <uint32_t Type, uint32_t Size>
-void decode_run(const uint8_t* p, uint32_t stride, uint32_t count, float* out) {
-    const __m128i swap32 = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-    const __m128i swap16 = _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-    for (uint32_t v = 0; v < count; v++, p += stride, out += 4) {
-        __m128 f;
-        if constexpr (Type == 2) {
-            __m128i x = load_attr<Size * 4>(p);
-            f = _mm_castsi128_ps(_mm_shuffle_epi8(x, swap32));
-        } else if constexpr (Type == 1) {
-            __m128i x = _mm_cvtepi16_epi32(_mm_shuffle_epi8(load_attr<Size * 2>(p), swap16));
-            f = _mm_div_ps(_mm_add_ps(_mm_cvtepi32_ps(x), _mm_set1_ps(0.5f)), _mm_set1_ps(32767.5f));
-        } else if constexpr (Type == 3) {
-#if defined(__wasm__)
-            {
-                /* no F16C in wasm32: widen the four halves with half_to_float */
-                __m128i x = _mm_shuffle_epi8(load_attr<Size * 2>(p), swap16);
-                alignas(16) uint16_t hs[8];
-                std::memcpy(hs, &x, 16);
-                float q[4] = {half_to_float(hs[0]), half_to_float(hs[1]),
-                              half_to_float(hs[2]), half_to_float(hs[3])};
-                std::memcpy(&f, q, 16);
-            }
-#else
-            f = _mm_cvtph_ps(_mm_shuffle_epi8(load_attr<Size * 2>(p), swap16));
-#endif
-        } else {
-            __m128i x = _mm_cvtepu8_epi32(load_attr<Size>(p));
-            f = _mm_div_ps(_mm_cvtepi32_ps(x), _mm_set1_ps(255.0f));
-        }
-        _mm_storeu_ps(out, keep_lanes<Size>(f));
-    }
-}
-
-template <uint32_t Type>
-bool decode_typed(uint32_t size, const uint8_t* p, uint32_t stride, uint32_t count, float* out) {
-    switch (size) {
-    case 1: decode_run<Type, 1>(p, stride, count, out); return true;
-    case 2: decode_run<Type, 2>(p, stride, count, out); return true;
-    case 3: decode_run<Type, 3>(p, stride, count, out); return true;
-    case 4: decode_run<Type, 4>(p, stride, count, out); return true;
-    default: return false;
-    }
-}
-
+/* Kept as the decode_vertices entry point: now delegates to the fused
+ * kernel, which adds the type-5 vector form the old SSE run lacked
+ * (type 5 fell back to scalar decode_attribute per vertex). Parity-pinned
+ * against the old two-level dispatch in tests/index_parity.cpp. */
 void decode_vertices(uint32_t type, uint32_t size, const uint8_t* p, uint32_t stride, uint32_t count, float* out) {
-    bool done = false;
-    switch (type) {
-    case 1: done = decode_typed<1>(size, p, stride, count, out); break;
-    case 2: done = decode_typed<2>(size, p, stride, count, out); break;
-    case 3: done = decode_typed<3>(size, p, stride, count, out); break;
-    case 4: done = decode_typed<4>(size, p, stride, count, out); break;
-    default: break;
-    }
-    if (done) return;
-    for (uint32_t v = 0; v < count; v++, p += stride, out += 4) decode_attribute(type, size, p, out);
+    decode_vertices_new(type, size, p, stride, count, out);
 }
 
 uint32_t attribute_bytes(uint32_t type, uint32_t size) {
@@ -3010,211 +2935,145 @@ VkPipeline pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs) 
     return e.pipeline;
 }
 
-void build_indices(std::vector<uint32_t>& raw, bool& inline_draw, uint32_t& inline_stride) {
+/* Fused index build: guest memory -> expanded output indices in one pass,
+ * no raw intermediate vector. Replaces build_indices + expand + the scalar
+ * min/max pass + the ring memcpy (four memory passes) with one write per
+ * index. Returns false when the draw yields no primitive (empty input,
+ * unknown primitive, or a primitive family that cannot cover the range);
+ * the old pipeline skipped in exactly the same cases.
+ *
+ * Multi-range draws keep the old semantics: build_indices inserted a
+ * RESTART sentinel between ranges and expand() split on it, so the fused
+ * pass converts each range as one segment and joins strip/fan/loop
+ * segments with a restart sentinel -- the same splitter sees both the
+ * per-range sentinels and decoded restart values. */
+void build_nonindexed_ranges(std::vector<uint32_t>& raw);
+bool build_indices_fused(uint32_t prim, uint32_t* dst, uint32_t dst_cap,
+                         uint32_t& count_out, uint32_t& vmin, uint32_t& vmax,
+                         bool& restart_out, VkPrimitiveTopology& topo,
+                         bool& inline_draw, uint32_t& inline_stride) {
     inline_draw = false;
+    inline_stride = 0;
+    restart_out = false;
+    vmin = ~0u;
+    vmax = 0;
+    topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+    auto to_vk = [](Topo t) -> VkPrimitiveTopology {
+        switch (t) {
+        case Topo::Points: return VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+        case Topo::LineList: return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+        case Topo::LineStrip: return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+        case Topo::LineLoop: return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+        case Topo::TriList: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        case Topo::TriStrip: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        case Topo::TriFan: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+        default: return VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+        }
+    };
     if (!g_inline.empty()) {
-        inline_stride = 0;
         for (uint32_t i = 0; i < 16; i++) {
             uint32_t f = R(VERTEX_ARRAY_FORMAT + i * 4);
             uint32_t size = (f >> 4) & 0xF;
             if (size) inline_stride += inline_host_bytes(f & 7, size);
         }
-        if (!inline_stride) return;
+        if (!inline_stride) return false;
         uint32_t count = static_cast<uint32_t>(g_inline.size() * 4 / inline_stride);
-        for (uint32_t i = 0; i < count; i++) raw.push_back(i);
+        /* identity raw buffer, generated on the fly by the raw converter */
+        static thread_local std::vector<uint32_t> ident;
+        ident.resize(count);
+        for (uint32_t i = 0; i < count; i++) ident[i] = i;
+        rsxidx::Topo t;
+        uint32_t n = convert_raw_new(ident.data(), count, prim, dst, dst_cap, vmin, vmax, restart_out, t);
+        topo = to_vk(t);
+        count_out = n;
         inline_draw = true;
-        return;
+        return n != 0;
     }
     uint32_t base_index = R(VERTEX_BASE_INDEX);
-    if (g_indexed) {
+    if (g_indexed && !g_ranges.empty()) {
         uint32_t dma = R(INDEX_ARRAY_DMA);
         bool u16 = ((dma >> 4) & 0xF) == 1;
         uint32_t ea = lv2::rsx_address(R(INDEX_ARRAY_ADDRESS), dma & 0xF);
-        if (!ea) return;
+        if (!ea) return false;
         ea &= u16 ? ~1u : ~3u;
         uint32_t span = 0;
         for (auto [first, count] : g_ranges) span = std::max(span, first + count);
-        if (!readable(ea, uint64_t(span) * (u16 ? 2 : 4))) return;
+        if (!readable(ea, uint64_t(span) * (u16 ? 2 : 4))) return false;
         bool restart = R(RESTART_INDEX_ENABLE) != 0;
         uint32_t restart_value = R(RESTART_INDEX);
         if (u16 && restart_value > 0xFFFF) restart = false;
-        for (auto [first, count] : g_ranges) {
-            if (!raw.empty()) raw.push_back(RESTART);
-            size_t at = raw.size();
-            raw.resize(at + count);
-            uint32_t* dst = raw.data() + at;
-            if (u16) {
-                const uint8_t* src = vm::ptr(ea + first * 2);
-                for (uint32_t n = 0; n < count; n++) {
-                    uint16_t w;
-                    std::memcpy(&w, src + n * 2, 2);
-                    uint32_t v = __builtin_bswap16(w);
-                    dst[n] = restart && v == restart_value ? RESTART : (v + base_index) & 0xFFFFF;
-                }
-            } else {
-                const uint8_t* src = vm::ptr(ea + first * 4);
-                for (uint32_t n = 0; n < count; n++) {
-                    uint32_t w;
-                    std::memcpy(&w, src + n * 4, 4);
-                    uint32_t v = __builtin_bswap32(w);
-                    dst[n] = restart && v == restart_value ? RESTART : (v + base_index) & 0xFFFFF;
-                }
-            }
+        uint32_t written = 0;
+        uint32_t lo = ~0u, hi = 0;
+        rsxidx::Topo t = Topo::Unknown;
+        bool seg_restart_pending = false;
+        for (size_t ri = 0; ri < g_ranges.size(); ri++) {
+            auto [first, count] = g_ranges[ri];
+            uint32_t rlo = ~0u, rhi = 0;
+            bool rrst = false;
+            rsxidx::Topo rt;
+            /* Reserve the join sentinel BEFORE converting this range:
+             * convert_indices_new writes at dst+written, so writing the
+             * sentinel afterwards would overwrite its first index. The
+             * sentinel mirrors expand()'s append() for the boundary
+             * between build_indices ranges (strip/fan/loop families). */
+            uint32_t join = (written && seg_restart_pending) ? 1 : 0;
+            if (join) { dst[written] = RESTART; restart_out = true; }
+            uint32_t n = convert_indices_new(vm::ptr(ea + first * (u16 ? 2 : 4)), count, u16,
+                                             restart, restart_value, base_index, prim,
+                                             dst + written + join, dst_cap - written - join, rlo, rhi, rrst, rt);
+            if (!n) continue;
+            written += join + n;
+            if (n && (rt == Topo::TriStrip || rt == Topo::TriFan || rt == Topo::LineStrip || rt == Topo::LineLoop))
+                seg_restart_pending = true;
+            else
+                seg_restart_pending = false;
+            if (rrst) restart_out = true;
+            t = rt;
+            uint32_t vlo = rlo, vhi = rhi;
+            if (vlo < lo) lo = vlo;
+            if (vhi > hi) hi = vhi;
+            (void)seg_restart_pending;
         }
-        return;
+        vmin = lo;
+        vmax = hi;
+        count_out = written;
+        topo = to_vk(t);
+        return written != 0 && topo != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     }
     if (!g_elements.empty()) {
+        static thread_local std::vector<uint32_t> raw;
+        raw.clear();
+        raw.reserve(g_elements.size());
         for (uint32_t v : g_elements) raw.push_back((v + base_index) & 0xFFFFF);
-        return;
+        rsxidx::Topo t;
+        uint32_t n = convert_raw_new(raw.data(), uint32_t(raw.size()), prim, dst, dst_cap, vmin, vmax, restart_out, t);
+        topo = to_vk(t);
+        count_out = n;
+        return n != 0;
     }
+    if (!g_ranges.empty()) {
+        static thread_local std::vector<uint32_t> raw;
+        raw.clear();
+        uint32_t total = 0;
+        for (auto [first, count] : g_ranges) total += count;
+        raw.reserve(total + g_ranges.size());
+        build_nonindexed_ranges(raw);
+        rsxidx::Topo t;
+        uint32_t n = convert_raw_new(raw.data(), uint32_t(raw.size()), prim, dst, dst_cap, vmin, vmax, restart_out, t);
+        topo = to_vk(t);
+        count_out = n;
+        return n != 0;
+    }
+    return false;
+}
+
+void build_nonindexed_ranges(std::vector<uint32_t>& raw) {
     for (auto [first, count] : g_ranges) {
         if (!raw.empty()) raw.push_back(RESTART);
-        for (uint32_t n = 0; n < count; n++) raw.push_back(first + n);
-    }
-}
-
-bool fast_indices(RingAlloc& ib, uint32_t& count, uint32_t& vmin, uint32_t& vmax, VkPrimitiveTopology& topo) {
-    if (g_trace || !g_inline.empty() || !g_indexed || g_ranges.size() != 1 || (g_prim != 5 && g_prim != 6)) return false;
-    uint32_t dma = R(INDEX_ARRAY_DMA);
-    if (((dma >> 4) & 0xF) != 1) return false;
-    uint32_t ea = lv2::rsx_address(R(INDEX_ARRAY_ADDRESS), dma & 0xF);
-    if (!ea) return false;
-    ea &= ~1u;
-    auto [first, n] = g_ranges[0];
-    if (!readable(ea, uint64_t(first + n) * 2)) return false;
-    if (g_prim == 5) n -= n % 3;
-    if (!n) return false;
-    bool restart = R(RESTART_INDEX_ENABLE) != 0 && R(RESTART_INDEX) <= 0xFFFF;
-    uint32_t restart_value = R(RESTART_INDEX);
-    uint32_t base = R(VERTEX_BASE_INDEX);
-    if (!ring_alloc(uint64_t(n) * 4, 16, ib)) return false;
-    const uint8_t* src = vm::ptr(ea + first * 2);
-    uint32_t* dst = reinterpret_cast<uint32_t*>(ib.ptr);
-#if defined(__wasm__)
-    /* wasm32 has no AVX2. This is the indexed-draw pre-pass: read 16-bit big-endian
-     * indices, add the vertex base, mask to 20 bits, track the min/max vertex range,
-     * and reject a stripped draw that contains the restart index. The scalar form
-     * below is the same logic as the AVX2 lane version above, without the lanes. */
-    uint32_t i = 0;
-    uint32_t lo = ~0u, hi = 0;
-    for (; i < n; i++) {
-        uint16_t w;
-        std::memcpy(&w, src + i * 2, 2);
-        uint32_t v = __builtin_bswap16(w);
-        if (restart && v == restart_value) return false;
-        v = (v + base) & 0xFFFFF;
-        dst[i] = v;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-#else
-    const __m256i swap = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-    const __m256i vbase = _mm256_set1_epi32(int32_t(base)), mask = _mm256_set1_epi32(0xFFFFF), rv = _mm256_set1_epi32(int32_t(restart_value));
-    __m256i lo_min = _mm256_set1_epi32(-1), hi_max = _mm256_setzero_si256(), hit = _mm256_setzero_si256();
-    uint32_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m256i x = _mm256_shuffle_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i * 2)), swap);
-        __m256i a = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(x));
-        __m256i b = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(x, 1));
-        if (restart) hit = _mm256_or_si256(hit, _mm256_or_si256(_mm256_cmpeq_epi32(a, rv), _mm256_cmpeq_epi32(b, rv)));
-        a = _mm256_and_si256(_mm256_add_epi32(a, vbase), mask);
-        b = _mm256_and_si256(_mm256_add_epi32(b, vbase), mask);
-        lo_min = _mm256_min_epu32(lo_min, _mm256_min_epu32(a, b));
-        hi_max = _mm256_max_epu32(hi_max, _mm256_max_epu32(a, b));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), a);
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 8), b);
-    }
-    if (!_mm256_testz_si256(hit, hit)) return false;
-    alignas(32) uint32_t mn[8], mx[8];
-    _mm256_store_si256(reinterpret_cast<__m256i*>(mn), lo_min);
-    _mm256_store_si256(reinterpret_cast<__m256i*>(mx), hi_max);
-    uint32_t lo = ~0u, hi = 0;
-    for (uint32_t k = 0; k < 8; k++) {
-        lo = std::min(lo, mn[k]);
-        hi = std::max(hi, mx[k]);
-    }
-#endif
-    for (; i < n; i++) {
-        uint16_t w;
-        std::memcpy(&w, src + i * 2, 2);
-        uint32_t v = __builtin_bswap16(w);
-        if (restart && v == restart_value) return false;
-        v = (v + base) & 0xFFFFF;
-        dst[i] = v;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    count = n;
-    vmin = lo;
-    vmax = hi;
-    topo = g_prim == 5 ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-    return true;
-}
-
-VkPrimitiveTopology expand(uint32_t prim, const std::vector<uint32_t>& in, std::vector<uint32_t>& out, bool& restart) {
-    restart = false;
-    out.clear();
-    const uint32_t* d = in.data();
-    size_t n = in.size(), pos = 0;
-    auto next = [&](size_t& b, size_t& e) {
-        while (pos < n && d[pos] == RESTART) pos++;
-        if (pos >= n) return false;
-        b = pos;
-        while (pos < n && d[pos] != RESTART) pos++;
-        e = pos;
-        return true;
-    };
-    auto append = [&](size_t b, size_t e, bool keep_restart) {
-        if (e <= b) return;
-        if (!out.empty() && keep_restart) {
-            out.push_back(RESTART);
-            restart = true;
-        }
-        out.insert(out.end(), d + b, d + e);
-    };
-    size_t b, e;
-    switch (prim) {
-    case 1:
-        out.reserve(n);
-        while (next(b, e)) append(b, e, false);
-        return VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-    case 2:
-        out.reserve(n);
-        while (next(b, e)) append(b, b + ((e - b) & ~size_t(1)), false);
-        return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-    case 3:
-        out.reserve(n + n / 2 + 2);
-        while (next(b, e)) {
-            append(b, e, true);
-            if (e - b > 1) out.push_back(d[b]);
-        }
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
-    case 4:
-        out.reserve(n);
-        while (next(b, e)) append(b, e, true);
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
-    case 5:
-        out.reserve(n);
-        while (next(b, e)) append(b, e - (e - b) % 3, false);
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    case 6: case 9:
-        out.reserve(n);
-        while (next(b, e)) append(b, e, true);
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-    case 7: case 10:
-        out.reserve(n);
-        while (next(b, e)) append(b, e, true);
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
-    case 8:
-        out.reserve(n + n / 2);
-        while (next(b, e)) {
-            for (size_t i = b; i + 3 < e; i += 4) {
-                uint32_t q[6] = {d[i], d[i + 1], d[i + 2], d[i + 2], d[i + 3], d[i]};
-                out.insert(out.end(), q, q + 6);
-            }
-        }
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    default: return VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+        size_t at = raw.size();
+        raw.resize(at + count);
+        uint32_t* dst = raw.data() + at;
+        for (uint32_t n = 0; n < count; n++) dst[n] = first + n;
     }
 }
 
@@ -3427,76 +3286,78 @@ bool draw() {
                                     R(CONTEXT_DMA_COLOR_B), R(CONTEXT_DMA_ZETA), R(SURFACE_FORMAT), R(SURFACE_COLOR_AOFFSET), R(SURFACE_ZETA_OFFSET), R(0x020C), w, h);
         return skip(__LINE__);
     }
-    static std::vector<uint32_t> raw;
     bool inline_draw = false;
     uint32_t inline_stride = 0;
     g_stats.phase[0] += ticks() - ph;
     ph = ticks();
-    static std::vector<uint32_t> indices;
+    /* Fused index build straight into the ring: one write per index, no raw
+     * intermediate, no expand pass, no min/max rescan, no memcpy. Capacity
+     * is the worst case of the old pipeline: quads expand 4->6 (+50%),
+     * line strips add one closing vertex per segment, multi-range joins
+     * add one sentinel per boundary. */
+    uint32_t index_cap = 64;
+    {
+        uint32_t span = 0;
+        for (auto [first, count] : g_ranges) span = std::max(span, first + count);
+        uint64_t cap = uint64_t(span) * 3 / 2 + g_ranges.size() * 2 + 64;
+        if (!g_elements.empty()) cap = std::max<uint64_t>(cap, uint64_t(g_elements.size()) * 3 / 2 + 64);
+        if (!g_inline.empty()) cap = std::max<uint64_t>(cap, uint64_t(g_inline.size()) * 4);
+        if (!g_imv.empty()) cap = std::max<uint64_t>(cap, uint64_t(g_imv.size()) * 3 / 2 + 64);
+        index_cap = cap > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(cap);
+    }
+    RingAlloc ib;
+    if (!ring_alloc(uint64_t(index_cap) * 4, 16, ib)) return skip(__LINE__);
     bool restart = false;
     VkPrimitiveTopology topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     uint32_t vmin = ~0u, vmax = 0, index_count = 0;
-    RingAlloc ib;
-    bool fast_ib = fast_indices(ib, index_count, vmin, vmax, topo);
-    if (!fast_ib) {
-        raw.clear();
-        build_indices(raw, inline_draw, inline_stride);
-        /* Immediate vertices: no draw command was issued, so the vertex list is
-         * the one collected between BEGIN and END. Synthesise its indices and
-         * let the attribute loop below take each value from g_imv. */
-        if (raw.empty() && !g_imv.empty()) {
-            for (size_t v = 0; v < g_imv.size(); v++) raw.push_back(static_cast<uint32_t>(v));
-            inline_draw = true;
-            inline_stride = 16;
-            imv_draw = true;
+    bool have_indices = build_indices_fused(g_prim, reinterpret_cast<uint32_t*>(ib.ptr), index_cap,
+                                            index_count, vmin, vmax, restart, topo,
+                                            inline_draw, inline_stride);
+    /* Immediate vertices: no draw command was issued, so the vertex list is
+     * the one collected between BEGIN and END. Synthesise its indices and
+     * let the attribute loop below take each value from g_imv. The old path
+     * synthesised identity indices into raw and ran them through expand();
+     * the fused converter does the same in one pass over the identity. */
+    if (!have_indices && !g_imv.empty() && g_ranges.empty() && g_elements.empty() && g_inline.empty()) {
+        static thread_local std::vector<uint32_t> ident;
+        ident.resize(g_imv.size());
+        for (size_t v = 0; v < g_imv.size(); v++) ident[v] = static_cast<uint32_t>(v);
+        rsxidx::Topo t;
+        index_count = convert_raw_new(ident.data(), uint32_t(ident.size()), g_prim,
+                                      reinterpret_cast<uint32_t*>(ib.ptr), index_cap,
+                                      vmin, vmax, restart, t);
+        topo = t == rsxidx::Topo::Points ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+               : t == rsxidx::Topo::LineList ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+               : t == rsxidx::Topo::LineStrip || t == rsxidx::Topo::LineLoop ? VK_PRIMITIVE_TOPOLOGY_LINE_STRIP
+               : t == rsxidx::Topo::TriList ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+               : t == rsxidx::Topo::TriStrip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+               : t == rsxidx::Topo::TriFan ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN
+               : VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+        inline_draw = true;
+        inline_stride = 16;
+        imv_draw = true;
+        have_indices = index_count != 0 && topo != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+    }
+    if (!have_indices) {
+        /* PS3BASE_DRAW_SKIP_LOG: name what was empty. A skipped draw that
+         * only increments a counter says nothing about whether the title
+         * submitted no primitives, submitted them without a draw command,
+         * or used a primitive this expander does not know. The fields below
+         * separate those cases: g_prim names the primitive, the
+         * range/element/inline counts say how the vertex list was built,
+         * and topo says whether the fused converter recognised it. */
+        static const bool skip_log = std::getenv("PS3BASE_DRAW_SKIP_LOG") != nullptr;
+        size_t raw_hint = 0;
+        for (auto [first, count] : g_ranges) raw_hint += count;
+        if (skip_log) {
+            static std::atomic<uint64_t> n{0};
+            const uint64_t i = n.fetch_add(1);
+            if (i < 40 || (i % 200) == 0)
+                LOG_INFO("rsx", "draw skip: prim %u topo %d ranges %zu elements %zu inline %zu indexed %d raw %zu imv %zu vtxfmt0 0x%x stride0 %u",
+                         g_prim, static_cast<int>(topo), g_ranges.size(), g_elements.size(), g_inline.size(),
+                         g_indexed ? 1 : 0, raw_hint, g_imv.size(), R(VERTEX_ARRAY_FORMAT), inline_stride);
         }
-        /* PS3BASE_DRAW_TEX: the immediate vertices themselves, right where they
-         * are synthesised. The earlier placement inside the attribute loop
-         * never fired: attr 0 is constant for this title, so the loop takes
-         * the constant branch (one immediate value) before reaching it. */
-        static const bool vlog = std::getenv("PS3BASE_DRAW_TEX") != nullptr;
-        if (vlog) {
-            static std::atomic<uint64_t> vn{0};
-            if (vn.fetch_add(1) < 12) {
-                char vb[256];
-                size_t vo = 0;
-                for (uint32_t v = 0; v < 4 && size_t(v) < g_imv.size(); v++)
-                    vo += static_cast<size_t>(std::snprintf(vb + vo, sizeof vb - vo, " [%u] %.2f %.2f %.2f %.2f | %.2f %.2f c0fmt0x%x",
-                                                         v, g_imv[v].attr[0][0], g_imv[v].attr[0][1],
-                                                         g_imv[v].attr[0][2], g_imv[v].attr[0][3],
-                                                         g_imv[v].attr[1][0], g_imv[v].attr[1][1],
-                                                         R(VERTEX_ARRAY_FORMAT)));
-                LOG_INFO("rsx", "imv verts (%zu)%s", g_imv.size(), vb);
-            }
-        }
-        topo = expand(g_prim, raw, indices, restart);
-        if (topo == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || indices.empty()) {
-            /* PS3BASE_DRAW_SKIP_LOG: name what was empty. A skipped draw that
-             * only increments a counter says nothing about whether the title
-             * submitted no primitives, submitted them without a draw command,
-             * or used a primitive this expander does not know. The three
-             * fields below separate those cases: g_prim names the primitive,
-             * the range/element/inline counts say how the vertex list was
-             * built, and topo says whether expand() recognised the primitive. */
-            static const bool skip_log = std::getenv("PS3BASE_DRAW_SKIP_LOG") != nullptr;
-            if (skip_log) {
-                static std::atomic<uint64_t> n{0};
-                const uint64_t i = n.fetch_add(1);
-                if (i < 40 || (i % 200) == 0)
-                    LOG_INFO("rsx", "draw skip: prim %u topo %d ranges %zu elements %zu inline %zu indexed %d raw %zu imv %zu vtxfmt0 0x%x stride0 %u",
-                             g_prim, static_cast<int>(topo), g_ranges.size(), g_elements.size(), g_inline.size(),
-                             g_indexed ? 1 : 0, raw.size(), g_imv.size(), R(VERTEX_ARRAY_FORMAT), inline_stride);
-            }
-            return skip(__LINE__);
-        }
-        const uint32_t* ip = indices.data();
-        size_t n = indices.size();
-        for (size_t i = 0; i < n; i++) {
-            uint32_t v = ip[i];
-            vmin = std::min(vmin, v);
-            vmax = std::max(vmax, v == RESTART ? 0u : v);
-        }
-        index_count = static_cast<uint32_t>(n);
+        return skip(__LINE__);
     }
     if (vmin > vmax || vmax - vmin > (1u << 20)) return skip(__LINE__);
     uint32_t vcount = vmax - vmin + 1;
@@ -3727,10 +3588,9 @@ bool draw() {
     std::vector<uint8_t> stream;
     if (inline_draw) {
         stream.resize(g_inline.size() * 4);
-        for (size_t i = 0; i < g_inline.size(); i++) {
-            uint32_t v = __builtin_bswap32(g_inline[i]);
-            std::memcpy(&stream[i * 4], &v, 4);
-        }
+        /* Whole-stream bswap with one shuffle per 4 words (was one scalar
+         * bswap32 + memcpy per word). Parity-pinned in index_parity. */
+        bswap_stream_new(g_inline.data(), stream.data(), g_inline.size());
     }
     struct PendingDecode {
         uint32_t type, size, stride;
@@ -3808,9 +3668,28 @@ bool draw() {
                     std::memcpy(out + v * 4, g_imm[i], 16);
             }
         } else if (inline_draw) {
-            for (uint32_t v = 0; v < vcount; v++) {
-                size_t pos = size_t(vmin + v) * inline_stride + my_inline;
-                if (pos + attribute_bytes(type, size) <= stream.size()) decode_attribute(type, size, &stream[pos], out + v * 4);
+            /* One strided run per attribute instead of a scalar
+             * decode_attribute per vertex: same formulas, SSE when the
+             * (type,size) has a vector form, scalar fallback otherwise.
+             * The bounds check the scalar loop did per vertex becomes one
+             * check on the last vertex -- the stream is exactly
+             * count * inline_stride bytes, and vertices past the end keep
+             * whatever the ring held, as before (decode was skipped). */
+            uint32_t last_pos = size_t(vmin + vcount - 1) * inline_stride + my_inline;
+            if (vcount && last_pos + attribute_bytes(type, size) <= stream.size())
+                decode_vertices_new(type, size, &stream[size_t(vmin) * inline_stride + my_inline],
+                                    inline_stride, vcount, out);
+            else if (vcount) {
+                /* partial tail: vertices inside the stream decode, the rest
+                 * keep the old behaviour (untouched ring memory) */
+                uint32_t fit = 0;
+                if (inline_stride)
+                    fit = uint32_t((stream.size() - my_inline) / inline_stride);
+                if (fit > vmin) fit -= vmin; else fit = 0;
+                if (fit > vcount) fit = vcount;
+                if (fit)
+                    decode_vertices_new(type, size, &stream[size_t(vmin) * inline_stride + my_inline],
+                                        inline_stride, fit, out);
             }
         } else {
             uint32_t last = stride == 0 ? 0 : freq > 1 ? ((div_ops >> i) & 1 ? freq - 1 : vmax / freq) : vmax;
@@ -3960,10 +3839,7 @@ bool draw() {
         if (gpu_check[i] && vdata[i]) edge_compute::add_check(gpu_check[i], vdata[i], vcount, check_ea[i]);
     g_stats.phase[3] += ticks() - ph;
     ph = ticks();
-    if (!fast_ib) {
-        if (!ring_alloc(indices.size() * 4, 16, ib)) return skip(__LINE__);
-        std::memcpy(ib.ptr, indices.data(), indices.size() * 4);
-    }
+    /* Indices were written straight into the ring by the fused converter. */
     uint32_t* idx_out = reinterpret_cast<uint32_t*>(ib.ptr);
     static const char* geom_dir = std::getenv("GOWA_DUMP_GEOM");
     if (g_trace && geom_dir && vdata[0]) {
