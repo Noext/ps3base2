@@ -2251,6 +2251,16 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in);
 bool precreate_drain_one();
 
 bool precreate_drain_one() {
+    /* perf/nodrain : le drain differe borne (1 cle de pipeline pre-creee par
+     * present_frame) est DESACTIVE par defaut. La base c36ba73b (76ae9448)
+     * l'avait retire parce qu'il figeait le chargement du monde : la creation
+     * de pipeline est synchrone et chaque present paierait une compilation
+     * pendant la navigation/menu, alors que les cles du plan visent des etats
+     * encore inconnus. Les pipelines sont desormais creees uniquement a la
+     * demande par les draws (pipeline_for). L'ancien CODE est conserve ci-dessous
+     * derriere PS3BASE_WGPU_PIPEPLAN_DRAIN=1 (OFF par defaut) pour A/B. */
+    static const bool drain_enabled = std::getenv("PS3BASE_WGPU_PIPEPLAN_DRAIN") != nullptr;
+    if (!drain_enabled) return false;
     static const bool disabled = std::getenv("PS3BASE_WGPU_NO_PIPEPLAN") != nullptr;
     if (disabled) return false;
     if (g_pipe_warming.load(std::memory_order_relaxed)) return false;
