@@ -4714,16 +4714,25 @@ bool bind_for(const DrawInputs& in) {
                     /* 0.8.152.0: VRAI par trame = delta de la fenetre divise
                      * par le nombre de trames de la fenetre (le /5000 de
                      * 0.8.151 donnait des appels par 5000 draws). */
-                    LOG_INFO("wgpu", "appels/trame: wbuf=%llu wtex=%llu bgcrea=%llu texcrea=%llu viewcrea=%llu bufcrea=%llu sampcrea=%llu submit=%llu poll=%llu enccrea=%llu passcrea=%llu (delta fenetre 5000 draws / %llu trames, frame %llu)",
+                    /* perf/submitbatch: submit=buffers (c_submit, inchange) ;
+                     * subcalls/subbufs = appels reels / buffers du chemin de
+                     * flush regroupe (delta fenetre, memecadre) pour mesurer
+                     * le regroupement sans changer le format existant. */
+                    static uint64_t p_scall, p_sbuf;
+                    const uint64_t csc = g_submit_calls.load(std::memory_order_relaxed);
+                    const uint64_t csb = g_submit_buffers.load(std::memory_order_relaxed);
+                    LOG_INFO("wgpu", "appels/trame: wbuf=%llu wtex=%llu bgcrea=%llu texcrea=%llu viewcrea=%llu bufcrea=%llu sampcrea=%llu submit=%llu poll=%llu enccrea=%llu passcrea=%llu subcalls=%llu subbufs=%llu (delta fenetre 5000 draws / %llu trames, frame %llu)",
                              (unsigned long long)((cw - p_wbuf) / dfr), (unsigned long long)((ct - p_wtex) / dfr),
                              (unsigned long long)((cb - p_bg) / dfr), (unsigned long long)((cx - p_tex) / dfr),
                              (unsigned long long)((cv - p_view) / dfr), (unsigned long long)((cf - p_buf) / dfr),
                              (unsigned long long)((cs - p_samp) / dfr), (unsigned long long)((cu - p_sub) / dfr),
                              (unsigned long long)((cp - p_poll) / dfr), (unsigned long long)((ce - p_enc) / dfr),
                              (unsigned long long)((ca - p_pass) / dfr),
+                             (unsigned long long)((csc - p_scall) / dfr), (unsigned long long)((csb - p_sbuf) / dfr),
                              (unsigned long long)dfr, (unsigned long long)fr_now);
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
+                    p_scall = csc; p_sbuf = csb;
                 }
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
