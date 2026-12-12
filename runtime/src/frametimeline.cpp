@@ -1,7 +1,9 @@
 #include "runtime/frametimeline.h"
 #include "runtime/session.h"
+#include "runtime/log.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -15,7 +17,12 @@
  * sits in the packet loop. Emission happens on the FIFO thread, deferred
  * until the tick after flip_done, which makes vb_after a real tick.
  * Off (no sentinel): every entry point is one predictable branch on a
- * static const bool, the same shape execute() already uses for its stats. */
+ * function-local static const bool, the same shape execute() already uses
+ * for its stats. The flag is read lazily on first use, NOT at load time:
+ * the namespace-scope initializer ran during DLL load, before the UWP
+ * sentinel could set GOWA_FRAMETIMELINE=1, so the probe stayed off for the
+ * whole 17:56 console session and left a 0-byte CSV. First use always
+ * happens after the sentinel (packet_consumed / flip_requested on FIFO). */
 namespace frametimeline {
 
 namespace {
@@ -31,10 +38,17 @@ struct Row {
     uint64_t packets = 0, draws = 0;
 };
 
-const bool g_env_on = [] {
-    const char* e = std::getenv("GOWA_FRAMETIMELINE");
-    return e && *e && e[0] != '0';
-}();
+/* Lazy: a namespace-scope initializer would run at DLL load, before
+ * ps3base_uwp_main sets GOWA_FRAMETIMELINE from the sentinel, and freeze
+ * the probe off. A function-local static reads the variable only on the
+ * first hook call, which is after the sentinel has run. */
+bool env_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("GOWA_FRAMETIMELINE");
+        return e && *e && e[0] != '0';
+    }();
+    return on;
+}
 
 /* Cross-thread stamps (vblank thread writes, FIFO thread reads at emit). */
 std::atomic<int64_t> g_vb_last{0};
@@ -59,8 +73,22 @@ double ms_of(int64_t a, int64_t b) { return (a && b) ? double(b - a) * 1e-6 : 0.
 void ensure_open() {
     if (g_out || g_open_tried) return;
     g_open_tried = true;
+    /* session::begin() has already create_directories(GOWA_SESSION_DIR), but
+     * re-assert it: if the folder vanished (or begin() raced), fopen would
+     * fail silently and the whole session would be unmeasured. */
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(session::dir(), ec);
+        if (ec) {
+            LOG_WARN("frametimeline", "cannot create session dir %s", session::dir().c_str());
+            return;
+        }
+    }
     g_out = session::open("frametimeline.csv");
-    if (!g_out) return;
+    if (!g_out) {
+        LOG_WARN("frametimeline", "cannot open %s/frametimeline.csv", session::dir().c_str());
+        return;
+    }
     std::fprintf(g_out,
         "frame,buffer,flip_seq,prod_first_ns,prod_last_ns,put_first,put_last,"
         "put_first_ns,put_last_ns,draw_first_ns,draw_last_ns,"
@@ -70,6 +98,10 @@ void ensure_open() {
         "gap_submit_to_flipreq_ms,flip_wait_ms,vblank_align_ms,vblank_lag_ms,gap_ms,"
         "put_wait_us,sema_wait_us,sync_wait_us,stageu_us,submit_us,live_flush_us,"
         "sum_segments_ms,residual_ms\n");
+    /* The header must reach disk immediately: with the old code it sat in the
+     * stdio buffer and the CSV was 0 bytes when the app was stopped. */
+    std::fflush(g_out);
+    LOG_INFO("frametimeline", "csv %s/frametimeline.csv open, header written", session::dir().c_str());
 }
 
 int64_t pct(std::vector<int64_t>& sorted, double p) {
@@ -101,6 +133,7 @@ void write_summary() {
                  double(pct(s, 0.50)) * 1e-6, double(pct(s, 0.90)) * 1e-6,
                  double(pct(s, 0.95)) * 1e-6, double(pct(s, 0.99)) * 1e-6,
                  s.empty() ? 0.0 : double(s.back()) * 1e-6);
+    std::fflush(f);
     std::fclose(f);
 }
 
@@ -138,7 +171,12 @@ void emit_pending(int64_t vb_after) {
         segments_ms, gap_ms - segments_ms);
     if (fd) g_prev_fd_ns = fd;
     g_has_pending = false;
-    if (g_frame_no % 120 == 0) std::fflush(g_out);
+    /* Flush at least every 60 rows, and in fact every emitted row: the
+     * console app is usually stopped from the portal, never exits cleanly,
+     * so anything left in the stdio buffer is lost. A row is ~250 bytes;
+     * one fflush per flip is cheaper than losing the session, and it
+     * satisfies "at least every 60 images (and at each flip)". */
+    std::fflush(g_out);
     if (g_frame_no % 600 == 0) write_summary();
 }
 
@@ -154,8 +192,8 @@ int64_t read_pending() {
 
 }  // namespace
 
-bool enabled() { return g_env_on && session::active(); }
-bool armed() { return g_env_on; } /* before session::begin() runs; see header */
+bool enabled() { return env_on() && session::active(); }
+bool armed() { return env_on(); } /* before session::begin() runs; see header */
 
 int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -164,7 +202,7 @@ int64_t now_ns() {
 }
 
 void packet_consumed(uint32_t put) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     ensure_open();
     read_pending();
     const int64_t now = now_ns();
@@ -175,7 +213,7 @@ void packet_consumed(uint32_t put) {
 }
 
 void fifo_starved() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     if (!g_idle_since) g_idle_since = now_ns();
     /* A starved FIFO may sit across the flip boundary: close the pending
      * row here too, not only in packet_consumed. */
@@ -183,7 +221,7 @@ void fifo_starved() {
 }
 
 void draw_begin() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     const int64_t now = now_ns();
     if (!g_cur.draw_first) g_cur.draw_first = now;
     g_cur.draw_last = now;
@@ -191,22 +229,22 @@ void draw_begin() {
 }
 
 void draw_end() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_cur.draw_last = now_ns();
 }
 
 void add_sema_wait_us(int64_t us) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_cur.sema_wait_us += us;
 }
 
 void add_sync_wait_us(int64_t us) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_cur.sync_wait_us += us;
 }
 
 void add_stageu_us(int64_t us) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     /* stageu_flush runs inside present_frame (after flip_req is latched in
      * the pending row) and, in the chunk path, mid-frame. Attribute to the
      * pending row after the flip request, else the current one. */
@@ -215,13 +253,13 @@ void add_stageu_us(int64_t us) {
 }
 
 void add_live_flush_us(int64_t us) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     if (g_has_pending) g_pending.live_flush_us += us;
     else g_cur.live_flush_us += us;
 }
 
 void flip_requested(uint32_t buffer) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     ensure_open();
     read_pending();
     g_pending = g_cur;
@@ -234,31 +272,36 @@ void flip_requested(uint32_t buffer) {
 }
 
 void submit_begin() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_pending.submit_begin = now_ns();
 }
 
 void submit_end(int64_t us) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_pending.submit_end = now_ns();
     g_pending.submit_us += us;
 }
 
 void present_done() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_pending.present_done = now_ns();
 }
 
 void flip_done(uint32_t /*buffer*/) {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_fd_vb_before.store(g_vb_last.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_fd_vb_seq.store(g_vb_seq.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_fd_ns.store(now_ns(), std::memory_order_release);
     g_fd_seq.fetch_add(1, std::memory_order_release);
+    /* No summary here: flip_done runs on the vblank thread while emit_pending
+     * owns g_gaps on the FIFO thread, so writing the histogram from here
+     * would race the vector. The pending row still closes without new
+     * packets: fifo_starved() (FIFO loop, get==put) calls read_pending() on
+     * every idle spin, and emit_pending flushes + summarizes periodically. */
 }
 
 void vblank_tick() {
-    if (!g_env_on) return;
+    if (!env_on()) return;
     g_vb_last.store(now_ns(), std::memory_order_release);
     g_vb_seq.fetch_add(1, std::memory_order_release);
 }
