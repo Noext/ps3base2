@@ -55,6 +55,8 @@
 #include <map>
 #include <set>
 
+#include "frame_arena.h"
+
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
 namespace gpu {
 /* The window the Vulkan presenter created; see presenter.cpp. Used only to
@@ -3420,8 +3422,11 @@ bool bind_for(const DrawInputs& in) {
      * process, leaving every capture black. Unused units get a 1x1 dummy rather
      * than being omitted. */
     {
-        std::vector<WGPUBindGroupEntry> be;
-        be.reserve(4 + 8 + 32);
+        /* Bind temporaries in the per-thread arena for this draw instead of
+         * three heap objects (entries, dynamic offsets, cache key). Nested
+         * inside any outer draw scope, so the rewind is exact. */
+        gpu::FrameArenaScope bind_scope(gpu::frame_arena());
+        gpu::ArenaArray<WGPUBindGroupEntry> be(gpu::frame_arena(), 4 + 8 + 32);
         static uint8_t zeros[8192] = {};
         /* 0.8.153.0: flush du tampon uniforms si trame/ring changes. */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
@@ -3430,7 +3435,7 @@ bool bind_for(const DrawInputs& in) {
          * l ancienne trame, deja soumise en chunks ou en fin de trame). */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
-        std::vector<uint32_t> dyn(4, 0);
+        uint32_t dyn[4] = {};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
             WGPUBuffer b = nullptr;
@@ -3758,9 +3763,11 @@ bool bind_for(const DrawInputs& in) {
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
-        std::string bkey;  /* 0.8.133.0 borne cachekey */
+        /* Cache key in arena memory: one pointer word per entry plus the
+         * ring pointer (same bytes as the old std::string; the map lookup
+         * below needs a std::string only on a miss, built then). */
+        gpu::ArenaString bkey(gpu::frame_arena(), (be.size() + 1) * sizeof(uint64_t));
         if (bgc) {
-            bkey.reserve(be.size() * sizeof(uint64_t));
             for (const WGPUBindGroupEntry& e : be) {
                 const uint64_t h = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
                                                  : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
@@ -3777,7 +3784,13 @@ bool bind_for(const DrawInputs& in) {
             { const uint64_t ringptr = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
               bkey.append(reinterpret_cast<const char*>(&ringptr), sizeof ringptr); }
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
-            auto cit = g_bg_cache.find(bkey);
+            /* ArenaString cannot key the std::map directly; compare manually
+             * (size first, then memcmp — the hot path allocates nothing). */
+            auto cit = g_bg_cache.end();
+            if (!g_bg_cache.empty()) {
+                const auto it0 = g_bg_cache.lower_bound(std::string(bkey.data(), bkey.size()));
+                if (it0 != g_bg_cache.end() && it0->first.size() == bkey.size() && !std::memcmp(it0->first.data(), bkey.data(), bkey.size())) cit = it0;
+            }
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
             n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
             n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
@@ -3785,7 +3798,7 @@ bool bind_for(const DrawInputs& in) {
                 cit->second.last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data());  /* 0.8.220.0 */
+                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn);  /* 0.8.220.0 */
                 return true;
             }
         }
@@ -3891,7 +3904,7 @@ bool bind_for(const DrawInputs& in) {
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
-            if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
+            if (bgc) g_bg_cache.emplace(std::string(bkey.data(), bkey.size()), BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
             g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
@@ -3908,7 +3921,7 @@ bool bind_for(const DrawInputs& in) {
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
+        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
         t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
     }
     return true;
