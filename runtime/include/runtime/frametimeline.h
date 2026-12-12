@@ -11,9 +11,6 @@
  * the LocalState\sessionframes sentinel ALONE (uwp_entry.cpp sets both
  * variables + GOWA_SESSION_DIR); no env.txt is ever read by this runtime,
  * so the sentinel suffices and neither variable needs an external setter. */
-inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
-inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
-
 /* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
  * the four FIFO-silence wait accumulators, armed only by the
  * LocalState\sessionframes sentinel (uwp_entry.cpp sets the arming
@@ -25,6 +22,10 @@ inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
  * predictable branch on a static const bool -- the same shape execute()
  * already uses for its stats. */
 namespace frametimeline {
+
+/* Arming variable names (single definition site, see header note). */
+inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
+inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
 
 bool enabled(); /* armed AND session began */
 bool armed();   /* arming env only; true before session::begin() */
