@@ -434,6 +434,26 @@ int main(int argc, char** argv) {
     }
     pct(per_draw, "wgpu::draw (backend)");
     pct(per_draw, "wgpu::draw (backend)");
+    const UnitsStats un = units_stats();
+    {
+        /* perf/units: tranche unites exacte (ns cumulees / draws mesurables)
+         * + p50/p95 depuis l histogramme us (PS3BASE_UNITS_HIST=1). */
+        static const uint64_t kEdgeUs[15] = {1, 2, 3, 5, 8, 12, 20, 35, 60, 100, 170, 300, 600, 1500, 5000};
+        auto qof = [&](double p) -> double {
+            if (!un.hist_n) return 0.0;
+            const uint64_t want = uint64_t(p * double(un.hist_n));
+            uint64_t cum = 0;
+            for (int i = 0; i < 16; i++) {
+                cum += un.hist[i];
+                if (cum >= want || cum == un.hist_n) return i < 15 ? double(kEdgeUs[i]) : 5000.0;
+            }
+            return 5000.0;
+        };
+        std::printf("BENCH-UNITS: ns/draw %.3f us | n %llu | p50 %.1f us | p95 %.1f us | hist_n %llu\n",
+                    un.units_n ? double(un.units_ns) / 1000.0 / double(un.units_n) : 0.0,
+                    (unsigned long long)un.units_n, qof(0.50), qof(0.95),
+                    (unsigned long long)un.hist_n);
+    }
     const UniformStats us = uniform_stats();
     std::printf("BENCH-UNIFORM: reserve %.3f us/draw | stage %.3f | probe %.3f | total %.3f | hit %llu miss %llu stage_bytes %llu fallback %llu\n",
                 us.reserve_ns / 1000.0 / double(per_draw.size()), us.stage_ns / 1000.0 / double(per_draw.size()),

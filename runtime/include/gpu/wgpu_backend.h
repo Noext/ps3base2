@@ -327,6 +327,15 @@ struct UniformStats {
     uint64_t reuse_hit = 0, reuse_miss = 0, stage_bytes = 0, stage_fallback = 0;
 };
 UniformStats uniform_stats();
+/* perf/units: bilan exact (ns) de la tranche unites de bind_for +
+ * histogramme us (PS3BASE_UNITS_HIST=1). Lue par le banc ; le chemin
+ * chaud ne pose l horloge que sous PS3BASE_LEDGER_PROBE. */
+struct UnitsStats {
+    uint64_t units_ns = 0, units_n = 0;
+    uint64_t hist[16] = {};  /* bacs us: <1,1,2,3,5,8,12,20,35,60,100,170,300,600,1500,5000+ */
+    uint64_t hist_n = 0;
+};
+UnitsStats units_stats();
 Stats stats();
 
 }
