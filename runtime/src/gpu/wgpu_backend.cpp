@@ -389,6 +389,8 @@ struct CallPerfFrameGuard {
     ~CallPerfFrameGuard() { call_perf_end_frame(); }
 };
 
+}  // namespace
+
 
 namespace {
 /* 0.8.301.0 (perf/mirror): coupe des sondes de diagnostic par draw.
