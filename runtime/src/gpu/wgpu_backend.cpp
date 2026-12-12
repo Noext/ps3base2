@@ -149,14 +149,31 @@ struct BgKeyHash {
     }
 };
 std::unordered_map<BgKey, BgCacheEntry, BgKeyHash> g_bg_cache_map;
+/* 0.8.302.0 perf/mirror (audit): le memo pointe dans un noeud de la map ;
+ * clear_bind_cache() et l eviction liberent ces noeuds. Avant, last_ent
+ * survivait au clear : le draw suivant de meme cle ecrivait dans un noeud
+ * libere et passait un WGPUBindGroup relache a SetBindGroup (UAF bloque le
+ * merge). Correctif : le memo est horodate par une generation globale,
+ * incremente a CHAQUE invalidation (clear + chaque eviction). Un memo de
+ * generation passee est ignore sans dereferencer son pointeur. */
+uint64_t g_bg_cache_gen = 0;
+BgKey g_bg_last_key;
+BgCacheEntry* g_bg_last_ent = nullptr;
+uint64_t g_bg_last_gen = ~0ull;
+void bg_memo_invalidate() {
+    g_bg_cache_gen++;
+    g_bg_last_ent = nullptr;
+    g_bg_last_key = BgKey{};
+    g_bg_last_gen = ~0ull;
+}
 BgCacheEntry* bg_cache_find(const BgKey& key) {
     /* Memo du dernier hit : les draws consecutifs partagent souvent le meme
      * jeu de textures/samplers (meme programme enchaîne). */
-    static BgKey last_key; static BgCacheEntry* last_ent = nullptr;
-    if (last_ent && last_key == key) return last_ent;
+    if (g_bg_last_ent && g_bg_last_gen == g_bg_cache_gen && g_bg_last_key == key) return g_bg_last_ent;
     auto it = g_bg_cache_map.find(key);
     if (it == g_bg_cache_map.end()) return nullptr;
-    last_key = key; last_ent = &it->second; return last_ent;
+    g_bg_last_key = key; g_bg_last_ent = &it->second; g_bg_last_gen = g_bg_cache_gen;
+    return g_bg_last_ent;
 }
 void bg_cache_store(const BgKey& key, const BgCacheEntry& ent) {
     if (bg_cache_find(key)) return;
@@ -181,6 +198,7 @@ void clear_bind_cache(const char* why) {
     const size_t n = g_bg_cache_map.size();
     for (auto& kv : g_bg_cache_map) { wgpuBindGroupRelease(kv.second.bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
     g_bg_cache_map.clear();
+    bg_memo_invalidate();  /* 0.8.302.0: aucun noeud ne survit au clear */
     static std::atomic<uint32_t> logged{0};
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bind group cache cleared (%zu groups) because %s", n, why);
 }
@@ -395,6 +413,9 @@ struct StageU {
     void clear() { size = 0; }
 };
 static StageU g_stageu;
+/* 0.8.302.0 perf/mirror (audit): queues de fenetres uniformes deja zeroees
+ * dans le tampon stage courant (voir bind_for). Reinitialise a chaque flush. */
+static bool g_stageu_zero_done[4] = {false, false, false, false};
 inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.size;
@@ -402,6 +423,7 @@ inline void stageu_flush() {
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear();
     g_stageu.active = false;
+    g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -726,6 +748,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.clear();
+            g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
         }
         {
             const uint64_t rel = g.ring_used - g_stageu.base;
@@ -804,6 +827,7 @@ void bind_cache_evict() {
         if (it == g_bg_cache_map.end()) continue;
         if (it->second.bg) g.frame_bind_groups.push_back(it->second.bg);
         g_bg_cache_map.erase(it);
+        bg_memo_invalidate();  /* 0.8.302.0: l eviction libere un noeud, le memo peut y pointer */
         evicted++;
     }
     if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
@@ -4024,7 +4048,23 @@ bool bind_for(const DrawInputs& in) {
          * sommet + 16x2 unites fragment). Aucun alloc heap par draw. */
         WGPUBindGroupEntry be_buf[44];
         uint32_t be_n = 0;
-        auto be_push = [&](const WGPUBindGroupEntry& e) { be_buf[be_n++] = e; };
+        bool be_overflow = false;
+        auto be_push = [&](const WGPUBindGroupEntry& e) {
+            /* 0.8.302.0 perf/mirror (audit): garde explicite. 44 = 4 uniforms
+             * + 4x2 etage sommet + 16x2 fragment, borne du layout ; depasser
+             * etait un stack smash silencieux. On compte, on logge (budget),
+             * et bind_for rend la main sans lier au lieu d ecraser. */
+            if (be_n >= 44) {
+                if (!be_overflow) {
+                    be_overflow = true;
+                    static std::atomic<uint32_t> nbo{0};
+                    if (nbo.fetch_add(1, std::memory_order_relaxed) < 5)
+                        LOG_WARN("wgpu", "bind_for: plus de 44 entrees (%u), draw abandonne plutot qu buffer overflow", be_n);
+                }
+                return;
+            }
+            be_buf[be_n++] = e;
+        };
         static uint8_t zeros[8192] = {};
         /* 0.8.153.0/0.8.157.0: flush du tampon stage si trame/ring changes
          * (une seule fois ; le second test etait identique au premier). */
@@ -4071,6 +4111,29 @@ bool bind_for(const DrawInputs& in) {
                     const size_t need = size_t(rel + size);
                     g_stageu.ensure(need);
                     if (g_stageu.buf && need <= g_stageu.cap) {
+                        /* 0.8.302.0 perf/mirror (audit): le binding declare la
+                         * fenetre entiere (kWindow=8160) alors que seuls size
+                         * octets sont copies ; les octets au-dela etaient du tas
+                         * non initialise. Choix documente : zeroer la queue de
+                         * la fenetre UNE fois, au premier usage du tampon stage
+                         * pour ce bloc (memset de [rel+size, rel+kWindow)), puis
+                         * laisser les copies suivantes ne toucher que size
+                         * octets utiles. Pas de zero-fill par draw (le gain),
+                         * mais aucun octet lu par le shader n est indefini. */
+                        if (bgc && !g_stageu_zero_done[bi]) {
+                            const size_t tail_from = size_t(rel + size);
+                            const size_t tail_to = size_t(rel) + size_t(kWindow);
+                            g_stageu.ensure(tail_to);
+                            if (tail_to > g_stageu.size) {
+                                if (tail_from >= g_stageu.cap) { /* alloc echouee: on copie quand meme ci-dessous */ }
+                                else {
+                                    const size_t zto = tail_to <= g_stageu.cap ? tail_to : g_stageu.cap;
+                                    if (zto > tail_from) std::memset(g_stageu.buf + tail_from, 0, zto - tail_from);
+                                }
+                                if (tail_to <= g_stageu.cap) g_stageu.size = std::max(g_stageu.size, tail_to);
+                            }
+                            g_stageu_zero_done[bi] = (tail_to <= g_stageu.cap);
+                        }
                         if (need > g_stageu.size) g_stageu.size = need;
                         std::memcpy(g_stageu.buf + rel, srcp, size);
                     } else if (srcp && size) {
@@ -4121,8 +4184,15 @@ bool bind_for(const DrawInputs& in) {
         }();
         static const bool force_dummy_sampler = std::getenv("PS3BASE_WGPU_DUMMY_SAMPLER") != nullptr;
         auto add_pair = [&](uint32_t binding, uint32_t unit) {
+            /* 0.8.302.0 perf/mirror (audit): le raccourci ne doit JAMAIS
+             * court-circuiter la voie target-backed. Avant, la garde etait
+             * fp_texture_mask==0 : si le masque est incomplet, une cible reelle
+             * (texture_offset != 0) etait remplacee par le magenta, alors que
+             * la voie d origine ne consultait pas le masque. Le raccourci exige
+             * donc texture_offset==0 (aucune cible possible) EN PLUS du masque ;
+             * dans ce cas l entree dummy est exactement celle d origine. */
             const bool sampled_here = (in.fp_texture_mask & (1u << unit)) != 0 && (in.texture_offset[unit] != 0 || in.texture[unit].pixels != nullptr);
-            if (!sampled_here) {
+            if (!sampled_here && in.texture_offset[unit] == 0) {
                 /* 0.8.301.0 perf/mirror: unite que le programme fragment ne lit
                  * pas (fp_texture_mask == 0) ET sans donnee (pixels == 0, pas
                  * d offset cible) : l entree reste celle du dummy magenta, comme
@@ -4372,11 +4442,14 @@ bool bind_for(const DrawInputs& in) {
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
+        if (be_overflow) return false;  /* 0.8.302.0: jamais de cle tronquee ni de groupe invalide */
         BgKey bkey;
-        if (bgc) {
+        if (bgc && be_n <= 44) {
             /* combine-v1: mirror's exact fixed-array key (no 2^-64 collision
              * risk) + bind's redundant-set elision. The memo stores the exact
-             * BgKey, not a hash, so a hit can only skip a truly identical set. */
+             * BgKey, not a hash, so a hit can only skip a truly identical set.
+             * be_overflow already returned above; the be_n guard is the
+             * audit's belt-and-braces against a truncated key. */
             bkey.n = be_n < 44 ? be_n : 44;
             for (uint32_t bei = 0; bei < bkey.n; bei++) { const WGPUBindGroupEntry& e = be_buf[bei];
                 bkey.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
