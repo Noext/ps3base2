@@ -175,12 +175,23 @@ def mean_or_none(vals):
 def analyse(frames, threshold, top):
     clean = [f for f in frames if not f["reset_boundary"]]
     gaps = [f["gap"] for f in frames]
+    # 5 buckets demi-ouverts [lo,hi) <16,7/[16,7,33,4)/[33,4,50)/[50,66,7)/>=66,7
+    # + legacy derives (le_33_4 = <16,7 + [16,7,33,4), ge_50 = [50,66,7)+>=66,7) ;
+    # somme des 5 = total. Avant : 33,4 inclu dans le_33_4 (<=) -> somme incoherente.
     buckets = {
-        "le_33_4": {"label": "<=33,4 ms", "count": sum(1 for g in gaps if g <= 33.4)},
+        "lt_16_7": {"label": "<16,7 ms", "count": sum(1 for g in gaps if g < 16.7)},
+        "16_7_to_33_4": {"label": "16,7-33,4 ms",
+                         "count": sum(1 for g in gaps if 16.7 <= g < 33.4)},
         "33_4_to_50": {"label": "33,4-50 ms",
-                       "count": sum(1 for g in gaps if 33.4 < g < 50.0)},
-        "ge_50": {"label": ">=50 ms", "count": sum(1 for g in gaps if g >= 50.0)},
+                       "count": sum(1 for g in gaps if 33.4 <= g < 50.0)},
+        "50_to_66_7": {"label": "50-66,7 ms",
+                       "count": sum(1 for g in gaps if 50.0 <= g < 66.7)},
+        "ge_66_7": {"label": ">=66,7 ms", "count": sum(1 for g in gaps if g >= 66.7)},
     }
+    buckets["le_33_4"] = {"label": "<33,4 ms",
+                          "count": buckets["lt_16_7"]["count"] + buckets["16_7_to_33_4"]["count"]}
+    buckets["ge_50"] = {"label": ">=50 ms",
+                        "count": buckets["50_to_66_7"]["count"] + buckets["ge_66_7"]["count"]}
     n = len(gaps)
     for b in buckets.values():
         b["pct"] = round(100.0 * b["count"] / n, 2) if n else 0.0

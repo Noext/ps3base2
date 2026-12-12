@@ -85,7 +85,11 @@ def main():
                   "got %r" % s["dominant_post"])
             check("dominant_ms = 20", close(s["dominant_ms"], 20.0))
         hist = rep["histogram_frame_gap_ms"]
-        check("hist <33,4 = 1", hist["lt_33_4"]["count"] == 1)
+        check("hist5 <16,7 = 0", hist["lt_16_7"]["count"] == 0)
+        check("hist5 [16,7,33,4) = 1", hist["16_7_to_33_4"]["count"] == 1)
+        check("hist5 [50,66,7) = 1", hist["50_to_66_7"]["count"] == 1)
+        check("hist5 >=66,7 = 0", hist["ge_66_7"]["count"] == 0)
+        check("hist legacy <33,4 = 1", hist["lt_33_4"]["count"] == 1)
         check("hist [33,4,50) = 0", hist["33_4_to_50"]["count"] == 0)
         check("hist >=50 = 1", hist["ge_50"]["count"] == 1)
         check("hist 50 %", close(hist["lt_33_4"]["pct"], 50.0))

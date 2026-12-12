@@ -93,9 +93,11 @@ def main():
         check("draw.median", close(rep["draw_stats"]["median"], percentile_ref(clean_draws, 50)))
         check("draw.max", rep["draw_stats"]["max"] == 20.0)
         b = rep["buckets"]
-        check("buckets", (b["le_33_4"]["count"], b["33_4_to_50"]["count"],
-                          b["ge_50"]["count"]) == (6, 2, 4), str(b))
-        check("buckets.pct", close(b["le_33_4"]["pct"], 100.0 * 6 / 12, 1e-9))
+        check("buckets5", (b["lt_16_7"]["count"], b["16_7_to_33_4"]["count"],
+                          b["33_4_to_50"]["count"], b["50_to_66_7"]["count"],
+                          b["ge_66_7"]["count"]) == (0, 5, 3, 3, 1), str(b))
+        check("buckets legacy", (b["le_33_4"]["count"], b["ge_50"]["count"]) == (5, 4), str(b))
+        check("buckets.pct", close(b["le_33_4"]["pct"], 100.0 * 5 / 12, 0.01))
         check("slow_count", rep["slow_count"] == 6)  # gaps > 33,4 : 40,55,60,80,45,50
         slow = {f["idx"]: f for f in rep["slow_frames"]}
         check("slow_dominant",

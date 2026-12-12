@@ -195,9 +195,23 @@ def hist_from_frames(fr):
         return (b.get(k) or {}).get("count")
     def p(k):
         return (b.get(k) or {}).get("pct")
-    return {"lt_33_4": {"count": c("le_33_4"), "pct": p("le_33_4")},
+    lt0, lt1 = c("lt_16_7"), c("16_7_to_33_4")
+    lt = (lt0 or 0) + (lt1 or 0) if lt0 is not None else c("le_33_4")
+    ge50 = ((c("50_to_66_7") or 0) + (c("ge_66_7") or 0)
+            if c("50_to_66_7") is not None else c("ge_50"))
+    ltp = p("lt_33_4")
+    if ltp is None and p("lt_16_7") is not None and p("16_7_to_33_4") is not None:
+        ltp = round(p("lt_16_7") + p("16_7_to_33_4"), 2)
+    gep = p("ge_50")
+    if gep is None and p("50_to_66_7") is not None and p("ge_66_7") is not None:
+        gep = round(p("50_to_66_7") + p("ge_66_7"), 2)
+    return {"lt_16_7": {"count": lt0, "pct": p("lt_16_7")},
+            "16_7_to_33_4": {"count": lt1, "pct": p("16_7_to_33_4")},
+            "lt_33_4": {"count": lt, "pct": ltp},
             "33_4_to_50": {"count": c("33_4_to_50"), "pct": p("33_4_to_50")},
-            "ge_50": {"count": c("ge_50"), "pct": p("ge_50")}}
+            "50_to_66_7": {"count": c("50_to_66_7"), "pct": p("50_to_66_7")},
+            "ge_66_7": {"count": c("ge_66_7"), "pct": p("ge_66_7")},
+            "ge_50": {"count": ge50, "pct": gep}}
 
 def hist_from_ft(ft):
     if not ft:

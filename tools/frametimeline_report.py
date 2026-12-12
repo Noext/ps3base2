@@ -509,17 +509,28 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args,
     if skipped:
         warnings.append("%d gap(s) non calculable(s) (1re frame, indice non "
                         "consecutif ou horodatage manquant)" % skipped)
-    bins = {"lt_33_4": 0, "33_4_to_50": 0, "ge_50": 0}
+    # 5 buckets demi-ouverts [lo,hi) + legacy 3 cases derivees (somme=total) ;
+    # le seuil slow (defaut 33,4) ne deplace plus la frontiere 16,7/33,4.
+    bins = {"lt_16_7": 0, "16_7_to_33_4": 0, "33_4_to_50": 0,
+            "50_to_66_7": 0, "ge_66_7": 0}
     for g in gaps:
-        if g < args.slow_ms:
-            bins["lt_33_4"] += 1
+        if g < 16.7:
+            bins["lt_16_7"] += 1
+        elif g < 33.4:
+            bins["16_7_to_33_4"] += 1
         elif g < 50.0:
             bins["33_4_to_50"] += 1
+        elif g < 66.7:
+            bins["50_to_66_7"] += 1
         else:
-            bins["ge_50"] += 1
+            bins["ge_66_7"] += 1
+    bins["lt_33_4"] = bins["lt_16_7"] + bins["16_7_to_33_4"]
+    bins["ge_50"] = bins["50_to_66_7"] + bins["ge_66_7"]
     ng = len(gaps)
-    histogram = {k: {"count": v, "pct": (100.0 * v / ng if ng else None)}
-                 for k, v in bins.items()}
+    _ord = ["lt_16_7", "16_7_to_33_4", "33_4_to_50", "50_to_66_7", "ge_66_7",
+            "lt_33_4", "ge_50"]
+    histogram = {k: {"count": bins[k], "pct": (100.0 * bins[k] / ng if ng else None)}
+                 for k in _ord}
     delta_keys = ["frame_gap_ms", "production_ms", "draw_ms",
                   "gap_prod_to_draw_ms", "serialisation_ms",
                   "gap_draw_to_flip_ms", "flip_wait_ms", "vblank_align_ms",
@@ -612,11 +623,13 @@ def render_markdown(report, args, slow_limit):
                       fmt(max(abs(rs["min"]), abs(rs["max"]))),
                       fmt(inp.get("residual_max_ms"))))
     out.append("")
-    out.append("## Histogramme des gaps d'image (<%.1f / [%.1f,50) / >=50 ms)" % (inp["slow_ms"], inp["slow_ms"]))
+    out.append("## Histogramme des gaps d'image (<16,7 / [16,7,33,4) / [33,4,50) / [50,66,7) / >=66,7 ms ; legacy <33,4 / >=50 derives)")
     out.append("| classe | n | % |")
     out.append("|---|---|---|")
-    labels = {"lt_33_4": "<%.1f" % inp["slow_ms"],
-              "33_4_to_50": "[%.1f, 50)" % inp["slow_ms"], "ge_50": ">=50"}
+    labels = {"lt_16_7": "<16,7", "16_7_to_33_4": "[16,7, 33,4)",
+              "33_4_to_50": "[33,4, 50)", "50_to_66_7": "[50, 66,7)",
+              "ge_66_7": ">=66,7", "lt_33_4": "<33,4 (legacy)",
+              "ge_50": ">=50 (legacy)"}
     for k, v in report["histogram_frame_gap_ms"].items():
         out.append("| %s | %d | %s |" % (labels[k], v["count"], fmt(v["pct"], 1)))
     out.append("")

@@ -429,13 +429,21 @@ put_file() { # $1=fichier local $2=nom distant $3=chemin distant encodé
         "$BASE/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$PFN&path=$3&filename=$2" \
         2>/dev/null || echo 000
 }
-get_file() { # $1=nom distant $2=destination [timeout]
+get_file() { # $1=nom distant $2=destination [timeout] [chemin portail, defaut \LocalState]
     curl -sS -k --connect-timeout 10 --max-time "${3:-60}" -b "$JAR" -G \
         "$BASE/api/filesystem/apps/file" \
         --data-urlencode knownfolderid=LocalAppData \
         --data-urlencode "packagefullname=$PFN" \
-        --data-urlencode 'path=\LocalState' \
+        --data-urlencode "path=${4:-\LocalState}" \
         --data-urlencode "filename=$1" -o "$2" 2>/dev/null || true
+}
+# get_session_file $1=nom $2=dest : sonde sessionframes sous LocalState\session
+# (GOWA_SESSION_DIR pose par la sentinelle sessionframes ; cf.
+# xbox-frametimeline-session.sh SESSION_REL=session, FIXED_PORTAL).
+get_session_file() {
+    get_file "$1" "$2" "${3:-180}" '\LocalState\session'
+    [ -s "$2" ] && return 0
+    rm -f "$2"; return 1
 }
 del_file() { # $1=nom distant : supprime un fichier de LocalState (nettoyage sentinelles/sondes)
     curl -sS -k --max-time 20 -b "$JAR" -G -X DELETE "$BASE/api/filesystem/apps/file" \
@@ -653,9 +661,9 @@ get_file_sc() { # $1=nom sous LocalState\shader_cache $2=dest [timeout]
 # Le verdict (§4) se lit ici, pas au fps seul.
 extract_precreate() { # $1=dossier de manche
     local rdir="$1" log="$1/ps3base.log" out="$1/precreate-extract.txt"
-    python3 - "$log" "$out" <<'PY'
+    python3 - "$log" "$out" "$rdir" <<'PY'
 import re, sys
-log, out = sys.argv[1], sys.argv[2]
+log, out, rdir = sys.argv[1], sys.argv[2], sys.argv[3]
 lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
 def t_of(l):
     m = re.match(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[", l) or re.match(r"^\[\s*([0-9]+(?:\.[0-9]+)?)\s*\]", l)
@@ -676,18 +684,6 @@ for l in lines:
     m = re.search(r"pipelines\s+\d+\s*\(created\s+(\d+)\)", l, re.I)
     if m: created.append((t_of(l), int(m.group(1))))
 created_win = [(t, c) for t, c in created if t is not None and start is not None and start <= t <= end]
-# intervalles flip + worst/slowframe pour histogramme et max
-flips = []
-for l in lines:
-    m = re.search(r"\brsx:\s*flip\s+(\d+)\b", l, re.I)
-    t = t_of(l)
-    if m and t is not None: flips.append((t, int(m.group(1))))
-intervals = []
-for (t0, c0), (t1, c1) in zip(flips, flips[1:]):
-    if start is None or not (start <= t1 <= end): continue
-    d = c1 - c0
-    if d <= 0: continue
-    intervals.append((t1 - t0) / d * 1000.0)
 worst = []
 for l in lines:
     t = t_of(l)
@@ -696,9 +692,58 @@ for l in lines:
     if m: worst.append(float(m.group(1)))
     m = re.search(r"present gap\s+([0-9]+(?:\.[0-9]+)?)\s*ms", l, re.I)
     if m: worst.append(float(m.group(1)))
-h_lt = sum(1 for v in intervals if v < 33.4)
-h_mid = sum(1 for v in intervals if 33.4 <= v < 50.0)
-h_hi = sum(1 for v in intervals if v >= 50.0)
+# --- histogramme par image (correction frames-hist, VARIANT-FRAMES-HIST) ---
+# Source : frames.bin de la sonde sessionframes (1 enregistrement/present,
+# champ `gap` = present-a-present ms, `t` = uptime s, MEME horloge que les
+# horodatages du log). Filtre : fenetre marche [start,end] sur `t`.
+# Bornes demi-ouvertes [lo,hi) : <16,7 / [16,7,33,4) / [33,4,50) / [50,66,7) / >=66,7.
+# hist_total = nombre d'images retenues = flips de la fenetre (aux bords
+# pres : la 1re image apres `start` porte un gap mesure depuis avant la
+# fenetre ; tolere +/-1). max_frame_ms = max des gaps retenus, donc
+# coherent : max>=66,7 ssi hist_ge66_7>0 (ancien bug A/A 22:28 : moyennes
+# sur lignes rsx:flip loguees 1/60 -> total=23 pour ~1300 flips, pics lisses).
+# Sans frames.bin exploitable : hist_source=log-averaged (INTERDIT comme
+# preuve : moyennes sur ~60 flips, total != flips) ; les verdicts doivent
+# alors refuser l'histogramme, pas le moyenner.
+import os as _os, struct as _struct
+_HREC = _struct.Struct("<d12f6I")  # GFRM1, cf. tools/frames_report.py
+def _hist5(vals):
+    b = [0, 0, 0, 0, 0]
+    for v in vals:
+        if v < 16.7: b[0] += 1
+        elif v < 33.4: b[1] += 1
+        elif v < 50.0: b[2] += 1
+        elif v < 66.7: b[3] += 1
+        else: b[4] += 1
+    return b
+def _frames_hist(rdir, start, end):
+    p = _os.path.join(rdir, "frames.bin")
+    if not (_os.path.isfile(p) and _os.path.getsize(p) > 88): return None
+    try:
+        data = open(p, "rb").read()
+        if data[:5] != b"GFRM1": return None
+        body = data[8:]; n = len(body) // _HREC.size
+        vals = []
+        for i in range(n):
+            t = _HREC.unpack_from(body, i * _HREC.size)[0]
+            g = _HREC.unpack_from(body, i * _HREC.size)[1]
+            if start is not None and not (start <= t <= end): continue
+            if g == g and g != float("inf") and g >= 0: vals.append(float(g))
+        if not vals: return None
+        return _hist5(vals), max(vals), len(vals)
+    except Exception:
+        return None
+fh = _frames_hist(rdir, start, end)
+if fh is not None:
+    (hb0, hb1, hb2, hb3, hb4), hmax, htot = fh
+    hist_source = "frames.bin"
+else:
+    hb0 = hb1 = hb2 = hb3 = hb4 = htot = 0
+    hmax = max(worst) if worst else 0.0
+    hist_source = "log-averaged(INTERDIT comme preuve)"
+h_lt = hb0 + hb1
+h_mid = hb2
+h_hi = hb3 + hb4
 def slow_ms(pat):
     vals = []
     for l in lines:
@@ -725,8 +770,10 @@ with open(out, "w") as f:
     f.write(f"pipelines_created_walk_first={created_win[0][1] if created_win else '?'}\n")
     f.write(f"pipelines_created_walk_last={created_win[-1][1] if created_win else '?'}\n")
     f.write(f"pipelines_created_series=" + ",".join(str(c) for _, c in created) + "\n")
-    f.write(f"hist_lt33_4={h_lt} hist_33_4_50={h_mid} hist_ge50={h_hi} hist_total={len(intervals)}\n")
-    f.write(f"max_frame_ms={(max(worst) if worst else (max(intervals) if intervals else 0)):.1f}\n")
+    f.write(f"hist_lt16_7={hb0} hist_16_7_33_4={hb1} hist_33_4_50={hb2} hist_50_66_7={hb3} hist_ge66_7={hb4} hist_total={htot}\n")
+    f.write(f"hist_lt33_4={h_lt} hist_33_4_50={h_mid} hist_ge50={h_hi} hist_total={htot}\n")
+    f.write(f"hist_source={hist_source}\n")
+    f.write(f"max_frame_ms={hmax:.1f}\n")
     f.write(f"device_lost={cnt(r'DEVICE LOST|device lost')}\n")
 PY
     say "extraction precreate $label -> $out"
@@ -880,6 +927,15 @@ run_round() {
     # fps_overlay + vpad, prouvés par relecture (aucune sentinelle de sonde)
     printf '3' > "$rdir/fps_overlay"
     seed "$rdir/fps_overlay" fps_overlay '3' || die "fps_overlay manche $label non déposé"
+    # sonde histogramme per-frame (opt-in, defaut OFF) : GOWA_FRAMES_HIST=1
+    # depose la sentinelle sessionframes AVANT le lancement -> frames.bin
+    # sous LocalState\session (relue apres la marche par get_session_file).
+    # Sans cette variable, comportement inchange (aucune sonde posee).
+    if [ "${GOWA_FRAMES_HIST:-0}" = "1" ]; then
+        : > "$rdir/sessionframes"
+        seed "$rdir/sessionframes" sessionframes '' || die "sessionframes manche $label non déposé"
+        say "sonde sessionframes armee (frames.bin LocalState\\session, histogramme per-frame)"
+    fi
     printf '%s\n' "$WALK_SCHED" > "$rdir/vpad.txt"
     seed "$rdir/vpad.txt" vpad.txt "$WALK_SCHED" || die "vpad.txt manche $label non déposé"
 
@@ -956,6 +1012,14 @@ run_round() {
     D=$(max_counter "$rdir/ps3base.log" 'counters: draws [0-9]+'); F=$(max_counter "$rdir/ps3base.log" 'rsx: flip [0-9]+')
     say "totaux fin manche $label: draws=${D:-?} flips=${F:-?}"
     # preuve precreate de la manche (compteurs §4, fenêtres boot/menu/marche)
+    # histogramme per-frame : frames.bin de LocalState\session relue AVANT
+    # l'extraction (fenetree sur `t`, meme horloge que le log). Absente ->
+    # extract_precreate emettra hist_source=log-averaged (INTERDIT comme preuve).
+    if get_session_file frames.bin "$rdir/frames.bin" 180; then
+        say "frames.bin manche $label relu ($(stat -c %s "$rdir/frames.bin") o, LocalState\\session)"
+    else
+        say "WARNING frames.bin absent manche $label (LocalState\\session illisible) - histogramme log-averaged INTERDIT"
+    fi
     extract_precreate "$rdir"
     # preuve équité de la manche (draws/flip fenêtre, slowframes, crash)
     extract_fair "$rdir"
