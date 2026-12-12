@@ -267,14 +267,22 @@ DLL optimisée a été **rejetée** ; `c36ba73b` restaurée sur le partage
 | mouvement pixels t0→t30 / t30→t60 | **66,84 % / 9,77 %** (70,11 % +0,9/+16,3 s) | sans objet (pas de monde) |
 | **verdict** | référence prouvée, restaurée | **échec de chargement**, cause racine §3 ; à rejouer depuis `perf/base76` après preuve Linux |
 
-**Session base76 (`run-base76`) : EN COURS.** Après la preuve Linux (§4),
-une session console depuis `perf/base76` a été lancée le 12/12 à 12:41
-(déploiement vérifié par md5 relu sur le partage, `fps_overlay=3`,
-`ly-@0.20:62`, lancement confirmé) : **aucun chiffre rapporté par l'agent
-console à ce jour** — le tableau ci-dessous reste donc sans ligne base76
-(<<XBOX OPT>> non rempli). La référence `c36ba73b` ci-dessus reste le point
-de comparaison ; la sauvegarde de la DLL précédente (`c36ba73b…`, 69 076 418 o)
-est conservée dans les artefacts de la manche pour restauration.
+**Session base76 (`run-base76`).** Après la preuve Linux (§4), session
+console depuis `perf/base76` (12/12 12:41, md5 relu sur le partage,
+`fps_overlay=3`, `ly-@0.20:62`) : **verdict DLL — `base76` rejetée
+(22,5 fps vs 26,4 pour la référence) ; `c36ba73b` restaurée et laissée
+sur `gta-unif` (md5 `c36ba73bee…`)**. Le tableau ci-dessus reste sans
+ligne base76 (<<XBOX OPT>> non rempli, pour l'agent de synthèse).
+
+**Découpage Xbox** (`docs/perf/XBOX-FRAME-DECOMP.md`) :
+
+- Renderer 23,5 ms / mirror 16,7 ms (44 %) / présent 0.
+- PPU attend la RenderQueue 82-86 % du temps — le RSX est le chemin critique.
+- Trame quantifiée 2,3 vblanks ; cible `draw ≤10,3 ms` pour 60 fps (1 vblank).
+
+Session sonde en cours (DLL `probe-critpath-ledger`, mesure seule) : la
+sonde critpath a mesuré PPU/SPU sur la même fenêtre de marche — chiffres
+à compléter dès réception.
 
 ## 6. Limites et reproductibilité
 
