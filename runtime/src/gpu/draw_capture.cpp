@@ -79,8 +79,19 @@ struct Capture {
     uint32_t frames_seen = 0;
     uint32_t max_draws = 0;
     std::vector<uint8_t> buf;
+    /* TEX/UBO/SPV records for the CURRENT frame. Buffered alongside buf and
+     * only written to the file when the frame is kept, so a dropped frame
+     * leaves nothing behind (streaming them straight to the file made a run
+     * with no kept frame still grow by gigabytes of orphan tables). */
+    std::vector<uint8_t> tbl;
     std::unordered_map<uint64_t, uint32_t> tex_ids, ubo_ids, spv_ids;
     uint32_t next_tex = 1, next_ubo = 1, next_spv = 1;
+    /* Dedup keys first inserted during the current frame. If the frame is
+     * dropped these are erased from the maps again (the ids stay consumed:
+     * next_* never goes back), so a later kept frame re-emits the record
+     * instead of referencing an id that was never written. */
+    std::vector<uint64_t> new_tex_keys, new_ubo_keys, new_spv_keys;
+    uint64_t bytes_written = 0;
 };
 
 Capture g_cap;
@@ -100,6 +111,8 @@ void cap_init() {
     if (!g_cap.f) { LOG_WARN("capture", "cannot open %s", g_cap.path.c_str()); return; }
     const uint32_t hdr[4] = {kMagic, kVersion, g_cap.min_draws, g_cap.max_frames};
     std::fwrite(hdr, sizeof hdr, 1, g_cap.f);
+    std::fflush(g_cap.f);  /* header visible on disk even if the run dies here */
+    g_cap.bytes_written = sizeof hdr;
     g_cap.active = true;
     LOG_INFO("capture", "on: %s (min_draws %u, frames %u)", g_cap.path.c_str(), g_cap.min_draws, g_cap.max_frames);
 }
@@ -120,20 +133,44 @@ void cap_flush_frame() {
         const uint32_t meta[2] = {g_cap.cur_frame, g_cap.cur_draws};
         std::fwrite(tag, 1, 4, g_cap.f);
         std::fwrite(meta, sizeof meta, 1, g_cap.f);
+        std::fwrite(g_cap.tbl.data(), 1, g_cap.tbl.size(), g_cap.f);
         std::fwrite(g_cap.buf.data(), 1, g_cap.buf.size(), g_cap.f);
         std::fflush(g_cap.f);
+        g_cap.bytes_written += sizeof tag + sizeof meta + g_cap.tbl.size() + g_cap.buf.size();
         g_cap.frames++;
-        LOG_INFO("capture", "kept frame %u: %u draws, %zu bytes (frame %u/%u)",
-                 g_cap.cur_frame, g_cap.cur_draws, g_cap.buf.size(), g_cap.frames, g_cap.max_frames);
+        LOG_INFO("capture", "kept frame %u: %u draws, %zu bytes (frame %u/%u, %llu bytes written, %u frames seen)",
+                 g_cap.cur_frame, g_cap.cur_draws, g_cap.buf.size() + g_cap.tbl.size(),
+                 g_cap.frames, g_cap.max_frames, (unsigned long long)g_cap.bytes_written,
+                 g_cap.frames_seen);
         if (g_cap.frames >= g_cap.max_frames) {
             const char end[4] = {'E', 'N', 'D', ' '};
             std::fwrite(end, 1, 4, g_cap.f);
+            g_cap.bytes_written += sizeof end;
             std::fclose(g_cap.f);
             g_cap.f = nullptr;
             g_cap.active = false;
-            LOG_INFO("capture", "done: %s", g_cap.path.c_str());
+            long fsz = -1;
+            if (FILE* probe = std::fopen(g_cap.path.c_str(), "rb")) {
+                std::fseek(probe, 0, SEEK_END);
+                fsz = std::ftell(probe);
+                std::fclose(probe);
+            }
+            LOG_INFO("capture", "done: %s (%ld bytes on disk, %llu written, %u frames kept, %u seen)",
+                     g_cap.path.c_str(), fsz, (unsigned long long)g_cap.bytes_written,
+                     g_cap.frames, g_cap.frames_seen);
         }
+    } else {
+        /* Frame dropped: throw tbl away and forget the dedup keys it added,
+         * so the next kept frame re-emits those records. next_* stays
+         * monotone, ids remain globally unique. */
+        for (uint64_t k : g_cap.new_tex_keys) g_cap.tex_ids.erase(k);
+        for (uint64_t k : g_cap.new_ubo_keys) g_cap.ubo_ids.erase(k);
+        for (uint64_t k : g_cap.new_spv_keys) g_cap.spv_ids.erase(k);
     }
+    g_cap.tbl.clear();
+    g_cap.new_tex_keys.clear();
+    g_cap.new_ubo_keys.clear();
+    g_cap.new_spv_keys.clear();
     g_cap.buf.clear();
     g_cap.cur_draws = 0;
 }
@@ -146,32 +183,33 @@ void cap_texture(const DrawInputs::Texture& t, uint32_t& id) {
     if (it != g_cap.tex_ids.end()) { id = it->second; return; }
     id = g_cap.next_tex++;
     g_cap.tex_ids.emplace(key, id);
+    g_cap.new_tex_keys.push_back(key);
     const char tag[4] = {'T', 'E', 'X', '0'};
-    std::fwrite(tag, 1, 4, g_cap.f);
-    std::fwrite(&id, sizeof id, 1, g_cap.f);
-    std::fwrite(&t.width, sizeof t.width, 1, g_cap.f);
-    std::fwrite(&t.height, sizeof t.height, 1, g_cap.f);
-    std::fwrite(&t.vk_format, sizeof t.vk_format, 1, g_cap.f);
-    std::fwrite(&t.bytes_per_texel, sizeof t.bytes_per_texel, 1, g_cap.f);
-    std::fwrite(&t.bytes, sizeof t.bytes, 1, g_cap.f);
-    std::fwrite(&t.content_hash, sizeof t.content_hash, 1, g_cap.f);
-    std::fwrite(&t.mip_count, sizeof t.mip_count, 1, g_cap.f);
+    putb(g_cap.tbl, tag, 4);
+    put(g_cap.tbl, id);
+    put(g_cap.tbl, t.width);
+    put(g_cap.tbl, t.height);
+    put(g_cap.tbl, t.vk_format);
+    put(g_cap.tbl, t.bytes_per_texel);
+    put(g_cap.tbl, t.bytes);
+    put(g_cap.tbl, t.content_hash);
+    put(g_cap.tbl, t.mip_count);
     for (int i = 0; i < 16; ++i) {
-        std::fwrite(&t.mips[i].level, sizeof t.mips[i].level, 1, g_cap.f);
-        std::fwrite(&t.mips[i].offset, sizeof t.mips[i].offset, 1, g_cap.f);
-        std::fwrite(&t.mips[i].width, sizeof t.mips[i].width, 1, g_cap.f);
-        std::fwrite(&t.mips[i].height, sizeof t.mips[i].height, 1, g_cap.f);
+        put(g_cap.tbl, t.mips[i].level);
+        put(g_cap.tbl, t.mips[i].offset);
+        put(g_cap.tbl, t.mips[i].width);
+        put(g_cap.tbl, t.mips[i].height);
     }
-    std::fwrite(&t.sampler.address, sizeof t.sampler.address, 1, g_cap.f);
-    std::fwrite(&t.sampler.control0, sizeof t.sampler.control0, 1, g_cap.f);
-    std::fwrite(&t.sampler.filter, sizeof t.sampler.filter, 1, g_cap.f);
-    std::fwrite(&t.sampler.levels, sizeof t.sampler.levels, 1, g_cap.f);
+    put(g_cap.tbl, t.sampler.address);
+    put(g_cap.tbl, t.sampler.control0);
+    put(g_cap.tbl, t.sampler.filter);
+    put(g_cap.tbl, t.sampler.levels);
     const uint8_t shadow = t.sampler.shadow ? 1 : 0;
-    std::fwrite(&shadow, 1, 1, g_cap.f);
-    for (int i = 0; i < 4; ++i) std::fwrite(&t.mapping[i], sizeof t.mapping[i], 1, g_cap.f);
+    putb(g_cap.tbl, &shadow, 1);
+    for (int i = 0; i < 4; ++i) put(g_cap.tbl, t.mapping[i]);
     const uint32_t stored = (t.pixels && t.bytes) ? uint32_t(t.bytes) : 0u;
-    std::fwrite(&stored, sizeof stored, 1, g_cap.f);
-    if (stored) std::fwrite(t.pixels, 1, stored, g_cap.f);
+    put(g_cap.tbl, stored);
+    putb(g_cap.tbl, t.pixels, stored);
 }
 
 uint32_t cap_ubo(const void* p, uint32_t size) {
@@ -181,11 +219,12 @@ uint32_t cap_ubo(const void* p, uint32_t size) {
     if (it != g_cap.ubo_ids.end()) return it->second;
     const uint32_t id = g_cap.next_ubo++;
     g_cap.ubo_ids.emplace(key, id);
+    g_cap.new_ubo_keys.push_back(key);
     const char tag[4] = {'U', 'B', 'O', '0'};
-    std::fwrite(tag, 1, 4, g_cap.f);
-    std::fwrite(&id, sizeof id, 1, g_cap.f);
-    std::fwrite(&size, sizeof size, 1, g_cap.f);
-    std::fwrite(p, 1, size, g_cap.f);
+    putb(g_cap.tbl, tag, 4);
+    put(g_cap.tbl, id);
+    put(g_cap.tbl, size);
+    putb(g_cap.tbl, p, size);
     return id;
 }
 
@@ -196,13 +235,14 @@ uint32_t cap_spv(const uint32_t* words, size_t n, uint64_t hash) {
     if (it != g_cap.spv_ids.end()) return it->second;
     const uint32_t id = g_cap.next_spv++;
     g_cap.spv_ids.emplace(key, id);
+    g_cap.new_spv_keys.push_back(key);
     const char tag[4] = {'S', 'P', 'V', '0'};
     const uint32_t n32 = uint32_t(n);
-    std::fwrite(tag, 1, 4, g_cap.f);
-    std::fwrite(&id, sizeof id, 1, g_cap.f);
-    std::fwrite(&hash, sizeof hash, 1, g_cap.f);
-    std::fwrite(&n32, sizeof n32, 1, g_cap.f);
-    std::fwrite(words, 4, n, g_cap.f);
+    putb(g_cap.tbl, tag, 4);
+    put(g_cap.tbl, id);
+    put(g_cap.tbl, hash);
+    put(g_cap.tbl, n32);
+    putb(g_cap.tbl, words, n * 4);
     return id;
 }
 
@@ -248,9 +288,10 @@ void capture_draw(const DrawInputs& in, uint32_t frame) {
         if (!g_cap.active) return;
     }
     /* Tables first: a texture/uniform/shader record must appear before the DRAW
-     * that references it, and the dedup ids are decided here. These records go
-     * straight to the file so that dropping a light frame never leaves a
-     * dangling id behind. */
+     * that references it, and the dedup ids are decided here. The records go
+     * into the per-frame table buffer (tbl), flushed to the file only when the
+     * frame is kept; on drop, tbl and this frame's dedup keys are discarded
+     * together, so no kept DRAW ever references an unwritten id. */
     uint32_t tex_ids[16] = {};
     uint32_t ubo_ids[4] = {};
     uint32_t vs_id = 0, fs_id = 0;
