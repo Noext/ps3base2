@@ -551,6 +551,9 @@ struct Stats {
     uint64_t blit_slow = 0;
     uint64_t complete_ticks = 0;
     uint64_t copy_ticks = 0;
+    uint64_t vtx_offload_jobs = 0;   /* chunks submitted to the decode pool */
+    uint64_t vtx_inline_jobs = 0;    /* draws decoded inline (pool/trace/kill-switch) */
+    uint64_t vtx_offload_steal = 0;  /* pool jobs run by the FIFO thread while waiting */
 } g_stats;
 Stats g_slow_prev;
 
@@ -1853,6 +1856,22 @@ public:
             q_.push_back(std::move(job));
         }
         cv_.notify_one();
+    }
+    /* Run one queued job (from the back) on the calling thread; false when
+     * the queue is empty. Same work-stealing as sync(), exposed so a caller
+     * waiting on its own jobs can make progress itself instead of blocking
+     * on a condition variable: worst case it decodes everything inline. */
+    bool help_one() {
+        std::function<void()> job;
+        {
+            std::lock_guard lk(m_);
+            if (q_.empty()) return false;
+            job = std::move(q_.back());
+            q_.pop_back();
+        }
+        job();
+        pending_.fetch_sub(1, std::memory_order_release);
+        return true;
     }
     void sync() {
         /* 0.8.206.0: sortie rapide si aucun travail en attente. sync() est
@@ -3836,11 +3855,70 @@ bool draw() {
         vstrides[i] = 16;
         vdata[i] = out;
     }
-    for (uint32_t v0 = 0; v0 < vcount; v0 += 256) {
-        uint32_t nv = std::min<uint32_t>(256, vcount - v0);
-        for (uint32_t k = 0; k < npending; k++) {
-            const PendingDecode& d = pending[k];
-            decode_vertices(d.type, d.size, d.src + size_t(v0) * d.stride, d.stride, nv, d.out + size_t(v0) * 4);
+    /* VTX OFFLOAD (perf/vtxoffload): the deferred attribute decodes above tend
+     * to dominate phase[3] (~1.77 ms/image on c36ba73b), all of it on the FIFO
+     * thread. Split each attribute into <=1024-vertex chunks and hand them to
+     * the texture decode pool; the draw then synchronizes on its own jobs
+     * only. Rendered output is byte-identical: same decode_vertices, same
+     * output buffers, disjoint chunks.
+     *
+     * The wait is bounded and starvation-free by construction: a short spin,
+     * then the FIFO thread steals queued pool jobs itself (help_one) instead
+     * of blocking on a CV. Worst case it runs every chunk inline — the old
+     * behaviour plus lock overhead. Kill-switch: PS3BASE_VTX_OFFLOAD=0.
+     * Inline fallback also when the pool has no thread or a trace is on
+     * (trace hashes the guest source right after, so reads must be ordered). */
+    {
+        static const bool vtx_offload = [] {
+            const char* e = std::getenv("PS3BASE_VTX_OFFLOAD");
+            return !e || std::atoi(e) != 0;
+        }();
+        if (vtx_offload && npending && !g_trace && texture_pool().threads()) {
+            struct VtxJob {
+                uint32_t type, size, stride;
+                const uint8_t* src;
+                float* out;
+                uint32_t count;
+            };
+            std::vector<VtxJob> jobs;
+            for (uint32_t k = 0; k < npending; k++) {
+                const PendingDecode& d = pending[k];
+                for (uint32_t v0 = 0; v0 < vcount; v0 += 1024) {
+                    const uint32_t nv = std::min<uint32_t>(1024, vcount - v0);
+                    jobs.push_back({d.type, d.size, d.stride, d.src + size_t(v0) * d.stride, d.out + size_t(v0) * 4, nv});
+                }
+            }
+            if (!jobs.empty()) {
+                auto remaining = std::make_shared<std::atomic<uint32_t>>(uint32_t(jobs.size()));
+                TextureDecodePool& pool = texture_pool();
+                for (const VtxJob& j : jobs) {
+                    pool.submit([j, remaining] {
+                        decode_vertices(j.type, j.size, j.src, j.stride, j.count, j.out);
+                        remaining->fetch_sub(1, std::memory_order_release);
+                    });
+                }
+                g_stats.vtx_offload_jobs += jobs.size();
+                /* Bounded wait: spin briefly (pool threads usually finish
+                 * meanwhile), then steal pool jobs instead of blocking. */
+                const uint64_t spin_end = ticks() + uint64_t(tick_hz() * 0.00005);
+                while (remaining->load(std::memory_order_acquire)) {
+                    if (ticks() < spin_end) {
+                        _mm_pause();
+                    } else if (!pool.help_one()) {
+                        _mm_pause();
+                        g_stats.vtx_offload_steal++;
+                    }
+                }
+            }
+        } else {
+            if (npending) g_stats.vtx_inline_jobs++;
+            for (uint32_t v0 = 0; v0 < vcount; v0 += 256) {
+                uint32_t nv = std::min<uint32_t>(256, vcount - v0);
+                for (uint32_t k = 0; k < npending; k++) {
+                    const PendingDecode& d = pending[k];
+                    decode_vertices(d.type, d.size, d.src + size_t(v0) * d.stride, d.stride, nv, d.out + size_t(v0) * 4);
+                }
+            }
         }
     }
     /* COMPOSITE QUAD PROBE (log only). fp d962a5a2efcab5cd is one slot, and
@@ -5835,6 +5913,8 @@ bool present(uint32_t buffer_id) {
         LOG_INFO("rsx", "  phases: programs %.2f indices %.2f textures+ubo %.2f (bind %.2f) vertices %.2f misc %.2f pipeline %.2f record %.2f", g_stats.phase[0] * ms, g_stats.phase[1] * ms, g_stats.phase[2] * ms,
                  g_stats.phase[7] * ms, g_stats.phase[3] * ms, g_stats.phase[4] * ms, g_stats.phase[5] * ms, g_stats.phase[6] * ms);
         std::memset(g_stats.phase, 0, sizeof g_stats.phase);
+        LOG_INFO("rsx", "  vtx offload: %.1f chunks/frame to pool, %.1f inline draws/frame, %.1f stolen jobs/frame", g_stats.vtx_offload_jobs / 60.0, g_stats.vtx_inline_jobs / 60.0, g_stats.vtx_offload_steal / 60.0);
+        g_stats.vtx_offload_jobs = g_stats.vtx_inline_jobs = g_stats.vtx_offload_steal = 0;
         LOG_INFO("rsx", "  copies %.1f per frame (%.1f MB), redirects %.1f", g_stats.copies / 60.0, g_stats.copy_bytes / 60.0 / 1048576.0, g_stats.redirects / 60.0);
         g_stats.copies = g_stats.copy_bytes = g_stats.redirects = 0;
         LOG_INFO("rsx", "  texture hash %.1f per frame (%.1f MB, %.2f ms), unchanged by watch %.1f, uploads %.1f (%.1f MB)", g_stats.hash_count / 60.0, g_stats.hash_bytes / 60.0 / 1048576.0, g_stats.hash_ticks * ms,
