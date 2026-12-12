@@ -20,7 +20,7 @@
 #            http(s) (CAND_MD5 requis), ou DLL locale durable.
 #            Omis : /root/Dev/ps3/artifacts/xbox/pipecache-disk-2350.dll
 # Env : CAND_MD5 CAND_SIZE EXPECT_ID NAV_SECONDS BUDGET WALK_SCHED OUT
-#       MECHANISM_PY SMB_AUTH PROBE
+#       MECHANISM_PY (xbox-mechanism.py --compare boot1 boot2) SMB_AUTH PROBE
 # Codes : 0 deux boots mesurés + cache chaud prouvé ; 1 abort ;
 #         2 pré-contrôle (rien touché) ; 3 restauration KO ;
 #         4 mesure invalide (loaded==0 au boot2, sonde non armée…).
@@ -967,13 +967,13 @@ say "manifest écrit : $OUT/manifest.md"
 
 # ---- comparaison mécanisme automatique (si xbox-mechanism.py présent) ----------
 if [ -n "$MECHANISM_PY" ] && [ -r "$MECHANISM_PY" ]; then
-    say "xbox-mechanism.py --compare cold warm : $MECHANISM_PY $OUT/boot1 $OUT/boot2"
-    timeout 300 python3 "$MECHANISM_PY" --compare cold warm "$OUT/boot1" "$OUT/boot2" \
+    say "xbox-mechanism.py --compare boot1 boot2 : $MECHANISM_PY $OUT/boot1 $OUT/boot2"
+    timeout 300 python3 "$MECHANISM_PY" --compare "$OUT/boot1" "$OUT/boot2" \
         > "$OUT/mechanism-compare.out" 2> "$OUT/mechanism-compare.err" \
-        || alarm "xbox-mechanism.py --compare cold warm a échoué (voir mechanism-compare.err) — comparaison à rejouer hors console"
+        || alarm "xbox-mechanism.py --compare boot1 boot2 a échoué (voir mechanism-compare.err) — comparaison à rejouer hors console"
 else
-    say "xbox-mechanism.py absent (MECHANISM_PY vide) — appel --compare cold warm sauté, logs conservés"
-    printf 'xbox-mechanism.py absent — --compare cold warm non lancé\n' > "$OUT/mechanism-compare.out"
+    say "xbox-mechanism.py absent (MECHANISM_PY vide) — appel --compare boot1 boot2 sauté, logs conservés"
+    printf 'xbox-mechanism.py absent — --compare boot1 boot2 non lancé\n' > "$OUT/mechanism-compare.out"
 fi
 [ -n "$MECHANISM_PY" ] && [ -s "$OUT/mechanism-compare.out" ] && cat "$OUT/mechanism-compare.out" | tee -a "$LOG" || true
 

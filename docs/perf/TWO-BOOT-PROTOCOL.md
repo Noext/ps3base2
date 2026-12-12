@@ -4,4 +4,4 @@ Une DLL candidate, deux boots consécutifs, même verrou : purge prouvée, dépl
 
 Capteurs récupérés à chaque boot : `ps3base.log`, `frames.bin`, `frametimeline.csv` (`LocalState\session`). Avec `--probe frames-hist`, `sessionframes armed` est exigée par boot.
 
-Preuve de survie : `pipecache: loaded=N`, N>0, dans le log boot2 ; absent ou zéro ⇒ invalide (code 4). Budget total ≤960 s. Sortie : `boot1/`, `boot2/`, `manifest.md`, puis `xbox-mechanism.py --compare cold warm` si présent. Adaptation de `xbox-warmcache-ab-session.sh` (perf-final).
+Preuve de survie : `pipecache: loaded=N`, N>0, dans le log boot2 ; absent ou zéro ⇒ invalide (code 4). Budget total ≤960 s. Sortie : `boot1/`, `boot2/`, `manifest.md`, puis `xbox-mechanism.py --compare boot1 boot2` si présent. Adaptation de `xbox-warmcache-ab-session.sh` (perf-final).
