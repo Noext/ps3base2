@@ -107,7 +107,66 @@ std::map<std::string, BgCacheEntry> g_bg_cache;
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
+/* ---- Memo du dernier SetBindGroup (variante perf/bindmemo, base 76ae9448
+ * = c36ba73b). bind_for refait a chaque draw le lookup texture/sampler et
+ * SetBindGroup meme quand le meme groupe est deja lie dans la passe.
+ * Ce memo garde, par index de bind group (ici seul l'index 0 est emis par
+ * bind_for), le dernier (groupe, offsets dyn[4]) pose dans la passe
+ * courante et saute le SetBindGroup redondant si groupe, index, passe et
+ * generation de cache sont identiques. Les offsets dyn font partie de la
+ * cle : en cache BG actif le ring avance a chaque draw, donc dyn change et
+ * le saut ne s'applique que si les quatre offsets sont ceux deja lies --
+ * sinon on reemet, comme en base. Generation globale invalidee par
+ * clear_bind_cache, bind_cache_evict, drop_views_of (eviction de texture),
+ * make_targets (changement de surface) et shutdown (via clear_bind_cache) ;
+ * compteur de passe incremente a chaque begin_pass reel (une passe neuve
+ * n'a rien de lie). Kill-switch PS3BASE_BIND_MEMO=0 : historique exact.
+ * Compteurs skipped/emitted dans le bloc periodique de bind_for. */
+std::atomic<uint64_t> g_bindmemo_gen{1};
+std::atomic<uint64_t> g_bindmemo_skipped{0}, g_bindmemo_emitted{0};
+inline bool bindmemo_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_BIND_MEMO");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+inline void bindmemo_invalidate() {
+    if (bindmemo_enabled()) g_bindmemo_gen.fetch_add(1, std::memory_order_relaxed);
+}
+struct BindGroupMemo {
+    bool valid = false;
+    uint64_t gen = 0;
+    uint64_t pass_id = 0;
+    uint32_t index = 0;
+    WGPUBindGroup group = nullptr;
+    uint32_t dyn_count = 0;
+    uint32_t dyn[4] = {0, 0, 0, 0};
+};
+BindGroupMemo g_bindmemo[4];  /* index 0..3 reserves ; seul 0 est emis ici */
+uint64_t g_bindmemo_pass_counter = 0;  /* incremente a chaque begin_pass reel */
+inline bool bindmemo_hit(uint32_t index, WGPUBindGroup group, const uint32_t* dyn, uint32_t dyn_count) {
+    if (!bindmemo_enabled() || group == nullptr || index >= 4) return false;
+    const BindGroupMemo& m = g_bindmemo[index];
+    if (!m.valid || m.gen != g_bindmemo_gen.load(std::memory_order_relaxed) ||
+        m.pass_id != g_bindmemo_pass_counter || m.index != index ||
+        m.group != group || m.dyn_count != dyn_count) return false;
+    for (uint32_t i = 0; i < dyn_count; ++i) if (m.dyn[i] != dyn[i]) return false;
+    return true;
+}
+inline void bindmemo_note(uint32_t index, WGPUBindGroup group, const uint32_t* dyn, uint32_t dyn_count) {
+    if (!bindmemo_enabled() || group == nullptr || index >= 4) return;
+    BindGroupMemo& m = g_bindmemo[index];
+    m.valid = true;
+    m.gen = g_bindmemo_gen.load(std::memory_order_relaxed);
+    m.pass_id = g_bindmemo_pass_counter;
+    m.index = index;
+    m.group = group;
+    m.dyn_count = dyn_count;
+    for (uint32_t i = 0; i < dyn_count && i < 4; ++i) m.dyn[i] = dyn[i];
+}
 void clear_bind_cache(const char* why) {
+    bindmemo_invalidate();  /* bindmemo: les groupes caches sont releases ci-dessous, le memo ne doit plus les servir */
     if (g_bg_cache.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
@@ -690,7 +749,7 @@ void bind_cache_evict() {
         g_bg_cache.erase(o.second);
         evicted++;
     }
-    if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
+    if (evicted) { g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed); bindmemo_invalidate(); }  /* bindmemo: groupes evictes vers retiring */
 }
 
 void release_frame_buffers() {
@@ -929,6 +988,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
      * by size alone was a fidelity defect (two guest surfaces of one size
      * aliased, 0.8.69.0 sonde); keying by surface keeps the saving. */
     auto tit = g_targets.find(key);
+    bindmemo_invalidate();  /* bindmemo: changement de surface cible */
     if (tit != g_targets.end()) {
         end_pass();   /* closes the pass on the previous target; encoder stays open */
         g.color = tit->second.color;
@@ -1023,6 +1083,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
         t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
     }
     /* Remember the target so the next change back to this size is free. */
+    bindmemo_invalidate();  /* bindmemo: nouvelle surface creee */
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
     g_target_index[std::make_pair(key.offset, key.main)] = g_targets.find(key);  /* 0.8.202.0 */
     g_cur_target_key = &g_targets.find(key)->first;
@@ -1072,6 +1133,7 @@ void begin_pass() {
     }
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
+    if (bindmemo_enabled()) g_bindmemo_pass_counter++;  /* bindmemo: les entrees ne valent que dans la passe qui les a liees */
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
@@ -2468,6 +2530,7 @@ std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
  * texture alive and the eviction frees nothing. */
 std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
 void drop_views_of(WGPUTexture t) {
+    bindmemo_invalidate();  /* bindmemo: vue evictee ci-dessous, le memo ne doit plus la servir */
     /* Cached bind groups reference this texture's views, so they must go with it. */
     if (bg_cache_enabled()) clear_bind_cache("a texture was evicted");
     /* The first key element is the texture, so only the range for t can match.
@@ -3391,6 +3454,9 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)(t_bf_cachekey_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)(t_bf_set_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)g_bg_clear_count.load(std::memory_order_relaxed));  /* 0.8.159.0 */
+                LOG_INFO("wgpu", "bindmemo: skipped %llu emitted %llu (cumul)",
+                         (unsigned long long)g_bindmemo_skipped.load(std::memory_order_relaxed),
+                         (unsigned long long)g_bindmemo_emitted.load(std::memory_order_relaxed));
                 LOG_INFO("wgpu", "bind cost: create %llu us, set %llu us, poll %llu us, scope %llu us (per draw: create %llu, set %llu, scope %llu)",
                          (unsigned long long)t_bg_create_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bg_set_us.load(std::memory_order_relaxed),
@@ -3785,7 +3851,9 @@ bool bind_for(const DrawInputs& in) {
                 cit->second.last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data());  /* 0.8.220.0 */
+                /* bindmemo: meme groupe + meme index + meme passe + meme generation + memes offsets dyn -> SetBindGroup deja lie, on saute. */
+                if (bindmemo_hit(0, cit->second.bg, dyn.data(), 4)) { g_bindmemo_skipped.fetch_add(1, std::memory_order_relaxed); }
+                else { g_bindmemo_emitted.fetch_add(1, std::memory_order_relaxed); if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data());  /* 0.8.220.0 */ bindmemo_note(0, cit->second.bg, dyn.data(), 4); }
                 return true;
             }
         }
@@ -3907,9 +3975,9 @@ bool bind_for(const DrawInputs& in) {
          * et sans wrap ci-dessus, pas un aller-retour device par tirage. */
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
-        const auto set_t0 = std::chrono::steady_clock::now();
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
-        t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
+        /* bindmemo: meme groupe + meme index + meme passe + meme generation + memes offsets dyn -> deja lie, on saute le SetBindGroup. */
+        if (bindmemo_hit(0, group, bgc ? dyn.data() : nullptr, bgc ? 4u : 0u)) { g_bindmemo_skipped.fetch_add(1, std::memory_order_relaxed); }
+        else { g_bindmemo_emitted.fetch_add(1, std::memory_order_relaxed); const auto set_t0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr); t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed); bindmemo_note(0, group, bgc ? dyn.data() : nullptr, bgc ? 4u : 0u); }
     }
     return true;
 }
