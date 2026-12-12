@@ -5,18 +5,44 @@ Base `76ae9448` (= c36ba73b) + commits `b5ec04d4`, `bd0c6b3d`, `762dea7c`
 
 ## Paquet de test
 
-- **Artefact** : `precreate-1711b.dll` — profil `gta`/BLES02219, wgpu,
+- **Artefact** : `precreate-1711c.dll` — profil `gta`/BLES02219, wgpu,
   cible `ps3base_uwp` (mingw64, Harbor), strippée.
 - **Taille** : 64 490 496 octets.
-- **md5** : `860faed60a17e2ea7d790dfadcbdf243`
-- **Id runtime** : `precreate-1711b` (requis « tout sauf unversioned » ;
-  `-DPS3BASE_BUILD_ID=precreate-1711b` au configure, vérifié par `strings`).
-- **Build-id** (PE Time/Date) : `Sat Dec 12 17:27:51 2026`, CheckSum `03d8eb81`.
-- **Copie flux** : `/root/Dev/ps3/artifacts/xbox/precreate-1711b.dll`
+- **md5** : `fad0237de1817e22859bb71993954c36`
+- **Id runtime** : `precreate-1711c` (requis « tout sauf unversioned » ;
+  lu par `strings` et par `dll-preflight.py`).
+- **PE Time/Date** : `Sat Dec 12 18:13:58 2026`, CheckSum `03d8c180`.
+- **Copie flux** : `/root/Dev/ps3/artifacts/xbox/precreate-1711c.dll`
   (md5 relu identique après transfert).
-- **Lien repo_serve** : `http://192.168.101.249:3010/api/v1/transfer?sandbox=sbx_g4mlz7btey&path=%2Fworkspace%2Fprecreate-1711b.dll&expires=1797098276496&token=eSNRYPMdBX9MNSpeh3-oY_saxpLG3FsQ0k2GIkVte-A`
+- **Lien repo_serve** : `http://192.168.101.249:3010/api/v1/transfer?sandbox=sbx_ralivgr47k&path=%2Fworkspace%2Fprecreate-1711c.dll&expires=1797101043325&token=SBRCqsl7fRf0dMCdQz1X5Gt-HesaUYer6CU2a3B-HPg`
   (lien signé, expire ; la copie flux fait foi).
-- `precreate-1711` (md5 `d0d6743e…`) refusée par la session : id `unversioned`.
+- **Rebuild propre** : bac NEUF `precreate-uwp-c`, dossier `build-fresh` neuf
+  (aucun CMakeCache réutilisé), defines vérifiés (`-DPS3BASE_BUILD_ID=
+  "precreate-1711c"`, `PS3BASE_HAVE_WGPU=1`; sanitizers seulement sur la
+  cible test `commit_if_merge`, pas sur `ps3base_uwp`).
+- `precreate-1711` (id `unversioned`) refusée ; `precreate-1711b` crashée au
+  démarrage en session (log 48 o, id seul) — suspect cache CMake périmé,
+  d’où ce rebuild propre.
+
+## Préflight (requis avant session)
+
+`python3 /root/Dev/ps3/dll-preflight.py precreate-1711c.dll` →
+**VERDICT: OK** (sortie complète : `precreate-1711c-preflight.txt` à côté
+de la DLL). Contrôles : delta PE = 0, `ps3base_uwp_main` exporté,
+`wgpu_native.dll` 51 fonctions (≥40 requis), id `precreate-1711c` lu dans
+le binaire, `bin/gta/EBOOT.elf` + `BLES02219` présents.
+
+## Diff imports/exports vs référence c36ba73b
+
+Exports **identiques** (6/6 : `ps3base_build_id*`, `ps3base_uwp_main`,
+`ps3base_uwp_gpu_preinit`, `ps3base_uwp_read_frame`).
+Imports : même jeu de DLL sauf `libwinpthread-1.dll` (11 fonc., présent
+dans la réf, absent ici — notre build lie `-static` pour winpthread,
+voir `cmake/toolchain-mingw64.cmake`). Écarts internes expliqués :
+KERNEL32 +10 (sommeil/condition/TLS ajoutés par `poll_wait.h` et les
+chemins fichiers), libstdc++ +1 (`this_thread::sleep_for`), msvcrt −1
+(`rename` remplacé par `filesystem::rename`). Aucune DLL MinGW ajoutée ;
+`wgpu_native.dll` 51 fonctions des deux côtés.
 
 ## Ce qui change
 
