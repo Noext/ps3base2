@@ -96,6 +96,33 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+/* perf/unifone (sur 76ae9448): aujourd'hui bind_for reserve les 4 blocs
+ * uniform (vp/consts) par 4 ring_reserve sequentiels (alignement 256 par
+ * bloc, span kWindow=8160 en cache BG) puis les copie un a un dans le
+ * tampon stageu (memcpy par bloc, resize par bloc): uniform mesure
+ * 2,30 us/draw. Ici UN SEUL bloc uniforme contigu par draw: un seul
+ * ring_reserve pour les 4 zones (meme taille totale, meme alignement
+ * 256 par zone: les offsets cumulatifs alignes sont identiques au
+ * sequentiel quand aucun wrap ne survient au milieu du draw), les 4
+ * zones copiees dans le tampon stageu avec UN resize, et le tampon est
+ * toujours verse en un seul stageu_flush offset avant submit (chemin
+ * inchange). Mêmes tailles/alignements vers wgpu: e.offset/e.size/dyn
+ * inchanges (cache BG: offset 0 + size kWindow, dyn = offsets cumulatifs;
+ * sans cache: offset = boff, size = size). Wrap en plein draw: la
+ * reservation totale bascule le ring avant toute copie; on verse alors
+ * le tampon stage de l ancien ring et on rebase sur le nouveau (les
+ * blocs restants ne partent plus en ecritures directes). Kill-switch
+ * PS3BASE_UNIF_ONE=0 = historique exact (4 reserves + copies par bloc).
+ * Compteurs unifone: reserves/directes publies en fenetre (voir appels/
+ * trame); en mode one, reserves == draws et directes == 0. */
+static bool unif_one_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_UNIF_ONE");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+std::atomic<uint64_t> g_uo_reserves{0}, g_uo_directs{0};
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -3347,8 +3374,10 @@ bool bind_for(const DrawInputs& in) {
                 {
                     static uint64_t p_wbuf, p_wtex, p_bg, p_tex, p_view, p_buf, p_samp, p_sub, p_poll, p_enc, p_pass;
                     static uint64_t p_frame;
+                    static uint64_t p_uor, p_uod;
                     const uint64_t fr_now = g_frame_no.load(std::memory_order_relaxed);
                     const uint64_t dfr = fr_now > p_frame ? fr_now - p_frame : 1;
+                    const uint64_t cuor = g_uo_reserves.load(std::memory_order_relaxed), cuod = g_uo_directs.load(std::memory_order_relaxed);
                     const uint64_t cw = c_wbuf.load(std::memory_order_relaxed), ct = c_wtex.load(std::memory_order_relaxed);
                     const uint64_t cb = c_bgcrea.load(std::memory_order_relaxed), cx = c_texcrea.load(std::memory_order_relaxed);
                     const uint64_t cv = c_viewcrea.load(std::memory_order_relaxed), cf = c_bufcrea.load(std::memory_order_relaxed);
@@ -3366,6 +3395,14 @@ bool bind_for(const DrawInputs& in) {
                              (unsigned long long)((cp - p_poll) / dfr), (unsigned long long)((ce - p_enc) / dfr),
                              (unsigned long long)((ca - p_pass) / dfr),
                              (unsigned long long)dfr, (unsigned long long)fr_now);
+                    /* perf/unifone: fenetre courante uniquement (reserves/
+                     * directes du delta). En base reserves = 4/draw (4
+                     * ring_reserve) ; ici 1/draw. directes = ecritures
+                     * QueueWriteBuffer directes au wrap: 0 en mode one. */
+                    LOG_INFO("wgpu", "unifone: reserves=%llu directes=%llu (delta fenetre / %llu trames, frame %llu)",
+                             (unsigned long long)(cuor - p_uor), (unsigned long long)(cuod - p_uod),
+                             (unsigned long long)dfr, (unsigned long long)fr_now);
+                    p_uor = cuor; p_uod = cuod;
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
                 }
@@ -3431,6 +3468,76 @@ bool bind_for(const DrawInputs& in) {
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         std::vector<uint32_t> dyn(4, 0);
+        /* perf/unifone: UN bloc contigu pour les 4 zones (voir le commentaire
+         * PS3BASE_UNIF_ONE en tete de fichier). Sizes/span par zone et
+         * alignement 256 inchanges: on pre-calcule les memes tailles que la
+         * boucle sequentielle (8160 si absent, kWindow si cache BG), on
+         * reserve le total en UN ring_reserve, puis chaque zone garde son
+         * offset relatif aligné 256 exactement comme les 4 reserves
+         * sequentiels (aucun wrap en plein draw => offsets identiques).
+         * Le tampon stageu recoit les 4 zones avec UN resize; le versement
+         * reste le stageu_flush unique d avant (un seul offset). */
+        constexpr uint64_t kUAlign = 256;
+        bool uo_one = false;
+        WGPUBuffer uo_buf = nullptr;
+        uint64_t uo_base = 0, uo_rel[4] = {0, 0, 0, 0};
+        uint32_t uo_size[4] = {0, 0, 0, 0};
+        if (unif_one_on()) {
+            uint64_t uo_total = 0;
+            for (uint32_t bi = 0; bi < 4; bi++) {
+                const uint32_t sz = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+                const uint64_t span = bgc ? 8160ull : uint64_t(sz);
+                const uint64_t al = (span + kUAlign - 1) & ~(kUAlign - 1);
+                uo_rel[bi] = uo_total;
+                uo_size[bi] = sz;
+                uo_total += al;
+            }
+            /* UN reserve pour le bloc entier (les 4 zones): les offsets
+             * relatifs alignes ci-dessus sont ceux des 4 reserves
+             * sequentiels, a un eventuel wrap pres (voir rebase plus bas). */
+            if (!ring_reserve(uo_total, uo_total, uo_buf, uo_base)) return false;
+            g_uo_reserves.fetch_add(1, std::memory_order_relaxed);
+            uo_one = true;
+            /* Wrap: le tampon stage appartient encore a l ancien ring.
+             * On le verse AVANT de recopier dedans (sinon les octets du
+             * draw precedent seraient perdus/ecrases), puis on rebase:
+             * base = offset du bloc, ring = nouveau buffer. Les 4 zones
+             * partent ensuite en UN ecriture au flush suivant, jamais en
+             * ecritures directes. */
+            if (g_stageu.active && g_stageu.ring != uo_buf) stageu_flush();
+            if (!g_stageu.active) {
+                g_stageu.base = uo_base;
+                g_stageu.ring = uo_buf;
+                g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
+                g_stageu.active = true;
+                g_stageu.buf.clear();
+            } else if (uo_base < g_stageu.base) {
+                /* Ring wrap: base < offset demande (wrap inter-draw ou
+                 * vertex deja depose sur le nouveau ring). Le versement
+                 * ci-dessus a deja vide l ancien tampon si le ring a
+                 * change; s il est deja sur le nouveau ring mais que la
+                 * base recule, on verse aussi avant de rebaser. */
+                stageu_flush();
+                g_stageu.base = uo_base;
+                g_stageu.ring = uo_buf;
+                g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
+                g_stageu.active = true;
+                g_stageu.buf.clear();
+            }
+            {
+                const uint64_t srel = uo_base - g_stageu.base;
+                uint64_t need = srel + uo_total;
+                for (uint32_t bi = 0; bi < 4; bi++) {
+                    const uint64_t zrel = srel + uo_rel[bi];
+                    if (zrel + uo_size[bi] > need) need = zrel + uo_size[bi];
+                }
+                if (need > g_stageu.buf.size()) g_stageu.buf.resize(size_t(need));
+                for (uint32_t bi = 0; bi < 4; bi++) {
+                    const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                    if (srcp && uo_size[bi]) std::memcpy(g_stageu.buf.data() + srel + uo_rel[bi], srcp, size_t(uo_size[bi]));
+                }
+            }
+        }
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
             WGPUBuffer b = nullptr;
@@ -3472,6 +3579,14 @@ bool bind_for(const DrawInputs& in) {
                     continue;
                 }
             }
+            if (uo_one) {
+                /* perf/unifone: le bloc contigu est deja reserve et copie
+                 * (un seul ring_reserve + un seul resize ci-dessus). Offsets
+                 * et tailles vers wgpu inchanges: dyn = boff relatif au
+                 * bloc, e.offset/e.size identiques a la boucle sequentielle. */
+                b = uo_buf;
+                boff = uo_base + uo_rel[bi];
+            } else {
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
@@ -3487,8 +3602,10 @@ bool bind_for(const DrawInputs& in) {
                     std::memcpy(g_stageu.buf.data() + rel, srcp, size);
                 } else if (srcp && size) {
                     if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
+                    if (unif_one_on()) g_uo_directs.fetch_add(1, std::memory_order_relaxed);
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
                 }
+            }
             }
             /* 0.8.195.0: memorisation UniCache supprimee. La reutilisation
              * est desactivee depuis 0.8.142 (if (false && ...) ci-dessus);
