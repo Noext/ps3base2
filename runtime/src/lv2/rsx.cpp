@@ -542,7 +542,7 @@ static void fifo_pin_core(const char* role) {
 #if defined(_WIN32)
     const bool ok = host::set_affinity({c});
     if (ok)
-        LOG_INFO("rsx", "fifo-affinity: %s pinned core %d (cpu now %u)", role, c, static_cast<unsigned>(GetCurrentProcessorNumber()));
+        LOG_INFO("rsx", "fifo-affinity: %s pinned core %d", role, c);
     else
         LOG_WARN("rsx", "fifo-affinity: %s pin core %d failed (%d)", role, c, host::last_error());
 #endif
