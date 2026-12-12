@@ -1146,6 +1146,14 @@ target_compile_options(reservation_line PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_line PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME reservation_line COMMAND reservation_line)
 
+# pgw::fill aligns its store_range chunks to 128 B lines: prove the guest bytes
+# stay identical to a plain memset and every touched line's version advances.
+add_executable(store_fill_invalidation tests/store_fill_invalidation.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(store_fill_invalidation PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+target_compile_options(store_fill_invalidation PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(store_fill_invalidation PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME store_fill_invalidation COMMAND store_fill_invalidation)
+
 add_executable(lwmutex_contention tests/lwmutex_contention.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lwmutex_contention PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
 target_compile_options(lwmutex_contention PRIVATE ${PS3BASE_ARCH_FLAGS})

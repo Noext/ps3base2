@@ -3483,18 +3483,35 @@ void mv_draw(const gpu::SmallVector<Surface*, 4>& colors, uint32_t w, uint32_t h
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
-/* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
+/* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END.
+ * Diagnostic only -- it feeds draw_begin_dump(), nothing else. The reset used
+ * to memset the whole 32 KiB histogram on every BEGIN even with the knob off
+ * (measured by LD_PRELOAD probe on GTA: 11 180 x 32 KiB on the RSX FIFO thread,
+ * ~1.9 us/draw, 92 % of the >=512 B memset bytes and the 14.2 % `rep stos`
+ * sample of docs/perf/profil-draws.md). Reset now only when the knob is on, and
+ * then only the slots that were touched: a begin writes a few dozen distinct
+ * method registers, not 8 192. */
 namespace {
 uint32_t g_begin_reg_hist[0x2000] = {};
+uint32_t g_begin_touched[0x2000];
+uint32_t g_begin_ntouched = 0;
 uint64_t g_begin_reg_total = 0;
 bool g_begin_counting = false;
+const bool g_begin_regs_on = std::getenv("PS3BASE_DRAW_REGS") != nullptr;
 void begin_count_reset() {
-    std::memset(g_begin_reg_hist, 0, sizeof g_begin_reg_hist);
+    if (!g_begin_regs_on) {
+        g_begin_counting = false;
+        return;
+    }
+    for (uint32_t i = 0; i < g_begin_ntouched; i++) g_begin_reg_hist[g_begin_touched[i]] = 0;
+    g_begin_ntouched = 0;
     g_begin_reg_total = 0;
+    g_begin_counting = true;
 }
 void begin_count(uint32_t reg) {
     if (!g_begin_counting) return;
-    g_begin_reg_hist[(reg >> 2) & 0x1FFF]++;
+    const uint32_t slot = (reg >> 2) & 0x1FFF;
+    if (g_begin_reg_hist[slot]++ == 0) g_begin_touched[g_begin_ntouched++] = slot;
     g_begin_reg_total++;
 }
 void draw_begin_dump() {
@@ -3838,7 +3855,14 @@ bool draw() {
     vs.flags[3] = R(BRANCH_BITS);
     if (!upload_uniform_cached(1, &vs, sizeof vs, ubo[1])) return skip(__LINE__);
     static std::vector<float> lits;
-    lits.assign(std::max<size_t>(1, fp->literal_slots.size()) * 4, 0.0f);
+    /* resize, not assign(..., 0.0f): every element of the used range is written
+     * by the loop below, and upload_uniform_cached compares the bytes. The
+     * zero-fill was ~2 KiB of dead memset per draw (LD_PRELOAD probe: 1 447 x
+     * 2 048 B on the RSX FIFO thread). When literal_slots is empty the size is
+     * still 4 (max(1,...)) and the four floats are now defined below as zeros,
+     * exactly the values assign() used to leave there. */
+    lits.resize(std::max<size_t>(1, fp->literal_slots.size()) * 4);
+    if (fp->literal_slots.empty()) lits.assign(4, 0.0f);
     for (size_t i = 0; i < fp->literal_slots.size(); i++) {
         uint32_t a = fp_ea + (fp->start_slot + fp->literal_slots[i]) * 16;
         for (uint32_t k = 0; k < 4; k++) {
@@ -3969,14 +3993,19 @@ bool draw() {
         if (imv_draw) {
             /* Value of attribute i for vertex v, straight out of the immediate
              * submission. Attributes the title never wrote keep the constant
-             * already uploaded above. */
-            std::memset(out, 0, size_t(vcount) * 16);
-            for (uint32_t v = 0; v < vcount && size_t(vmin + v) < g_imv.size(); v++) {
+             * already uploaded above. Every vertex in [vmin, vmin+vcount) is
+             * written below -- the loop bound covers the whole range -- so the
+             * previous memset(out, 0, vcount*16) only zeroed bytes that were
+             * overwritten immediately after. It is removed; the bytes produced
+             * are identical. */
+            const uint32_t covered = std::min<uint32_t>(vcount, g_imv.size() > vmin ? uint32_t(g_imv.size() - vmin) : 0);
+            for (uint32_t v = 0; v < covered; v++) {
                 if (g_imv[vmin + v].have[i])
                     std::memcpy(out + v * 4, g_imv[vmin + v].attr[i], 16);
                 else
                     std::memcpy(out + v * 4, g_imm[i], 16);
             }
+            if (covered < vcount) std::memset(out + size_t(covered) * 4, 0, size_t(vcount - covered) * 16);
         } else if (inline_draw) {
             /* One strided run per attribute instead of a scalar
              * decode_attribute per vertex: same formulas, SSE when the
@@ -5752,8 +5781,9 @@ void method(uint32_t reg, uint32_t arg) {
             g_inline.clear();
             g_elements.clear();
             g_indexed = false;
+            /* Sets g_begin_counting only when PS3BASE_DRAW_REGS is on; with the
+             * knob off there is no 32 KiB histogram to clear (see above). */
             begin_count_reset();
-            g_begin_counting = true;
             g_imv.clear();
             for (uint32_t a = 0; a < 16; a++) { g_imv_count[a] = 0; g_imv_index[a] = 0; }
         } else if (g_in_begin) {
