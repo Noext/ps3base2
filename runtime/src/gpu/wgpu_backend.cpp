@@ -1146,7 +1146,73 @@ void pipeplan_save() {
 
 struct PipeplanFlush { ~PipeplanFlush() { pipeplan_save(); } } g_pipeplan_flush;
 
+/* SPIR-V par hash : la pre-creation a besoin des mots du shader au moment ou
+ * une paire planifiee devient complete, et le draw ne les a plus apres coup.
+ * Une copie par hash, prise au premier usage, suffit (les mots sont petits
+ * devant une frame). */
+std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
+WGPURenderPipeline pipeline_for(const DrawInputs& in);
+bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
+
+/* Pre-creation des cles du plan pour une paire de shaders desormais connue.
+ *
+ * Appelee apres la premiere creation d'un couple (vp, fp) : les autres cles du
+ * plan qui portent ce couple sont les etats (melange, profondeur, format de
+ * cible) deja vus a l'execution precedente, et elles seront demandees plus tard
+ * dans la marche. Les creer ici les paie une fois, hors de la trame qui les
+ * decouvrirait une par une -- et seulement pour des etats reellement observes :
+ * une cle qui n'est pas dans le plan n'est jamais devinee, parce qu'un etat
+ * invente changerait le rendu.
+ *
+ * La garde thread_local empeche la recursion : pipeline_for appelle cette
+ * fonction, qui rappelle pipeline_for. */
+bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
+    static thread_local bool warming = false;
+    if (warming) return false;
+    auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
+    if (vw == g_vs_words.end() || fw == g_fs_words.end()) return false;
+    std::vector<Device::PipeKey> todo;
+    for (const Device::PipeKey& p : g_pipeplan) {
+        if (p.vs != vs_hash || p.fs != fs_hash) continue;
+        if (g.pipelines.count(p)) continue;
+        todo.push_back(p);
+    }
+    if (todo.empty()) return false;
+    warming = true;
+    uint32_t made = 0;
+    for (const Device::PipeKey& p : todo) {
+        DrawInputs x{};
+        x.vp_hash = p.vs; x.fp_hash = p.fs;
+        x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
+        x.fs_spirv = fw->second.data(); x.fs_words = fw->second.size();
+        x.color_format = p.color_format; x.depth_format = p.depth_format;
+        x.topology = p.topology; x.cull = p.cull; x.front_face_cw = p.cw != 0;
+        x.blend_enable = p.blend_enable;
+        x.sfactor = p.sfactor; x.dfactor = p.dfactor; x.equation = p.equation;
+        x.sfactor_alpha = p.sfactor_alpha; x.dfactor_alpha = p.dfactor_alpha;
+        x.equation_alpha = p.equation_alpha;
+        x.write_mask = p.write_mask;
+        x.depth_test = p.depth_test != 0; x.depth_write = p.depth_write != 0;
+        x.depth_compare = p.depth_compare;
+        x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
+        x.vertex_inputs = p.inputs;
+        if (pipeline_for(x)) ++made;
+    }
+    warming = false;
+    if (made) LOG_INFO("wgpu", "pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx",
+                       made, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
+    return made != 0;
+}
+
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
+    /* Cache the SPIR-V words the first time this program is seen: the planned
+     * pairs are created later from here, when pipeline_for is no longer in the
+     * call. */
+    if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash))
+        g_vs_words[in.vp_hash].assign(in.vs_spirv, in.vs_spirv + in.vs_words);
+    if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
+        g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
+
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
      * struct, so padding bytes that were never written took part in every comparison.
@@ -1561,6 +1627,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         gpu::overlay::stats::pipeline_created();
         pipeplan_add(k);
+        precreate_planned(k.vs, k.fs);
         s.pipelines++;
         static std::atomic<uint32_t> nok{0};
         if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
