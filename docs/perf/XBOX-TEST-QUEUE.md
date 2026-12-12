@@ -100,6 +100,7 @@ Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→j
 | `fifoaffinity-1918` | `e1b2c015…` | 63 580 160 | affinité FIFO | prête |
 | `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié |
 | `chunk0-2050` | `a7711871…` | 63 578 624 | chunk 0 (1 submit/trame) | prête (courbe 0/400/800, cf. VARIANT-CHUNK0.md) |
+| `chunkbudget-2056` | `ed7c509e…` | 63 578 624 | flush chunk adaptatif a budget temps (`PS3BASE_CHUNK_US`, def. 8000 us, plafond draws 400 ; 0=ref exacte) | prête (cf. VARIANT-CHUNKBUDGET.md) |
 
 ## Ordre d'exécution (12/12 — voir QUEUE-ORDER.md)
 
