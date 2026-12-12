@@ -99,3 +99,36 @@ champs que `Device::PipeKey`, vérifier 105 lignes et le diff des paires.
 - `wgpuDeviceCreateRenderPipelineAsync` peut s'exécuter sur le thread
   appelant (cf. `VARIANT-ASYNCPIPE-POSIX.md`) : si `async` croît mais
   p99 inchangé, le filet ne déporte rien et il faudra un worker maison.
+
+## Paquet (NAS)
+
+Bac neuf Harbor `gta-precreate-walk-0023` (`sbx_aacgjcp6nu`, xlarge,
+192.168.101.18), dossier `build-fresh` neuf, toolchain posix explicite
+(`cmake/toolchain-posix.cmake` build-local : `x86_64-w64-mingw32-gcc-posix`
+/ `g++-posix`, GCC 14-posix, « Thread model: posix »), `RelWithDebInfo`,
+`PS3BASE_BUILD_ID=precreate-walk-0030`, `PS3BASE_EXPORT_GATE=OFF`,
+`ninja -j8 ps3base_uwp`, `x86_64-w64-mingw32-strip --strip-all`. Le bac
+neuf n'avait ni mingw ni cmake : installés par `apt-get` (Debian 13,
+`g++-mingw-w64-x86-64-posix 14.2.0-19+27+b1`, ninja 1.12.1, cmake
+3.31.6). Code poussé sur GitHub (`f7dd97e4` sur `perf/precreate-walk`)
+puis cloné par `git clone` dans le bac ; `out-gta/` et `wgpu-native/`
+transférés bac→bac par lien signé (`sandbox_repo_serve`, md5 relus :
+toolchain `8374f61c…`, preflight `e9bdaaf1…` initial puis version
+corrigée `569792f3` md5 `feec3a5c…` récupérée par `git fetch`). Aucun
+run, aucune console.
+
+`_candidates/gta/precreate-walk-0030.dll` + `.json`, md5
+`b571bc273bf19d933bf2c3afc8bc0619`, taille 63 608 832 o, `.text` brute
+`0x39e30c0` (objdump) / `0x39e3200` (preflight, arrondi section) ;
+witness-1950 : 63 578 112 o, `.text 0x39dedc0` ; **+30 720 o** de
+taille, `.text` +0x4440 (`0x39e3200 − 0x39dedc0`) — la liste (105 clés)
+et la passe, patch seul. Préflight `dll-preflight.py --profile gta`
+**OK** dans le bac (version corrigée `569792f3`) : 12 DLL dont
+KERNEL32=77, `libwinpthread-1.dll` présente, `wgpu_native` 52,
+6 exports dont `ps3base_uwp_main`, build-id `precreate-walk-0030`
+(19 car.) lu à l'ancre exacte (chaîne adjacente à 'unversioned'/'id %s'),
+delta PE 0, GCC 14-posix présent, étiquette win32 résiduelle tolérée (artefact). Dépôt NAS par
+`smbclient` **depuis le bac**
+(`_candidates/gta/precreate-walk-0030.dll/.json`), relecture en flux :
+md5 identiques (`b571bc27…` dll, `e8a46197…` json), re-préflight OK
+sur le fichier relu.
