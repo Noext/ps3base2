@@ -115,3 +115,29 @@ Prochaine étape imposée : une **session Xbox courte** (≤10 min, verrou,
 restauration c36ba73b, superviseur prévenu) avec une sonde par image
 (gap/draw/record/uploads/shader/FIFO) pour (a) compter toutes les images
 >33,4 ms et les classer, (b) confirmer la cause des familles 1 et 2.
+
+## 5. Histogramme par image (session sonde du 12/12 17:56, c36ba73b + instrumentation)
+
+`frames.bin` récupéré (5 451 images, 80 o/rec, `GFRM1`), fenêtres :
+marche 92–148 s (1 207 images), conduite 150–209 s (1 469 images).
+**Réserve** : la sonde logue une ligne `slowframe` par image ≥33 ms
+(1 183 lignes sur la marche) et le monde mesuré est plus lourd que la
+référence 17:15 (même run : sonde vblank 2,6–3,1 vb contre 2,38) — les
+absolus ne sont donc pas comparables au budget §1 ; seule la structure
+l'est.
+
+| fenêtre | gap méd. | gap p99 | draw méd. | draw p99 | ≤33,4 | 33,4–50 | ≥50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| marche 92–148 s | 46,1 | 65,6 | 27,2 | 38,5 | **2,4 %** | 72,5 % | **25,1 %** |
+| conduite 150–209 s | 39,5 | 58,0 | 26,1 | 40,7 | **5,7 %** | 91,6 % | **2,7 %** |
+
+Dans la bande 33,4–50 ms, **le draw domine dans 94 % (marche) et 99 %
+(conduite) des images** : sur cette session, le temps d'image est
+draw-bound, pas attente-bound. `record` médian = 19,7 / 18,8 ms.
+La cible `draw p99 < 27 ms` est loin (38,5 / 40,7).
+
+**Défauts de la sonde à corriger avant la session de référence** :
+`GOWA_SLOW_FRAME_MS` doit être 0 (pas de log par image) et le CSV timeline
+doit être `fflush` (il est absent : 0 o, écriture bufferisée perdue à
+l'arrêt). `frames.bin` suffit pour l'histogramme ; le CSV est nécessaire
+pour production/flip.
