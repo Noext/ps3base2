@@ -6,17 +6,17 @@ Sources : `bindlayout-session/A|B/ps3base.log`, marche 94–151 s ; `XBOX-FRAME-
 
 frame 39,8 = draw 22,0 + busy non-draw 5,7 + idle FIFO 12,1 (busy 69,6 % = 27,7 ms).
 `present 0,00` : ni `draw+vblank`, ni draw pur. Idle éparpillé (~245 sleeps/s ≈ 10/image) :
-le consommateur FIFO suit le `put` PPU, sans avance durable — recouvrement partiel via la file.
+le consommateur FIFO suit le `put` PPU, sans avance durable.
 `status: ppu` (marche) : RenderQueue running 8/19, `usleep 141` 11/19 ; `main_thread` bloqué 19/19 :
-production par rafales guest, non continue.
+production par rafales guest.
 
 ## 2. Modèle
 
-PPU `prod→file(put)` → FIFO draw (record 15,48 + tex/ubo 3,83 + vertices 1,77 + reste ≈ 22,0) → submit (<1 ms mesuré) → flip.
+PPU `prod→file(put)` → FIFO draw (record 15,48 + tex/ubo 3,83 + vertices 1,77 + reste ≈ 22,0) → submit (<1 ms) → flip.
 
 - `T_frame = T_draw + T_autre(5,7) + T_idle(12,1)` — mesuré.
 - `T_idle = max(0, prod_effective − avance_file − recouvrement)`.
-- Inconnues : durée/phase production, avance au `draw_start`, répartition idle, `flip_wait` (confondu dans `wait`).
+- Inconnues : production (durée/phase), avance au `draw_start`, répartition idle, `flip_wait`.
 
 ## 3. Scénarios (médiane)
 
@@ -24,7 +24,7 @@ PPU `prod→file(put)` → FIFO draw (record 15,48 + tex/ubo 3,83 + vertices 1,7
 - (b) idle →0 : frame 27,7 (<33,4, marge 5,7) ; ≤2 vb hors spikes (~3 %).
 - (c) (a)+(b) : 21,3 ms ; restent les compilations shader (famille 1).
 
-Levier principal : **(b), 12,1 ms**, si la production peut prendre de l'avance (file plus profonde).
+Levier : **(b), 12,1 ms**, si la production prend de l'avance (file plus profonde).
 
 ## 4. Départage `frames-timeline`
 
