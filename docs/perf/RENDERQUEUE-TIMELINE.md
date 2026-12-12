@@ -1,7 +1,6 @@
 # RenderQueue — timeline par flip (86,9–148,9 s, 1 278 intervalles)
 
-`critpath.bin` CPATH3, 1,7455 GHz. Trame moy. 48,48 ms, méd. 46,52
-(p10 36,46, p90 58,40). Usleep par chevauchement.
+CPATH3, 1,7455 GHz. Trame moy. 48,48 ms, méd. 46,52 (p10 36,46, p90 58,40).
 
 | ms/trame moy. (p50) | RenderQueue | audiops3 | main/Stream |
 |---|---|---|---|
@@ -12,14 +11,12 @@
 | appels/trame | 42,7 | 41,5 | 9,5/9,6 |
 
 `0x57268` : 52 861 appels, méd. 960µs (p10 459, p90 1010), overshoot
-méd. +830µs — tick hôte ~1 ms, pas la demande. Couverture p10/p50/p90 :
-68,8/73,3/79,1%.
+méd. +830µs — tick hôte ~1 ms. Couverture p10/p50/p90 : 68,8/73,3/79,1%.
 
 **Corrélation/phase.** Σ usleep vs durée : Pearson 0,995, Spearman
 0,954. Autocorr. inter-trames ≤0,10 ; durées consécutives 0,25.
-Départs uniformes dans la trame ; R vs vblank 0,001, vs 1 ms 0,60 :
-cadence propre ~1 ms, non verrouillée. Dérive : phase/trame vs temps
-0,63, pente +0,15 ms/s.
+Départs uniformes ; R vs vblank 0,001, vs 1 ms 0,60 : cadence propre
+~1 ms, non verrouillée. Dérive : +0,15 ms/s (corr. phase/temps 0,63).
 
 **Réveils manqués.** Aucun usleep >16,7 ms (max 2,08) : aucun vblank
 perdu *dans* un usleep. Cumul >46 ms : 95 trames (7%).
