@@ -1,3 +1,10 @@
+> **PÉRIMÉ / REJETÉ.** Chiffres ci-dessous **à ne pas citer** : campagne
+> charge 53–76 sans sha256 ni paires ABBA, gonfle A (`stage_bind`
+> 12,62→3,20, p50 −2,83, `stage_draw` −12,41). Référence :
+> `BINDLAYOUT-REFERENCE.md` (§1) et `BINDLAYOUT-ARBITRAGE.md`
+> (Δ retenu p50 −1,3 [−2,4 ; −0,6], total −3,3 ; « BASE76 tient ;
+> MEASURE rejetée »). Contexte paquet `4ac42364` : voir `REFERENCE` §2.
+
 # bindlayout — mesure Linux (rejeu cutscene, ledger)
 
 Bac `perf-alloc` (RADV), `capture-cutscene.gta` (3 470 draws),

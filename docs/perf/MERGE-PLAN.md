@@ -19,7 +19,7 @@
 |13|perf/pipe (10c907f1)|fort|B+T|
 |14|perf/vslots (70365553)|moyen|B+T|
 |15|perf/texupload (7c4d5e50)|moyen|B+T|
-|16|perf/bindlayout (adcdfdcb)|fort|B+T|
+|16|perf/bindlayout-clean (6613a56c, ex-perf/bindlayout adcdfdcb)|fort : cherry-pick sur `unifie` 67f12e07 résolu en scratch `82efa71a` (fusion dims+masque, jetable) — à refaire proprement|B+T+D|
 |17|perf/base76 (0db9c388)|moyen|B+T|
 |18|perf/combine-v4 (37ce7b79)|résiduel|B+T+A+D|
 
