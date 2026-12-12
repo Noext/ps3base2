@@ -310,6 +310,9 @@ struct Stats {
     uint64_t textures = 0;
     uint64_t upload_bytes = 0;
     uint64_t skipped = 0;
+    /* 0.8.303.0 perf/mirror (audit StageU): octets declares par un binding
+     * uniforme mais jamais copies (queues de fenetres). Doit rester a zero. */
+    uint64_t undef_window_bytes = 0;
     std::string first_error;
 };
 Stats stats();

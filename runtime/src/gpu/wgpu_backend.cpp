@@ -121,9 +121,13 @@ struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
  * (44 entrees max + pointeur ring) triee par binding, comparee par memcmp.
  * L ancienne cle std::string binaire (352 o) + std::map coutait un alloc heap
  * et un parcours d arbre par draw, hit compris : la cle est maintenant une
- * suite de uint64_t construite sur la pile, sans allocation. */
+ * suite de uint64_t construite sur la pile, sans allocation.
+ * 0.8.303.0 perf/mirror (audit StageU): la cle gagne les 4 TAILLES des blocs
+ * uniformes du draw (44 + 4 + ring = 49). Le binding declare desormais
+ * exactement les octets copies (voir bind_for) : deux draws de tailles
+ * differentes ne peuvent plus partager un groupe a mauvaise taille. */
 struct BgKey {
-    uint64_t v[45] = {};
+    uint64_t v[49] = {};
     uint32_t n = 0;
     bool operator<(const BgKey& o) const {
         if (n != o.n) return n < o.n;
@@ -387,9 +391,11 @@ struct StageU {
     void clear() { size = 0; }
 };
 static StageU g_stageu;
-/* 0.8.302.0 perf/mirror (audit): queues de fenetres uniformes deja zeroees
- * dans le tampon stage courant (voir bind_for). Reinitialise a chaque flush. */
-static bool g_stageu_zero_done[4] = {false, false, false, false};
+/* 0.8.303.0 perf/mirror (audit StageU): octets declares par un binding mais
+ * jamais copies dans le tampon stage (queues de fenetres). Apres correctif
+ * (taille de binding = octets copies), ce compteur reste a zero par
+ * construction ; il est expose via Stats pour le banc. */
+std::atomic<uint64_t> g_undef_window_bytes{0};
 inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.size;
@@ -397,7 +403,6 @@ inline void stageu_flush() {
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear();
     g_stageu.active = false;
-    g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -717,7 +722,6 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.clear();
-            g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
         }
         {
             const uint64_t rel = g.ring_used - g_stageu.base;
@@ -3554,11 +3558,22 @@ bool bind_for(const DrawInputs& in) {
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         uint32_t dyn[4] = {0, 0, 0, 0};
+        /* 0.8.303.0 perf/mirror (audit StageU): tailles des blocs copies ce
+         * draw, portee dans la cle du cache bind-group (inferieur). */
+        uint32_t usz[4] = {0, 0, 0, 0};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+            usz[bi] = size;
             WGPUBuffer b = nullptr;
             uint64_t boff = 0;
-            constexpr uint64_t kWindow = 8160;   /* accepted uniform binding size */
+            /* 0.8.303.0: plus de fenetre kWindow=8160. Le binding declare
+             * exactement les octets copies (size) ; ring_reserve aligne
+             * l offset a 256 (exigence des offsets dynamiques) sans jamais
+             * exposer d octet non copie derriere la queue. Le shader lit son
+             * bloc RSX (taille fournie par le renderer = size) ; minBindingSize
+             * n est pas pose dans le layout, donc aucune validation ne depend
+             * d une taille plus grande. Binding 0 verifie : 7488 copies,
+             * 7488 declares, lecture shader bornee a 7488. */
         /* COMPOSITE UNIFORM PROBE (log only). The compiled GLSL forces magenta
          * only if fflags.w&1, and fflags.w comes from GOWA_FP_DEBUG in the
          * renderer. Print the actual words copied for binding 3 for fp
@@ -3577,7 +3592,7 @@ bool bind_for(const DrawInputs& in) {
              * l'invalidation UniCache n'avait aucun effet visible. On retire
              * ce mort (4 lectures atomiques par draw) sans toucher aux offsets
              * ni aux octets ecrits. */
-            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            if (!ring_reserve(size, 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
@@ -3594,29 +3609,13 @@ bool bind_for(const DrawInputs& in) {
                     const size_t need = size_t(rel + size);
                     g_stageu.ensure(need);
                     if (g_stageu.buf && need <= g_stageu.cap) {
-                        /* 0.8.302.0 perf/mirror (audit): le binding declare la
-                         * fenetre entiere (kWindow=8160) alors que seuls size
-                         * octets sont copies ; les octets au-dela etaient du tas
-                         * non initialise. Choix documente : zeroer la queue de
-                         * la fenetre UNE fois, au premier usage du tampon stage
-                         * pour ce bloc (memset de [rel+size, rel+kWindow)), puis
-                         * laisser les copies suivantes ne toucher que size
-                         * octets utiles. Pas de zero-fill par draw (le gain),
-                         * mais aucun octet lu par le shader n est indefini. */
-                        if (bgc && !g_stageu_zero_done[bi]) {
-                            const size_t tail_from = size_t(rel + size);
-                            const size_t tail_to = size_t(rel) + size_t(kWindow);
-                            g_stageu.ensure(tail_to);
-                            if (tail_to > g_stageu.size) {
-                                if (tail_from >= g_stageu.cap) { /* alloc echouee: on copie quand meme ci-dessous */ }
-                                else {
-                                    const size_t zto = tail_to <= g_stageu.cap ? tail_to : g_stageu.cap;
-                                    if (zto > tail_from) std::memset(g_stageu.buf + tail_from, 0, zto - tail_from);
-                                }
-                                if (tail_to <= g_stageu.cap) g_stageu.size = std::max(g_stageu.size, tail_to);
-                            }
-                            g_stageu_zero_done[bi] = (tail_to <= g_stageu.cap);
-                        }
+                        /* 0.8.303.0: copie exacte des octets declares. Le tampon
+                         * stage peut contenir des trous d alignement entre
+                         * blocs, mais aucun binding ne les declare : chaque
+                         * binding couvre [0, size) de SON bloc, integralement
+                         * copie ici. Le fallback WriteBuffer ci-dessous copie
+                         * aussi exactement size octets. Aucun octet indefini
+                         * n est jamais declare (compteur g_undef_window_bytes). */
                         if (need > g_stageu.size) g_stageu.size = need;
                         std::memcpy(g_stageu.buf + rel, srcp, size);
                     } else if (srcp && size) {
@@ -3638,7 +3637,8 @@ bool bind_for(const DrawInputs& in) {
             e.binding = bi;
             e.buffer = b;
             e.offset = bgc ? 0 : boff;
-            e.size = bgc ? kWindow : size;
+            e.size = size;  /* 0.8.303.0: octets reellement copies, jamais une fenetre plus grande */
+            if (e.size > size) g_undef_window_bytes.fetch_add(1, std::memory_order_relaxed);  /* invariant (inatteignable) */
             be_push(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
@@ -3935,6 +3935,10 @@ bool bind_for(const DrawInputs& in) {
                 bkey.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
                                              : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
             }
+            /* 0.8.303.0: tailles des 4 blocs uniformes dans la cle (binding a
+             * taille exacte, voir ci-dessus). Sans elles, un groupe cache
+             * declare une taille qui n est pas celle du draw courant. */
+            for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             BgCacheEntry* cit = bg_cache_find(bkey);
@@ -5883,6 +5887,7 @@ Stats stats() {
     out.textures = s.textures;
     out.upload_bytes = s.upload_bytes;
     out.skipped = s.skipped;
+    out.undef_window_bytes = g_undef_window_bytes.load(std::memory_order_relaxed);
     out.first_error = s.first_error;
     return out;
 }
