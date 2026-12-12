@@ -1,7 +1,7 @@
 From c96b31347589d8425db5e43cf3f8a645c6e8d8e2 Mon Sep 17 00:00:00 2001
 From: Noext <1674541+Noext@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 17:55:33 +0100
-Subject: [PATCH 1/5] =?UTF-8?q?perf(frames):=20sonde=20par=20image=20sessi?=
+Subject: [PATCH 1/6] =?UTF-8?q?perf(frames):=20sonde=20par=20image=20sessi?=
  =?UTF-8?q?onframes=20=E2=80=94=20sentinelle,=20frametimeline.csv,=20atten?=
  =?UTF-8?q?tes=20FIFO?=
 MIME-Version: 1.0
@@ -613,7 +613,7 @@ index 3b5f86fb..54adcdfd 100644
 From 08d3889ea7c0f22474920eed155ce59e5ac06d76 Mon Sep 17 00:00:00 2001
 From: Noext <1674541+Noext@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:21:07 +0100
-Subject: [PATCH 2/5] =?UTF-8?q?perf(frames):=20corrige=20la=20sonde=20sess?=
+Subject: [PATCH 2/6] =?UTF-8?q?perf(frames):=20corrige=20la=20sonde=20sess?=
  =?UTF-8?q?ionframes=20=E2=80=94=20slowframe=20off,=20CSV=20flush=C3=A9,?=
  =?UTF-8?q?=20arme=20logg=C3=A9?=
 MIME-Version: 1.0
@@ -1028,7 +1028,7 @@ index 6801770f..612c949e 100644
 From 6f405d1bfd042204a65cc50af62b7daf7b8791b2 Mon Sep 17 00:00:00 2001
 From: finishgate <finishgate@local>
 Date: Sat, 12 Dec 2026 22:52:26 +0100
-Subject: [PATCH 3/5] perf(frames): summary 5 buckets demi-ouverts per-flip +
+Subject: [PATCH 3/6] perf(frames): summary 5 buckets demi-ouverts per-flip +
  legacy derive (VARIANT-FRAMES-HIST)
 
 ---
@@ -1085,7 +1085,7 @@ index 43771666..f4a45a61 100644
 From 4893cf9632f0a9f16de83015ad44ea0060047aad Mon Sep 17 00:00:00 2001
 From: finishgate <finishgate@local>
 Date: Sat, 12 Dec 2026 23:51:35 +0100
-Subject: [PATCH 4/5] =?UTF-8?q?perf(frames):=20armement=20explicite=20?=
+Subject: [PATCH 4/6] =?UTF-8?q?perf(frames):=20armement=20explicite=20?=
  =?UTF-8?q?=E2=80=94=20constante=20partagee=20GOWA=5FFRAMES=5FHIST=20+=20a?=
  =?UTF-8?q?lias,=20sentinelle=20seule=20suffit=20(mesure=20seule)?=
 MIME-Version: 1.0
@@ -1203,12 +1203,38 @@ index 612c949e..18619eb1 100644
 2.43.0
 
 
-From 9329f743fd07e9bd645bfe8dbf4203f41ba51163 Mon Sep 17 00:00:00 2001
+From a0615e789b38f0817754927373bbad0ed8d82c8b Mon Sep 17 00:00:00 2001
 From: finishgate <finishgate@local>
-Date: Sat, 12 Dec 2026 23:51:48 +0100
-Subject: [PATCH 5/5] =?UTF-8?q?perf(frames):=20patch=20portable=20?=
- =?UTF-8?q?=E2=80=94=20timer=20sema=20gate=20sur=20arbre=20corrige=20(alia?=
- =?UTF-8?q?s=20deja=20en=204893cf96)?=
+Date: Sun, 13 Dec 2026 00:14:39 +0100
+Subject: [PATCH 5/6] fix(frames): ::frametimeline dans session.cpp (namespace
+ session masque le nom)
+
+---
+ runtime/src/session.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/runtime/src/session.cpp b/runtime/src/session.cpp
+index 18619eb1..c3bced20 100644
+--- a/runtime/src/session.cpp
++++ b/runtime/src/session.cpp
+@@ -58,7 +58,7 @@ bool begin() {
+     /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
+      * this mirror, so the armed line the operator greps for must be emitted
+      * here, after mirror_to(), where it lands in the session log. */
+-    if (const char* ft = std::getenv(frametimeline::kEnvHist))
++    if (const char* ft = std::getenv(::frametimeline::kEnvHist))
+         if (*ft && ft[0] != '0')
+             LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+     return true;
+-- 
+2.43.0
+
+
+From 689952847e2c216b4076bd1b45dfd2880ab89032 Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sun, 13 Dec 2026 00:14:43 +0100
+Subject: [PATCH 6/6] =?UTF-8?q?perf(frames):=20patch=20portable=20?=
+ =?UTF-8?q?=E2=80=94=20timer=20sema=20gate?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
