@@ -98,6 +98,7 @@ Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→j
 | build-id | md5 | taille | levier | statut |
 |---|---|---|---|---|
 | `witness-1950` | `078a9bb5…` | 63 578 112 | témoin c36ba73b sans patch | smoke 3 min en file |
+| `frames-hist-2155` | `95c30d24…` | 63 591 936 | sonde sessionframes, histogramme 5 buckets per-frame corrigé (correctif A/A 22:28, cf. `VARIANT-FRAMES-HIST.md`) | prête (NAS `_candidates/gta/`, préflight OK, aucun run) |
 | `chunk800-1807` | `1ca387d1…` | 63 578 624 | chunk 800 | prête |
 | `interleave-1720` | `5edcf7f7…` | 63 587 840 | cache interleave | prête |
 | `texthreads-1919` | `c4aa47fc…` | 63 579 136 | 8 threads décodage | prête |
