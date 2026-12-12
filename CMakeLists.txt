@@ -1973,3 +1973,25 @@ if(PS3BASE_BUILD_UWP_DLL)
     target_compile_definitions(ps3base_uwp PRIVATE main=ps3base_main)
 endif()
 
+
+# Preuve du cache de cibles du mirror (piste perf-draws). Pilote le vrai
+# backend par son API publique : memes sources que le runtime wgpu, aucun
+# PPU/SPU/jeu. Sans wgpu-native la cible n'existe pas.
+if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so" AND EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    add_executable(perf_targets_check
+        tools/perf_targets_check.cpp
+        runtime/src/gpu/wgpu_backend.cpp
+        runtime/src/gpu/overlay.cpp
+        runtime/src/log.cpp
+        runtime/src/host.cpp
+        runtime/src/hostsleep.cpp)
+    target_include_directories(perf_targets_check PRIVATE
+        runtime/include
+        runtime/src
+        "${WGPU_DIR}/include")
+    target_compile_definitions(perf_targets_check PRIVATE PS3BASE_HAVE_WGPU=1)
+    target_link_directories(perf_targets_check PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_targets_check PRIVATE wgpu_native pthread ${CMAKE_DL_LIBS})
+    set_target_properties(perf_targets_check PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_targets_check PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+endif()

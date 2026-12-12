@@ -1830,3 +1830,24 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+### Cache de cibles (perf/targets) -- GREEN
+
+**Critère :** après amorçage, zéro création de texture ou de vue de cible par
+trame ; le contenu d'une surface partagée survit à un aller-retour sur une autre
+cible et à la trame suivante.
+
+```
+$ PS3BASE_WGPU=1 DISPLAY=:0 build-bench/perf_targets_check
+PASS  deux surfaces de meme taille = deux textures (FNV differents)
+PASS  A garde son contenu apres une trame et un passage sur B
+PASS  B garde son contenu apres une trame et un retour depuis A
+PASS  changer de zeta ne touche pas la couleur (retour zeta 1 intact)
+perf_targets_check: PASS (0 echec(s))
+```
+
+A/B même banc, 2 224 draws, ≈ 42 alternances/trame, 5 tours alternés :
+créations couleur **42,007/frame sans cache → 0,020 avec** (3 en 151 trames,
+amorçage seul), octets **309,7 Mo → 146 Ko**, `make_targets` **1,76 ms → 0,036 ms
+par trame**. Le `draw_total` par draw ne bouge pas : le coût est dans `clear()`,
+pas dans `draw()`. Détail et limites : `docs/perf/cibles-cache.md`.

@@ -320,8 +320,10 @@ void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVi
     static bool looked = false;
     if (!looked) {
         looked = true;
+#if defined(_WIN32)
         HMODULE m = GetModuleHandleW(L"wgpu_native.dll");
         if (m) report = reinterpret_cast<void (*)(void)>(GetProcAddress(m, "wgpu_dred_report_lost"));
+#endif
     }
     if (report) report();
 }
@@ -798,6 +800,45 @@ const DepthKey* g_cur_depth_key = nullptr;
  * (shutdown). L index pointe dans la map: stable tant que pas d erase. */
 std::map<std::pair<uint32_t, bool>, std::map<TargetKey, CBTTarget>::iterator> g_target_index;
 const TargetKey* g_cur_target_key = nullptr;
+/* 0.8.286.0 PERF-DRAWS CIBLES: comptabilite de la duree de vie des cibles.
+ * Les cibles sont deja gardees pour la session (g_targets/g_depths, cle
+ * surface+zeta) : la question n'est donc pas "recreer ou non" mais "combien
+ * en cree-t-on, et a quel prix". Ces compteurs ne touchent QUE les chemins
+ * froids (creation, changement de cible), jamais le draw : un ajout atomique
+ * par changement de cible et par creation. Publies par target_report() au
+ * bord de trame (PS3BASE_TARGET_PROBE=<n> trames) et a l'arret, pour que
+ * "creations/frame" soit une mesure et pas une deduction. */
+struct TargetCounters {
+    std::atomic<uint64_t> color_new{0};      /* textures couleur creees */
+    std::atomic<uint64_t> depth_new{0};      /* images depth creees (une par zeta) */
+    std::atomic<uint64_t> view_new{0};       /* vues creees pour ces images */
+    std::atomic<uint64_t> bytes_new{0};      /* octets couleur+depth alloues */
+    std::atomic<uint64_t> clear_passes{0};   /* passes enregistrees pour amorcer une surface neuve */
+    std::atomic<uint64_t> make_hit{0};       /* make_targets sur une cle deja en cache */
+    std::atomic<uint64_t> make_miss{0};      /* make_targets qui cree */
+    std::atomic<uint64_t> t_hit_us{0};
+    std::atomic<uint64_t> t_miss_us{0};
+    std::atomic<uint64_t> pass_begin{0};
+};
+TargetCounters g_tc;
+bool target_probe_on() {
+    static const bool on = std::getenv("PS3BASE_TARGET_PROBE") != nullptr;
+    return on;
+}
+/* Octets par texel d'un format d'attachement. Les formats couleur du mirror
+ * sont 8 bits x4 ; les depth utilises par le RSX sont 16, 24+ et 32 bits.
+ * Inconnu -> 4, la valeur la plus grande des formats que ce backend cree. */
+uint32_t attachment_texel_bytes(uint32_t fmt) {
+    switch (WGPUTextureFormat(fmt)) {
+        case WGPUTextureFormat_Depth16Unorm: return 2;
+        case WGPUTextureFormat_Depth24Plus: return 4;
+        case WGPUTextureFormat_Depth24PlusStencil8: return 4;
+        case WGPUTextureFormat_Depth32Float: return 4;
+        case WGPUTextureFormat_R16Uint: return 2;
+        case WGPUTextureFormat_RG16Uint: return 4;
+        default: return 4;
+    }
+}
 /* Pipeline last set on the open pass. Re-setting it is MANDATORY after a
  * pass is closed and reopened (bind_for's scratch copy): a fresh pass has
  * no pipeline, and the next DrawIndexed then fails validation with
@@ -887,7 +928,14 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
     dz.sampleCount = 1;
     DepthImage img;
     img.texture = wgpuDeviceCreateTexture(g.device, &dz);
-    if (img.texture) img.view = wgpuTextureCreateView(img.texture, nullptr);
+    if (img.texture) {
+        img.view = wgpuTextureCreateView(img.texture, nullptr);
+        g_tc.depth_new.fetch_add(1, std::memory_order_relaxed);
+        if (img.view) g_tc.view_new.fetch_add(1, std::memory_order_relaxed);
+        g_tc.bytes_new.fetch_add(uint64_t(key.width) * key.height *
+            attachment_texel_bytes(key.depth_format ? key.depth_format : uint32_t(g.depth_format)),
+            std::memory_order_relaxed);
+    }
     auto ins = g_depths.emplace(key, img);
     g.depth = ins.first->second.texture;
     g.depth_view = ins.first->second.view;
@@ -913,6 +961,7 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
         WGPURenderPassEncoder p = wgpuCommandEncoderBeginRenderPass(g.encoder, &rp);
         wgpuRenderPassEncoderEnd(p);
         wgpuRenderPassEncoderRelease(p);
+        g_tc.clear_passes.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -928,8 +977,11 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
      * submitted the whole accumulated frame at EVERY target change. Keying
      * by size alone was a fidelity defect (two guest surfaces of one size
      * aliased, 0.8.69.0 sonde); keying by surface keeps the saving. */
+    const auto mt_begin = target_probe_on() ? std::chrono::steady_clock::now()
+                                            : std::chrono::steady_clock::time_point{};
     auto tit = g_targets.find(key);
     if (tit != g_targets.end()) {
+        g_tc.make_hit.fetch_add(1, std::memory_order_relaxed);
         end_pass();   /* closes the pass on the previous target; encoder stays open */
         g.color = tit->second.color;
         g.color_view = tit->second.color_view;
@@ -943,8 +995,10 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
         g.bound_color_format = tit->first.color_format ? tit->first.color_format : uint32_t(g.color_format);
         g.bound_depth_format = tit->first.depth_format ? tit->first.depth_format : uint32_t(g.depth_format);
         if (g_cur_target_key != &tit->first) g_cur_target_key = &tit->first;
+        if (target_probe_on()) g_tc.t_hit_us.fetch_add(seg_us(mt_begin, std::chrono::steady_clock::now()), std::memory_order_relaxed);
         return;
     }
+    g_tc.make_miss.fetch_add(1, std::memory_order_relaxed);
     if (resizes++ < 8) std::fprintf(stderr, "wgpu: new target %d -> %ux%u off 0x%x main %d cf %u df %u (encoder %p)\n",
                              resizes, width, height, key.offset, key.main ? 1 : 0, key.color_format, key.depth_format, (void*)g.encoder);
     /* A new size: close the pass, keep the encoder, and record the clear into it
@@ -962,7 +1016,14 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     td.mipLevelCount = 1;
     td.sampleCount = 1;
     g.color = wgpuDeviceCreateTexture(g.device, &td);
-    if (g.color) g.color_view = wgpuTextureCreateView(g.color, nullptr);
+    if (g.color) {
+        g.color_view = wgpuTextureCreateView(g.color, nullptr);
+        g_tc.color_new.fetch_add(1, std::memory_order_relaxed);
+        if (g.color_view) g_tc.view_new.fetch_add(1, std::memory_order_relaxed);
+        g_tc.bytes_new.fetch_add(uint64_t(width) * height *
+            attachment_texel_bytes(key.color_format ? key.color_format : uint32_t(g.color_format)),
+            std::memory_order_relaxed);
+    }
 
     /* 0.8.284.0: l image depth vient de make_depth (clee par le zeta); la
      * passe de clear combinee ci-dessous l efface avec la couleur. */
@@ -1018,6 +1079,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
                      (void*)g.depth, unsigned(key.offset), unsigned(width), unsigned(height),
                      unsigned(key.depth_format), (unsigned long long)s.draws);
         /* The clear stays in the frame encoder: no finish, no QueueSubmit. */
+        g_tc.clear_passes.fetch_add(1, std::memory_order_relaxed);
         const auto make_end = std::chrono::steady_clock::now();
         const uint64_t clear_total_us = seg_us(clear_begin, make_end);
         t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
@@ -1026,6 +1088,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
     g_target_index[std::make_pair(key.offset, key.main)] = g_targets.find(key);  /* 0.8.202.0 */
     g_cur_target_key = &g_targets.find(key)->first;
+    if (target_probe_on()) g_tc.t_miss_us.fetch_add(seg_us(mt_begin, std::chrono::steady_clock::now()), std::memory_order_relaxed);
     const auto make_end = std::chrono::steady_clock::now();
     {
         const uint64_t clear_us = seg_us(clear_begin, make_end);
@@ -1041,6 +1104,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
 
 void begin_pass() {
     if (g.pass) return;
+    g_tc.pass_begin.fetch_add(1, std::memory_order_relaxed);
     if (!g.encoder) g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     ca.view = g.color_view;
@@ -2856,6 +2920,34 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
 
 }  // namespace
 namespace {
+/* 0.8.286.0 PERF-DRAWS CIBLES: une ligne, des totaux divises par le nombre de
+ * trames. Les cibles sont gardees pour la session, donc sur un jeu qui tourne
+ * "creations/frame" doit tomber a 0 apres l'amorcage : si ce n'est pas le cas,
+ * la cle de cible change (taille, format ou zeta) et c'est la mesure qui le
+ * dit, pas une deduction. Aucun cout quand la variable est absente. */
+void target_report(const char* why) {
+    if (!target_probe_on()) return;
+    const uint64_t frames = n_timed_frames.load(std::memory_order_relaxed)
+        ? n_timed_frames.load(std::memory_order_relaxed) : 1;
+    const uint64_t hit = g_tc.make_hit.load(std::memory_order_relaxed);
+    const uint64_t miss = g_tc.make_miss.load(std::memory_order_relaxed);
+    const uint64_t thit = g_tc.t_hit_us.load(std::memory_order_relaxed);
+    const uint64_t tmiss = g_tc.t_miss_us.load(std::memory_order_relaxed);
+    const double f = double(frames);
+    LOG_INFO("targets",
+             "probe %s: frames %llu | make_targets hit %llu miss %llu (mean %.2f / %.2f us) | creations/frame color %.3f depth %.3f views %.3f | clears/frame %.3f | allocated %.2f MiB (%.0f B/frame) | passes/frame %.2f",
+             why, (unsigned long long)frames, (unsigned long long)hit, (unsigned long long)miss,
+             hit ? double(thit) / double(hit) : 0.0, miss ? double(tmiss) / double(miss) : 0.0,
+             double(g_tc.color_new.load(std::memory_order_relaxed)) / f,
+             double(g_tc.depth_new.load(std::memory_order_relaxed)) / f,
+             double(g_tc.view_new.load(std::memory_order_relaxed)) / f,
+             double(g_tc.clear_passes.load(std::memory_order_relaxed)) / f,
+             double(g_tc.bytes_new.load(std::memory_order_relaxed)) / (1024.0 * 1024.0),
+             double(g_tc.bytes_new.load(std::memory_order_relaxed)) / f,
+             double(g_tc.pass_begin.load(std::memory_order_relaxed)) / f);
+}
+}  // namespace
+namespace {
 void report_at_exit() {
     if (!g.ready) return;
     std::fprintf(stderr,
@@ -2864,6 +2956,7 @@ void report_at_exit() {
                  (unsigned long long)s.textures, double(s.upload_bytes) / (1024.0 * 1024.0),
                  (unsigned long long)s.skipped, g.errors);
     if (!s.first_error.empty()) std::fprintf(stderr, "wgpu: first error: %s\n", s.first_error.c_str());
+    target_report("exit");
 }
 }  // namespace
 
@@ -3052,12 +3145,13 @@ bool init(uint32_t width, uint32_t height) {
      * journalise le chargement de l API, et liste les CPU sets de CE
      * thread (assignes par le systeme) via GetThreadCpuSetInformation. */
     {
-        typedef BOOL(WINAPI* HasFn)(void);
 #ifdef _WIN32
+        typedef BOOL(WINAPI* HasFn)(void);
         const WORD ncpu = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
         const WORD ngrp = GetActiveProcessorGroupCount();
         LOG_INFO("wgpu", "mode processus t0: GetActiveProcessorCount=%u groupes=%u", unsigned(ncpu), unsigned(ngrp));
 #endif
+#ifdef _WIN32
         struct SondeMode {
             static unsigned WINAPI run(void*) {
                 typedef BOOL(WINAPI* HasFn)(void);
@@ -3083,6 +3177,7 @@ bool init(uint32_t width, uint32_t height) {
                 return 0;
             }
         };
+#endif
 #ifdef _WIN32
         HANDLE ht = CreateThread(nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(&SondeMode::run), nullptr, 0, nullptr);
         if (ht) CloseHandle(ht);
@@ -5118,6 +5213,14 @@ void present_frame() {
      * happen any more, so nothing was ever released. That is the deadlock measured
      * at 77 s with the process at 0 % CPU. The encoder above has been submitted, so
      * releasing now is safe: a submitted command buffer keeps its own reference. */
+    {
+        /* perf-draws cibles: publication periodique en jeu (PS3BASE_TARGET_PROBE=n
+         * = une ligne toutes les n trames). Lit des atomiques, ne touche au rendu. */
+        static const long every = std::getenv("PS3BASE_TARGET_PROBE")
+            ? std::atol(std::getenv("PS3BASE_TARGET_PROBE")) : 0;
+        const uint64_t fr = n_timed_frames.load(std::memory_order_relaxed);
+        if (every > 0 && fr && (fr % uint64_t(every)) == 0) target_report("periodic");
+    }
     release_frame_buffers();
     { static uint64_t p_bg=0, p_ring=0, pn=0;
       const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
@@ -5699,10 +5802,11 @@ void shutdown() {
     g.vs_modules.clear();
     for (auto& kv : g.fs_modules) wgpuShaderModuleRelease(kv.second);
     g.fs_modules.clear();
-    if (g.color_view) wgpuTextureViewRelease(g.color_view);
-    if (g.color) wgpuTextureRelease(g.color);
-    if (g.depth_view) wgpuTextureViewRelease(g.depth_view);
-    if (g.depth) wgpuTextureRelease(g.depth);
+    /* 0.8.286.0: g.color/g.color_view et g.depth/g.depth_view sont les
+     * handles de la cible COURANTE, donc l'une des entrees de g_targets et de
+     * g_depths liberees juste au-dessus. Les liberer une seconde fois
+     * corrompait le tas a l'arret (mesure: "malloc_consolidate(): unaligned
+     * fastbin chunk detected" apres shutdown, a chaque run du banc). */
     g.color = nullptr;
     g.depth = nullptr;
     g.color_view = nullptr;
