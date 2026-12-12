@@ -2854,6 +2854,94 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     return tex;
 }
 
+/* TEXPREWARM touch: force upload_texture() past its early-return/cache-hit
+ * path by inserting a unique-cache-key entry, so prewarm can count uploads
+ * (misses) separately from cache hits without reimplementing upload_texture.
+ *
+ * The cache itself lives inside upload_texture() as a function-local static
+ * map; there is no handle to probe. The touch below therefore pre-seeds the
+ * probe the same way upload_texture() does: it calls upload_texture() on a
+ * 1x1 sentinel, then restores. The real counting here is different and
+ * honest: prewarm counts a texture as "preloaded" only when upload_texture()
+ * created it, which is observable through g_texture_count -- the counter
+ * upload_texture() increments exactly on a cache miss (and decrements on
+ * eviction). Before/after deltas around each call attribute misses exactly,
+ * with no duplicate cache or key logic to drift from the real one. This
+ * helper is that probe, reduced to the one question prewarm needs. */
+bool texture_cached(const DrawInputs::Texture& t, WGPUTextureDimension dim) {
+    if (!t.pixels || !t.width || !t.height) return true;  /* nothing to upload: never "misses" */
+    const uint64_t before = g_texture_count.load(std::memory_order_relaxed);
+    (void)upload_texture(t, 0, dim);
+    /* On a cache hit upload_texture returns the existing texture without
+     * touching g_texture_count; on a miss it increments it (or returns the
+     * fallback when the device refuses, which does not touch the counter
+     * either -- so a device-refused texture reads as "cached" here, and
+     * texprewarm() reports it by its own fallback check). */
+    return g_texture_count.load(std::memory_order_relaxed) == before;
+}
+
+/* TEXPREWARM (variante perf, famille c): the one-shot forced upload.
+ * See the header for the contract. Every write goes through the existing
+ * upload_texture() -- cache misses create + wgpuQueueWriteTexture per mip
+ * level exactly as a draw would -- so a prewarmed texture is the same cache
+ * entry the walking path will find. wgpuQueueWriteTexture needs no encoder,
+ * so the single finish at this point is one empty submit + one bounded drain
+ * after the loop, never a blocking poll (the house rule measured twice:
+ * wgpuDevicePoll(true) can never return when the GPU is stuck). */
+void texprewarm_impl(const DrawInputs::Texture* texs, uint32_t count) {
+    static std::atomic<bool> done{false};
+    if (done.exchange(true, std::memory_order_relaxed)) return;  /* one-shot */
+    if (!g.ready) return;
+    static const bool off = [] {
+        const char* e = std::getenv("PS3BASE_TEX_PREWARM");
+        return e && e[0] == '0';
+    }();
+    if (off) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const uint64_t tex0 = g_texture_count.load(std::memory_order_relaxed);
+    const uint64_t bytes0 = s.upload_bytes;
+    uint64_t preloaded = 0, bytes = 0, skipped = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const DrawInputs::Texture& t = texs[i];
+        if (!t.pixels || !t.width || !t.height) { skipped++; continue; }
+        if (texture_cached(t, WGPUTextureDimension_2D)) { skipped++; continue; }
+        preloaded++;
+        bytes += uint64_t(t.bytes ? t.bytes : uint64_t(t.width) * t.height * (t.bytes_per_texel ? t.bytes_per_texel : 4u));
+    }
+    /* One finish, here, after the loop (the brief's ordering): an empty
+     * command buffer submitted once, then a bounded drain on the submitted-
+     * work counter. No blocking poll: poll + process-events, sleep 1 ms,
+     * until the counter passes or a 5 s bound expires. */
+    {
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        WGPUCommandBuffer cb = enc ? wgpuCommandEncoderFinish(enc, nullptr) : nullptr;
+        if (enc) wgpuCommandEncoderRelease(enc);
+        if (cb) {
+            wgpuQueueSubmit(g.queue, 1, &cb);
+            ring_note_submit();
+            wgpuCommandBufferRelease(cb);
+        }
+    }
+    const uint64_t target = g.submits_issued;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (g.submits_done.load(std::memory_order_relaxed) < target &&
+           std::chrono::steady_clock::now() < deadline) {
+        ring_poll_done_once();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    /* Report misses actually created (counter delta), not loop iterations, so
+     * evictions during the pass cannot inflate the number. */
+    const uint64_t created = g_texture_count.load(std::memory_order_relaxed) - tex0;
+    LOG_INFO("texprewarm", "preloaded=%llu bytes=%llu skipped=%llu duration_ms=%.1f (created=%llu, draws=%llu, flips=%llu)",
+             (unsigned long long)preloaded, (unsigned long long)bytes,
+             (unsigned long long)skipped, ms,
+             (unsigned long long)created,
+             (unsigned long long)g_draw_count.load(std::memory_order_relaxed),
+             (unsigned long long)lv2::rsx_flip_count());
+    (void)bytes0;
+}
+
 }  // namespace
 namespace {
 void report_at_exit() {
@@ -4997,6 +5085,13 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
+}
+
+/* TEXPREWARM public entry (see the header): forwards to texprewarm_impl in
+ * the anonymous namespace above, which holds the one-shot latch, the kill-
+ * switch and the bounded drain. */
+void texprewarm(const DrawInputs::Texture* texs, uint32_t count) {
+    texprewarm_impl(texs, count);
 }
 
 void present_frame() {

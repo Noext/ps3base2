@@ -36,6 +36,9 @@ void present_frame() {}
 /* Le drain des cles du plan n'existe pas sans backend WebGPU ; l'appel des deux
  * present doit neanmoins resoudre. */
 void pipeplan_tick() {}
+/* TEXPREWARM: no backend, nothing to upload. Must resolve or a no-wgpu
+ * checkout fails to link (same reason pipeplan_tick is here). */
+void texprewarm(const DrawInputs::Texture*, uint32_t) {}
 bool read_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 void capture_frame_for_host() {}
 bool latest_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }

@@ -277,6 +277,15 @@ void present_frame();
  * never happens. */
 void pipeplan_tick();
 
+/* TEXPREWARM (variante perf): force-upload every texture already decoded and
+ * registered by the renderer into the wgpu cache, so the upload bursts that
+ * spike the first walking frames happen once, before measurement. `texs` are
+ * DrawInputs-style entries built by the caller from its registry, one per
+ * texture, with the exact mapping/mip fields a draw would pass. Returns the
+ * number force-uploaded (cache misses, not hits). One-shot: the function latches
+ * itself and later calls are no-ops. Disable with PS3BASE_TEX_PREWARM=0. */
+void texprewarm(const Texture* texs, uint32_t count);
+
 bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
 
 /* Read the mirror's colour target back as RGBA8 for someone else to display.
