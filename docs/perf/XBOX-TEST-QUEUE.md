@@ -76,3 +76,14 @@ Une DLL n'entre dans la file que si le sous-agent qui la livre fournit :
   (vtxcache2, même bac, suspect). La console n'a pas été laissée dans un
   mauvais état : restauration `c36ba73b` prouvée après chaque essai.
 - V2 `flipdecouple` reste **rejetée** (fps −15,6 %, 3,02 vb).
+
+## Candidates sur le NAS (12/12 19:00+)
+
+| build-id | md5 | taille | levier | état |
+|---|---|---|---|---|
+| `e458dfb0-2026-12-12` | `64877ba5…` | 64 480 768 | priorité PPU ABOVE_NORMAL | déposée, en attente |
+| `asyncpipe-1837` | `28d1a0b6…` | 64 486 400 | pipelines asynchrones | **en session** |
+| `texthreads-1811` | `fdb55195…` | 63 621 120 | 8 threads de décodage | déposée, en attente |
+
+Chemin : `//192.168.100.100/xbox-dev/_candidates/gta/<build-id>.dll(.json)`.
+Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→jeu en flux).
