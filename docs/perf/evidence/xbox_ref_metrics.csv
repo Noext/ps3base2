@@ -1,0 +1,14 @@
+metrique,valeur
+build,c36ba73beeb2ce327c031a3249c4a6ff (id unversioned)
+fenetre_s,112.83-169.83 (requested); effective 114.085382-168.693773
+fps_avg,26.37
+fps_min,24.407
+fps_max,29.27
+spikes_over500_n,0
+spikes_max_ms,
+gels_over500_n,0
+gels_max_ms,
+gels_total_ms,0
+draws_delta,1560000
+flips,1440
+submit_enter,1499
