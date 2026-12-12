@@ -39,7 +39,11 @@
 #   Ne construit rien.
 #
 # Usage :
-#   xbox-precreate-ab-session.sh [--dry-run] [--order ABBA|AB|BA] [B-source] [tag]
+#   xbox-precreate-ab-session.sh [--dry-run] [--order ABBA|ABA|AB|BA] [B-source] [tag]
+#   xbox-precreate-ab-session.sh --aa [--dry-run] [--order BA|ABA]
+#       témoin A/A anti-biais (B=witness-1950, md5 scellé imposé) ; voir
+#       docs/perf/ORDER-BIAS.md. Ordre ABA (A1 B A2, 3 manches) encadre la
+#       dérive ; ABBA (défaut) reste l'ordre complet.
 #   B-source   : lien signe http(s) (pipe smbclient, md5 attendu requis via
 #                $B_MD5 — AUCUN défaut : le build precreate doit être scellé
 #                et son md5 passé explicitement) ou DLL locale durable
@@ -50,7 +54,8 @@
 #   --dry-run  : pré-contrôles seuls (fichiers, md5, outils), AUCUN contact
 #                console/SMB, aucun verrou pris ; source B absente/illisible,
 #                md5 manquant (lien) ⇒ exit 2. Affiche le plan.
-#   --order ABBA : A1 B1 B2 A2 (défaut) ; AB : A puis B ; BA : B puis A
+#   --order ABBA : A1 B1 B2 A2 (défaut) ; ABA : A1 B A2 (3 manches, dérive
+#                encadrée) ; AB : A puis B ; BA : B puis A
 #                (porte d entree : c36ba73b exigée quand même).
 # Options (variables d'environnement) :
 #   B_DLL B_MD5= B_SIZE= (vide = non exigé en local, OBLIGATOIRE si lien)
@@ -58,7 +63,9 @@
 #       c36ba73bee…/69076418 FIXES, validés contre le fichier)
 #   EXPECT_A_ID=unversioned  EXPECT_B_ID= (vide = tout sauf unversioned ;
 #       à fixer dès le build scellé, ex. precreate-XXXX)
-#   ORDER=ABBA|AB|BA  NAV_SECONDS=300  BUDGET= (défaut : selon ORDER)
+#   ORDER=ABBA|ABA|AB|BA  NAV_SECONDS=300  BUDGET= (défaut : selon ORDER)
+#   WITNESS=0|1 (--aa) : témoin A/A, B figé smb:_candidates/gta/witness-1950.dll
+#                md5 078a9bb5926204a7d0c6e8a62d18beab (63 578 112 o), ordre BA/ABA
 #   WALK_SCHED='ly-@0.20:62'  OUT=/root/Dev/ps3/xbox-proof/precreate-session[-tag]
 #   METRICS_PY (défaut : /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py)
 #   BASE=https://192.168.100.6:11443  PFN=local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe
@@ -85,13 +92,15 @@ export LC_ALL=C
 
 # ---- arguments / options ------------------------------------------------------
 DRY_RUN=0
+WITNESS="${WITNESS:-0}"
 B_SRC=""
 TAG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
-        --order)   ORDER="${2:?--order attend ABBA, AB ou BA}"; shift ;;
+        --order)   ORDER="${2:?--order attend ABBA, ABA, AB ou BA}"; shift ;;
         --order=*) ORDER="${1#--order=}" ;;
+        --aa|--witness) WITNESS=1 ;;
         -h|--help)
             awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
             exit 0 ;;
@@ -115,11 +124,42 @@ AGENT="precreate-ab${TAG:+:$TAG}"
 WALK_SCHED="${WALK_SCHED:-ly-@0.20:62}"
 NAV_SECONDS="${NAV_SECONDS:-300}"
 ORDER="${ORDER:-ABBA}"
-case "$ORDER" in ABBA|AB|BA) ;; *) echo "ORDER invalide: $ORDER (ABBA, AB ou BA)" >&2; exit 2 ;; esac
+case "$ORDER" in ABBA|ABA|AB|BA) ;; *) echo "ORDER invalide: $ORDER (ABBA, ABA, AB ou BA)" >&2; exit 2 ;; esac
 case "$ORDER" in
     ABBA) BUDGET="${BUDGET:-4200}" ;;   # 4 manches dans la même prise de verrou
+    ABA)  BUDGET="${BUDGET:-3300}" ;;   # 3 manches dans la même prise de verrou (<=10 min utiles)
     *)    BUDGET="${BUDGET:-2400}" ;;   # 2 manches
 esac
+# ---- mode témoin A/A (anti-biais d'ordre) --------------------------------------
+# --aa/--witness (ou WITNESS=1) : B = témoin witness-1950 (même code que A,
+# c36ba73b sans patch, autre build-id pour distinguer les logs). Quatre
+# verrous, sinon exit 2 AVANT tout contact console/SMB :
+#   (a) ordre forcé BA (B d'abord) sauf --order explicite A/A-ABA ;
+#   (b) B_SRC doit être smb:_candidates/gta/witness-1950.dll ;
+#   (c) B_MD5 scellé 078a9bb592… : fourni différent ⇒ refus, absent ⇒ figé ;
+#   (d) EXPECT_B_ID=witness-1950 figé (sauf override explicite identique).
+# En A/A le refus « build-id identiques » du verdict normal est LEVÉ (même
+# code des deux côtés voulu) et le verdict produit est Δfps/draw témoin :
+# |Δfps| >= 2 % => biais d'ordre soupçonné (voir docs/perf/ORDER-BIAS.md).
+WITNESS_MD5=078a9bb5926204a7d0c6e8a62d18beab
+WITNESS_SIZE=63578112
+WITNESS_ID=witness-1950
+WITNESS_SRC=smb:_candidates/gta/witness-1950.dll
+if [ "$WITNESS" = 1 ]; then
+    case "$ORDER" in
+        BA|ABA) ;;
+        ABBA) echo "mode témoin A/A: ORDER=ABBA (défaut) ramené à BA, l'ordre du protocole témoin" >&2; ORDER=BA ;;
+        *) echo "mode témoin A/A: ordre forcé BA (ou ABA explicite), reçu ORDER=$ORDER" >&2; exit 2 ;;
+    esac
+    if [ -n "$B_SRC" ] && [ "$B_SRC" != "$WITNESS_SRC" ]; then echo "mode témoin A/A: B_SRC doit être $WITNESS_SRC (reçu: $B_SRC)" >&2; exit 2; fi
+    B_SRC="$WITNESS_SRC"
+    if [ -n "${B_MD5-}" ] && [ "$B_MD5" != "$WITNESS_MD5" ]; then echo "mode témoin A/A: B_MD5=$B_MD5 != md5 scellé témoin $WITNESS_MD5" >&2; exit 2; fi
+    B_MD5="$WITNESS_MD5"
+    if [ -n "${B_SIZE-}" ] && [ "$B_SIZE" != "$WITNESS_SIZE" ]; then echo "mode témoin A/A: B_SIZE=$B_SIZE != $WITNESS_SIZE" >&2; exit 2; fi
+    B_SIZE="$WITNESS_SIZE"
+    if [ -n "${EXPECT_B_ID:-}" ] && [ "$EXPECT_B_ID" != "$WITNESS_ID" ]; then echo "mode témoin A/A: EXPECT_B_ID=$EXPECT_B_ID != $WITNESS_ID" >&2; exit 2; fi
+    EXPECT_B_ID="$WITNESS_ID"
+fi
 DEADLINE=0
 
 A_DLL="${A_DLL:-/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll}"
@@ -150,12 +190,19 @@ a_size=$(stat -c %s "$A_DLL")
 [ "$a_size" = "$A_SIZE" ] || preflight_fail "référence A $A_DLL taille=$a_size != $A_SIZE"
 
 B_KIND=local
+b_md5=""; b_size=""
 case "$B_SRC" in
     http://*|https://*)
         B_KIND=url
         [ -n "$B_MD5" ] || preflight_fail "lien signe B sans md5 attendu (\$B_MD5 vide)"
         case "$B_MD5" in *[!0-9a-f]*|'') preflight_fail "B_MD5 malformé: $B_MD5" ;; esac
         [ "${#B_MD5}" -eq 32 ] || preflight_fail "B_MD5 doit faire 32 hex: $B_MD5 ($B_SRC)"
+        ;;
+    smb:*)
+        B_KIND=smb
+        [ -n "$B_MD5" ] || preflight_fail "source NAS smb: sans md5 attendu (\$B_MD5 vide)"
+        case "$B_MD5" in *[!0-9a-f]*|'') preflight_fail "B_MD5 malformé: $B_MD5" ;; esac
+        [ "${#B_MD5}" -eq 32 ] || preflight_fail "B_MD5 doit faire 32 hex: $B_MD5"
         ;;
     '')
         preflight_fail "source B manquante (aucun lien signe ni fichier local)" ;;
@@ -175,8 +222,8 @@ case "$B_SRC" in
         [ -z "$B_SIZE" ] || [ "$b_size" = "$B_SIZE" ] || preflight_fail "DLL B taille=$b_size != attendue $B_SIZE"
         ;;
 esac
-[ "$B_MD5" != "$A_MD5" ] || preflight_fail "B et A ont le même md5 ($B_MD5) — build-id forcément identiques, A/B invalide d'avance"
-case "$B_SRC" in */ps3base_uwp-precreate-*.dll) ;; *) echo "AVERTISSEMENT: source B hors motif ps3base_uwp-precreate-*.dll ($B_SRC) — vérifier qu'il s'agit bien de 76ae9448 + levier seul, pas d'un autre levier" >&2 ;; esac
+{ [ "$B_MD5" != "$A_MD5" ] || [ "$WITNESS" = 1 ]; } || preflight_fail "B et A ont le même md5 ($B_MD5) — build-id forcément identiques, A/B invalide d'avance"
+[ "$WITNESS" = 1 ] || case "$B_SRC" in */ps3base_uwp-precreate-*.dll) ;; *) echo "AVERTISSEMENT: source B hors motif ps3base_uwp-precreate-*.dll ($B_SRC) — vérifier qu'il s'agit bien de 76ae9448 + levier seul, pas d'un autre levier" >&2 ;; esac
 
 command -v smbclient >/dev/null || preflight_fail "smbclient absent du PATH"
 command -v curl >/dev/null || preflight_fail "curl absent du PATH"
@@ -199,10 +246,11 @@ else
 fi
 
 # nombre de manches selon l'ordre (pour le plan et les réserves de budget)
-case "$ORDER" in ABBA) NROUNDS=4 ;; *) NROUNDS=2 ;; esac
+case "$ORDER" in ABBA) NROUNDS=4 ;; ABA) NROUNDS=3 ;; *) NROUNDS=2 ;; esac
 
 if [ "$DRY_RUN" = 1 ]; then
     echo "DRY-RUN precreate A/B — aucun contact console/SMB, aucun verrou pris"
+    [ "$WITNESS" = 1 ] && echo "  MODE TEMOIN A/A : B=witness-1950 (meme code que A), mesure du biais d'ordre — docs/perf/ORDER-BIAS.md"
     echo "  ordre des manches : $ORDER ($NROUNDS manches, objectif 2 sessions si nécessaire)"
     echo "  A : $A_DLL md5=$A_MD5 size=$A_SIZE build-id attendu '$EXPECT_A_ID' (= 76ae9448)"
     if [ "$B_KIND" = url ]; then
@@ -210,9 +258,14 @@ if [ "$DRY_RUN" = 1 ]; then
     else
         echo "  B : $B_SRC md5=$B_MD5 size=${B_SIZE:-$b_size} build-id attendu ${EXPECT_B_ID:-TOUT-SAUF-UNVERSIONED}"
     fi
-    echo "  B doit être construit DEPUIS 76ae9448 + uniquement le levier precreate (pas de base76/vtxcache)"
+    if [ "$WITNESS" = 1 ]; then
+        echo "  TEMOIN : B = meme code que A (witness-1950), NE doit PAS etre un levier"
+    else
+        echo "  B doit être construit DEPUIS 76ae9448 + uniquement le levier precreate (pas de base76/vtxcache)"
+    fi
     echo "  portail=$BASE paquet=$PFN partage=$SHARE/$SHARE_DIR budget=${BUDGET}s nav=${NAV_SECONDS}s marche='$WALK_SCHED' 60s"
-    echo "  sortie : $OUT/{A1,B1,B2,A2}/ verdict compteurs : shader dumped / SLOWCREATE / pipelines (created) / histogramme <33,4|33,4-50|≥50 ms / max frame"
+    echo "  sortie : $OUT/{A1,B1,B2,A2}/ (/A,/B aussi en AB/BA, /A1,/B,/A2 en ABA) verdict compteurs : shader dumped / SLOWCREATE / pipelines (created) / histogramme <33,4|33,4-50|≥50 ms / max frame"
+    [ "$WITNESS" = 1 ] && echo "  TEMOIN A/A : |Δfps| >= 2 % => biais d'ordre (tous les verdicts BA a refaire en ABA/ABBA); < 2 % => pas de biais mesurable"
     echo "  garde-fous : flock -n fd9, porte d entree c36ba73b exigée, md5 relu par flux"
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
     echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
@@ -360,6 +413,18 @@ put_share_url() { # $1=lien signe
     return 1
 }
 # déploiement d'une DLL locale durable (jamais de copie dans /tmp).
+put_share_smb() { # $1=chemin relatif au partage (smb:_candidates/gta/<id>.dll)
+    local src="$1" rel="${1#smb:}" i
+    SHARE_TOUCHED=1; RESTORED=0
+    for i in 1 2 3; do
+        if smbclient -A "$SMB_AUTH" "$SHARE" -D / -c "get $rel /dev/stdout" 2>/dev/null \
+           | smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" -c "put /dev/stdin ps3base_uwp.dll" >/dev/null 2>&1; then
+            return 0
+        fi
+        say "copie NAS->jeu tentative $i échouée"; sleep 3
+    done
+    return 1
+}
 put_share() { # $1=dll locale durable
     local i
     for i in 1 2 3; do
@@ -619,6 +684,8 @@ run_round() {
     # déploiement + md5 relu en flux (avant lancement)
     if [ "$kind" = url ]; then
         put_share_url "$src" || die "déploiement manche $label par lien signe échoué 3 fois"
+    elif [ "$kind" = smb ]; then
+        put_share_smb "$src" || die "copie NAS->jeu manche $label échouée 3 fois"
     else
         put_share "$src" || die "smbclient put manche $label échoué 3 fois"
     fi
@@ -792,6 +859,13 @@ if [ "$ORDER" = ABBA ]; then
     run_one B1 2
     run_one B2 1
     run_one A2 0
+elif [ "$ORDER" = ABA ]; then
+    # A1 B A2 : le 2e A encadre la dérive (chauffe/clocks/caches) de la
+    # manche B ; 3 manches ≈ ≤10 min utiles. En mode témoin A/A, ABA mesure
+    # en plus la dérive A1->A2 à code constant.
+    run_one A1 2
+    run_one B 1
+    run_one A2 0
 elif [ "$ORDER" = AB ]; then
     run_one A 1
     run_one B 0
@@ -819,19 +893,67 @@ first_log() { # premier log existant parmi les étiquettes données
     return 1
 }
 A_LOG=$(first_log A1 A || true); B_LOG=$(first_log B1 B || true)
+A2_LOG=$(first_log A2 || true)
 id_a=$(build_id_of "${A_LOG:-/nonexistent}"); id_b=$(build_id_of "${B_LOG:-/nonexistent}")
 say "build-id A='$id_a' B='$id_b' (logs: A=${A_LOG:-?} B=${B_LOG:-?})"
-if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ]; then
-    RESULT="verdict=invalide build-id-identiques=$id_a"
-    say "VERDICT: invalide (build-id identiques: $id_a) — même binaire des deux côtés, A/B refusé"
-    printf '%s\n' '{"verdict":"invalide","reasons":["build-id identiques"]}' > "$OUT/verdict.json"
-    exit 4
+# Mode témoin A/A : même code des deux côtés voulu — le refus
+# « build-id identiques » ne s'applique pas, on exige au contraire
+# A=unversioned et B=witness-1950 (déploiement prouvé par manche).
+if [ "$WITNESS" = 1 ]; then
+    if [ "$id_a" != "$EXPECT_A_ID" ] || [ "$id_b" != "$WITNESS_ID" ]; then
+        RESULT="verdict=invalide temoin-build-id a=$id_a b=$id_b"
+        say "VERDICT: invalide (témoin A/A: build-id A='$id_a' B='$id_b', attendu A='$EXPECT_A_ID' B='$WITNESS_ID')"
+        printf '%s\n' '{"verdict":"invalide","reasons":["temoin build-id inattendu"]}' > "$OUT/verdict.json"
+        exit 4
+    fi
+else
+    if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ]; then
+        RESULT="verdict=invalide build-id-identiques=$id_a"
+        say "VERDICT: invalide (build-id identiques: $id_a) — même binaire des deux côtés, A/B refusé"
+        printf '%s\n' '{"verdict":"invalide","reasons":["build-id identiques"]}' > "$OUT/verdict.json"
+        exit 4
+    fi
 fi
 # annexe fps appariée (informatif, ne tranche pas seule)
 if [ -n "${A_LOG:-}" ] && [ -n "${B_LOG:-}" ]; then
     timeout 120 python3 "$METRICS_PY" --paired "$A_LOG" "$B_LOG" \
         --markdown --out "$OUT/metrics-paired.json" > "$OUT/metrics-paired.md" 2>>"$LOG" \
         || alarm "xbox-metrics.py --paired (annexe fps) a échoué — verdict compteurs conservé"
+fi
+# Mode témoin A/A : le verdict EST le Δfps/draw (même code) ; seuil 2 %.
+# |Δfps| >= 2 % => biais d'ordre soupçonné (revérifier tout verdict BA) ;
+# sinon pas de biais mesurable sur cette session. En ABA témoin, le Δ A1->A2
+# (même code, même bras) est joint pour séparer dérive et effet d'ordre.
+if [ "$WITNESS" = 1 ]; then
+    fps_a=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("a",{}).get("fps",""))' "$OUT/metrics-paired.json" 2>/dev/null || echo "")
+    fps_b=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("b",{}).get("fps",""))' "$OUT/metrics-paired.json" 2>/dev/null || echo "")
+    if [ -n "$fps_a" ] && [ -n "$fps_b" ]; then
+        d_fps=$(python3 -c 'import sys; a,b=float(sys.argv[1]),float(sys.argv[2]); print(f"{(b-a)/a*100:+.2f}")' "$fps_a" "$fps_b")
+        verdict=$(python3 -c 'import sys; print("biais-suspect" if abs(float(sys.argv[1])) >= 2.0 else "pas-de-biais")' "$d_fps")
+        RESULT="temoin verdict=$verdict dfps_pct=$d_fps ordre=$ORDER id_a=$id_a id_b=$id_b"
+        say "VERDICT TEMOIN A/A: $verdict (Δfps B-A = $d_fps %, seuil ±2 %) — voir docs/perf/ORDER-BIAS.md"
+        python3 - "$OUT" "$ORDER" "$d_fps" "$verdict" "$id_a" "$id_b" <<'PYEOF'
+import json, os, sys
+out, order, dfps, verdict, ida, idb = sys.argv[1:7]
+res = {"verdict": verdict, "mode": "temoin-AA", "ordre": order,
+       "dfps_pct": float(dfps), "id_a": ida, "id_b": idb,
+       "seuil_pct": 2.0,
+       "interpretation": ("biais d'ordre soupçonné: refaire les verdicts BA en ABA/ABBA"
+                          if verdict == "biais-suspect" else
+                          "pas de biais mesurable sur cette session")}
+json.dump(res, open(os.path.join(out, "verdict.json"), "w"), indent=2, ensure_ascii=False)
+print("# Verdict témoin A/A : **%s** (ordre %s, Δfps B−A = %s %%)" % (verdict, order, dfps))
+print("- seuil ±2 % ; A=%s B=%s (même code, témoin witness-1950)" % (ida, idb))
+print("- %s" % res["interpretation"])
+PYEOF
+        [ -n "${A2_LOG:-}" ] && timeout 120 python3 "$METRICS_PY" --paired "$A_LOG" "$A2_LOG" \
+            --markdown --out "$OUT/metrics-paired-a1a2.json" > "$OUT/metrics-paired-a1a2.md" 2>>"$LOG" \
+            || true
+        exit 0
+    fi
+    alarm "xbox-metrics.py --paired (témoin) sans fps exploitable — verdict témoin indéterminé"
+    printf '%s\n' '{"verdict":"indetermine","mode":"temoin-AA","reasons":["fps apparié manquant"]}' > "$OUT/verdict.json"
+    exit 4
 fi
 verdict=""
 say "verdict compteurs precreate (inline ; voir $OUT/verdict.json)"
