@@ -1958,3 +1958,41 @@ commite dans son worktree (`first_seq`/`last_seq` + compteur global,
 `live_ensure_order_ready`, `live_materialize_shared_clears`) ; adapte a
 la main dans `begin_pass` (aucun flush quand cibles distinctes). Le
 correctif mirror `e732ac37` etait deja pousse sur `origin`.
+
+## perf/combine-v3 — fix regression pipeline + passes officiel + texupload sur + callcount
+
+Cause racine prouvee (logs perf-alloc, A/A base) : `pipeline_for` appelait
+`precreate_planned(k.vs,k.fs)` a CHAQUE creation reussie ; la pre-creation
+drainait jusqu'a 8 cles du plan EN LIGNE, chacune incrementant
+`g_pipe_created` (~1 creation/draw : 4 148/5 000, p50 explose). Le plan
+`shader_cache/wgpu-pipeplan.bin` accumule entre runs amplifiait le phenomene.
+Correctif : appel en ligne supprime ; drain borne HORS chemin draw
+(`precreate_drain_one`, 1 cle/present_frame apres `flush_all_live`, curseur
+global, saut des paires non cachees / formats lies incompatibles) ; compteurs
+distincts `g_pipe_created` (total) / `g_pipe_created_ondemand` (draw seul) /
+`g_pipe_warming` ; dedup au chargement du plan + borne 100 000 cles dans
+`pipeplan_add` ; `PS3BASE_WGPU_NO_PIPEPLAN=1` desactive le drain.
+
+**`perf/passes` `62d95df3` (officiel) reconcile** : l'adaptation manuelle v3
+(`7c7b53d5`) couvrait seq/ordre ; ajout des ecarts officiels restants --
+reset `first_seq/last_seq` au flush, tri chronologique (`first_seq`) dans
+`flush_all_live`/`live_ensure_order_ready`/`live_materialize_shared_clears`,
+Moyen 3 (`clear()` materialise immediatement si une passe vivante partage
+la texture), Moyen 4 (garde auto-sample : `live_materialize_shared_clears`
+avant la copie scratch, remplace le flush nu).
+
+**`perf/texupload` `7c4d5e50` sur (sous-ensemble)** : voie directe seulement
+si format decode deja wgpu 8 bits (RGBA8 prouve / BGRA8 si la vue suit
+`BGRA8Unorm`) ET mapping identite ; RGBA16F garde la conversion historique
+clamp/quantize en `RGBA8Unorm`. Ventilation create/convert/write + compteurs
+direct/convertis. Porte documentee (`texupload_direct_format`) ;
+`PS3BASE_WGPU_DIRECT_OFF` = A/B.
+
+**`perf/callcount`** : pas de branche origin ; worktree local non committe
+sur base v2 (`PS3BASE_CALL_PERF`, CSV par trame, stats par draw) porte en
+version adaptee v3 (Begin/EndPass, Clear logique, SetBindGroup hit/miss/skip,
+CreateBindGroup, SetVertex/IndexBuffer, SetPipeline, DrawIndexed, Submit/Poll/
+WriteBuffer/WriteTexture gate par `call_any_on`). Chemin par defaut inchange
+(branche statique).
+
+Multi-thread : NON integre (mesure separee ulterieure).
