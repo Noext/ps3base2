@@ -115,6 +115,15 @@ Build-id `unversioned` au log = session invalide d'avance : smoke-tester
 (`xbox-boot-smoke.sh`) avant tout A/B dès que le pré-vol lit
 « unversioned » (aucune des S1–S6 n'est dans ce cas ; voir « À retirer »).
 
+**Jugement par mécanisme (13/12, `MECHANISM-PROTOCOL.md`)** : `spikes/min`
+sur 16 min est trop bruité pour valider un levier seul ; chaque famille
+se juge sur **son compteur de mécanisme** (une session suffit, sans ABBA ;
+`pipecache` = 2 boots consécutifs de la même DLL) et rapporte **max et
+p99.9** en plus de `spikes/min` (ex. A max 581 ms → B 180/198 ms). Le
+total (`spikes/min`, p99) ne sert qu'au verdict final de la pile, sur
+route déterministe et fenêtres longues. Les commandes S0–S6 ci-dessous
+sont inchangées ; seule la lecture du verdict change.
+
 ### S1 — `statememo-2023` (record : bind group + VB/IB, poste 16,5 ms/img)
 
 ```sh
@@ -380,6 +389,26 @@ B_MD5=aaa60b325a92d8cdba8f253f7ea78617 B_SIZE=63578624 EXPECT_B_ID=vslots2-2156 
   P2 avant A/B (classe c).
 - Succès : 1 buffer/draw vérifié, Δfps > seuil, P2 passe.
 - Rejet : tout écart P2 (mauvais VB/offset).
+
+### `gpustamp-2212` — sonde fence GPU, mesure seule (hors A/B perf)
+
+```sh
+# Lecture seule, aucun levier : sessionframes armée (sentinelle
+# LocalState\sessionframes, GOWA_FRAMETIMELINE=1, GOWA_SLOW_FRAME_MS=0),
+# puis lire session\frames.bin (champ gpu, float ms, lag-one-frame)
+# et session\frametimeline.csv (gpu_done_ns,gpu_ms,gpu_submit).
+# smb:_candidates/gta/gpustamp-2212.dll
+B_MD5=6c728c38554216511d3ffdd2664872ef B_SIZE=63592960 EXPECT_B_ID=gpustamp-2212 \
+/root/Dev/ps3/xbox-proof/scripts/xbox-fair-ab-session.sh --require-aa --order ABBA smb:_candidates/gta/gpustamp-2212.dll gpustamp-2212
+```
+
+- Pré-requis : préflight OK (12 DLL, KERNEL32=77) ; sonde seule, aucun
+  changement de comportement ; `docs/perf/VARIANT-GPUSTAMP.md`.
+- Lecture : frames ≥50 ms à `gpu_ms` élevé = exécution GPU réelle ;
+  `gpu_ms` faible + residual élevé = attente FIFO/vblank ; `0/0` =
+  completion non observée avant emit (jamais d'appariement faux).
+- Rejet : `gpu` toujours à 0 en D3D12 (callback jamais observé) — à
+  rapporter sans relancer le run.
 
 ## À l'exécution (rappels)
 
