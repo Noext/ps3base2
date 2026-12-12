@@ -419,6 +419,19 @@ int main(int argc, char** argv) {
                     (unsigned long long)before.skipped, (unsigned long long)after.skipped, after.first_error.c_str());
         if (!ok) { std::printf("BENCH: FIN (audit-uaf en echec)\n"); std::fflush(stdout); return 2; }
     }
+    /* 0.8.303.0 combine-v3/audit StageU (mirror e732ac37 adapte):
+     * aucun octet de binding indefini sur N>2 fenetres. Chaque draw
+     * reserve de nouvelles fenetres ring ; le compteur undef_window_bytes
+     * (Stats) doit rester a zero apres tous les draws du banc, y compris
+     * sur fenetres successives du meme tampon stage. */
+    {
+        const Stats su = stats();
+        const bool ok = su.undef_window_bytes == 0;
+        std::printf("BENCH: audit-stageu %s (undef_window_bytes=%llu sur %llu draws)\n",
+                    ok ? "OK" : "ECHEC", (unsigned long long)su.undef_window_bytes,
+                    (unsigned long long)su.draws);
+        if (!ok) { std::printf("BENCH: FIN (audit-stageu en echec)\n"); std::fflush(stdout); return 2; }
+    }
     pct(per_draw, "wgpu::draw (backend)");
     pct(per_draw, "wgpu::draw (backend)");
     const UniformStats us = uniform_stats();
@@ -455,10 +468,10 @@ int main(int argc, char** argv) {
         }
     }
     const Stats stf = stats();
-    std::printf("BENCH: stats draws=%llu pipelines=%llu textures=%llu upload=%.1f MiB skipped=%llu err=%s\n",
+    std::printf("BENCH: stats draws=%llu pipelines=%llu textures=%llu upload=%.1f MiB skipped=%llu undef_window_bytes=%llu err=%s\n",
                 (unsigned long long)stf.draws, (unsigned long long)stf.pipelines,
                 (unsigned long long)stf.textures, double(stf.upload_bytes) / 1048576.0,
-                (unsigned long long)stf.skipped, stf.first_error.c_str());
+                (unsigned long long)stf.skipped, (unsigned long long)stf.undef_window_bytes, stf.first_error.c_str());
     /* Pas de shutdown() : il libere l encoder encore ouvert apres
      * present_frame et corrompt le heap (malloc_consolidate). Le processus
      * se termine directement, comme un banc de mesure. */

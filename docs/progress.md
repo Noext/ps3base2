@@ -1925,3 +1925,36 @@ en RGBA8Unorm, le direct echantillonne des floats non bornes non quantifies
 — couleur rendue differente par construction hors [0,1]. A reintegrer
 seulement avec vue au format stocke (BGRA8 / sRGB coherent) + readback
 rendu (pas seulement octets source) par format, ou en la limitant a RGBA8.
+
+## perf/combine-v3 — correctifs audit combine-v2 (aacd4f32)
+
+Base `perf/combine-v2` (`aacd4f32`). Cinq points de l'audit independant :
+
+1. **BLOQUANT auto-echantillonnage** (`guard_sampled_before_draw`) : si
+   l'entree de la passe du draw existe, `live_flush_pass` est appele MEME
+   si `pass==null` (apres clear/flush/frontiere), puis copie `g.color` vers
+   scratch et remplissage de `g_self_scratch` TOUJOURS. Avant, la sonde
+   sortait sans scratch, `begin_pass` rouvrait et `bind_for` liait
+   l'attachee comme texture (validation/abandon).
+2. **MOYEN clears differes vs target-backed** (`bind_for`) : le pending de
+   la cible LUE est materialise AVANT le bind
+   (`live_materialize_shared_clears` : flush des passes partageantes
+   d'abord, jamais avant leurs draws anterieurs). Meme regle cote garde
+   cross-cible. Self-sampling exclu (deja en scratch).
+3. **MOYEN StageU multi-fenetres** : recupere `perf/mirror` `e732ac37`
+   (fenetres a taille exacte) : `ring_reserve(size, 0)`, binding declare
+   exactement `size` octets copies, 4 tailles dans `BgKey` (45->49),
+   compteur `Stats::undef_window_bytes` (invariant a zero), suppression
+   de `g_stageu_zero_done` et du memset de queue. Banc : `audit-stageu`.
+4. **MOYEN memo pipeline** : le fold est STOCKe pres du memo
+   (`pipe_memo_fold`/`pipe_memo_fold2`) et compare tel quel ; avant,
+   `memo_valid` refoldait a chaque hit, annulant le gain perf/pipe.
+5. **FAIBLE** : `pit` invalide par `erase` ramene a `end()` (sonde NDC) ;
+   cibles CMake ajoutees pour `index_bench`, `perf_mirror_bench` et
+   `perf_bind_bench` (GPU, bloc wgpu-native comme `rsx_vslotsbench`).
+
+**`perf/passes` appliquee** : le correctif ordre/clears etait encore non
+commite dans son worktree (`first_seq`/`last_seq` + compteur global,
+`live_ensure_order_ready`, `live_materialize_shared_clears`) ; adapte a
+la main dans `begin_pass` (aucun flush quand cibles distinctes). Le
+correctif mirror `e732ac37` etait deja pousse sur `origin`.

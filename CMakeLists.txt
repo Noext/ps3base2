@@ -586,6 +586,13 @@ add_executable(index_parity tests/index_parity.cpp)
 target_include_directories(index_parity PRIVATE runtime/include runtime/src)
 target_compile_options(index_parity PRIVATE ${PS3BASE_ARCH_FLAGS})
 add_test(NAME index_parity COMMAND index_parity)
+# index_bench: micro-banc CPU des memes kernels (old/new interleaves, aucun
+# device). Enregistre (combine-v3/audit faible): avant, le fichier existait
+# sans cible -- impossible a construire par ninja.
+add_executable(index_bench tests/index_bench.cpp)
+target_include_directories(index_bench PRIVATE runtime/include runtime/src)
+target_compile_options(index_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME index_bench COMMAND index_bench)
 # var_link: the write half of link_variable_imports, driven directly (that
 # function lives in ppu_runtime.cpp, which a test cannot link alone). Pins the
 # measured type 1 (32-bit big-endian), the 16-bit halves of 4/6, the 14-bit
@@ -1058,6 +1065,25 @@ if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
     set_target_properties(rsx_vslotsbench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
     target_compile_options(rsx_vslotsbench PRIVATE ${PS3BASE_ARCH_FLAGS})
     add_test(NAME rsx_vslotsbench COMMAND rsx_vslotsbench 64 1 12 8)
+    # Bancs GPU du chemin draw (combine-v3/audit faible): avant, ces trois
+    # fichiers existaient sans cible CMake. perf_mirror_bench rejoue le VRAI
+    # gpu::wgpu::draw (audit-uaf + audit-stageu integres, lectures FNV) ;
+    # perf_bind_bench mesure le bind group isole (44 entrees, variantes A-D).
+    # Ils tournent sur le device RADV comme rsx_vslotsbench/wgpu_smoke.
+    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp $<TARGET_OBJECTS:ps3base_runtime>)
+    target_include_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/include" runtime/include)
+    target_link_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_mirror_bench PRIVATE wgpu_native pthread)
+    set_target_properties(perf_mirror_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_mirror_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME perf_mirror_bench COMMAND perf_mirror_bench 1)
+    add_executable(perf_bind_bench tools/perf-bind/perf_bind_bench.cpp)
+    target_include_directories(perf_bind_bench PRIVATE "${WGPU_DIR}/include")
+    target_link_directories(perf_bind_bench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_bind_bench PRIVATE wgpu_native pthread)
+    set_target_properties(perf_bind_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_bind_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME perf_bind_bench COMMAND perf_bind_bench)
     add_executable(wgpu_smoke tests/wgpu_smoke.cpp)
     target_include_directories(wgpu_smoke PRIVATE "${WGPU_DIR}/include" runtime/include)
     target_link_libraries(wgpu_smoke PRIVATE wgpu_map_obj)

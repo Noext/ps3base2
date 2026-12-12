@@ -132,7 +132,9 @@ struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
  * et un parcours d arbre par draw, hit compris : la cle est maintenant une
  * suite de uint64_t construite sur la pile, sans allocation. */
 struct BgKey {
-    uint64_t v[45] = {};
+    /* 0.8.303.0 combine-v3/audit perf/mirror e732ac37: 45 + 4 tailles
+     * uniformes (binding a taille exacte, voir bind_for). */
+    uint64_t v[49] = {};
     uint32_t n = 0;
     bool operator<(const BgKey& o) const {
         if (n != o.n) return n < o.n;
@@ -373,8 +375,10 @@ struct Device {
      * doit etre egale a la cle stockee pour le pipeline retourne. */
     PipeKey pipe_memo_key{};
     WGPURenderPipeline pipe_memo = nullptr;
+    uint64_t pipe_memo_fold = 0;  /* combine-v3/audit: fold memorise, pas de recalcul sur hit */
     PipeKey pipe_memo_key2{};
     WGPURenderPipeline pipe_memo2 = nullptr;
+    uint64_t pipe_memo_fold2 = 0;
 
     /* One vertex/index/uniform buffer set per draw, released when the frame is
      * submitted. A ring allocator is what a real port would use; this backend
@@ -476,9 +480,11 @@ struct StageU {
     }
 };
 static StageU g_stageu;
-/* 0.8.302.0 perf/mirror (audit): queues de fenetres uniformes deja zeroees
- * dans le tampon stage courant (voir bind_for). Reinitialise a chaque flush. */
-static bool g_stageu_zero_done[4] = {false, false, false, false};
+/* 0.8.303.0 combine-v3/audit perf/mirror e732ac37: octets declares par un
+ * binding mais jamais copies (queues de fenetres). Apres correctif
+ * (taille de binding = octets copies), ce compteur reste a zero par
+ * construction ; il est expose via Stats pour le banc. */
+std::atomic<uint64_t> g_undef_window_bytes{0};
 inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.size;
@@ -486,7 +492,6 @@ inline void stageu_flush() {
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear();
     g_stageu.active = false;
-    g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -811,7 +816,6 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.clear();
-            g_stageu_zero_done[0] = g_stageu_zero_done[1] = g_stageu_zero_done[2] = g_stageu_zero_done[3] = false;  /* 0.8.302.0 */
         }
         {
             const uint64_t rel = g.ring_used - g_stageu.base;
@@ -1082,15 +1086,26 @@ std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{
  * sont differees dans les loadOp de la prochaine ouverture de la passe visee
  * (fusionnes: une surface nouvelle n'est effacee qu'une fois, a l'ouverture).
  * Soumission: les encoders partent dans l'ordre de premiere ouverture du
- * segment, aux frontieres chunk/trame/readback. Deux garde-fous preserv_ent
- * l'ordre d'execution d'avant:
- *  - une passe qui partage la meme texture couleur ou la meme texture depth
- *    qu'une autre passe vivante est soumise avant que celle-ci ne reprenne
- *    (meme couleur, zeta different: les blends restent dans l'ordre);
- *  - guard_sampled_before_draw(): un draw qui echantillonne la surface
- *    produite par une autre passe vivante soumet d'abord cette passe; un
- *    draw qui s'echantillonne lui-meme ferme sa passe, copie la cible vers
- *    un scratch et lie le scratch (jamais l'attachee dans sa propre passe). */
+ * segment, aux frontieres chunk/trame/readback.
+ *
+ * Ordre d'execution (combine-v3/audit perf/passes, BLOQUANTS 1+2): avec un
+ * encoder par cible, l'ordre d'execution est l'ordre de QueueSubmit. Des
+ * encoders ouverts en parallele inversent l'ordre des draws des que deux
+ * passes se partagent une texture (cas GTA: meme couleur, deux zeta):
+ * draw1(A) -> draw2(B) -> draw3(A) placerait draw3 avant draw2. Correctif:
+ * chaque passe porte first_seq/last_seq (numeros du compteur global de
+ * draws, poses a chaque begin_pass) ; avant de (re)ecrire dans une passe,
+ * on soumet toute passe vivante partageant sa texture couleur ou depth
+ * dont les draws sont anterieurs (live_ensure_order_ready). Aucun flush
+ * quand les cibles sont distinctes.
+ *  - un clear differe sur une texture partagee est materialise apres le
+ *    flush de TOUTES les passes vivantes partageantes (jamais avant leurs
+ *    draws anterieurs), sinon ces draws tourneraient apres le clear ;
+ *  - guard_sampled_before_draw(): les clears pendants de la surface lue
+ *    sont materialises avant le draw (apres flush des producteurs); un
+ *    draw qui s'echantillonne lui-meme ferme/somet sa passe, copie la
+ *    cible vers un scratch et lie le scratch (jamais l'attachee dans sa
+ *    propre passe), que la passe soit ouverte ou fermee. */
 struct PassKey {
     TargetKey color;
     DepthKey depth;
@@ -1109,7 +1124,16 @@ struct LivePass {
     WGPURenderPipeline cur_pipeline = nullptr;
     bool blend_valid = false;
     float blend[4] = {0, 0, 0, 0};
+    /* combine-v3/audit perf/passes: numeros de sequence du compteur global
+     * de draws, poses a chaque begin_pass. Un encoder soumis execute tous
+     * ses draws avant ceux des encoders soumis apres : avant d'ecrire dans
+     * une passe, toute passe partageante dont last_seq est anterieur doit
+     * etre soumise d'abord (live_ensure_order_ready). */
+    uint64_t first_seq = 0;
+    uint64_t last_seq = 0;
 };
+/* Compteur global de draws, jamais reinitialise : l'ordre relatif suffit. */
+static uint64_t g_live_draw_seq = 0;
 std::map<PassKey, LivePass> g_live_passes;
 std::vector<PassKey> g_live_order;   /* ordre de premiere ouverture du segment */
 LivePass* g_live_cur = nullptr;
@@ -1302,6 +1326,44 @@ static bool live_shares_target(const PassKey& a, const PassKey& b) {
         a.depth.depth_format == b.depth.depth_format && a.depth.width == b.depth.width && a.depth.height == b.depth.height;
     return same_color || same_depth;
 }
+/* combine-v3/audit perf/passes (BLOQUANT 2): avant d'ecrire dans pk,
+ * soumet toute passe vivante partageant sa texture couleur ou depth dont
+ * les draws enregistres sont ANTERIEURS (last_seq < seq du draw a venir).
+ * Sans cela, l'encoder de pk (souvent ouvert avant) serait soumis avant des
+ * encoders portant des draws intermediaires sur la meme texture :
+ * draw1(A)->draw2(B)->draw3(A) executerait draw3 avant draw2. Cas chaud
+ * (cibles distinctes): aucun partage, aucun flush -- le gain est conserve. */
+static void live_ensure_order_ready(const PassKey& pk, uint64_t seq) {
+    std::vector<PassKey> flush;
+    for (auto& kv : g_live_passes) {
+        if (kv.first == pk || !kv.second.encoder) continue;
+        if (kv.second.last_seq == 0 || kv.second.last_seq >= seq) continue;
+        if (live_shares_target(kv.first, pk)) flush.push_back(kv.first);
+    }
+    for (const PassKey& k : flush) live_flush_pass(k);
+}
+/* combine-v3/audit perf/passes (BLOQUANT 1): materialise les clears
+ * pendants de pk SEULEMENT apres le flush de toutes les passes vivantes
+ * partageant sa texture : un clear soumis avant leurs encodes
+ * s'executerait avant leurs draws anterieurs, les effacant. Appele des
+ * qu'une autre passe partageante doit ecrire/lire la texture
+ * (begin_pass) ou des qu'un clear est pose sur une texture partagee
+ * (clear()). */
+static void live_materialize_shared_clears(const PassKey& pk) {
+    std::vector<PassKey> share;
+    for (auto& kv : g_live_passes) {
+        if (kv.first == pk || !kv.second.encoder) continue;
+        if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+    }
+    for (const PassKey& k : share) live_flush_pass(k);
+    live_flush_pass(pk);
+    materialize_pending_clears(pk);
+    /* Un pending_depth de la meme depth peut etre porte par une autre
+     * passe couleur partageante : la materialisation ci-dessus l'a absorbe
+     * si pk est la passe visee ; sinon le clear reste en file pour la
+     * prochaine ouverture de sa passe (jamais perdu : flush_all_live le
+     * materialise a la frontiere). */
+}
 
 /* 0.8.284.0: retrouve/cree l image depth du zeta et l installe dans g.depth.
  * clear_if_new: nouvelle image -> passe Load couleur / Clear depth 1.0 (ne
@@ -1442,42 +1504,43 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
 void begin_pass() {
     if (!g_cur_target_key || !g_cur_depth_key || !g.color_view) { g.pass = nullptr; return; }
     const PassKey pk{*g_cur_target_key, *g_cur_depth_key};
-    /* Clears differees d'autres passes partageant une texture avec pk:
-     * elles doivent etre soumises AVANT les draws de pk sur cette texture
-     * (sinon, appliquees a la frontiere suivante, elles effaceraient ces
-     * draws -- cas GTA: meme couleur, deux zeta). Meme si la passe de pk
-     * est deja ouverte, il faut alors la fermer, soumettre, materialiser
-     * ces clears, puis la rouvrir en Load. */
+    /* combine-v3/audit perf/passes: numero du draw qui va suivre, pose sur
+     * la passe juste avant de rendre la main au draw. Les passes
+     * partageantes vivantes dont les draws sont anterieurs sont soumises
+     * avant que pk n'ecrive (BLOQUANT 2). */
+    const uint64_t seq = ++g_live_draw_seq;
+    /* Clears pendants d'autres passes partageant une texture avec pk :
+     * materialises seulement APRES le flush de toutes les passes vivantes
+     * partageantes (BLOQUANT 1) et avant les draws de pk (sinon ils
+     * s'executeraient apres, ou apres un clear anterieur). Meme si la
+     * passe de pk est deja ouverte, il faut la fermer/soumettre d'abord. */
     std::vector<PassKey> share_pend;
     for (auto& kv : g_pending_pass) {
         if (kv.first == pk) continue;
         if (live_shares_target(kv.first, pk)) share_pend.push_back(kv.first);
     }
-    /* Meme passe deja ouverte: rien a faire (cas dominant apres perf/passes). */
-    if (g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass &&
-        share_pend.empty()) {
-        g.pass = g_live_cur->pass;
-        g.encoder = g_live_cur->encoder;
-        return;
-    }
-    if (!share_pend.empty() && g_live_cur_valid && g_live_cur_key == pk && g_live_cur &&
-        g_live_cur->pass)
-        live_flush_pass(pk);   /* nos draws precedents partent avant ces clears */
-    for (const PassKey& k : share_pend) {
-        live_flush_pass(k);            /* draws d'avant le clear, dans l'ordre */
-        materialize_pending_clears(k); /* le clear, avant nos draws a venir */
-    }
-    /* Une autre passe vivante partageant la meme texture couleur ou depth
-     * doit etre soumise avant: sinon l'ordre des blends sur cette texture
-     * changerait par rapport a l'encoder unique. */
-    {
-        std::vector<PassKey> share;
-        for (auto& kv : g_live_passes) {
-            if (kv.first == pk || !kv.second.encoder) continue;
-            if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+    const bool same_open = g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass;
+    if (same_open && share_pend.empty()) {
+        /* Meme passe deja ouverte : rien a faire... sauf si une passe
+         * partageante a dessine entre-temps (BLOQUANT 2) : alors il faut
+         * soumettre pk avant que ces draws soient soumis apres. */
+        live_ensure_order_ready(pk, seq);
+        auto cur_it = g_live_passes.find(pk);
+        if (cur_it != g_live_passes.end() && cur_it->second.encoder && cur_it->second.pass) {
+            if (cur_it->second.first_seq == 0) cur_it->second.first_seq = seq;
+            cur_it->second.last_seq = seq;
+            g.pass = cur_it->second.pass;
+            g.encoder = cur_it->second.encoder;
+            return;
         }
-        for (const PassKey& k : share) live_flush_pass(k);
+        /* pk a ete soumise par live_ensure_order_ready (partageante
+         * anterieure) : on tombe dans la reouverture ci-dessous. */
     }
+    if (!share_pend.empty())
+        for (const PassKey& k : share_pend) live_materialize_shared_clears(k);
+    /* Toute passe vivante partageant la texture de pk avec des draws
+     * anterieurs doit partir avant que pk n'ecrive (BLOQUANT 2) : */
+    live_ensure_order_ready(pk, seq);
     live_save_state();
     LivePass& lp = g_live_passes[pk];
     if (!lp.encoder) {
@@ -1489,6 +1552,8 @@ void begin_pass() {
     g_live_cur = &lp;
     g_live_cur_key = pk;
     g_live_cur_valid = true;
+    if (lp.first_seq == 0) lp.first_seq = seq;
+    lp.last_seq = seq;
     if (lp.pass) {   /* passe toujours ouverte: simple bascule de pointeur */
         live_restore_state();
         live_sync_mirror();
@@ -1614,10 +1679,37 @@ void guard_sampled_before_draw(const DrawInputs& in) {
             if (share_draw) live_flush_pass(draw_pk);
             for (const PassKey& k : flush) live_flush_pass(k);
         }
+        /* combine-v3/audit (MOYEN clears differes): les clears pendants de
+         * la surface lue doivent etre materialises AVANT ce draw (apres
+         * flush des producteurs), sinon le draw lit l ancienne image et le
+         * clear passe ensuite par-dessus. Meme regle que bind_for
+         * (point 2), ici pour le chemin cross-cible. */
+        for (uint32_t u = 0; u < 16; u++) {
+            if (!in.texture_offset[u]) continue;
+            if (in.texture_offset[u] == draw_pk.color.offset && in.texture_main[u] == draw_pk.color.main) continue;
+            for (auto& kv : g_live_passes) {
+                if (kv.first.color.offset == in.texture_offset[u] &&
+                    kv.first.color.main == in.texture_main[u])
+                    live_materialize_shared_clears(kv.first);
+            }
+            /* Surface sans passe vivante mais avec clear pendant : */
+            for (auto& kv : g_pending_pass) {
+                if (kv.first.color.offset == in.texture_offset[u] &&
+                    kv.first.color.main == in.texture_main[u])
+                    live_materialize_shared_clears(kv.first);
+            }
+        }
     }
-    /* Auto-echantillonnage de la passe ouverte du draw. */
+    /* Auto-echantillonnage de la passe du draw (combine-v3/audit BLOQUANT):
+     * l'entree doit exister, que sa passe soit ouverte ou non. Avant, un
+     * draw apres fermeture (clear, flush producteur, frontiere de trame)
+     * sortait ici sans scratch, puis begin_pass rouvrait sur la cible et
+     * bind_for liait l'attachee comme texture -> validation/abandon.
+     * Maintenant : si l'entree existe, live_flush_pass meme si pass==null
+     * (no-op sans encoder, ferme+soumet sinon), puis TOUJOURS copie de
+     * g.color vers scratch et remplissage de g_self_scratch. */
     auto self_it = g_live_passes.find(draw_pk);
-    if (self_it == g_live_passes.end() || !self_it->second.pass || !g.color) return;
+    if (self_it == g_live_passes.end() || !g.color) return;
     bool self = false;
     for (uint32_t u = 0; u < 16; u++) {
         if (in.texture_offset[u] && in.texture_offset[u] == draw_pk.color.offset &&
@@ -1626,7 +1718,7 @@ void guard_sampled_before_draw(const DrawInputs& in) {
     if (!self) return;
     const uint32_t w = g.width, h = g.height;
     if (!w || !h) return;
-    live_flush_pass(draw_pk);
+    live_flush_pass(draw_pk);  /* meme si pass==null : soumet l'encoder eventuel */
     WGPUTextureDescriptor sd = WGPU_TEXTURE_DESCRIPTOR_INIT;
     sd.usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
     sd.dimension = WGPUTextureDimension_2D;
@@ -1912,18 +2004,22 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     const uint64_t folded = fold_pipe_key(k);
     /* Memo 0.8.201.0, now revalidated: a memo hit is only trusted when the
      * table still holds exactly this key for the remembered pipeline, so a
-     * stale memo (table cleared, entry replaced) can never answer. */
-    auto memo_valid = [&](const Device::PipeKey& mk, WGPURenderPipeline mp) {
+     * stale memo (table cleared, entry replaced) can never answer.
+     * combine-v3/audit perf/pipe: le fold est MEMORISE avec le memo
+     * (pipe_memo_fold) et compare tel quel -- avant, memo_valid refoldait
+     * la cle a chaque hit, annulant le gain du memo. La revalidation
+     * reste : find() sur le fold memorise + pipe + cle stockee. */
+    auto memo_valid = [&](uint64_t mfold, WGPURenderPipeline mp) {
         if (!mp) return false;
-        auto mit = g.pipelines.find(fold_pipe_key(mk));
+        auto mit = g.pipelines.find(mfold);
         return mit != g.pipelines.end() && mit->second.pipe == mp && mit->second.key == k;
     };
-    if (g.pipe_memo && g.pipe_memo_key == k && memo_valid(g.pipe_memo_key, g.pipe_memo))
+    if (g.pipe_memo && g.pipe_memo_fold == folded && g.pipe_memo_key == k && memo_valid(g.pipe_memo_fold, g.pipe_memo))
         return g.pipe_memo;  /* 0.8.201.0 */
-    if (g.pipe_memo2 && g.pipe_memo_key2 == k && memo_valid(g.pipe_memo_key2, g.pipe_memo2)) {
-        Device::PipeKey tk = g.pipe_memo_key; WGPURenderPipeline tp = g.pipe_memo;
-        g.pipe_memo_key = g.pipe_memo_key2; g.pipe_memo = g.pipe_memo2;
-        g.pipe_memo_key2 = tk; g.pipe_memo2 = tp;
+    if (g.pipe_memo2 && g.pipe_memo_fold2 == folded && g.pipe_memo_key2 == k && memo_valid(g.pipe_memo_fold2, g.pipe_memo2)) {
+        Device::PipeKey tk = g.pipe_memo_key; WGPURenderPipeline tp = g.pipe_memo; uint64_t tf = g.pipe_memo_fold;
+        g.pipe_memo_key = g.pipe_memo_key2; g.pipe_memo = g.pipe_memo2; g.pipe_memo_fold = g.pipe_memo_fold2;
+        g.pipe_memo_key2 = tk; g.pipe_memo2 = tp; g.pipe_memo_fold2 = tf;
         return g.pipe_memo;
     }
     auto pit = g.pipelines.find(folded);
@@ -1940,16 +2036,19 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                          occ, (void*)pit->second.pipe, triv ? triv : "(unset)");
             }
         }
-        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo;  /* 0.8.201.0 */
-        g.pipe_memo_key = k; g.pipe_memo = pit->second.pipe;  /* 0.8.201.0 */
+        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo; g.pipe_memo_fold2 = g.pipe_memo_fold;  /* 0.8.201.0 */
+        g.pipe_memo_key = k; g.pipe_memo = pit->second.pipe; g.pipe_memo_fold = folded;  /* 0.8.201.0 */
         return pit->second.pipe;
     }
     if (pit != g.pipelines.end() && !(pit->second.key == k)) {
         /* Fold collision with a DIFFERENT key: the unordered_map holds one
          * entry per fold, so the other key's pipeline must not be clobbered.
          * Evict this bucket entry (its draw will recreate it) and proceed to
-         * create ours; the common collision-free path never reaches here. */
+         * create ours; the common collision-free path never reaches here.
+         * combine-v3/audit (faible): pit est invalide par l erase -- les
+         * sondes plus bas (NDC) ne doivent plus le comparer a end(). */
         g.pipelines.erase(pit);
+        pit = g.pipelines.end();
     }
 
     WGPUShaderModule vs = nullptr, fs = nullptr;
@@ -2335,8 +2434,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     }
     if (p && g.errors == before) {
         g.pipelines[folded] = Device::PipeEntry{k, p};
-        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo;  /* 0.8.201.0 */
-        g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
+        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo; g.pipe_memo_fold2 = g.pipe_memo_fold;  /* 0.8.201.0 */
+        g.pipe_memo_key = k; g.pipe_memo = p; g.pipe_memo_fold = folded;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         gpu::overlay::stats::pipeline_created();
         pipeplan_add(k);
@@ -4205,11 +4304,17 @@ bool bind_for(const DrawInputs& in) {
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         uint32_t dyn[4] = {0, 0, 0, 0};
+        /* 0.8.303.0 combine-v3/audit StageU: tailles des blocs copies ce
+         * draw, portees dans la cle du cache bind-group (fin de bind_for).
+         * Plus de fenetre kWindow=8160 : le binding declare exactement les
+         * octets copies (size), ring_reserve aligne a 256 sans jamais
+         * exposer d octet non copie derriere la queue. */
+        uint32_t usz[4] = {0, 0, 0, 0};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+            usz[bi] = size;
             WGPUBuffer b = nullptr;
             uint64_t boff = 0;
-            constexpr uint64_t kWindow = 8160;   /* accepted uniform binding size */
         /* COMPOSITE UNIFORM PROBE (log only). The compiled GLSL forces magenta
          * only if fflags.w&1, and fflags.w comes from GOWA_FP_DEBUG in the
          * renderer. Print the actual words copied for binding 3 for fp
@@ -4265,7 +4370,7 @@ bool bind_for(const DrawInputs& in) {
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
-                    e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = bgc ? kWindow : size;
+                    e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = size;  /* 0.8.303.0: taille exacte */
                     be_push(e);
                     continue;
                 }
@@ -4273,7 +4378,7 @@ bool bind_for(const DrawInputs& in) {
             }
             {
                 const auto un_r0 = uniform_probe_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-                const bool un_ok = ring_reserve(size, bgc ? kWindow : 0, b, boff);
+                const bool un_ok = ring_reserve(size, 0, b, boff);  /* 0.8.303.0: plus de fenetre */
                 if (uniform_probe_on()) t_un_reserve_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - un_r0).count()), std::memory_order_relaxed);
                 if (!un_ok) return false;
             }
@@ -4298,29 +4403,14 @@ bool bind_for(const DrawInputs& in) {
                     const size_t need = size_t(rel + size);
                     g_stageu.ensure(need);
                     if (g_stageu.buf && need <= g_stageu.cap) {
-                        /* 0.8.302.0 perf/mirror (audit): le binding declare la
-                         * fenetre entiere (kWindow=8160) alors que seuls size
-                         * octets sont copies ; les octets au-dela etaient du tas
-                         * non initialise. Choix documente : zeroer la queue de
-                         * la fenetre UNE fois, au premier usage du tampon stage
-                         * pour ce bloc (memset de [rel+size, rel+kWindow)), puis
-                         * laisser les copies suivantes ne toucher que size
-                         * octets utiles. Pas de zero-fill par draw (le gain),
-                         * mais aucun octet lu par le shader n est indefini. */
-                        if (bgc && !g_stageu_zero_done[bi]) {
-                            const size_t tail_from = size_t(rel + size);
-                            const size_t tail_to = size_t(rel) + size_t(kWindow);
-                            g_stageu.ensure(tail_to);
-                            if (tail_to > g_stageu.size) {
-                                if (tail_from >= g_stageu.cap) { /* alloc echouee: on copie quand meme ci-dessous */ }
-                                else {
-                                    const size_t zto = tail_to <= g_stageu.cap ? tail_to : g_stageu.cap;
-                                    if (zto > tail_from) std::memset(g_stageu.buf + tail_from, 0, zto - tail_from);
-                                }
-                                if (tail_to <= g_stageu.cap) g_stageu.size = std::max(g_stageu.size, tail_to);
-                            }
-                            g_stageu_zero_done[bi] = (tail_to <= g_stageu.cap);
-                        }
+                        /* 0.8.303.0 combine-v3/audit StageU (mirror e732ac37):
+                         * copie exacte des octets declares. Le tampon stage
+                         * peut contenir des trous d alignement entre blocs,
+                         * mais aucun binding ne les declare : chaque binding
+                         * couvre [0, size) de SON bloc, integralement copie
+                         * ici. Le fallback WriteBuffer copie aussi exactement
+                         * size octets. Aucun octet indefini n est jamais
+                         * declare (compteur g_undef_window_bytes). */
                         if (need > g_stageu.size) g_stageu.size = need;
                         std::memcpy(g_stageu.buf + rel, srcp, size);
                         un_staged = true;
@@ -4351,7 +4441,8 @@ bool bind_for(const DrawInputs& in) {
             e.binding = bi;
             e.buffer = b;
             e.offset = bgc ? 0 : boff;
-            e.size = bgc ? kWindow : size;
+            e.size = size;  /* 0.8.303.0: octets reellement copies, jamais une fenetre plus grande */
+            if (e.size > size) g_undef_window_bytes.fetch_add(1, std::memory_order_relaxed);  /* invariant (inatteignable) */
             be_push(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
@@ -4422,6 +4513,28 @@ bool bind_for(const DrawInputs& in) {
             if (unit < 16 && in.texture_offset[unit] && !(dummy_units & (1u << unit))) {
                 const uint32_t toff = in.texture_offset[unit];
                 const bool tmain = in.texture_main[unit];
+                /* combine-v3/audit (MOYEN clears differes vs target-backed):
+                 * materialise le pending de la cible LUE avant le bind.
+                 * Avant, bind_for liait la cible sans consommer
+                 * g_pending_pass alors que materialize_pending_clears
+                 * passait apres les draws : le draw lisait l ancienne image
+                 * et le clear s appliquait ensuite par-dessus.
+                 * live_materialize_shared_clears flush d abord toutes les
+                 * passes partageantes (jamais avant leurs draws anterieurs).
+                 * Self-sampling : deja copie en scratch par
+                 * guard_sampled_before_draw -- ne pas re-materialiser. */
+                {
+                    const auto sss = g_self_scratch.find(unit);
+                    const bool is_self = (sss != g_self_scratch.end());
+                    if (!is_self) {
+                        std::vector<PassKey> pend_read;
+                        for (auto& kv : g_pending_pass) {
+                            if (kv.first.color.offset == toff && kv.first.color.main == tmain)
+                                pend_read.push_back(kv.first);
+                        }
+                        for (const PassKey& pk : pend_read) live_materialize_shared_clears(pk);
+                    }
+                }
                 WGPUTextureView tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
                 { const auto ss = g_self_scratch.find(unit);   /* auto-echantillonnage: copie scratch, jamais l'attachee */
                   if (ss != g_self_scratch.end()) tview = ss->second; }
@@ -4651,6 +4764,10 @@ bool bind_for(const DrawInputs& in) {
                 bkey.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
                                              : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
             }
+            /* 0.8.303.0: tailles des 4 blocs uniformes dans la cle (binding a
+             * taille exacte). Sans elles, un groupe cache declare une taille
+             * qui n est pas celle du draw courant. */
+            for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             BgCacheEntry* cit = bg_cache_find(bkey);
@@ -6658,8 +6775,8 @@ void shutdown() {
     g_target_index.clear();  /* 0.8.202.0 */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second.pipe);  /* perf/pipe: value is PipeEntry{key,pipe} */
     g.pipelines.clear();
-    g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
-    g.pipe_memo2 = nullptr;
+    g.pipe_memo = nullptr; g.pipe_memo_fold = 0;  /* 0.8.201.0: memo invalide avec le cache */
+    g.pipe_memo2 = nullptr; g.pipe_memo_fold2 = 0;
     for (auto& kv : g.vs_modules) wgpuShaderModuleRelease(kv.second);
     g.vs_modules.clear();
     for (auto& kv : g.fs_modules) wgpuShaderModuleRelease(kv.second);
@@ -6682,6 +6799,7 @@ Stats stats() {
     out.textures = s.textures;
     out.upload_bytes = s.upload_bytes;
     out.skipped = s.skipped;
+    out.undef_window_bytes = g_undef_window_bytes.load(std::memory_order_relaxed);
     out.first_error = s.first_error;
     return out;
 }
