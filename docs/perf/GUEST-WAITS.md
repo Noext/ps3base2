@@ -5,7 +5,7 @@ Méthode : 49 (A) + 48 (B) dumps `status: ppu` (3,05 s d'intervalle) ; fenêtre 
 | thread | marche A+B (37 dumps) | LR dominant | lecture |
 |---|---|---|---|
 | `main_thread` | 37/37 bloqué 141 | `0x6297b0`, r3=5100 µs | poll `yield(43)+usleep(5,1 ms)`, ~196/s |
-| `MainThread` | 37/37 running | diffus (36 LR distincts/37) | calcul producteur, aucun site d'attente |
+| `MainThread` | 37/37 running | diffus (35 LR distincts/37) | calcul producteur, aucun site d'attente |
 | `RenderQueue` | 25/37 bloqué (24×141 + 1×43), 12 running | 100 % des bloqués à `0x57268`, r3=130 µs | poll ring vide / drain par rafales |
 | `audiops3` | 28/37 bloqué 141 | `0x103c8`, r3=350 µs | pacing audio |
 | `StreamThread` | 35/37 bloqué 141 (+1 lwmutex 97, +1 running) | `0x2e0ae8`, r3=5100 µs | retry `(5-attempt)×1 ms`, hors frame (§5.62) |
