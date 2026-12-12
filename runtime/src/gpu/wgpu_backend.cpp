@@ -875,15 +875,27 @@ std::atomic<uint64_t> t_rsz_endpass_us{0}, t_rsz_submit0_us{0}, t_rsz_relbuf_us{
  * sont differees dans les loadOp de la prochaine ouverture de la passe visee
  * (fusionnes: une surface nouvelle n'est effacee qu'une fois, a l'ouverture).
  * Soumission: les encoders partent dans l'ordre de premiere ouverture du
- * segment, aux frontieres chunk/trame/readback. Deux garde-fous preserv_ent
- * l'ordre d'execution d'avant:
- *  - une passe qui partage la meme texture couleur ou la meme texture depth
- *    qu'une autre passe vivante est soumise avant que celle-ci ne reprenne
- *    (meme couleur, zeta different: les blends restent dans l'ordre);
- *  - guard_sampled_before_draw(): un draw qui echantillonne la surface
- *    produite par une autre passe vivante soumet d'abord cette passe; un
- *    draw qui s'echantillonne lui-meme ferme sa passe, copie la cible vers
- *    un scratch et lie le scratch (jamais l'attachee dans sa propre passe). */
+ * segment, aux frontieres chunk/trame/readback.
+ *
+ * Ordre d'execution (audit 57ce1cda, BLOQUANTS 1+2): avec un encoder par
+ * cible, l'ordre d'execution est l'ordre de QueueSubmit. Des encoders
+ * ouverts en parallele inversent l'ordre des draws des que deux passes se
+ * partagent une texture (cas GTA: meme couleur, deux zeta): draw1(A) ->
+ * draw2(B) -> draw3(A) placerait draw3 avant draw2. Correctif: chaque
+ * passe porte first_seq/last_seq (numeros du compteur global de draws,
+ * poses a chaque begin_pass); avant de (re)ecrire dans une passe, on
+ * soumet toute passe vivante partageant sa texture couleur ou depth dont
+ * les draws sont anterieurs (live_ensure_order_ready). Aucun flush quand
+ * les cibles sont distinctes: le gain (alternance couleur<->shadow sur
+ * textures distinctes) est conserve tel quel.
+ *  - un clear differe sur une texture partagee est materialise apres le
+ *    flush de TOUTES les passes vivantes partageantes (jamais avant leurs
+ *    draws anterieurs), sinon ces draws tourneraient apres le clear;
+ *  - guard_sampled_before_draw(): les clears pendants de la surface lue
+ *    sont materialises avant le draw (apres flush des producteurs); un
+ *    draw qui s'echantillonne lui-meme ferme/somet sa passe, copie la
+ *    cible vers un scratch et lie le scratch (jamais l'attachee dans sa
+ *    propre passe), que la passe soit ouverte ou fermee. */
 struct PassKey {
     TargetKey color;
     DepthKey depth;
@@ -902,7 +914,16 @@ struct LivePass {
     WGPURenderPipeline cur_pipeline = nullptr;
     bool blend_valid = false;
     float blend[4] = {0, 0, 0, 0};
+    /* Numeros de sequence du compteur global de draws (audit BLOQUANT 2):
+     * premier/dernier draw enregistre dans CET encoder depuis sa creation.
+     * Un encoder soumis execute tous ses draws avant ceux des encoders
+     * soumis apres: avant d'ecrire dans une passe, toute passe partageante
+     * dont last_seq est anterieur doit etre soumise d'abord. */
+    uint64_t first_seq = 0;
+    uint64_t last_seq = 0;
 };
+/* Compteur global de draws, jamais reinitialise: l'ordre relatif suffit. */
+static uint64_t g_live_draw_seq = 0;
 std::map<PassKey, LivePass> g_live_passes;
 std::vector<PassKey> g_live_order;   /* ordre de premiere ouverture du segment */
 LivePass* g_live_cur = nullptr;
@@ -1026,6 +1047,12 @@ static void live_flush_pass(const PassKey& pk) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(it->second.encoder, nullptr);
     wgpuCommandEncoderRelease(it->second.encoder);
     it->second.encoder = nullptr;
+    /* L'encoder repart de zero: les numeros de sequence de l'ancien contenu
+     * ne doivent pas contaminer le prochain (live_ensure_order_ready les
+     * ignore deja via encoder==nullptr, mais first_seq/last_seq servent
+     * aussi au tri de flush_all_live). */
+    it->second.first_seq = 0;
+    it->second.last_seq = 0;
     g_live_order.erase(std::remove(g_live_order.begin(), g_live_order.end(), pk), g_live_order.end());
     if (cb) {
         if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
@@ -1042,7 +1069,23 @@ static void live_flush_pass(const PassKey& pk) {
 /* Frontiere de segment (chunk / present_frame / readback): soumet tous les
  * encoders vivants dans l'ordre de premiere ouverture du segment. */
 static void flush_all_live() {
-    const std::vector<PassKey> order = g_live_order;
+    /* BLOQUANT 2 (audit) suite: soumettre dans l'ordre chronologique des
+     * PREMIERS draws de chaque encoder (first_seq), pas dans l'ordre de
+     * premiere ouverture -- une passe dechauffee/remise en route au segment
+     * precede des encoders ouverts avant elle. Sur des cibles distinctes
+     * l'ordre est invisible; sur une texture partagee il est l'ordre
+     * d'execution reel des draws. */
+    std::vector<PassKey> order;
+    for (const PassKey& pk : g_live_order) {
+        auto it = g_live_passes.find(pk);
+        if (it != g_live_passes.end() && it->second.encoder) order.push_back(pk);
+    }
+    std::stable_sort(order.begin(), order.end(), [](const PassKey& a, const PassKey& b) {
+        auto ia = g_live_passes.find(a), ib = g_live_passes.find(b);
+        const uint64_t fa = ia != g_live_passes.end() ? ia->second.first_seq : 0;
+        const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
+        return fa < fb;
+    });
     for (const PassKey& pk : order) live_flush_pass(pk);
     /* Clears différés sans ouverture ce segment: matérialisés après les
      * draws du segment (l'ancien clear pass tournait à sa position dans la
@@ -1088,6 +1131,59 @@ static bool live_shares_target(const PassKey& a, const PassKey& b) {
         a.depth.zeta_offset == b.depth.zeta_offset && a.depth.zeta_main == b.depth.zeta_main &&
         a.depth.depth_format == b.depth.depth_format && a.depth.width == b.depth.width && a.depth.height == b.depth.height;
     return same_color || same_depth;
+}
+/* BLOQUANT 2 (audit): avant d'ecrire dans pk, soumet toute passe vivante
+ * partageant sa texture couleur ou depth dont les draws enregistres sont
+ * ANTERIEURS (last_seq < seq du draw a venir). Sans cela, l'encoder de pk
+ * (souvent ouvert avant) serait soumis avant des encoders portant des
+ * draws intermediaires sur la meme texture: draw1(A)->draw2(B)->draw3(A)
+ * executerait draw3 avant draw2. Cas chaud (cibles distinctes): aucun
+ * partage, aucun flush -- le gain est conserve. */
+static void live_ensure_order_ready(const PassKey& pk, uint64_t seq) {
+    std::vector<PassKey> flush;
+    for (auto& kv : g_live_passes) {
+        if (kv.first == pk || !kv.second.encoder) continue;
+        if (kv.second.last_seq == 0 || kv.second.last_seq >= seq) continue;
+        if (live_shares_target(kv.first, pk)) flush.push_back(kv.first);
+    }
+    /* Ordre chronologique des draws entre partageantes: tri par first_seq,
+     * puis flush dans cet ordre (l'ordre de la map est l'ordre de cle). */
+    std::sort(flush.begin(), flush.end(), [](const PassKey& a, const PassKey& b) {
+        auto ia = g_live_passes.find(a), ib = g_live_passes.find(b);
+        const uint64_t fa = ia != g_live_passes.end() ? ia->second.first_seq : 0;
+        const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
+        return fa < fb;
+    });
+    for (const PassKey& k : flush) live_flush_pass(k);
+}
+/* BLOQUANT 1 (audit): materialise les clears pendants de pk SEULEMENT
+ * apres le flush de toutes les passes vivantes partageant sa texture:
+ * un clear soumis avant leurs encodes s'executerait avant leurs draws
+ * anterieurs, les effacant. Appele des qu'une autre passe partageante
+ * doit ecrire/lire la texture (begin_pass) ou des qu'un clear est pose
+ * sur une texture partagee (clear()). */
+static void live_materialize_shared_clears(const PassKey& pk) {
+    std::vector<PassKey> share;
+    for (auto& kv : g_live_passes) {
+        if (kv.first == pk || !kv.second.encoder) continue;
+        if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+    }
+    /* Ordre chronologique des draws entre partageantes avant le clear:
+     * tri par first_seq (l'ordre de la map est l'ordre de cle). */
+    std::sort(share.begin(), share.end(), [](const PassKey& a, const PassKey& b) {
+        auto ia = g_live_passes.find(a), ib = g_live_passes.find(b);
+        const uint64_t fa = ia != g_live_passes.end() ? ia->second.first_seq : 0;
+        const uint64_t fb = ib != g_live_passes.end() ? ib->second.first_seq : 0;
+        return fa < fb;
+    });
+    for (const PassKey& k : share) live_flush_pass(k);
+    live_flush_pass(pk);
+    materialize_pending_clears(pk);
+    /* Un pending_depth de la meme depth peut etre porte par une autre
+     * passe couleur partageante: la materialisation ci-dessus l'a absorbe
+     * si pk est la passe visee; sinon le clear reste en file pour la
+     * prochaine ouverture de sa passe (jamais perdu: flush_all_live le
+     * materialise a la frontiere). */
 }
 
 /* 0.8.284.0: retrouve/cree l image depth du zeta et l installe dans g.depth.
@@ -1229,42 +1325,44 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
 void begin_pass() {
     if (!g_cur_target_key || !g_cur_depth_key || !g.color_view) { g.pass = nullptr; return; }
     const PassKey pk{*g_cur_target_key, *g_cur_depth_key};
-    /* Clears differees d'autres passes partageant une texture avec pk:
-     * elles doivent etre soumises AVANT les draws de pk sur cette texture
-     * (sinon, appliquees a la frontiere suivante, elles effaceraient ces
-     * draws -- cas GTA: meme couleur, deux zeta). Meme si la passe de pk
-     * est deja ouverte, il faut alors la fermer, soumettre, materialiser
-     * ces clears, puis la rouvrir en Load. */
+    /* Numero du draw qui va suivre (BLOQUANT 2): pose sur la passe juste
+     * avant de rendre la main au draw. Les passes partageantes vivantes
+     * dont les draws sont anterieurs sont soumises avant que pk n'ecrive. */
+    const uint64_t seq = ++g_live_draw_seq;
+    /* Clears pendants d'autres passes partageant une texture avec pk:
+     * materialises seulement APRES le flush de toutes les passes vivantes
+     * partageantes (BLOQUANT 1) et avant les draws de pk (sinon ils
+     * s'executeraient apres, ou apres un clear anterieur). Meme si la
+     * passe de pk est deja ouverte, il faut la fermer/soumettre d'abord.
+     * Un pending_depth (nouvelle image) de la meme depth est aussi
+     * absorbe ici via materialize (voir live_materialize_shared_clears). */
     std::vector<PassKey> share_pend;
     for (auto& kv : g_pending_pass) {
         if (kv.first == pk) continue;
         if (live_shares_target(kv.first, pk)) share_pend.push_back(kv.first);
     }
-    /* Meme passe deja ouverte: rien a faire (cas dominant apres perf/passes). */
-    if (g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass &&
-        share_pend.empty()) {
-        g.pass = g_live_cur->pass;
-        g.encoder = g_live_cur->encoder;
-        return;
-    }
-    if (!share_pend.empty() && g_live_cur_valid && g_live_cur_key == pk && g_live_cur &&
-        g_live_cur->pass)
-        live_flush_pass(pk);   /* nos draws precedents partent avant ces clears */
-    for (const PassKey& k : share_pend) {
-        live_flush_pass(k);            /* draws d'avant le clear, dans l'ordre */
-        materialize_pending_clears(k); /* le clear, avant nos draws a venir */
-    }
-    /* Une autre passe vivante partageant la meme texture couleur ou depth
-     * doit etre soumise avant: sinon l'ordre des blends sur cette texture
-     * changerait par rapport a l'encoder unique. */
-    {
-        std::vector<PassKey> share;
-        for (auto& kv : g_live_passes) {
-            if (kv.first == pk || !kv.second.encoder) continue;
-            if (live_shares_target(kv.first, pk)) share.push_back(kv.first);
+    const bool same_open = g_live_cur_valid && g_live_cur_key == pk && g_live_cur && g_live_cur->pass;
+    if (same_open && share_pend.empty()) {
+        /* Meme passe deja ouverte: rien a faire... sauf si une passe
+         * partageante a dessine entre-temps (BLOQUANT 2): alors il faut
+         * soumettre pk avant ces draws sont soumis apres. */
+        live_ensure_order_ready(pk, seq);
+        auto cur_it = g_live_passes.find(pk);
+        if (cur_it != g_live_passes.end() && cur_it->second.encoder && cur_it->second.pass) {
+            if (cur_it->second.first_seq == 0) cur_it->second.first_seq = seq;
+            cur_it->second.last_seq = seq;
+            g.pass = cur_it->second.pass;
+            g.encoder = cur_it->second.encoder;
+            return;
         }
-        for (const PassKey& k : share) live_flush_pass(k);
+        /* pk a ete soumise par live_ensure_order_ready (partageante
+         * anterieure): on tombe dans la reouverture ci-dessous. */
     }
+    if (!share_pend.empty())
+        for (const PassKey& k : share_pend) live_materialize_shared_clears(k);
+    /* Toute passe vivante partageant la texture de pk avec des draws
+     * anterieurs doit partir avant que pk n'ecrive (BLOQUANT 2): */
+    live_ensure_order_ready(pk, seq);
     live_save_state();
     LivePass& lp = g_live_passes[pk];
     if (!lp.encoder) {
@@ -1276,6 +1374,8 @@ void begin_pass() {
     g_live_cur = &lp;
     g_live_cur_key = pk;
     g_live_cur_valid = true;
+    if (lp.first_seq == 0) lp.first_seq = seq;
+    lp.last_seq = seq;
     if (lp.pass) {   /* passe toujours ouverte: simple bascule de pointeur */
         live_restore_state();
         live_sync_mirror();
@@ -1394,9 +1494,53 @@ void guard_sampled_before_draw(const DrawInputs& in) {
             for (const PassKey& k : flush) live_flush_pass(k);
         }
     }
-    /* Auto-echantillonnage de la passe ouverte du draw. */
+    /* Audit point 4a: clears pendants de la surface lue. Avant ce draw,
+     * tout clear differe sur une passe partageant la texture lue doit etre
+     * materialise (apres flush des producteurs partageants), sinon le draw
+     * samplerait l'ancien contenu ou le clear tournerait apres lui. */
+    {
+        std::vector<PassKey> sampled_pend;
+        for (uint32_t u = 0; u < 16; u++) {
+            if (!in.texture_offset[u]) continue;
+            for (auto& kv : g_pending_pass) {
+                if (kv.first.color.offset == in.texture_offset[u] &&
+                    kv.first.color.main == in.texture_main[u]) {
+                    bool seen = false;
+                    for (const PassKey& k : sampled_pend) if (k == kv.first) { seen = true; break; }
+                    if (!seen) sampled_pend.push_back(kv.first);
+                }
+            }
+        }
+        for (const PassKey& k : sampled_pend) {
+            if (k == draw_pk) continue;   /* absorbe au loadOp du draw lui-meme */
+            live_materialize_shared_clears(k);
+        }
+        /* pending_depth sur le zeta de la surface lue (depth partagee):
+         * materialise via une passe visee existante partageant ce depth.
+         * DepthKey n'a pas d'operator==: frontiere par < des deux cotes.
+         * Snapshot des cles: materialize efface des entrees de
+         * g_pending_depth pendant l'iteration. */
+        std::vector<DepthKey> pdepth_keys;
+        for (auto& kv : g_pending_depth) pdepth_keys.push_back(kv.first);
+        for (const DepthKey& dk : pdepth_keys) {
+            bool still = false;
+            for (auto& kv : g_pending_depth)
+                if (!(kv.first < dk) && !(dk < kv.first)) { still = true; break; }
+            if (!still) continue;
+            for (const PassKey& k : sampled_pend) {
+                if (!(k.depth < dk) && !(dk < k.depth)) {
+                    live_materialize_shared_clears(k);
+                    break;
+                }
+            }
+        }
+    }
+    /* Auto-echantillonnage (audit point 4b): traite MEME si la passe du
+     * draw est fermee (encoder vivant sans passe ouverte, ou meme pas
+     * encore cree): flush de l'entree meme fermee, puis copie scratch.
+     * Avant, une passe fermee lisait sa propre attachee -- interdit. */
     auto self_it = g_live_passes.find(draw_pk);
-    if (self_it == g_live_passes.end() || !self_it->second.pass || !g.color) return;
+    if (self_it == g_live_passes.end() || !g.color) return;
     bool self = false;
     for (uint32_t u = 0; u < 16; u++) {
         if (in.texture_offset[u] && in.texture_offset[u] == draw_pk.color.offset &&
@@ -1405,7 +1549,12 @@ void guard_sampled_before_draw(const DrawInputs& in) {
     if (!self) return;
     const uint32_t w = g.width, h = g.height;
     if (!w || !h) return;
-    live_flush_pass(draw_pk);
+    /* Le clear pendant de la passe du draw (sauter ci-dessus car absorbe au
+     * loadOp) doit etre materialise AVANT la copie scratch: sinon le
+     * scratch contiendrait l'ancien contenu et le clear tournerait apres
+     * le draw qui sample. Ordre: flush producteurs partageants, flush de
+     * la passe, clear, puis copie. */
+    live_materialize_shared_clears(draw_pk);
     WGPUTextureDescriptor sd = WGPU_TEXTURE_DESCRIPTOR_INIT;
     sd.usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
     sd.dimension = WGPUTextureDimension_2D;
@@ -5217,6 +5366,17 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
         auto pit = g_live_passes.find(pk);
         if (pit != g_live_passes.end() && pit->second.pass) live_close_pass(pit->second);
         queue_pass_clear(pk, mask, color, depth);
+        /* Audit point 3: si une AUTRE passe vivante partage la texture
+         * (couleur ou depth), le clear differe ne doit pas attendre la fin
+         * du segment -- cette passe pourrait echantillonner/relire
+         * l'ancien contenu. Flush de toutes les partageantes (dont pk,
+         * draws anterieurs au clear), puis materialisation immediate. */
+        bool shared_live = false;
+        for (auto& kv : g_live_passes) {
+            if (kv.first == pk || !kv.second.encoder) continue;
+            if (live_shares_target(kv.first, pk)) { shared_live = true; break; }
+        }
+        if (shared_live) live_materialize_shared_clears(pk);
         return;
     }
     /* Repli ci-dessus inatteignable en pratique (les cles sont toujours
