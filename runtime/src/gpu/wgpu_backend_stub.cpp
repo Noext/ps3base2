@@ -35,7 +35,7 @@ void request_frame() {}
 void present_frame() {}
 /* Le drain des cles du plan n'existe pas sans backend WebGPU ; l'appel des deux
  * present doit neanmoins resoudre. */
-void precreate_tick() {}
+void pipeplan_tick() {}
 bool read_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 void capture_frame_for_host() {}
 bool latest_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }

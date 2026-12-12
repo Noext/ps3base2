@@ -1,4 +1,5 @@
 #include "runtime/placement.h"
+#include "runtime/poll_wait.h"
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
 #include "runtime/session.h"
@@ -730,7 +731,7 @@ private:
             std::function<void()> job;
             {
                 std::unique_lock<std::mutex> lock(m_);
-                cv_.wait(lock, [this] { return !q_.empty(); });
+                runtime::wait_poll(lock, [this] { return !q_.empty(); });
                 job = std::move(q_.front());
                 q_.pop_front();
             }
@@ -1833,7 +1834,7 @@ public:
                     std::function<void()> job;
                     {
                         std::unique_lock lk(m_);
-                        cv_.wait(lk, [this] { return !q_.empty(); });
+                        runtime::wait_poll(lk, [this] { return !q_.empty(); });
                         job = std::move(q_.front());
                         q_.pop_front();
                     }
@@ -5666,7 +5667,7 @@ bool present(uint32_t buffer_id) {
         /* Close the frame once, here: presentation and capture then read the
          * SAME submitted frame instead of two different moments. */
         wgpu::present_frame();
-        wgpu::precreate_tick();
+        wgpu::pipeplan_tick();
         static const long every_w = std::getenv("PS3BASE_WGPU_DUMP")
                                           ? std::atol(std::getenv("PS3BASE_WGPU_DUMP"))
                                           : 0;

@@ -287,7 +287,13 @@ private:
         std::string s = sampler(unit);
         std::string a = src(sl, 0);
         std::string r;
-        if (((key_.shadow >> unit) & 1) && dim(unit) == 1) {
+        /* Vulkan only. A shadow compare needs a depth sample type and a
+         * comparison sampler, and the wgpu layout declares every fragment unit
+         * Float/Filtering -- a sampler2DShadow module compiles but the pipeline
+         * is refused, so the draw stayed invisible. On the wgpu target the fetch
+         * reads the depth texture as plain 2D at .xy: no compare, wrong shadows,
+         * but the lighting geometry is drawn instead of skipped. */
+        if (((key_.shadow >> unit) & 1) && dim(unit) == 1 && !wgpu_target_) {
             std::string c = op == 0x18 ? "(" + a + " / " + a + ".w)" : a;
             std::string ref = "vec3(" + tex_coord(c, unit) + ", (" + c + ").z)";
             switch (op) {

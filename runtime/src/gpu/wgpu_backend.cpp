@@ -1168,14 +1168,12 @@ void pipeplan_save() {
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
-/* Cles du plan en attente de creation. Elles ne sont plus creees en grappe dans
- * le draw qui les decouvre (8 cles = 36 ms sur une trame) : une seule sort par
- * present, soit ~4,6 ms au lieu de ~150 ms pour un premier usage et de 36 ms
- * pour une grappe. */
-std::vector<Device::PipeKey> g_pending;
-size_t g_pending_at = 0;
+/* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
+ * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
+ * paire -- c'est la forme qui a tourne jusqu'au monde. Le report hors trame
+ * (une cle par present) a ete mesure et ecarte : il bloquait le chargement du
+ * monde a 40 000 draws. */
 bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
-bool precreate_drain_one();
 
 /* Pre-creation des cles du plan pour une paire de shaders desormais connue.
  *
@@ -1190,38 +1188,34 @@ bool precreate_drain_one();
  * La garde thread_local empeche la recursion : pipeline_for appelle cette
  * fonction, qui rappelle pipeline_for. */
 bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
-    auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
-    if (vw == g_vs_words.end() || fw == g_fs_words.end()) return false;
-    uint32_t queued = 0;
-    for (const Device::PipeKey& p : g_pipeplan) {
-        if (p.vs != vs_hash || p.fs != fs_hash) continue;
-        if (g.pipelines.count(p)) continue;
-        bool dup = false;
-        for (size_t i = 0; i < g_pending.size() && !dup; ++i)
-            if (g_pending[i] == p) dup = true;
-        if (dup) continue;
-        g_pending.push_back(p);
-        ++queued;
-    }
-    if (queued)
-        LOG_INFO("wgpu", "pipeplan: %u planned pipelines queued for vp %016llx fp %016llx",
-                 queued, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
-    return queued != 0;
-}
-
-/* Une cle par present, hors de toute passe : le cout de compilation est sorti de
- * la trame qui decouvre la paire. Les formats de la cible liee sont remis a zero
- * le temps de l'appel pour que pipeline_for prenne ceux de la cle -- sinon il
- * prendrait ceux de la derniere passe et creerait une cle differente de celle du
- * plan, qui serait cachee puis re-ecrite dans le plan (cle fantome). */
-bool precreate_drain_one() {
     static thread_local bool warming = false;
     if (warming) return false;
-    while (g_pending_at < g_pending.size()) {
-        const Device::PipeKey p = g_pending[g_pending_at];   /* consomme plus bas */
+    auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
+    if (vw == g_vs_words.end() || fw == g_fs_words.end()) return false;
+    std::vector<Device::PipeKey> todo;
+    /* Reprise : le plafond de 8 par appel ne doit pas affamer les cles suivantes
+     * d'une paire. On repart de la ou l'appel precedent s'est arrete. */
+    static std::map<uint64_t, size_t> resume;
+    const uint64_t pair_key = (vs_hash * 0x9E3779B97F4A7C15ull) ^ fs_hash;
+    size_t& start_at = resume[pair_key];
+    if (start_at >= g_pipeplan.size()) start_at = 0;
+    for (size_t i = start_at; i < g_pipeplan.size(); ++i) {
+        const Device::PipeKey& p = g_pipeplan[i];
+        if (p.vs != vs_hash || p.fs != fs_hash) continue;
         if (g.pipelines.count(p)) continue;
-        auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
-        if (vw == g_vs_words.end() || fw == g_fs_words.end()) continue;
+        /* pipeline_for prend le format de la cible liee : une cle enregistree
+         * sous un autre format produirait une cle differente, cachee puis
+         * re-ecrite dans le plan. On la saute, son premier draw reel la creera. */
+        if ((g.bound_color_format && p.color_format != g.bound_color_format) ||
+            (g.bound_depth_format && p.depth_format != g.bound_depth_format))
+            continue;
+        todo.push_back(p);
+        if (todo.size() >= 8) { start_at = i + 1; break; }
+    }
+    if (todo.empty()) return false;
+    warming = true;
+    const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
+    for (const Device::PipeKey& p : todo) {
         DrawInputs x{};
         x.vp_hash = p.vs; x.fp_hash = p.fs;
         x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
@@ -1237,32 +1231,13 @@ bool precreate_drain_one() {
         x.depth_compare = p.depth_compare;
         x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
         x.vertex_inputs = p.inputs;
-        /* Restauration garantie meme si pipeline_for leve : sinon les formats
-         * de la passe resteraient a zero et toutes les cles suivantes seraient
-         * construites avec les mauvais. */
-        struct BoundGuard {
-            uint32_t c, d;
-            BoundGuard() : c(g.bound_color_format), d(g.bound_depth_format) {
-                g.bound_color_format = 0; g.bound_depth_format = 0;
-            }
-            ~BoundGuard() { g.bound_color_format = c; g.bound_depth_format = d; }
-        } guard;
-        warming = true;
-        const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
         pipeline_for(x);
-        warming = false;
-        ++g_pending_at;   /* consommee : une seule tentative par cle */
-        const uint32_t made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - before);
-        if (made)
-            LOG_INFO("wgpu", "pipeplan: 1 planned pipeline pre-created at present for vp %016llx fp %016llx",
-                     (unsigned long long)p.vs, (unsigned long long)p.fs);
-        if (g_pending_at > 256 && g_pending_at * 2 > g_pending.size()) {
-            g_pending.erase(g_pending.begin(), g_pending.begin() + long(g_pending_at));
-            g_pending_at = 0;
-        }
-        return made != 0;
     }
-    return false;
+    warming = false;
+    const uint32_t made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - before);
+    if (made) LOG_INFO("wgpu", "pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx",
+                       made, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
+    return made != 0;
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
@@ -4161,7 +4136,13 @@ void draw(const DrawInputs& in) {
                 const auto& t = in.texture[u];
                 size_t nz = 0;
                 const uint8_t* px = static_cast<const uint8_t*>(t.pixels);
-                const size_t probe = px ? std::min<size_t>(size_t(t.width) * t.height * 4u, 65536u) : 0;
+                /* Bounded by the decoded length, like every other read of this
+                 * buffer: for a block-compressed texture width*height*4 is up
+                 * to 16x the real size, and the probe used to walk past the
+                 * end. On a 32x32 BC2 (1.4 KiB) it read 4 KiB, and the run died
+                 * with 0xC0000005 in the RSX FIFO thread right there. */
+                size_t probe = px ? std::min<size_t>(size_t(t.width) * t.height * 4u, 65536u) : 0;
+                if (px && t.bytes && t.bytes < probe) probe = static_cast<size_t>(t.bytes);
                 for (size_t i = 0; i < probe; ++i) if (px[i]) ++nz;
                 LOG_INFO("wgpu", "fullscreen copy #%u unit %u: %ux%u fmt %u, pixels %p, nonzero %zu/%zu of the first 64 KiB, vp %llx fp %llx",
                          k, u, t.width, t.height, t.vk_format, (const void*)t.pixels, nz, probe,
@@ -5009,11 +4990,12 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * across frames. Copying the target into the swapchain image (instead of
  * rendering into it) keeps one code path for both: the same texture a capture
  * reads is the one a monitor sees. */
-/* Appele par les deux appelants de present_frame, APRES son retour : la passe
- * est fermee et le chronometre de present est arrete. Une cle du plan par
- * present, jamais une grappe. */
-void precreate_tick() {
-    precreate_drain_one();
+/* Ecriture du plan au bord de trame, sans aucun appel de device : la console
+ * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
+ * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
+ * chargement du monde). */
+void pipeplan_tick() {
+    if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
 }
 

@@ -272,9 +272,10 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t stencil,
  * same frame. Without it the mirror's encoder only ever finished on a capture,
  * which is why the backend did not submit anything when nothing was dumped. */
 void present_frame();
-/* One planned pipeline per present, called by the present callers AFTER
- * present_frame returns: the pass is closed and the present timer stopped. */
-void precreate_tick();
+/* Writes shader_cache/wgpu-pipeplan.bin at the frame boundary when it is dirty.
+ * No device call: the console kills the process, so a destructor-time save
+ * never happens. */
+void pipeplan_tick();
 
 bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
 

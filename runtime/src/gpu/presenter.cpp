@@ -1350,7 +1350,9 @@ void flip(uint32_t id) {
                 }
             }
         }
-        if (gpu::wgpu::device_ready()) { gpu::wgpu::present_frame(); gpu::wgpu::precreate_tick(); }
+        /* rsx::present() a deja ferme la trame wgpu de ce flip et ecrit le plan
+         * (rsx_renderer.cpp:5669-5670) : ce fallback ne remet que les pixels. */
+        if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
         return;
     }
     /* The id is read from guest memory when the low nibble does not name a
