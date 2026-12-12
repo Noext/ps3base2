@@ -18,6 +18,13 @@
  * Replay: PS3BASE_DRAW_REPLAY=<path> replays the capture before the game loads,
  * through the real backend, and prints per-frame and per-stage microseconds.
  *   PS3BASE_DRAW_REPLAY_REPS=<n>        repetitions after a warm-up frame (default 5)
+ *   PS3BASE_DRAW_REPLAY_PPM=<path>      after the first repetition, read the
+ *                                       rendered target back and write it as a
+ *                                       P6 PPM (backend capture_ppm); the dump
+ *                                       is outside the measured timing.
+ *   PS3BASE_DRAW_REPLAY_PPM_EACH=1      also dump after every repetition as
+ *                                       <path>_rep<N>.ppm (exit 2 if a dump fails)
+ * Compare two binaries on the same capture with tools/ppm_diff.py.
  */
 #pragma once
 
