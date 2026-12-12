@@ -2274,8 +2274,13 @@ std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_stage);
 
 bool layout_variants_on() {
-    /* Defaut ON ; PS3BASE_WGPU_LEGACY_LAYOUT=1 restaure le layout unique. */
-    static const bool on = std::getenv("PS3BASE_WGPU_LEGACY_LAYOUT") == nullptr;
+    /* perf/bindlayout-legacy (plan B): defaut LEGACY (layout unique 44,
+     * sans masque reflechi) ; PS3BASE_WGPU_LEGACY_LAYOUT=0 reactive les
+     * variantes. Toute autre valeur (absente, "1", vide) = legacy. */
+    static const bool on = [] {
+        const char* v = std::getenv("PS3BASE_WGPU_LEGACY_LAYOUT");
+        return v && std::strcmp(v, "0") == 0;
+    }();
     return on;
 }
 
