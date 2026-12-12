@@ -53,6 +53,7 @@ uint32_t equation_for(int) { return 0; }
 uint32_t cull_for(int) { return 0; }
 
 Stats stats() { return Stats{}; }
+UnitsStats units_stats() { return UnitsStats{}; }
 
 }  // namespace wgpu
 }  // namespace gpu

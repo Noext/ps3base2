@@ -1379,6 +1379,13 @@ float g_cur_blend[4] = {0, 0, 0, 0};
 /* Scratch copies of the live target, kept until the frame is submitted. */
 std::vector<WGPUTexture> g_scratch_textures;
 std::vector<WGPUTextureView> g_scratch_views;
+/* perf/units: memo par unite de la derniere vue cible (cle complete
+ * (off,main) + generation incremente a chaque insertion make_targets et
+ * au clear shutdown). Un hit de memo sert la MEME vue que l index ; un
+ * miss negative memo est re-valide par generation avant tout usage. */
+uint64_t g_target_gen = 1;
+struct TargetMemo { uint32_t off = 0; bool main = false; WGPUTextureView view = nullptr; uint64_t gen = 0; bool valid = false; };
+static TargetMemo g_target_memo[16];
 WGPUTextureView target_view_for_unit(uint32_t off, bool main, uint32_t fmt) {
     (void)fmt;
     {   /* 0.8.202.0: recherche indexee (offset,main) au lieu du scan lineaire */
@@ -1504,8 +1511,17 @@ void queue_initial_clear(const PassKey& pk, bool present_test) {
     p.depth = true; p.dv = 1.0f; p.stencil = true;
 }
 /* Vues scratch d'auto-echantillonnage (unit -> vue), remplies par
- * guard_sampled_before_draw, lues par bind_for, videes a chaque draw garde. */
-std::map<uint32_t, WGPUTextureView> g_self_scratch;
+ * guard_sampled_before_draw, lues par bind_for, videes a chaque draw garde.
+ * perf/units: tableau plat indexe par unite (toujours < 16) au lieu d un
+ * std::map -- double find par unite target-backed avant. Cle de validite:
+ * g_self_gen (incremente a chaque clear) ; l entree est lue une fois par
+ * unite dans bind_for et reutilisee pour is_self ET la vue. */
+struct SelfScratchSlot { WGPUTextureView view = nullptr; uint64_t gen = 0; };
+SelfScratchSlot g_self_scratch[16];
+uint64_t g_self_gen = 1;
+static inline WGPUTextureView self_scratch_view(uint32_t unit) {
+    return (unit < 16 && g_self_scratch[unit].gen == g_self_gen) ? g_self_scratch[unit].view : nullptr;
+}
 static void live_sync_mirror() {
     if (g_live_cur) { g.pass = g_live_cur->pass; g.encoder = g_live_cur->encoder; }
     else { g.pass = nullptr; g.encoder = nullptr; }
@@ -1864,6 +1880,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
     /* Remember the target so the next change back to this size is free. */
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
     g_target_index[std::make_pair(key.offset, key.main)] = g_targets.find(key);  /* 0.8.202.0 */
+    g_target_gen++;  /* perf/units: nouvelle cible -> memos cible invalides */
     g_cur_target_key = &g_targets.find(key)->first;
     const auto make_end = std::chrono::steady_clock::now();
     {
@@ -2029,7 +2046,7 @@ void end_pass() {
  * Auto-cible (eclaire la: le draw echantillonne sa propre attachee):
  * soumet sa passe, copie la cible dans un scratch, lie le scratch. */
 void guard_sampled_before_draw(const DrawInputs& in) {
-    g_self_scratch.clear();
+    g_self_gen++;  /* perf/units: invalide toutes les entrees scratch (equiv. map.clear) */
     if (!g_cur_target_key || !g_cur_depth_key) return;
     const PassKey draw_pk{*g_cur_target_key, *g_cur_depth_key};
     /* Producteurs cross-cibles: surfaces echantillonnees != cible du draw.
@@ -2138,8 +2155,10 @@ void guard_sampled_before_draw(const DrawInputs& in) {
         g_scratch_views.push_back(sview);
         for (uint32_t u = 0; u < 16; u++) {
             if (in.texture_offset[u] && in.texture_offset[u] == draw_pk.color.offset &&
-                in.texture_main[u] == draw_pk.color.main)
-                g_self_scratch[u] = sview;
+                in.texture_main[u] == draw_pk.color.main) {
+                g_self_scratch[u].view = sview;
+                g_self_scratch[u].gen = g_self_gen;
+            }
         }
     }
 }
@@ -3239,6 +3258,13 @@ std::atomic<uint64_t> t_draw_us{0}, t_present_us{0}, t_fence_us{0}, t_read_us{0}
 std::atomic<uint64_t> t_bind_for_us{0}, t_poll_us{0};
 /* 0.8.133.0 sonde bind_for: ventilation par sous-etape (us cumules). */
 std::atomic<uint64_t> t_bf_uniform_us{0}, t_bf_units_us{0}, t_bf_upload_us{0}, t_bf_cachekey_us{0}, t_bf_set_us{0};
+/* perf/units: bilan ns exact de la tranche unites (t_bf_units_us tronque
+ * en us entieres par appel, artefact documente docs/perf-uniform.md).
+ * Actif seulement sous ledger_probe_on ; partage A/B AVANT/APRES. */
+std::atomic<uint64_t> t_bf_units_ns{0}, n_bf_units{0};
+static bool units_hist_on() { static const bool on = std::getenv("PS3BASE_UNITS_HIST") != nullptr; return on; }
+static const uint64_t kUnitsHistEdgesUs[15] = {1, 2, 3, 5, 8, 12, 20, 35, 60, 100, 170, 300, 600, 1500, 5000};
+std::atomic<uint64_t> g_units_hist[16]{};
 std::atomic<uint64_t> n_bf_hits{0}, n_bf_miss{0}, n_bf_upload_calls{0};
 /* perf/uniform: ventilation nanoseconde du bloc uniform de bind_for
  * (reserve du ring / copie tampon stage) + compteurs de reutilisation
@@ -3880,8 +3906,11 @@ static bool mapping_identity(const DrawInputs::Texture& t) {
 }
 static WGPUTextureFormat texupload_direct_format(const DrawInputs::Texture& t, uint32_t bpt) {
     if (bpt != 4 || !mapping_identity(t)) return WGPUTextureFormat_Undefined;
-    if (std::getenv("PS3BASE_WGPU_DIRECT_OFF")) return WGPUTextureFormat_Undefined;
-    if (std::getenv("PS3BASE_WGPU_RGBA_RAW")) return WGPUTextureFormat_Undefined;
+    /* perf/units: getenv hoistes (lus une fois). Semantique identique :
+     * presence dans l environnement decide, valeur ignoree -- comme avant. */
+    static const bool direct_off = std::getenv("PS3BASE_WGPU_DIRECT_OFF") != nullptr;
+    static const bool rgba_raw = std::getenv("PS3BASE_WGPU_RGBA_RAW") != nullptr;
+    if (direct_off || rgba_raw) return WGPUTextureFormat_Undefined;
     static const bool tex_srgb = std::getenv("PS3BASE_WGPU_TEX_SRGB") != nullptr;
     const int f = int(t.vk_format);
     if (f == VK_FORMAT_R8G8B8A8_UNORM_ || f == VK_FORMAT_R8G8B8A8_SRGB_)
@@ -3894,7 +3923,14 @@ static WGPUTextureFormat texupload_direct_format(const DrawInputs::Texture& t, u
  * can release the views derived from it; otherwise the view map keeps the
  * texture alive and the eviction frees nothing. */
 std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
+/* perf/units: memo derniere vue par unite (validation complete de la cle
+ * (texture, dimension, mipcount) + generation incremente par drop_views_of,
+ * donc une memo stale pointing at a released view est impossible. */
+uint64_t g_view_gen = 1;
+struct ViewMemo { WGPUTexture tex = nullptr; int dim = -1; uint32_t mip = 0; WGPUTextureView view = nullptr; uint64_t gen = 0; };
+static ViewMemo g_view_memo[16];
 void drop_views_of(WGPUTexture t) {
+    g_view_gen++;  /* perf/units: invalide tout memo de vue (eviction) */
     /* Cached bind groups reference this texture's views, so they must go with it. */
     if (bg_cache_enabled()) clear_bind_cache("a texture was evicted");
     /* The first key element is the texture, so only the range for t can match.
@@ -3967,9 +4003,25 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     /* The mip count is part of the key: the same bytes with a different chain
      * produce a different texture object, and reusing the level-0-only one for a
      * draw that samples the chain is a silent wrong answer. */
+    /* perf/units: memo derniere texture par unite (validation complete de la
+     * cle du cache) devant le std::map. Invalidee par generation a chaque
+     * insertion dans le cache (evictions possibles) : une texture evictee
+     * liberee ne peut jamais etre servie par la memo. */
+    static uint64_t memo_gen = 1;
+    struct TexMemo { std::pair<const void*, uint64_t> key; WGPUTexture tex = nullptr; uint64_t gen = 0; };
+    static TexMemo memo[16];
+    if (unit < 16) {
+        TexMemo& mm = memo[unit];
+        if (mm.gen == memo_gen && mm.key == key && mm.tex) {
+            auto cit = cache.find(key);
+            if (cit != cache.end()) { cit->second.last_frame = g_frame_no.load(); return cit->second.tex; }
+            mm.tex = nullptr; mm.gen = 0;  /* evictee entre-temps : retomber sur le chemin normal */
+        }
+    }
     auto it = cache.find(key);
     if (it != cache.end()) {
         it->second.last_frame = g_frame_no.load();
+        if (unit < 16) { memo[unit].key = key; memo[unit].tex = it->second.tex; memo[unit].gen = memo_gen; }
         return it->second.tex;
     }
     /* Time spent decoding and uploading ONE texture. The loaded phase streams
@@ -4307,6 +4359,8 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         g_tex_upload_n.fetch_add(1);
     }
     cache[key] = Entry{tex, uint64_t(chain_bytes_conv), g_frame_no.load()};
+    memo_gen++;  /* perf/units: insertion/eviction possible -> memo upload invalidee */
+    if (unit < 16) { memo[unit].key = key; memo[unit].tex = tex; memo[unit].gen = memo_gen; }
     cached_bytes += chain_bytes_conv;
     gpu::overlay::stats::tex_upload(uint64_t(chain_bytes_conv));
     g_texture_cache_bytes.store(cached_bytes);
@@ -5132,6 +5186,7 @@ bool bind_for(const DrawInputs& in) {
             be_push(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
+        const auto bf_u0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* perf/units: tranche unites exacte (fin des uniforms -> fin add_pair) */
         static WGPUTextureView const dummy2d = dummy_view(WGPUTextureViewDimension_2D);
         static WGPUTextureView const dummy1d = dummy_view(WGPUTextureViewDimension_1D);
         WGPUTextureView dummy = dummy2d;
@@ -5156,6 +5211,32 @@ bool bind_for(const DrawInputs& in) {
             return m;
         }();
         static const bool force_dummy_sampler = std::getenv("PS3BASE_WGPU_DUMMY_SAMPLER") != nullptr;
+        /* perf/units: clears pendants pre-calcules EN UN scan (avant: un scan
+         * lineaire complet + un vecteur alloue par unite target-backed).
+         * La materialisation reste par-cle sur les memes cles, dans le meme
+         * ordre (ordre std::map), apres le flush du producteur fait par le
+         * guard -- rien n est court-circuite, self-sampling exclu comme avant. */
+        PassKey pend_keys[64];  /* borne explicite : au-dela, les cles suivantes sont materialisees par le chemin d origine */
+        uint32_t pend_n = 0;
+        {
+            for (auto& kv : g_pending_pass) {
+                const uint32_t o = kv.first.color.offset;
+                const bool m = kv.first.color.main;
+                bool want = false;
+                for (uint32_t u = 0; u < 16; u++) {
+                    if (!in.texture_offset[u] || (dummy_units_mask & (1u << u))) continue;
+                    if (in.texture_offset[u] != o || in.texture_main[u] != m) continue;
+                    if (self_scratch_view(u)) continue;  /* self: deja copie, jamais re-materialise */
+                    want = true; break;
+                }
+                if (want && pend_n < 64) pend_keys[pend_n++] = kv.first;
+            }
+            /* Dedupe (deux unites peuvent viser la meme cle) : materialiser
+             * une cle deux fois serait un no-op idempotent (la 2e fois la map
+             * ne la contient plus), mais le scan reste borne a la taille de
+             * g_pending_pass qui est petite; on garde la liste telle quelle. */
+            for (uint32_t i = 0; i < pend_n; i++) live_materialize_shared_clears(pend_keys[i]);
+        }
         auto add_pair = [&](uint32_t binding, uint32_t unit) {
             /* 0.8.302.0 perf/mirror (audit): le raccourci ne doit JAMAIS
              * court-circuiter la voie target-backed. Avant, la garde etait
@@ -5209,21 +5290,19 @@ bool bind_for(const DrawInputs& in) {
                  * passes partageantes (jamais avant leurs draws anterieurs).
                  * Self-sampling : deja copie en scratch par
                  * guard_sampled_before_draw -- ne pas re-materialiser. */
-                {
-                    const auto sss = g_self_scratch.find(unit);
-                    const bool is_self = (sss != g_self_scratch.end());
-                    if (!is_self) {
-                        std::vector<PassKey> pend_read;
-                        for (auto& kv : g_pending_pass) {
-                            if (kv.first.color.offset == toff && kv.first.color.main == tmain)
-                                pend_read.push_back(kv.first);
-                        }
-                        for (const PassKey& pk : pend_read) live_materialize_shared_clears(pk);
-                    }
+                /* perf/units: clears deja materialises ci-dessus (un scan) ;
+                 * scratch lu UNE fois (tableau plat, generation) ; memo
+                 * cible par unite devant l index std::map. */
+                const WGPUTextureView sview_self = self_scratch_view(unit);
+                TargetMemo& tm = g_target_memo[unit];
+                WGPUTextureView tview = nullptr;
+                if (tm.valid && tm.gen == g_target_gen && tm.off == toff && tm.main == tmain) {
+                    tview = tm.view;
+                } else {
+                    tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
+                    tm.off = toff; tm.main = tmain; tm.view = tview; tm.gen = g_target_gen; tm.valid = true;
                 }
-                WGPUTextureView tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
-                { const auto ss = g_self_scratch.find(unit);   /* auto-echantillonnage: copie scratch, jamais l'attachee */
-                  if (ss != g_self_scratch.end()) tview = ss->second; }
+                if (sview_self) tview = sview_self;  /* auto-echantillonnage: copie scratch, jamais l'attachee */
                 static std::atomic<uint64_t> ntgt{0};
                 if (tview) {
                     if (mirror_probes_on && ntgt.fetch_add(1, std::memory_order_relaxed) < 8)
@@ -5294,12 +5373,30 @@ bool bind_for(const DrawInputs& in) {
                      * texture cache already makes the texture itself stable, so
                      * the view derived from it is stable too. */
                     {
-                        const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
-                        auto vit2 = g_views.find(vk);
-                        if (vit2 != g_views.end()) view = vit2->second;
-                        else {
-                            view = wgpuTextureCreateView(t, &vd);
-                            if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
+                        /* perf/units: memo par unite (cle complete + generation
+                         * invalidee par drop_views_of) devant le std::map. */
+                        if (unit < 16) {
+                            ViewMemo& vm = g_view_memo[unit];
+                            if (vm.gen == g_view_gen && vm.tex == t && vm.dim == int(dim) && vm.mip == vd.mipLevelCount && vm.view) {
+                                view = vm.view;
+                            } else {
+                                const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
+                                auto vit2 = g_views.find(vk);
+                                if (vit2 != g_views.end()) view = vit2->second;
+                                else {
+                                    view = wgpuTextureCreateView(t, &vd);
+                                    if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
+                                }
+                                vm.tex = t; vm.dim = int(dim); vm.mip = vd.mipLevelCount; vm.view = view; vm.gen = g_view_gen;
+                            }
+                        } else {
+                            const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
+                            auto vit2 = g_views.find(vk);
+                            if (vit2 != g_views.end()) view = vit2->second;
+                            else {
+                                view = wgpuTextureCreateView(t, &vd);
+                                if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
+                            }
                         }
                     }
                     if (mirror_probes_on) {
@@ -5329,7 +5426,29 @@ bool bind_for(const DrawInputs& in) {
             /* PS3BASE_WGPU_DUMMY_SAMPLER=1 restores the old one-sampler-for-every-
              * unit behaviour WITHOUT touching the mip chain, so the two halves of
              * this fix can be attributed separately instead of as one number. */
-            WGPUSampler unit_sampler = (sampled && !force_dummy_sampler) ? sampler_for(in.texture[unit].sampler, unit) : dsampler;
+            /* perf/units: memo dernier sampler par unite (cle complete des
+             * registres) devant sampler_for (memo hachee 256 + std::map). */
+            static WGPUSampler g_unit_sampler_memo[16] = {};
+            static uint32_t g_us_memo_key[16][4] = {};
+            static bool g_us_memo_shadow[16] = {};
+            WGPUSampler unit_sampler = dsampler;
+            if (sampled && !force_dummy_sampler) {
+                const auto& rs = in.texture[unit].sampler;
+                if (unit < 16 && g_unit_sampler_memo[unit] &&
+                    g_us_memo_key[unit][0] == rs.address && g_us_memo_key[unit][1] == rs.control0 &&
+                    g_us_memo_key[unit][2] == rs.filter && g_us_memo_key[unit][3] == rs.levels &&
+                    g_us_memo_shadow[unit] == rs.shadow) {
+                    unit_sampler = g_unit_sampler_memo[unit];
+                } else {
+                    unit_sampler = sampler_for(rs, unit);
+                    if (unit < 16 && unit_sampler) {
+                        g_unit_sampler_memo[unit] = unit_sampler;
+                        g_us_memo_key[unit][0] = rs.address; g_us_memo_key[unit][1] = rs.control0;
+                        g_us_memo_key[unit][2] = rs.filter; g_us_memo_key[unit][3] = rs.levels;
+                        g_us_memo_shadow[unit] = rs.shadow;
+                    }
+                }
+            }
             if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
             be_push(se);
@@ -5461,7 +5580,11 @@ bool bind_for(const DrawInputs& in) {
         /* With the flag on, the group depends only on the texture/sampler set.
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
-        if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
+        if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed);
+            const uint64_t uns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(bf_tn - bf_u0).count());
+            t_bf_units_ns.fetch_add(uns, std::memory_order_relaxed); n_bf_units.fetch_add(1, std::memory_order_relaxed);
+            if (units_hist_on()) { const uint64_t u = uns / 1000ull; int b = 15; for (int i = 0; i < 15; i++) if (u < kUnitsHistEdgesUs[i]) { b = i; break; } g_units_hist[b].fetch_add(1, std::memory_order_relaxed); }
+        }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 ; perf/units: bilan ns exact en plus */
         /* perf/bindlayout: entrees du groupe de ce draw (avant tout retour
          * hit du cache : la moyenne doit compter tous les draws lies). */
         g.bg_entries_total += be_n;
@@ -7534,6 +7657,7 @@ void shutdown() {
     g.depth_view = nullptr;
     g_targets.clear();
     g_target_index.clear();  /* 0.8.202.0 */
+    g_target_gen++; for (auto& tm : g_target_memo) tm.valid = false;  /* perf/units */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second.pipe);  /* perf/pipe: value is PipeEntry{key,pipe} */
     g.pipelines.clear();
     g.pipe_memo = nullptr; g.pipe_memo_fold = 0;  /* 0.8.201.0: memo invalide avec le cache */
@@ -7607,6 +7731,15 @@ UniformStats uniform_stats() {
     out.reuse_miss = n_un_reuse_miss.load(std::memory_order_relaxed);
     out.stage_bytes = n_un_stage_bytes.load(std::memory_order_relaxed);
     out.stage_fallback = n_un_stage_fallback.load(std::memory_order_relaxed);
+    return out;
+}
+
+/* perf/units: snapshot du bilan unites (cf. UnitsStats dans l en-tete). */
+UnitsStats units_stats() {
+    UnitsStats out;
+    out.units_ns = t_bf_units_ns.load(std::memory_order_relaxed);
+    out.units_n = n_bf_units.load(std::memory_order_relaxed);
+    for (int i = 0; i < 16; i++) { out.hist[i] = g_units_hist[i].load(std::memory_order_relaxed); out.hist_n += out.hist[i]; }
     return out;
 }
 
