@@ -1691,3 +1691,28 @@ au muret a changé sur les deux images.
 `PIPE 0/107` sur les deux : le correctif tient pendant une marche réelle, pas
 seulement sur une cinématique. Arrêt par `DELETE taskmanager/process?pid=1952`,
 verrou rendu, `grove after stop: []`.
+
+### Les deux vérifications, vertes sur l'arbre exact de la tête
+
+Le run précédent datait de `e9118303` ; entre-temps le durcissement (`5f90ec85`,
+`6eb16859`) et quatre commits d'un autre agent (`12e002d3`, `e2e11b6f`,
+`2fee05b1`, `9d159c11`) ont atterri. La suite est donc rejouée sur l'arbre de la
+tête, dans un bac à sable qui porte exactement ces fichiers :
+
+```
+md5 runtime/src/gpu/wgpu_backend.cpp   9a7b78bcb9cc380990895bee430508a8
+md5 runtime/src/reservation.cpp        db869d363caef6f598df0f0284a81f55
+  (identiques hôte / bac à sable, vérifié)
+
+cmake --build linux3 -j 8   ->  build=0, 0 erreur
+ctest --test-dir linux3 -j 1
+  100% tests passed, 0 tests failed out of 142
+  Total Test time (real) = 26.21 sec
+  87 - error_codes_ref (Skipped)
+
+python3 tools/check_no_game_conditions.py
+  clean: no title identity in 296 files of runtime/src outside game/ (0 justified)  EXIT=0
+```
+
+Le seul test qui ne tourne pas est `error_codes_ref`, qui sort 77 sans
+`refs/rpcs3` : c'est le skip explicite du banc, pas un échec.
