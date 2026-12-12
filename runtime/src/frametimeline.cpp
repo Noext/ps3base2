@@ -123,12 +123,32 @@ void write_summary() {
         for (int64_t g : s) if (g >= lo_ns && g < hi_ns) ++c;
         return c;
     };
-    const int64_t t33 = 33400000, t50 = 50000000;
-    std::fprintf(f, "frames=%llu gap<33.4ms=%llu (%.1f%%) 33.4-50ms=%llu (%.1f%%) >=50ms=%llu (%.1f%%)\n",
-                 (unsigned long long)s.size(),
-                 (unsigned long long)frac(0, t33), n ? 100.0 * double(frac(0, t33)) / n : 0.0,
-                 (unsigned long long)frac(t33, t50), n ? 100.0 * double(frac(t33, t50)) / n : 0.0,
-                 (unsigned long long)frac(t50, INT64_MAX / 2), n ? 100.0 * double(frac(t50, INT64_MAX / 2)) / n : 0.0);
+    /* Five buckets on the flip-to-flip gap (one entry per emitted frame,
+     * first frame excluded by gap_ns>0 in emit_pending): boundaries are
+     * half-open [lo,hi), the top bucket catches everything >= 66.7 ms, so
+     * sum(buckets) == frames == s.size() by construction and max below is
+     * coherent with the top bucket (max >= 66.7 iff top bucket > 0).
+     * The old 3-bucket form hid the 50-66.7 vs >=66.7 split and, on the
+     * script side, was fed by 1-per-60-flips log averages (see
+     * VARIANT-FRAMES-HIST) -- the per-frame gaps here are the source. */
+    const int64_t t167 = 16700000, t33 = 33400000, t50 = 50000000, t667 = 66700000;
+    const uint64_t b0 = frac(0, t167), b1 = frac(t167, t33), b2 = frac(t33, t50);
+    const uint64_t b3 = frac(t50, t667), b4 = frac(t667, INT64_MAX / 2);
+    auto pct_of = [&](uint64_t c) { return n ? 100.0 * double(c) / n : 0.0; };
+    std::fprintf(f,
+        "frames=%llu hist_lt16_7=%llu (%.1f%%) hist_16_7_33_4=%llu (%.1f%%) "
+        "hist_33_4_50=%llu (%.1f%%) hist_50_66_7=%llu (%.1f%%) hist_ge66_7=%llu (%.1f%%) "
+        "hist_total=%llu\n",
+        (unsigned long long)s.size(),
+        (unsigned long long)b0, pct_of(b0), (unsigned long long)b1, pct_of(b1),
+        (unsigned long long)b2, pct_of(b2), (unsigned long long)b3, pct_of(b3),
+        (unsigned long long)b4, pct_of(b4), (unsigned long long)s.size());
+    /* Legacy 3-bucket view, derived from the same gaps (lt33 = b0+b1,
+     * ge50 = b3+b4) so old readers keep exact numbers. */
+    std::fprintf(f, "gap<33.4ms=%llu (%.1f%%) 33.4-50ms=%llu (%.1f%%) >=50ms=%llu (%.1f%%)\n",
+                 (unsigned long long)(b0 + b1), pct_of(b0 + b1),
+                 (unsigned long long)b2, pct_of(b2),
+                 (unsigned long long)(b3 + b4), pct_of(b3 + b4));
     std::fprintf(f, "gap_ms p50=%.3f p90=%.3f p95=%.3f p99=%.3f max=%.3f\n",
                  double(pct(s, 0.50)) * 1e-6, double(pct(s, 0.90)) * 1e-6,
                  double(pct(s, 0.95)) * 1e-6, double(pct(s, 0.99)) * 1e-6,
