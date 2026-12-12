@@ -34,6 +34,11 @@
 # En fin de session : refus si les build-id A/B sont identiques, puis
 # verdict automatique sur les COMPTEURS (pas seulement fps) :
 #   python3 xbox-precreate-verdict.py A1 B1 B2 A2 (inline ci-dessous si absent)
+# Le verdict FPS (annexe fps appariée, § verdict ci-dessous) est rendu par
+# xbox_ab_crosscheck.py --match-draws PCT (défaut 10) sur les sous-fenêtres
+# appariées draws/flip, APRÈS le gate d'équité draws/flip (>10 % = invalide,
+# exit 4) qui reste bloquant ; 0 paire retenue (verdict_crosscheck invalide)
+# est également bloquant. FAIR_MATCH_DRAWS=0 désactive ce crosscheck.
 # critère protocole §4 : pendant la marche, B doit avoir 0 `shader dumped`,
 # 0 `SLOWCREATE`, `pipelines (created)` plat dès le menu, et aucune image
 # ≥50 ms attribuable à une compilation ; histogramme <33,4 / 33,4–50 / ≥50 ms
@@ -46,7 +51,7 @@
 #   Ne construit rien.
 #
 # Usage :
-#   xbox-fair-ab-session.sh [--dry-run] [--order ABBA|ABA|AB|BA] [--require-aa] [B-source] [tag]
+#   xbox-fair-ab-session.sh [--dry-run] [--order ABBA|ABA|AB|BA] [--match-draws PCT] [--require-aa] [B-source] [tag]
 #   xbox-fair-ab-session.sh --aa [--dry-run] [--order BA|ABA]
 #       témoin A/A anti-biais (B=witness-1950, md5 scellé imposé) ; voir
 #       docs/perf/ORDER-BIAS.md. Ordre ABA (A1 B A2, 3 manches) encadre la
@@ -62,6 +67,9 @@
 #                Omis : /root/Dev/ps3/artifacts/xbox/ps3base_uwp-precreate-*.dll
 #                (premier trouvé ; refus si absent — ne jamais retomber sur
 #                bindlayout-clean-1435).
+#   --match-draws PCT : seuil d'appariement des sous-fenêtres draws/flip
+#                pour le verdict fps du crosscheck (défaut 10) ; 0 = désactivé
+#                (même effet que FAIR_MATCH_DRAWS=0, l'option prime).
 #   --dry-run  : pré-contrôles seuls (fichiers, md5, outils), AUCUN contact
 #                console/SMB, aucun verrou pris ; source B absente/illisible,
 #                md5 manquant (lien) ⇒ exit 2. Affiche le plan.
@@ -72,6 +80,8 @@
 #   FAIR_VPAD_FILE= (vpad.txt figé ; défaut : WALK_SCHED inline)
 #   FAIR_SAVE_DIR= (sauvegarde à restaurer avant chaque manche ; vide = nav)
 #   FAIR_MAX_DPF=10 FAIR_MAX_WIN=10 FAIR_MAX_AA=2 (seuils %, protocole)
+#   FAIR_MATCH_DRAWS=0|PCT (appariement crosscheck draws/flip, défaut 10 ;
+#                0 = désactivé ; --match-draws prime sur la variable)
 #   AA_NOISE_FILE= (défaut : $OUT/aa-noise.json) REQUIRE_AA=0|1 (--require-aa)
 #   B_DLL B_MD5= B_SIZE= (vide = non exigé en local, OBLIGATOIRE si lien)
 #   A_DLL=/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll (md5/taille
@@ -83,6 +93,8 @@
 #                md5 078a9bb5926204a7d0c6e8a62d18beab (63 578 112 o), ordre BA/ABA
 #   WALK_SCHED='ly-@0.20:62'  OUT=/root/Dev/ps3/xbox-proof/fair-session[-tag]
 #   METRICS_PY (défaut : /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py)
+#   CROSSCHECK_PY (défaut : xbox-proof/scripts/xbox_ab_crosscheck.py, à côté
+#                de ce script sinon ; absent ⇒ crosscheck sauté avec alarme)
 #   BASE=https://192.168.100.6:11443  PFN=local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe
 #   AUMID=local.privategrove.unif_6w2t429x7kbpe!App
 #   SMB_AUTH (défaut : /root/.config/xbox-smb-rw.auth en direct à smbclient -A)
@@ -109,6 +121,7 @@ export LC_ALL=C
 DRY_RUN=0
 REQUIRE_AA="${REQUIRE_AA:-0}"
 WITNESS="${WITNESS:-0}"
+FAIR_MATCH_DRAWS="${FAIR_MATCH_DRAWS:-10}"
 B_SRC=""
 TAG=""
 while [ $# -gt 0 ]; do
@@ -117,6 +130,8 @@ while [ $# -gt 0 ]; do
         --require-aa) REQUIRE_AA=1 ;;
         --order)   ORDER="${2:?--order attend ABBA, ABA, AB ou BA}"; shift ;;
         --order=*) ORDER="${1#--order=}" ;;
+        --match-draws)   FAIR_MATCH_DRAWS="${2:?--match-draws attend un PCT (0 = désactivé)}"; shift ;;
+        --match-draws=*) FAIR_MATCH_DRAWS="${1#--match-draws=}" ;;
         --aa|--witness) WITNESS=1 ;;
         -h|--help)
             awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
@@ -149,6 +164,11 @@ WALK_SCHED="${WALK_SCHED:-ly-@0.20:62}"
 NAV_SECONDS="${NAV_SECONDS:-300}"
 ORDER="${ORDER:-ABBA}"
 case "$ORDER" in ABBA|ABA|AB|BA) ;; *) echo "ORDER invalide: $ORDER (ABBA, ABA, AB ou BA)" >&2; exit 2 ;; esac
+# --match-draws / FAIR_MATCH_DRAWS : PCT numérique >= 0 (0 = crosscheck fps
+# désactivé ; voir la résolution crosscheck plus bas et le verdict de fin).
+case "${FAIR_MATCH_DRAWS}" in
+    ''|*[!0-9.]*) echo "FAIR_MATCH_DRAWS invalide: '$FAIR_MATCH_DRAWS' (PCT >= 0 attendu, 0 = désactivé)" >&2; exit 2 ;;
+esac
 case "$ORDER" in
     ABBA) BUDGET="${BUDGET:-4200}" ;;   # 4 manches dans la même prise de verrou
     ABA)  BUDGET="${BUDGET:-3300}" ;;   # 3 manches dans la même prise de verrou (<=10 min utiles)
@@ -263,6 +283,21 @@ if [ -z "$METRICS_PY" ]; then
 fi
 [ -n "$METRICS_PY" ] && [ -r "$METRICS_PY" ] || preflight_fail "xbox-metrics.py introuvable (\$METRICS_PY, xbox-proof/scripts/, à côté de ce script)"
 
+# crosscheck fps apparié : présent ⇒ utilisé (verdict fps de fin) ; absent ⇒
+# sauté avec alarme en fin de session (le verdict compteurs reste porté).
+# FAIR_MATCH_DRAWS=0 (ou --match-draws 0) désactive explicitement : aucun
+# contrôle de présence alors.
+CROSSCHECK_PY="${CROSSCHECK_PY:-}"
+case "${FAIR_MATCH_DRAWS}" in 0|0.0) ;; *)
+    if [ -z "$CROSSCHECK_PY" ]; then
+        for cand in /root/Dev/ps3/xbox-proof/scripts/xbox_ab_crosscheck.py \
+                    "$(dirname "$0")/xbox_ab_crosscheck.py" \
+                    "$(dirname "$0")/../tools/xbox_ab_crosscheck.py"; do
+            if [ -r "$cand" ]; then CROSSCHECK_PY="$cand"; break; fi
+        done
+    fi ;;
+esac
+
 if [ -n "${SMB_AUTH:-}" ]; then
     [ -r "$SMB_AUTH" ] || preflight_fail "auth SMB illisible: $SMB_AUTH"
 else
@@ -322,6 +357,10 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "  EQUITE : même départ (sauvegarde ${FAIR_SAVE_DIR:-navigation+vpad figé}), même fenêtre 60 s"
     echo "           (t_inj+5,20→t_inj+62,20) ; rejet si draws/flip >${FAIR_MAX_DPF} %, fenêtre >${FAIR_MAX_WIN} %,"
     echo "           DEVICE LOST/crash, A1 vs A2 >${FAIR_MAX_AA} % ; --require-aa = $([ "$REQUIRE_AA" = 1 ] && echo oui || echo non)"
+    case "${FAIR_MATCH_DRAWS}" in
+        0|0.0) echo "  MATCH-DRAWS: désactivé (FAIR_MATCH_DRAWS=${FAIR_MATCH_DRAWS}) — verdict fps = métriques brutes, aucun crosscheck" ;;
+        *) echo "  MATCH-DRAWS: crosscheck fps apparié draws/flip <= ${FAIR_MATCH_DRAWS} % (xbox_ab_crosscheck.py --match-draws ${FAIR_MATCH_DRAWS}, paires retenues seulement ; gate équité inchangé, 0 paire = invalide) — ${CROSSCHECK_PY:-INTROUVABLE (sauté avec alarme)}" ;;
+    esac
     [ "$WITNESS" = 1 ] && echo "  MODE A/A (--aa) : même binaire deux fois ; |Δfps|, |Δdraw|, |Δslowframes| écrits dans aa-noise.json = seuil des A/B suivants"
     echo "  garde-fous : flock -n fd9, porte d entree c36ba73b exigée, md5 relu par flux"
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
@@ -1058,6 +1097,30 @@ if [ -n "${A_LOG:-}" ] && [ -n "${B_LOG:-}" ]; then
         --markdown --out "$OUT/metrics-paired.json" > "$OUT/metrics-paired.md" 2>>"$LOG" \
         || alarm "xbox-metrics.py --paired (annexe fps) a échoué — verdict compteurs conservé"
 fi
+# ---- crosscheck fps apparié (xbox_ab_crosscheck.py --match-draws) ---------------
+# Appelé APRÈS les extractions manches (fair-extract/precreate-extract) et le
+# gate d'équité ci-dessous : les sous-fenêtres appariées draws/flip portent
+# le verdict fps (verdict_crosscheck) ; le gate équité draws/flip reste le
+# rejet bloquant. crosscheck invalide indéterminé (0 paire retenue) est
+# également bloquant (exit 4) ; absent/échec runtime ⇒ alarme, verdict porté
+# par les compteurs. FAIR_MATCH_DRAWS=0 / --match-draws 0 : désactivé.
+run_crosscheck() { # $1=label $2=logA $3=logB -> échoue si verdict invalide
+    local lab="$1" rela="$2" relb="$3" cc_verd=""
+    if [ -n "${CROSSCHECK_PY:-}" ] && [ -r "$CROSSCHECK_PY" ]; then
+        if timeout 180 python3 "$CROSSCHECK_PY" --paired "$rela" "$relb" \
+                --match-draws "$FAIR_MATCH_DRAWS" --markdown \
+                --out "$OUT/crosscheck-$lab.json" > "$OUT/crosscheck-$lab.md" 2>>"$LOG"; then
+            cc_verd=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict_crosscheck","indetermine"))' "$OUT/crosscheck-$lab.json" 2>/dev/null || echo indetermine)
+            say "crosscheck $lab: verdict fps apparié (draws/flip <= ${FAIR_MATCH_DRAWS} %) = $cc_verd (voir $OUT/crosscheck-$lab.md)"
+            [ "$cc_verd" = invalide ] && return 1
+            return 0
+        fi
+        alarm "xbox_ab_crosscheck.py --paired $lab a échoué — verdict compteurs conservé"
+        return 0
+    fi
+    alarm "xbox_ab_crosscheck.py introuvable (CROSSCHECK_PY, xbox-proof/scripts/, à côté de ce script, ../tools/) — crosscheck $lab sauté, verdict compteurs conservé"
+    return 0
+}
 # Mode témoin A/A : le verdict EST le Δfps/draw (même code) ; seuil 2 %.
 # |Δfps| >= 2 % => biais d'ordre soupçonné (revérifier tout verdict BA) ;
 # sinon pas de biais mesurable sur cette session. En ABA témoin, le Δ A1->A2
@@ -1194,6 +1257,21 @@ if [ "$fair_verdict" != "comparable" ]; then
     printf '%s\n' '{"verdict":"invalide","reasons":["session non comparable (voir fair-verdict.json)"]}' > "$OUT/verdict.json"
     exit 4
 fi
+# gate équité franchi : verdict fps du crosscheck sur les sous-fenêtres
+# appariées (0 paire = invalide bloquant ; désactivé si FAIR_MATCH_DRAWS=0).
+case "${FAIR_MATCH_DRAWS}" in
+    0|0.0) say "crosscheck apparié désactivé (FAIR_MATCH_DRAWS=0) — verdict fps = métriques brutes" ;;
+    *)
+        if [ -n "${A_LOG:-}" ] && [ -n "${B_LOG:-}" ]; then
+            if ! run_crosscheck ab "$A_LOG" "$B_LOG"; then
+                RESULT="verdict=invalide crosscheck-invalide equite=$fair_verdict id_a=$id_a id_b=$id_b ordre=$ORDER"
+                printf '%s\n' '{"verdict":"invalide","reasons":["crosscheck fps apparié invalide (0 paire draws/flip, voir crosscheck-ab.md)"]}' > "$OUT/verdict.json"
+                exit 4
+            fi
+        else
+            alarm "crosscheck apparié sauté: logs A/B absents ($A_LOG / $B_LOG)"
+        fi ;;
+esac
 verdict=""
 say "verdict compteurs precreate (inline ; voir $OUT/verdict.json)"
 if python3 - "$OUT" "$ORDER" <<'PYEOF' | tee "$OUT/verdict.md"
