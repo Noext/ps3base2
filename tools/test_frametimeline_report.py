@@ -152,12 +152,107 @@ def main():
                             capture_output=True, text=True)
         check("absent -> exit 2", r4.returncode == 2, "rc=%d" % r4.returncode)
 
+    # En-tête exact sessionframes (perf/sessionframes c96b3134, 39 col. ns).
+    test_sessionframes_header(check)
     print("---")
     if fails:
         print("ECHECS: %d (%s)" % (len(fails), ", ".join(fails)))
         return 1
     print("TOUS LES TESTS PASSENT")
     return 0
+
+
+SF_HEADER = (
+    "frame,buffer,flip_seq,prod_first_ns,prod_last_ns,put_first,put_last,"
+    "put_first_ns,put_last_ns,draw_first_ns,draw_last_ns,submit_begin_ns,"
+    "submit_end_ns,flip_req_ns,present_done_ns,flip_done_ns,vb_before_ns,"
+    "vb_after_ns,packets,draws,production_ms,guest_put_span_ms,draw_ms,"
+    "gap_draw_to_submit_ms,submit_span_ms,present_tail_ms,"
+    "gap_submit_to_flipreq_ms,flip_wait_ms,vblank_align_ms,vblank_lag_ms,"
+    "gap_ms,put_wait_us,sema_wait_us,sync_wait_us,stageu_us,submit_us,"
+    "live_flush_us,sum_segments_ms,residual_ms").split(",")
+
+
+def sf_row(f, p0, p1, d0, d1, s0, s1, frq, fd, waits, resid, gap):
+    def ms(x):
+        return round(x * 1e-6, 3)
+    pw, sw, syw, st, sub, lf = waits
+    seg = round(gap - resid, 3)
+    return [f, 1, f, p0, p1, 0, 36864, p0, p1, d0, d1, s0, s1, frq, s1, fd,
+            fd + 1000000, fd + 8000000, 1200, 180, ms(p1 - p0), ms(p1 - p0),
+            ms(d1 - d0), ms(s0 - d1), ms(s1 - s0), 0.0, ms(frq - s1),
+            ms(fd - frq), 8.0, -1.0, gap, pw, sw, syw, st, sub, lf,
+            seg, resid]
+
+
+def test_sessionframes_header(check):
+    """10 images (calme/série/recouvrement/flip tardif/spike) en-tête réel ;
+    puis résidu > seuil et frame manquante -> exit 1 (--check)."""
+    specs = [
+        # p0,p1,d0,d1,s0,s1,frq,fd,waits,resid,gap fournie (0 en ligne 1)
+        (0, 10000000, 12000000, 15000000, 15500000, 16000000, 16500000,
+         16700000, (500, 200, 100, 300, 500, 0), -4.0, 0.0),
+        (16700000, 24700000, 25700000, 30700000, 31200000, 31700000,
+         32200000, 33400000, (800, 0, 0, 200, 500, 0), 0.8, 16.7),
+        (33400000, 45400000, 40400000, 48400000, 48900000, 49400000,
+         50000000, 50100000, (200, 100, 0, 100, 500, 0), 0.5, 16.7),
+        (50100000, 56100000, 57100000, 61100000, 61600000, 62100000,
+         63100000, 83100000, (1000, 500, 0, 200, 500, 0), 1.2, 33.0),
+        (83100000, 93100000, 94100000, 104100000, 104600000, 105100000,
+         105600000, 143100000, (45000, 5000, 0, 500, 500, 0), 1.0, 60.0),
+    ]
+    t = 143100000
+    for _ in range(5):
+        specs.append((t, t + 6000000, t + 7000000, t + 10000000,
+                      t + 10500000, t + 11000000, t + 11500000,
+                      t + 16700000, (400, 100, 0, 100, 500, 0), 0.3, 16.7))
+        t += 16700000
+    rows = [sf_row(i + 1, *s) for i, s in enumerate(specs)]
+    with tempfile.TemporaryDirectory() as td:
+        def write(name, data):
+            p = os.path.join(td, name)
+            with open(p, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(SF_HEADER)
+                w.writerows(data)
+            return p
+
+        def run(path):
+            return subprocess.run([sys.executable, TOOL, path, "--check",
+                                   "--json", os.path.join(td, "sf.json")],
+                                  capture_output=True, text=True)
+
+        good = write("sf.csv", rows)
+        r = run(good)
+        check("sf exit 0", r.returncode == 0, "rc=%d %s"
+              % (r.returncode, r.stdout[:300]))
+        rep = json.load(open(os.path.join(td, "sf.json")))
+        check("sf raw_columns", rep["input"]["raw_columns"] == [
+            "draw_end", "draw_start", "flip_done", "flip_req", "frame",
+            "prod_end", "prod_start", "vblank", "vblank_next"],
+            str(rep["input"]["raw_columns"]))
+        check("sf residual mediane", close(rep["residual_ms"]["median"], 0.3),
+              str(rep["residual_ms"]))
+        check("sf une lente (spike)", len(rep["slow_frames"]) == 1
+              and rep["slow_frames"][0]["frame"] == 5
+              and close(rep["slow_frames"][0]["frame_gap_ms"], 60.0),
+              str(rep["slow_frames"]))
+        check("sf coherence OK", rep["coherence"]["ok"] is True)
+        # Résidu au-dessus du seuil (identité seg+resid=gap préservée).
+        bad = [row[:] for row in rows]
+        gi, si, ri = SF_HEADER.index("gap_ms"), SF_HEADER.index(
+            "sum_segments_ms"), SF_HEADER.index("residual_ms")
+        bad[2][ri] = 9.0
+        bad[2][si] = round(bad[2][gi] - 9.0, 3)
+        r2 = run(write("sf_bad.csv", bad))
+        check("sf resid>seuil exit 1", r2.returncode == 1,
+              "rc=%d" % r2.returncode)
+        check("sf resid mentionne", "residual_ms" in r2.stdout)
+        # Frame manquante -> exit 1.
+        miss = [row for row in rows if row[0] != 7]
+        r3 = run(write("sf_miss.csv", miss))
+        check("sf frame manquante exit 1", r3.returncode == 1,
+              "rc=%d" % r3.returncode)
 
 
 if __name__ == "__main__":

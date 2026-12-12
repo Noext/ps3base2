@@ -5,19 +5,40 @@ USAGE
     python3 tools/frametimeline_report.py frametimeline.csv
         [--json PATH] [--markdown PATH] [--csv PATH] [--check]
         [--unit ms|us|ns|s|ticks] [--hz HZ] [--slow-ms 33.4]
-        [--tol-ms 0.01] [--slow-limit N]
+        [--tol-ms 0.01] [--slow-limit N] [--residual-max-ms 5]
 
 ENTRÉE (CSV, une ligne/image ; `frames.bin` n'est PAS lu : exporter en CSV)
     Colonnes brutes attendues (alias acceptés, insensible à la casse) :
       frame|frame_id|idx|index|n|id          indice d'image
-      prod_start|production_start|fifo_start début production FIFO
-      prod_end|production_end|fifo_end       fin production FIFO
-      draw_start                             début draw
+      prod_start|prod_first|production_start|fifo_start début production FIFO
+      prod_end|prod_last|production_end|fifo_end       fin production FIFO
+      draw_start|draw_first                    début draw
       draw_start|draw_begin                  (idem)
-      draw_end                               fin draw
+      draw_end|draw_last                     fin draw
       flip_req|flip_requested|flip_request   flip demandé
       flip_done|flip_executed|flip_effective flip effectué
-      vblank_tick|vblank                     tick vblank (optionnel)
+      vblank_tick|vblank|vb_before           tick vblank (optionnel)
+      vb_after|vblank_after                  1er tick après flip_done (optionnel)
+    En-tête exact de la sonde sessionframes (runtime/src/frametimeline.cpp,
+    branche perf/sessionframes c96b3134, virgule, horodatages steady_clock
+    en ns, dérivées ms à 3 décimales, attentes µs entières) :
+      frame,buffer,flip_seq,prod_first_ns,prod_last_ns,put_first,put_last,
+      put_first_ns,put_last_ns,draw_first_ns,draw_last_ns,submit_begin_ns,
+      submit_end_ns,flip_req_ns,present_done_ns,flip_done_ns,vb_before_ns,
+      vb_after_ns,packets,draws,production_ms,guest_put_span_ms,draw_ms,
+      gap_draw_to_submit_ms,submit_span_ms,present_tail_ms,
+      gap_submit_to_flipreq_ms,flip_wait_ms,vblank_align_ms,vblank_lag_ms,
+      gap_ms,put_wait_us,sema_wait_us,sync_wait_us,stageu_us,submit_us,
+      live_flush_us,sum_segments_ms,residual_ms
+    Mapping sessionframes : prod_start=prod_first_ns, prod_end=prod_last_ns,
+    draw_start=draw_first_ns, draw_end=draw_last_ns, vblank=vb_before_ns,
+    vblank_next=vb_after_ns. Le vblank_align_ms calculé ici vaut
+    flip_done-vb_before, soit le vblank_lag_ms de la sonde ; son
+    vblank_align_ms (= vb_after-flip_done) est recoupé séparément quand
+    vb_after est présent. Colonnes de session lues en passthrough :
+    sum_segments_ms, residual_ms, gap_ms (gap fourni) et les six attentes
+    *_us ; buffer, flip_seq, put_*, submit_*, present_done_ns, packets,
+    draws et les dérivées propres à la sonde sont ignorés (recalculés).
     Suffixes d'unité tolérés par colonne : _ms, _us, _ns, _s, _tick(s),
     _cyc(les). Sans suffixe, `--unit` fixe l'unité (défaut ms) ; pour les
     ticks sans suffixe, `--hz` est requis. Tous les horodatages doivent
@@ -63,9 +84,14 @@ RAPPORT
 
 COHÉRENCE (--check : exit 1 si erreur ; sans --check exit 0 si lisible)
     Erreurs : indices dupliqués, séries non monotones entre images,
-    production_ms/draw_ms/flip_wait < 0, horodatages manquants.
-    Avertissements : indices manquants dans [min,max], dérivées fournies
-    écartant de > --tol-ms du calcul, cellules vides, gaps sautés.
+    production_ms/draw_ms/flip_wait < 0, horodatages manquants, frames
+    manquantes dans [min,max], |residual_ms| > --residual-max-ms (défaut
+    5 ms ; 0 désactive ; 1re ligne exemptée car la sonde y pose gap=0),
+    sum_segments_ms/residual_ms/gap_ms fournis
+    incohérents avec le calcul > --tol-ms, residual fourni sans colonne
+    sum_segments_ms (ou inversement).
+    Avertissements : dérivées fournies écartant de > --tol-ms du calcul,
+    cellules vides, gaps sautés.
     Exit 2 : usage / entrée illisible.
 
 HYPOTHÈSES ET LIMITES
@@ -99,17 +125,29 @@ import sys
 
 RAW_ALIASES = {
     "frame": {"frame", "frame_id", "frame_idx", "idx", "index", "n", "id"},
-    "prod_start": {"prod_start", "production_start", "fifo_start", "prod_begin",
-                   "production_begin", "fifo_prod_start", "t_prod_start"},
-    "prod_end": {"prod_end", "production_end", "fifo_end", "prod_finish",
-                 "production_finish", "fifo_prod_end", "t_prod_end"},
-    "draw_start": {"draw_start", "draw_begin", "t_draw_start"},
-    "draw_end": {"draw_end", "draw_finish", "t_draw_end"},
+    "prod_start": {"prod_start", "prod_first", "production_start", "fifo_start",
+                   "prod_begin", "production_begin", "fifo_prod_start",
+                   "t_prod_start"},
+    "prod_end": {"prod_end", "prod_last", "production_end", "fifo_end",
+                 "prod_finish", "production_finish", "fifo_prod_end",
+                 "t_prod_end"},
+    "draw_start": {"draw_start", "draw_first", "draw_begin", "t_draw_start"},
+    "draw_end": {"draw_end", "draw_last", "draw_finish", "t_draw_end"},
     "flip_req": {"flip_req", "flip_requested", "flip_request", "req_flip",
                  "flip_request_tick"},
     "flip_done": {"flip_done", "flip_executed", "flip_effective", "done_flip"},
-    "vblank": {"vblank", "vblank_tick", "tick_vblank"},
+    "vblank": {"vblank", "vblank_tick", "tick_vblank", "vb_before"},
+    "vblank_next": {"vblank_next", "vblank_after", "vb_after"},
 }
+PASSTHROUGH = {
+    "put_wait": "put_wait_us", "sema_wait": "sema_wait_us",
+    "sync_wait": "sync_wait_us", "stageu": "stageu_us",
+    "submit": "submit_us", "live_flush": "live_flush_us",
+    "sum_segments": "sum_segments_ms", "residual": "residual_ms",
+    "gap": "gap_ms", "vblank_lag": "vblank_lag_ms",
+}
+PASSTHROUGH_KEYS = {"put_wait", "sema_wait", "sync_wait", "stageu", "submit",
+                    "live_flush"}
 DERIVED = {"production", "draw", "gap_prod_to_draw", "gap_draw_to_flip",
            "flip_wait", "vblank_align"}
 DERIVED_KEYS = {
@@ -137,8 +175,12 @@ def split_suffix(name):
 
 
 def resolve_columns(fieldnames, unit, hz):
-    """Mappe les colonnes CSV -> {canonique: (colonne, facteur_ms)} + dérivées."""
-    raw, derived, problems = {}, {}, []
+    """Mappe les colonnes CSV -> {canonique: (colonne, facteur_ms)} + dérivées.
+
+    Retourne aussi passthrough={canonique: colonne} (ms déjà, ou µs entiers
+    pour les six attentes) pour sum_segments/residual/gap/vblank_lag.
+    """
+    raw, derived, problems, passthrough = {}, {}, [], {}
     for col in fieldnames or []:
         if col is None:
             continue
@@ -172,7 +214,12 @@ def resolve_columns(fieldnames, unit, hz):
         if base in DERIVED:
             if base not in derived:
                 derived[base] = col  # deja en ms par contrat (*_ms)
-    return raw, derived, problems
+            continue
+        if base in PASSTHROUGH:
+            if base not in passthrough:
+                passthrough[base] = col
+            continue
+    return raw, derived, problems, passthrough
 
 
 def to_float(s):
@@ -225,7 +272,7 @@ def load(path, unit, hz):
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames
         rows_in = list(reader)
-    raw_map, der_map, problems = resolve_columns(fieldnames, unit, hz)
+    raw_map, der_map, problems, pass_map = resolve_columns(fieldnames, unit, hz)
     rows, empty_cells = [], {}
     for i, r in enumerate(rows_in):
         rec = {}
@@ -247,9 +294,11 @@ def load(path, unit, hz):
             rec["frame"] = float(i)
         for dkey, col in der_map.items():
             rec["provided_" + dkey] = to_float(r.get(col))
+        for pkey, col in pass_map.items():
+            rec["provided_" + pkey] = to_float(r.get(col))
         rec["_row"] = i
         rows.append(rec)
-    return rows, raw_map, der_map, problems, empty_cells
+    return rows, raw_map, der_map, problems, empty_cells, pass_map
 
 
 def derive(rec):
@@ -303,7 +352,8 @@ def derive(rec):
     return out
 
 
-def analyze(rows, raw_map, der_map, problems, empty_cells, args):
+def analyze(rows, raw_map, der_map, problems, empty_cells, args,
+            pass_map=None):
     errors = [p for p in problems if "ignoree" not in p]
     warnings = [p for p in problems if "ignoree" in p]
     for canon, n in sorted(empty_cells.items()):
@@ -323,8 +373,8 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args):
         missing = [i for i in range(int(min(frames)), int(max(frames)) + 1)
                    if float(i) not in have]
         if missing:
-            warnings.append("%d frame(s) manquante(s) dans [%g,%g]"
-                            % (len(missing), min(frames), max(frames)))
+            errors.append("%d frame(s) manquante(s) dans [%g,%g]"
+                          % (len(missing), min(frames), max(frames)))
     # Monotonie inter-images, par série brute presente.
     for canon in RAW_FIELDS:
         if canon not in raw_map:
@@ -353,13 +403,44 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args):
             "overlap_prod_cov_pct", "overlap_draw_cov_pct",
             "dominant_post", "dominant_ms")})
         rec["posts_ms"] = d["posts_ms"]
-        # Recoupement des derivees fournies.
+        rec["sum_segments_provided_ms"] = r.get("provided_sum_segments")
+        rec["residual_provided_ms"] = r.get("provided_residual")
+        rec["gap_provided_ms"] = r.get("provided_gap")
+        # Recoupement des derivees fournies. vblank_align ignore ici si
+        # vb_after est present : la sonde le definit vb_after-flip_done,
+        # alors que le calcul generique vaut flip_done-vb_before (recouple
+        # separement ci-dessous, plus le vblank_lag_ms fourni).
         for dkey, key in DERIVED_KEYS.items():
+            if dkey == "vblank_align" and "vblank_next" in raw_map:
+                continue
             prov = r.get("provided_" + dkey)
             calc = d[key]
             if prov is not None and calc is not None and abs(prov - calc) > args.tol_ms:
                 warnings.append("frame %g: %s fournie %.4f != calculee %.4f"
                                 % (r["frame"], key, prov, calc))
+        # Recoupement vblank_align sonde (vb_after) + résidu sessionframes.
+        prov_after = None
+        if "vblank_next" in raw_map:
+            vn, fd = r.get("vblank_next"), r.get("flip_done")
+            if vn is not None and fd is not None:
+                prov_after = vn - fd
+        prov_va = r.get("provided_vblank_align")
+        if prov_after is not None and prov_va is not None \
+                and abs(prov_va - prov_after) > args.tol_ms:
+            warnings.append("frame %g: vblank_align_ms fournie %.4f != "
+                            "vb_after-flip_done %.4f"
+                            % (r["frame"], prov_va, prov_after))
+        if "vblank" in raw_map and "vblank_lag" in (pass_map or {}):
+            prov_lag = r.get("provided_vblank_lag")
+            calc_lag = None
+            if r.get("vblank") is not None and r.get("flip_done") is not None:
+                calc_lag = r["flip_done"] - r["vblank"]
+            if prov_lag is not None and calc_lag is not None \
+                    and abs(prov_lag - calc_lag) > args.tol_ms:
+                warnings.append("frame %g: vblank_lag_ms fournie %.4f != "
+                                "calculee %.4f" % (r["frame"], prov_lag, calc_lag))
+        for pk in PASSTHROUGH_KEYS:
+            rec["provided_" + pk] = r.get("provided_" + pk)
         for key in ("production_ms", "draw_ms", "flip_wait_ms"):
             if d[key] is not None and d[key] < 0:
                 errors.append("frame %g: %s negatif (%.4f)" % (r["frame"], key, d[key]))
@@ -374,7 +455,36 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args):
                 rec["frame_gap_ms"] = None
             else:
                 rec["frame_gap_ms"] = r[gap_series] - prev_r[gap_series]
+        # gap flip-à-flip recalculé (le gap fourni compare au calcul,
+        # jamais l'inverse) ; résidu = gap - sum_segments (identité sonde).
+        if i == 0 or r["frame"] - rows[i - 1]["frame"] != 1:
+            rec["frame_gap_calc_ms"] = None
+        elif r.get("flip_done") is None or rows[i - 1].get("flip_done") is None:
+            rec["frame_gap_calc_ms"] = None
+        else:
+            rec["frame_gap_calc_ms"] = r["flip_done"] - rows[i - 1]["flip_done"]
+        if rec["frame_gap_calc_ms"] is not None and rec["gap_provided_ms"] is not None \
+                and abs(rec["gap_provided_ms"] - rec["frame_gap_calc_ms"]) > args.tol_ms:
+            errors.append("frame %g: gap_ms fournie %.4f != calculee %.4f"
+                          % (r["frame"], rec["gap_provided_ms"],
+                             rec["frame_gap_calc_ms"]))
+        if rec["sum_segments_provided_ms"] is not None \
+                and rec["residual_provided_ms"] is not None \
+                and rec["gap_provided_ms"] is not None:
+            ident = rec["sum_segments_provided_ms"] + rec["residual_provided_ms"]
+            if abs(ident - rec["gap_provided_ms"]) > args.tol_ms:
+                errors.append("frame %g: sum_segments+residual %.4f != gap %.4f"
+                              % (r["frame"], ident, rec["gap_provided_ms"]))
+        if args.residual_max_ms and i > 0 \
+                and rec["residual_provided_ms"] is not None \
+                and abs(rec["residual_provided_ms"]) > args.residual_max_ms:
+            errors.append("frame %g: residual_ms %.4f > seuil %.4f ms"
+                          % (r["frame"], rec["residual_provided_ms"],
+                             args.residual_max_ms))
         per_frame.append(rec)
+    if (pass_map is not None and "residual" in pass_map) \
+            != ("sum_segments" in (pass_map or {})):
+        errors.append("residual_ms/sum_segments_ms: colonnes jumelles exigées")
     gaps = [r["frame_gap_ms"] for r in per_frame if r["frame_gap_ms"] is not None]
     skipped = sum(1 for r in per_frame[1:] if r["frame_gap_ms"] is None)
     if skipped:
@@ -421,11 +531,25 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args):
             if r["frame_gap_ms"] is not None and r["frame_gap_ms"] >= args.slow_ms]
     slow.sort(key=lambda r: (-r["frame_gap_ms"], r["frame"]))
     derived_source = sorted(der_map.keys())
+    residual_keys = {"sum_segments_ms": "sum_segments_provided_ms",
+                     "residual_ms": "residual_provided_ms",
+                     "gap_ms": "gap_provided_ms",
+                     "put_wait_us": "provided_put_wait",
+                     "sema_wait_us": "provided_sema_wait",
+                     "sync_wait_us": "provided_sync_wait",
+                     "stageu_us": "provided_stageu",
+                     "submit_us": "provided_submit",
+                     "live_flush_us": "provided_live_flush"}
     report = {
         "input": {"n_rows": len(rows), "raw_columns": sorted(raw_map),
                   "derived_provided": derived_source,
+                  "passthrough_provided": sorted(pass_map or {}),
                   "frame_gap_series": gap_series, "unit": args.unit,
-                  "hz": args.hz, "slow_ms": args.slow_ms, "tol_ms": args.tol_ms},
+                  "hz": args.hz, "slow_ms": args.slow_ms, "tol_ms": args.tol_ms,
+                  "residual_max_ms": args.residual_max_ms},
+        "residual_ms": stats([r["residual_provided_ms"] for r in per_frame]),
+        "sum_segments_ms": stats(
+            [r["sum_segments_provided_ms"] for r in per_frame]),
         "coherence": {"ok": not errors, "errors": errors, "warnings": warnings,
                       "missing_frames": missing, "duplicate_frames": dups,
                       "n_gaps": ng, "n_gaps_skipped": skipped},
@@ -433,10 +557,12 @@ def analyze(rows, raw_map, der_map, problems, empty_cells, args):
         "stats_ms": delta_stats,
         "decomposition_mean_ms": decomposition,
         "overlap": overlap,
-        "slow_frames": [{k: r[k] for k in (
+        "slow_frames": [{k: (r.get(residual_keys[k]) if k in residual_keys
+                              else r[k]) for k in (
             "frame", "frame_gap_ms", "production_ms", "serialisation_ms",
             "draw_ms", "gap_draw_to_flip_ms", "flip_wait_ms",
-            "vblank_align_ms", "overlap_ms", "dominant_post", "dominant_ms")}
+            "vblank_align_ms", "overlap_ms", "dominant_post", "dominant_ms",
+            "sum_segments_ms", "residual_ms", "gap_ms")}
             for r in slow],
     }
     return report, per_frame, slow
@@ -459,6 +585,13 @@ def render_markdown(report, args, slow_limit):
         out.append("- ERREUR: %s" % e)
     for w in coh["warnings"][:20]:
         out.append("- avertissement: %s" % w)
+    rs = report.get("residual_ms") or {}
+    if rs.get("n"):
+        out.append("Residual (gap - sum_segments) : mediane %s ms, p95 %s ms, "
+                   "max|.| %s ms (seuil --residual-max-ms=%s ms)"
+                   % (fmt(rs["median"]), fmt(rs["p95"]),
+                      fmt(max(abs(rs["min"]), abs(rs["max"]))),
+                      fmt(inp.get("residual_max_ms"))))
     out.append("")
     out.append("## Histogramme des gaps d'image (<%.1f / [%.1f,50) / >=50 ms)" % (inp["slow_ms"], inp["slow_ms"]))
     out.append("| classe | n | % |")
@@ -519,9 +652,13 @@ def write_csv(path, per_frame):
               "gap_prod_to_draw_ms", "serialisation_ms", "gap_draw_to_flip_ms",
               "flip_wait_ms", "vblank_align_ms", "overlap_ms",
               "overlap_prod_cov_pct", "overlap_draw_cov_pct", "span_ms",
+              "sum_segments_provided_ms", "residual_provided_ms",
+              "gap_provided_ms",
               "post_production_ms", "post_serialisation_ms", "post_draw_ms",
               "post_attente_flip_ms", "post_vblank_ms",
-              "dominant_post", "dominant_ms"]
+              "dominant_post", "dominant_ms",
+              "provided_put_wait", "provided_sema_wait", "provided_sync_wait",
+              "provided_stageu", "provided_submit", "provided_live_flush"]
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
@@ -551,16 +688,21 @@ def main(argv=None):
                     help="tolerance recoupement des derivees fournies (ms)")
     ap.add_argument("--slow-limit", type=int, default=0,
                     help="limite les lignes du tableau lent Markdown (0 = toutes)")
+    ap.add_argument("--residual-max-ms", type=float, default=5.0,
+                    help="seuil |residual_ms| en ms, --check exit 1 au-dela "
+                         "(defaut 5 ; 0 desactive ; ligne 1 exemptee)")
     args = ap.parse_args(argv)
     try:
-        rows, raw_map, der_map, problems, empty = load(args.input, args.unit, args.hz)
+        rows, raw_map, der_map, problems, empty, pass_map = load(
+            args.input, args.unit, args.hz)
     except (OSError, csv.Error) as e:
         print("frametimeline_report: %s" % e, file=sys.stderr)
         return 2
     if not rows:
         print("frametimeline_report: aucune ligne dans %s" % args.input, file=sys.stderr)
         return 2
-    report, per_frame, _slow = analyze(rows, raw_map, der_map, problems, empty, args)
+    report, per_frame, _slow = analyze(rows, raw_map, der_map, problems,
+                                       empty, args, pass_map)
     text = render_markdown(report, args, args.slow_limit)
     print(text, end="")
     if args.json:
