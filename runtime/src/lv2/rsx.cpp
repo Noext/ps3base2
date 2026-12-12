@@ -72,6 +72,11 @@ struct RsxState {
     bool call_active = false;
     uint32_t call_return = 0;
     uint64_t flips = 0;
+    /* framebudget sonde: compteur vblank atomique (ticks), incremente en
+     * tete du corps de boucle vblank_thread AVANT tout traitement du tick.
+     * Mesure seule: lu par wgpu present_frame pour vb= (delta depuis le
+     * present precedent). Aucun effet sur cadence ni attente. */
+    std::atomic<uint64_t> vb_seq{0};
     std::atomic<uint32_t> last_method{0};
     std::atomic<uint32_t> last_arg{0};
     std::atomic<uint32_t> waiting_addr{0};
@@ -891,6 +896,7 @@ void vblank_thread() {
     while (g_rsx.running) {
         next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
         host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        g_rsx.vb_seq.fetch_add(1, std::memory_order_relaxed);  /* framebudget: tick vblank compte avant traitement */
         {  /* 0.8.172.0 sonde intervalles vblank */
             const auto _now = std::chrono::steady_clock::now();
             const double _dt = std::chrono::duration<double, std::milli>(_now - vb_t0).count();
@@ -948,6 +954,8 @@ uint32_t rsx_address(uint32_t offset, uint32_t loc) { return get_address(offset,
 uint32_t rsx_io_to_ea(uint32_t io) { return io_to_ea(io); }
 
 uint64_t rsx_flip_count() { return std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed); }
+
+uint64_t rsx_vblank_seq() { return g_rsx.vb_seq.load(std::memory_order_relaxed); }
 
 void rsx_status() {
     if (!g_rsx.dma_control) return;

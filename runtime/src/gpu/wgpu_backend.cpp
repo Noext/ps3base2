@@ -67,7 +67,7 @@ void* native_window();
 #include <string>
 #include <vector>
 
-namespace lv2 { uint64_t rsx_flip_count(); }
+namespace lv2 { uint64_t rsx_flip_count(); uint64_t rsx_vblank_seq(); }
 
 namespace gpu {
 namespace wgpu {
@@ -4089,7 +4089,110 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+/* perf/framebudget SONDE ANTI-SPIKE par frame (mesure seule, aucun levier,
+ * aucun changement de comportement ni de rendu). Une ligne par frame relie
+ * slowdraw (par draw) et l'attente vblank : draw_ms totalise les couts CPU
+ * par draw de CETTE frame (2 lectures steady_clock par draw, meme horloge
+ * que slowdraw a84bb3dc), top1/top5 = plus gros draws de la frame,
+ * submit_ms = duree du wgpuQueueSubmit final de present_frame,
+ * wait_ms = residu (total - draw - submit, borne >= 0 : temps passe hors
+ * draw/submit dans l'intervalle present->present, dont l'attente du tick
+ * vblank/flip sur le thread FIFO), vb = ticks vblank depuis le present
+ * precedent (lv2::rsx_vblank_seq), total_ms = intervalle present->present.
+ * Resume par fenetre de 60 frames : frames >26,5/>33,4/>50 ms et parts
+ * moyennes draw vs wait dans celles qui depassent 26,5 ms.
+ * Kill-switch PS3BASE_FRAMEBUDGET=0 (branche par draw/present, lecture
+ * d'env paresseuse au premier draw, comme slowdraw). */
+static bool framebudget_on_cached() { static const bool on = [] { const char* e = std::getenv("PS3BASE_FRAMEBUDGET"); return !e || e[0] != '0'; }(); return on; }
+struct FrameBudgetDrawGuard {
+    static uint64_t* sum_us() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* cnt() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* top1() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* top5buf() { static uint64_t* p = new uint64_t[5](); return p; }
+    std::chrono::steady_clock::time_point t0_;
+    bool on_;
+    explicit FrameBudgetDrawGuard(const DrawInputs& in) : on_(framebudget_on_cached()) {
+        (void)in;
+        if (on_) t0_ = std::chrono::steady_clock::now();
+    }
+    ~FrameBudgetDrawGuard() {
+        if (!on_) return;
+        const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0_).count());
+        /* Fenetre = intervalle entre deux present_frame (le garde present
+         * remet a zero apres journalisation). g_frame_no n'avance que
+         * toutes les ~3 s (bloc presentprof), donc inutilisable ici. */
+        *sum_us() += us; (*cnt())++;
+        if (us > *top1()) *top1() = us;
+        uint64_t* t5 = top5buf();
+        uint32_t worst = 0; for (uint32_t i = 1; i < 5; ++i) if (t5[i] < t5[worst]) worst = i;
+        if (us > t5[worst]) t5[worst] = us;
+    }
+};
+struct FrameBudgetPresentGuard {
+    static bool* init() { static bool* p = new bool(false); return p; }
+    static std::chrono::steady_clock::time_point* last() { static auto* p = new std::chrono::steady_clock::time_point; return p; }
+    static uint64_t* last_vb() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* seq() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over265() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over334() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over50() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* sum_draw_over() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* sum_wait_over() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* sum_total_over() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* win_n() { static uint64_t* p = new uint64_t(0); return p; }
+    std::chrono::steady_clock::time_point t0_;
+    uint64_t submit_us_ = 0;
+    bool on_;
+    FrameBudgetPresentGuard() : on_(framebudget_on_cached()) {
+        if (on_) t0_ = std::chrono::steady_clock::now();
+    }
+    void note_submit(uint64_t us) { submit_us_ = us; }
+    ~FrameBudgetPresentGuard() {
+        if (!on_) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!*init()) { *init() = true; *last() = now; *last_vb() = lv2::rsx_vblank_seq(); return; }
+        const uint64_t total_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now - *last()).count());
+        const uint64_t draw_us = *FrameBudgetDrawGuard::sum_us();
+        const uint64_t submit_us = submit_us_;
+        const uint64_t accounted = draw_us + submit_us;
+        const uint64_t wait_us = total_us > accounted ? total_us - accounted : 0;
+        const uint64_t top1_us = *FrameBudgetDrawGuard::top1();
+        uint64_t top5_us = 0; for (int i = 0; i < 5; ++i) top5_us += FrameBudgetDrawGuard::top5buf()[i];
+        const uint64_t draws = *FrameBudgetDrawGuard::cnt();
+        const uint64_t f = (*seq())++;
+        const uint64_t vb_now = lv2::rsx_vblank_seq();
+        const uint64_t vb = vb_now >= *last_vb() ? vb_now - *last_vb() : 0;
+        LOG_INFO("wgpu", "framebudget: f=%llu draws=%llu draw_ms=%.3f top1_ms=%.3f top5_ms=%.3f submit_ms=%.3f wait_ms=%.3f vb=%llu total_ms=%.3f",
+                 (unsigned long long)f, (unsigned long long)draws,
+                 double(draw_us) / 1000.0, double(top1_us) / 1000.0, double(top5_us) / 1000.0,
+                 double(submit_us) / 1000.0, double(wait_us) / 1000.0,
+                 (unsigned long long)vb, double(total_us) / 1000.0);
+        /* Seuils en us exacts : >26,5 / >33,4 / >50 ms sur total (pas d'arrondi). */
+        if (total_us > 26500) {
+            (*over265())++;
+            *sum_draw_over() += draw_us; *sum_wait_over() += wait_us; *sum_total_over() += total_us;
+        }
+        if (total_us > 33400) (*over334())++;
+        if (total_us > 50000) (*over50())++;
+        (*win_n())++;
+        if (*win_n() >= 60) {
+            const uint64_t n_over = *over265();
+            const double pct_draw = (n_over && *sum_total_over()) ? 100.0 * double(*sum_draw_over()) / double(*sum_total_over()) : 0.0;
+            const double pct_wait = (n_over && *sum_total_over()) ? 100.0 * double(*sum_wait_over()) / double(*sum_total_over()) : 0.0;
+            LOG_INFO("wgpu", "framebudget-win: frames=60 over265=%llu over334=%llu over50=%llu over265_part draw=%.1f%% wait=%.1f%% submit=%.1f%% (moyennes sur les frames >26,5 ms)",
+                     (unsigned long long)n_over, (unsigned long long)*over334(), (unsigned long long)*over50(),
+                     pct_draw, pct_wait, 100.0 - pct_draw - pct_wait);
+            *over265() = 0; *over334() = 0; *over50() = 0;
+            *sum_draw_over() = 0; *sum_wait_over() = 0; *sum_total_over() = 0; *win_n() = 0;
+        }
+        *last() = now; *last_vb() = vb_now;
+        *FrameBudgetDrawGuard::sum_us() = 0; *FrameBudgetDrawGuard::cnt() = 0; *FrameBudgetDrawGuard::top1() = 0;
+        for (int i = 0; i < 5; ++i) FrameBudgetDrawGuard::top5buf()[i] = 0;
+    }
+};
+
 void draw(const DrawInputs& in) {
+    FrameBudgetDrawGuard _fb(in);
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
@@ -5000,6 +5103,7 @@ void pipeplan_tick() {
 }
 
 void present_frame() {
+    FrameBudgetPresentGuard _fbp;
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
@@ -5042,7 +5146,9 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
-            { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            { const auto _fb_t0 = framebudget_on_cached() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+              if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb);
+              if (framebudget_on_cached()) _fbp.note_submit(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _fb_t0).count())); }  /* 0.8.151.0 + framebudget horloge submit */
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
