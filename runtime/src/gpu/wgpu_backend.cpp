@@ -1142,15 +1142,22 @@ void pipeplan_add(const Device::PipeKey& k) {
 
 void pipeplan_save() {
     if (!g_pipeplan_dirty || g_pipeplan.empty()) return;
-    std::FILE* f = std::fopen("shader_cache/wgpu-pipeplan.bin", "wb");
+    /* tmp + rename : une console tuee au milieu d'un "wb" laisserait un fichier
+     * tronque, donc rejete en bloc au chargement -- exactement l'evenement que
+     * cette ecriture doit survivre. */
+    const char* kTmp = "shader_cache/wgpu-pipeplan.tmp";
+    const char* kBin = "shader_cache/wgpu-pipeplan.bin";
+    std::FILE* f = std::fopen(kTmp, "wb");
     if (!f) return;
     const uint32_t n = uint32_t(g_pipeplan.size());
     const uint32_t rec = sizeof(Device::PipeKey);
-    std::fwrite("PPK2", 1, 4, f);
-    std::fwrite(&n, sizeof n, 1, f);
-    std::fwrite(&rec, sizeof rec, 1, f);
-    std::fwrite(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
-    std::fclose(f);
+    bool ok = std::fwrite("PPK2", 1, 4, f) == 4 &&
+              std::fwrite(&n, sizeof n, 1, f) == 1 &&
+              std::fwrite(&rec, sizeof rec, 1, f) == 1 &&
+              std::fwrite(g_pipeplan.data(), sizeof(Device::PipeKey), n, f) == n;
+    ok = (std::fclose(f) == 0) && ok;
+    if (!ok) { std::remove(kTmp); return; }
+    if (std::rename(kTmp, kBin) != 0) { std::remove(kTmp); return; }
     g_pipeplan_dirty = false;
     LOG_INFO("wgpu", "pipeplan: %u keys written for the next run", n);
 }
@@ -1190,7 +1197,7 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
         if (p.vs != vs_hash || p.fs != fs_hash) continue;
         if (g.pipelines.count(p)) continue;
         bool dup = false;
-        for (size_t i = g_pending_at; i < g_pending.size() && !dup; ++i)
+        for (size_t i = 0; i < g_pending.size() && !dup; ++i)
             if (g_pending[i] == p) dup = true;
         if (dup) continue;
         g_pending.push_back(p);
@@ -1211,7 +1218,7 @@ bool precreate_drain_one() {
     static thread_local bool warming = false;
     if (warming) return false;
     while (g_pending_at < g_pending.size()) {
-        const Device::PipeKey p = g_pending[g_pending_at++];
+        const Device::PipeKey p = g_pending[g_pending_at];   /* consomme plus bas */
         if (g.pipelines.count(p)) continue;
         auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
         if (vw == g_vs_words.end() || fw == g_fs_words.end()) continue;
@@ -1230,13 +1237,21 @@ bool precreate_drain_one() {
         x.depth_compare = p.depth_compare;
         x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
         x.vertex_inputs = p.inputs;
-        const uint32_t sc = g.bound_color_format, sd = g.bound_depth_format;
-        g.bound_color_format = 0; g.bound_depth_format = 0;
+        /* Restauration garantie meme si pipeline_for leve : sinon les formats
+         * de la passe resteraient a zero et toutes les cles suivantes seraient
+         * construites avec les mauvais. */
+        struct BoundGuard {
+            uint32_t c, d;
+            BoundGuard() : c(g.bound_color_format), d(g.bound_depth_format) {
+                g.bound_color_format = 0; g.bound_depth_format = 0;
+            }
+            ~BoundGuard() { g.bound_color_format = c; g.bound_depth_format = d; }
+        } guard;
         warming = true;
         const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
         pipeline_for(x);
         warming = false;
-        g.bound_color_format = sc; g.bound_depth_format = sd;
+        ++g_pending_at;   /* consommee : une seule tentative par cle */
         const uint32_t made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - before);
         if (made)
             LOG_INFO("wgpu", "pipeplan: 1 planned pipeline pre-created at present for vp %016llx fp %016llx",
@@ -4994,17 +5009,17 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * across frames. Copying the target into the swapchain image (instead of
  * rendering into it) keeps one code path for both: the same texture a capture
  * reads is the one a monitor sees. */
+/* Appele par les deux appelants de present_frame, APRES son retour : la passe
+ * est fermee et le chronometre de present est arrete. Une cle du plan par
+ * present, jamais une grappe. */
+void precreate_tick() {
+    precreate_drain_one();
+    if (g_pipeplan_dirty) pipeplan_save();
+}
+
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
-    /* Une cle du plan par present : le cout de compilation des cles deja vues
-     * sort des trames qui les demandent. pipeline_for reste le chemin pour une
-     * cle jamais vue. */
-    precreate_drain_one();
-    /* Le plan est ecrit au present, donc jamais perdu a la fin : la console tue
-     * le processus, ou aucun destructeur ne tourne. pipeplan_save sort
-     * immediatement quand rien n'est nouveau -- un booléen par trame. */
-    if (g_pipeplan_dirty) pipeplan_save();
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
         const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;

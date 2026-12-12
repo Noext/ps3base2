@@ -5666,6 +5666,7 @@ bool present(uint32_t buffer_id) {
         /* Close the frame once, here: presentation and capture then read the
          * SAME submitted frame instead of two different moments. */
         wgpu::present_frame();
+        wgpu::precreate_tick();
         static const long every_w = std::getenv("PS3BASE_WGPU_DUMP")
                                           ? std::atol(std::getenv("PS3BASE_WGPU_DUMP"))
                                           : 0;

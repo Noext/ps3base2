@@ -1350,7 +1350,7 @@ void flip(uint32_t id) {
                 }
             }
         }
-        if (gpu::wgpu::device_ready()) gpu::wgpu::present_frame();
+        if (gpu::wgpu::device_ready()) { gpu::wgpu::present_frame(); gpu::wgpu::precreate_tick(); }
         return;
     }
     /* The id is read from guest memory when the low nibble does not name a
