@@ -261,7 +261,7 @@ DLL optimisée a été **rejetée** ; `c36ba73b` restaurée sur le partage
 | Monde atteint (draws > 1 M, flips > 2 000) | oui (1,22 M / 2 821) | **non** |
 | draws | 5 000 → 1 220 000 (entrée) ; 1 620 000/60 s | 5 000 → 11 663 en 308 s |
 | draws/frame | ~1 080 (1 620 000 / 1 500 flips) | **6** |
-| FPS avg | **26,05** (22,68 / 29,27 ; fenêtre 107,8–167,8 s) | **6,4** |
+| FPS avg | **26,37** (24,41 / 29,27 ; fenêtre 112,8–169,8 s) | **6,4** |
 | SPIKE > 500 ms / gels > 500 ms | 0 / 0 (pire frame 171,5 ms) | sans objet (monde non atteint) |
 | pipelines / pré-création | — | 0 pipeline créé après 23 s ; plan vide ; 0 pré-création |
 | mouvement pixels t0→t30 / t30→t60 | **66,84 % / 9,77 %** (70,11 % +0,9/+16,3 s) | sans objet (pas de monde) |
