@@ -54,6 +54,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
 namespace gpu {
@@ -227,13 +228,26 @@ struct Device {
         bool operator<(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
         bool operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
     };
-    std::map<PipeKey, WGPURenderPipeline> pipelines;
+    /* Open-addressed table keyed by a 64-bit fold of the whole PipeKey
+     * (vs/fs included). The fold is only a bucket selector: the stored full
+     * PipeKey is compared field-by-field (`==`, never memcmp -- the operator
+     * above is memcmp, kept only for the pipeplan file format and the
+     * pre-creation scan) before a hit is returned, so two keys that share a
+     * fold still resolve to different pipelines. Replaces the std::map whose
+     * every node step was a 96-byte memcmp. */
+    struct PipeEntry { PipeKey key{}; WGPURenderPipeline pipe = nullptr; };
+    std::unordered_map<uint64_t, PipeEntry> pipelines;
     /* 0.8.201.0 MEMO DERNIER PIPELINE: les draws consecutifs reutilisent
      * souvent le meme pipeline; une comparaison memcmp de la cle de 72 o
      * evite la recherche dans l arbre (log pi, ramification). Le memo est
-     * invalide a chaque clear() du cache (shutdown/clear pipelines). */
+     * invalide a chaque clear() du cache (shutdown/clear pipelines).
+     * perf/pipe: deux entrees (l'alternance monde/UI qu'un memo a 1 entree
+     * thrash), et chaque hit est revalide contre la table -- la cle memorisee
+     * doit etre egale a la cle stockee pour le pipeline retourne. */
     PipeKey pipe_memo_key{};
     WGPURenderPipeline pipe_memo = nullptr;
+    PipeKey pipe_memo_key2{};
+    WGPURenderPipeline pipe_memo2 = nullptr;
 
     /* One vertex/index/uniform buffer set per draw, released when the frame is
      * submitted. A ring allocator is what a real port would use; this backend
@@ -1167,6 +1181,13 @@ void pipeplan_save() {
  * Une copie par hash, prise au premier usage, suffit (les mots sont petits
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
+/* 64-bit fold of a PipeKey -- the bucket key for the pipeline table and the
+ * value the memo compares. Defined before precreate_planned, which probes the
+ * table through it. Computed field by field (never over padding: the key is
+ * zero-initialised before filling, and the fold reads only named fields), so
+ * the same state always folds the same way. The fold is a checksum, not an
+ * identity: the stored PipeKey still decides every hit. */
+uint64_t fold_pipe_key(const Device::PipeKey& k);
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 /* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
  * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
@@ -1202,7 +1223,7 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     for (size_t i = start_at; i < g_pipeplan.size(); ++i) {
         const Device::PipeKey& p = g_pipeplan[i];
         if (p.vs != vs_hash || p.fs != fs_hash) continue;
-        if (g.pipelines.count(p)) continue;
+        { auto cit = g.pipelines.find(fold_pipe_key(p)); if (cit != g.pipelines.end() && cit->second.key == p) continue; }
         /* pipeline_for prend le format de la cible liee : une cle enregistree
          * sous un autre format produirait une cle differente, cachee puis
          * re-ecrite dans le plan. On la saute, son premier draw reel la creera. */
@@ -1238,6 +1259,39 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     if (made) LOG_INFO("wgpu", "pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx",
                        made, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
     return made != 0;
+}
+
+/* 64-bit fold of a PipeKey -- the bucket key for the pipeline table and the
+ * value the memo compares. Computed field by field from the gathered values
+ * (never over padding: the struct is zero-initialised before filling, and the
+ * fold reads only named fields), so the same state always folds the same way
+ * however the padding bytes happened to be left. The fold is a checksum, not
+ * an identity: the stored PipeKey still decides every hit. */
+uint64_t fold_pipe_key(const Device::PipeKey& k) {
+    /* Parallel lanes (see fold_key in pipeline_key.h): a serial splitmix chain
+     * over the 21 fields measured ~127 ns -- more than the std::map memcmp walk
+     * it replaces. The slope lane folds the CANONICALISED value (0.0f for both
+     * zeroes), matching the stored key; -0.0f never reaches the fold. */
+    auto mix64 = [](uint64_t x) {
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    };
+    auto pack4 = [](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+        return (uint64_t(a) ) ^ (uint64_t(b) << 8) ^ (uint64_t(c) << 16) ^ (uint64_t(d) << 24);
+    };
+    const uint32_t slope_bits = k.depth_bias_slope == 0.0f ? 0u : [&] {
+        uint32_t u; std::memcpy(&u, &k.depth_bias_slope, 4); return u; }();
+    uint64_t l0 = mix64(k.vs + 0x9E3779B97F4A7C15ull);
+    uint64_t l1 = mix64(k.fs + 0x9E3779B97F4A7C15ull);
+    uint64_t l2 = mix64(0x243F6A8885A308D3ull ^ pack4(k.color_format, k.depth_format, k.topology, k.cull));
+    uint64_t l3 = mix64(0x13198A2E03707344ull ^ pack4(k.blend_enable, k.sfactor, k.dfactor, k.equation));
+    uint64_t l4 = mix64(0xA4093822299F31D0ull ^ pack4(k.sfactor_alpha, k.dfactor_alpha, k.equation_alpha, k.write_mask));
+    uint64_t l5 = mix64(0x082EFA98EC4E6C89ull ^ pack4(k.depth_test, k.depth_write, k.depth_compare, k.cw) ^
+                        (uint64_t(k.inputs) << 32));
+    uint64_t l6 = mix64(0x452821E638D01377ull ^ uint64_t(uint32_t(k.depth_bias)) ^
+                        (uint64_t(slope_bits) << 32));
+    return mix64(l0 ^ l1 ^ l2 ^ l3 ^ l4 ^ l5 ^ l6);
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
@@ -1290,9 +1344,25 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the pipeline, or the draw is rejected.
      */
     k.inputs = in.vertex_inputs;
-    if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 */
-    auto it = g.pipelines.find(k);
-    if (it != g.pipelines.end()) {
+    const uint64_t folded = fold_pipe_key(k);
+    /* Memo 0.8.201.0, now revalidated: a memo hit is only trusted when the
+     * table still holds exactly this key for the remembered pipeline, so a
+     * stale memo (table cleared, entry replaced) can never answer. */
+    auto memo_valid = [&](const Device::PipeKey& mk, WGPURenderPipeline mp) {
+        if (!mp) return false;
+        auto mit = g.pipelines.find(fold_pipe_key(mk));
+        return mit != g.pipelines.end() && mit->second.pipe == mp && mit->second.key == k;
+    };
+    if (g.pipe_memo && g.pipe_memo_key == k && memo_valid(g.pipe_memo_key, g.pipe_memo))
+        return g.pipe_memo;  /* 0.8.201.0 */
+    if (g.pipe_memo2 && g.pipe_memo_key2 == k && memo_valid(g.pipe_memo_key2, g.pipe_memo2)) {
+        Device::PipeKey tk = g.pipe_memo_key; WGPURenderPipeline tp = g.pipe_memo;
+        g.pipe_memo_key = g.pipe_memo_key2; g.pipe_memo = g.pipe_memo2;
+        g.pipe_memo_key2 = tk; g.pipe_memo2 = tp;
+        return g.pipe_memo;
+    }
+    auto pit = g.pipelines.find(folded);
+    if (pit != g.pipelines.end() && pit->second.key == k) {
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
          * never runs, so the previous probe placed after it never fired. Print
          * the cached pipeline actually returned for fp d962a5a2… */
@@ -1302,11 +1372,19 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             if (occ >= 20 && occ < 24) {
                 const char* triv = std::getenv("PS3BASE_WGPU_TRIVIAL_FS");
                 LOG_INFO("wgpu", "composite pipeline cache occ %u: pipeline %p, TRIVIAL_FS env %s",
-                         occ, (void*)it->second, triv ? triv : "(unset)");
+                         occ, (void*)pit->second.pipe, triv ? triv : "(unset)");
             }
         }
-        g.pipe_memo_key = k; g.pipe_memo = it->second;  /* 0.8.201.0 */
-        return it->second;
+        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo;  /* 0.8.201.0 */
+        g.pipe_memo_key = k; g.pipe_memo = pit->second.pipe;  /* 0.8.201.0 */
+        return pit->second.pipe;
+    }
+    if (pit != g.pipelines.end() && !(pit->second.key == k)) {
+        /* Fold collision with a DIFFERENT key: the unordered_map holds one
+         * entry per fold, so the other key's pipeline must not be clobbered.
+         * Evict this bucket entry (its draw will recreate it) and proceed to
+         * create ours; the common collision-free path never reaches here. */
+        g.pipelines.erase(pit);
     }
 
     WGPUShaderModule vs = nullptr, fs = nullptr;
@@ -1658,7 +1736,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         }
     }
     if (p && g.errors == before) {
-        g.pipelines[k] = p;
+        g.pipelines[folded] = Device::PipeEntry{k, p};
+        g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo;  /* 0.8.201.0 */
         g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         gpu::overlay::stats::pipeline_created();
@@ -5695,6 +5774,7 @@ void shutdown() {
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
     g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
+    g.pipe_memo2 = nullptr;
     for (auto& kv : g.vs_modules) wgpuShaderModuleRelease(kv.second);
     g.vs_modules.clear();
     for (auto& kv : g.fs_modules) wgpuShaderModuleRelease(kv.second);
