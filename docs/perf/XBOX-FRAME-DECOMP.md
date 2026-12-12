@@ -115,11 +115,11 @@ Session mesurée le 12/12 (13:10–13:13), DLL `probe-critpath-ledger` (md5
 
 | mesure | valeur mesurée |
 |---|---|
-| PPU — attente RenderQueue | **0 attente LV2 bloquante (profondeur 0)** ; 356 604 `usleep` 130 µs = **46,4 s cumulés sur 57 s (82 %)** ; dans la fenêtre, 757 appels ×500×130 µs ≈ **49 s/62 s (79 %)** |
-| PPU — usleep/flip | le PPU ne bloque pas sur un verrou : il dort/spinne sur la RenderQueue ; 0 attente de flip chronométrée séparément |
+| PPU — attente RenderQueue | **0 `EV_WAIT` de profondeur 0 enregistré** ; blocage réel mesuré dans `critpath.bin` (fenêtre de marche 62 s) : thread `RenderQueue` en `usleep` `lr 0x57268` **71,6 % du temps (34,73 ms/trame)**, 52 983 appels, moy. 838 µs ; estimation par échantillonnage du log (757 appels ×500×130 µs ≈ 49 s/62 s, 79 % ; sur 57 s : 82 %) surestime parce qu'elle suppose 130 µs/appel au lieu de ~838 µs réels |
+| PPU — usleep/flip | thread `RenderQueue` : usleep `lr 0x57268` **34,73 ms/trame (71,6 %)** ; flip : médiane **46,52 ms**, paliers 2 vb 359 / 3 vb 790 / ≥4 vb 129 (1 278 intervalles) sur la fenêtre de marche |
 | SPU — jobs busy | **0 EV_JOB enregistré** : le travail SPU n'est pas instrumenté par critpath (HLE/natif), non mesurable ; non critique (RSX occupé 80 %) |
 | Renderer — `draw()` / mirror | **31,2 ms** / **19,9 µs/draw** avec la sonde (référence 23,5 ms / 16–17 µs ; overhead timers ≈+15 %) |
-| Frame | **21,4 fps / 46,7 ms** avec la sonde (référence 26,37 fps / 37,9 ms) |
+| Frame | **20,63 fps / 48,48 ms** sur la fenêtre de marche (`critpath.bin`, 1 278 intervalles flip, médiane 46,52 ms) avec la sonde ; 21,4 fps/46,7 ms par le compteur flip du log (référence 26,37 fps / 37,9 ms) |
 
 **Ventilation du mirror (lignes `ledger`, fenêtre de marche).** `bind_for`
 **5 µs/draw** (uniform 2,15, units 3,10, cache 0, set 0) ; `drawprof` : pipeline
@@ -127,10 +127,17 @@ Session mesurée le 12/12 (13:10–13:13), DLL `probe-critpath-ledger` (md5
 mirror de 16–17 µs est donc dominé par `bind_for` (uniform + unités) et le
 bind/draw de queue, **pas** par le pipeline ni l'index.
 
-**Conclusion.** Le PPU n'est pas le chemin critique : il n'a aucune attente LV2
-bloquante et passe 82–86 % de la marche à attendre la RenderQueue. Le SPU n'est
-pas instrumentable avec cette sonde et n'est pas critique. Le chemin critique
-reste le **thread RSX, étape mirror** (16–17 µs/draw, 44 % de la trame).
+**Conclusion.** Le PPU n'est pas le chemin critique : il n'a aucun `EV_WAIT`
+de profondeur 0 enregistré et passe 71,6 % de la fenêtre de marche à attendre
+la RenderQueue (34,73 ms/trame), c'est-à-dire à attendre le RSX. Le SPU n'est
+pas instrumentable avec cette sonde (0 `EV_JOB` sur 373 225 événements) et
+n'est pas critique. Le chemin critique reste le **thread RSX, étape mirror**
+(16–17 µs/draw en référence, 19,9 µs/draw avec la sonde, 44 % de la trame de
+référence). Cohérence : la frame sonde (48,48 ms) suit
+`ceil((31,2+6,3)/16,68)×16,68` = 50,0 ms (palier 3 vblanks dominant : 790/1 278
+intervalles), contre 38,3 ms en référence (draw 23,5 ms, palier 2 vblanks) —
+l'écart vient du surcoût d'instrumentation, pas d'un déplacement du chemin
+critique.
 
 **Procédure (faite).** DLL de sonde `probe-critpath-ledger` (base `c36ba73b`,
 critpath armé + sentinelle `LocalState\ledger` → `PS3BASE_LEDGER_PROBE=1`),
