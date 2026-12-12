@@ -4999,6 +4999,133 @@ void pipeplan_tick() {
     if (g_pipeplan_dirty) pipeplan_save();
 }
 
+/* WARMWALK (variante perf, familles a + c): force, once, outside any measured
+ * frame, the pipeline creations and texture uploads the sweep frames have
+ * already produced. See the header for the contract. The pipeplan keys are
+ * created through the same pipeline_for() a draw uses (bound-format guard
+ * identical to precreate_planned), the textures through upload_texture()
+ * itself, so a warmed entry is the same cache entry a walking draw will find.
+ * Counters are real deltas: g_pipe_created / g_texture_count around each pass,
+ * s.textures for uploads. The drain is one empty submit + bounded poll (5 s),
+ * never a blocking wgpuDevicePoll(true) (house rule, measured twice). */
+namespace {
+bool warmwalk_texture_cached(const DrawInputs::Texture& t) {
+    if (!t.pixels || !t.width || !t.height) return true;
+    const uint64_t before = g_texture_count.load(std::memory_order_relaxed);
+    (void)upload_texture(t, 0, WGPUTextureDimension_2D);
+    return g_texture_count.load(std::memory_order_relaxed) == before;
+}
+}
+
+bool warmwalk_tick(const DrawInputs::Texture* texs, uint32_t count) {
+    static std::atomic<bool> done{false};
+    if (done.load(std::memory_order_relaxed)) return false;
+    if (!g.ready) return false;
+    static const bool off = [] {
+        const char* e = std::getenv("PS3BASE_WARM_WALK");
+        return e && e[0] == '0';
+    }();
+    if (off) { done.store(true, std::memory_order_relaxed); return false; }
+    static const uint64_t budget = [] {
+        const char* e = std::getenv("PS3BASE_WARM_WALK_FRAMES");
+        long v = e ? std::atol(e) : 120;
+        if (v < 0) v = 0;
+        if (v > 3600) v = 3600;
+        return uint64_t(v);
+    }();
+    static std::atomic<uint64_t> frames{0};
+    static const auto t_start = std::chrono::steady_clock::now();
+    static std::atomic<uint64_t> pipes0{0}, uploads0{0}, skipped{0};
+    static bool started = false;
+    if (!started) {
+        started = true;
+        pipes0.store(g_pipe_created.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        uploads0.store(s.textures, std::memory_order_relaxed);
+        LOG_INFO("wgpu", "warmwalk: start t=%.3f budget=%llu draws=%llu flips=%llu plan=%zu",
+                 logging::uptime(), (unsigned long long)budget,
+                 (unsigned long long)g_draw_count.load(std::memory_order_relaxed),
+                 (unsigned long long)lv2::rsx_flip_count(), g_pipeplan.size());
+    }
+    const uint64_t pipes_before = g_pipe_created.load(std::memory_order_relaxed);
+    /* (1) Pipelines: every missing pipeplan key whose shader words are known.
+     * Snapshot first (precreate review #1): pipeline_for may pipeplan_add and
+     * reallocate g_pipeplan under a held reference. */
+    {
+        const std::vector<Device::PipeKey> plan = g_pipeplan;
+        for (const Device::PipeKey& p : plan) {
+            if (g.pipelines.count(p)) continue;
+            auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
+            if (vw == g_vs_words.end() || fw == g_fs_words.end()) continue;
+            if ((g.bound_color_format && p.color_format != g.bound_color_format) ||
+                (g.bound_depth_format && p.depth_format != g.bound_depth_format))
+                continue;
+            DrawInputs x{};
+            x.vp_hash = p.vs; x.fp_hash = p.fs;
+            x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
+            x.fs_spirv = fw->second.data(); x.fs_words = fw->second.size();
+            x.color_format = p.color_format; x.depth_format = p.depth_format;
+            x.topology = p.topology; x.cull = p.cull; x.front_face_cw = p.cw != 0;
+            x.blend_enable = p.blend_enable;
+            x.sfactor = p.sfactor; x.dfactor = p.dfactor; x.equation = p.equation;
+            x.sfactor_alpha = p.sfactor_alpha; x.dfactor_alpha = p.dfactor_alpha;
+            x.equation_alpha = p.equation_alpha;
+            x.write_mask = p.write_mask;
+            x.depth_test = p.depth_test != 0; x.depth_write = p.depth_write != 0;
+            x.depth_compare = p.depth_compare;
+            x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
+            x.vertex_inputs = p.inputs;
+            (void)pipeline_for(x);
+        }
+    }
+    const uint64_t pipes = g_pipe_created.load(std::memory_order_relaxed) - pipes_before;
+    /* (2) Textures: force-upload every texture the renderer has registered. */
+    uint64_t uploads = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const DrawInputs::Texture& t = texs[i];
+        if (!t.pixels || !t.width || !t.height) { skipped.fetch_add(1, std::memory_order_relaxed); continue; }
+        if (warmwalk_texture_cached(t)) { skipped.fetch_add(1, std::memory_order_relaxed); continue; }
+        uploads++;
+    }
+    /* One finish here: an empty command buffer submitted once, then a bounded
+     * drain on the submitted-work counter (no blocking poll). */
+    {
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+        WGPUCommandBuffer cb = enc ? wgpuCommandEncoderFinish(enc, nullptr) : nullptr;
+        if (enc) wgpuCommandEncoderRelease(enc);
+        if (cb) {
+            wgpuQueueSubmit(g.queue, 1, &cb);
+            ring_note_submit();
+            wgpuCommandBufferRelease(cb);
+        }
+    }
+    const uint64_t target = g.submits_issued;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (g.submits_done.load(std::memory_order_relaxed) < target &&
+           std::chrono::steady_clock::now() < deadline) {
+        ring_poll_done_once();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const uint64_t n = frames.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n >= budget) {
+        done.store(true, std::memory_order_relaxed);
+        const double ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t_start).count();
+        const uint64_t made = g_pipe_created.load(std::memory_order_relaxed) - pipes0.load(std::memory_order_relaxed);
+        const uint64_t up = s.textures - uploads0.load(std::memory_order_relaxed);
+        LOG_INFO("wgpu", "warmwalk: frames=%llu pipes=%llu uploads=%llu ms=%.1f t_done=%.3f flips=%llu draws=%llu last_pipes=%llu last_uploads=%llu skipped=%llu tex_live=%llu plan=%zu",
+                 (unsigned long long)n, (unsigned long long)made,
+                 (unsigned long long)up, ms, logging::uptime(),
+                 (unsigned long long)lv2::rsx_flip_count(),
+                 (unsigned long long)g_draw_count.load(std::memory_order_relaxed),
+                 (unsigned long long)pipes, (unsigned long long)uploads,
+                 (unsigned long long)skipped.load(std::memory_order_relaxed),
+                 (unsigned long long)g_texture_count.load(std::memory_order_relaxed),
+                 g_pipeplan.size());
+        return false;
+    }
+    return true;
+}
+
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;

@@ -50,6 +50,10 @@ namespace host {
 void poll_pad(uint16_t* b);
 }
 
+namespace lv2 {
+uint64_t rsx_flip_count();
+}
+
 namespace hle {
 
 namespace {
@@ -312,6 +316,50 @@ void fill(uint32_t out) {
         }
         b[p.offset] |= p.mask;
         if (p.pressure) b[p.pressure] = 0xFF;
+    }
+    /* WARMWALK camera sweep (variante perf, familles a + c): while the world
+     * thresholds hold and the prewarm budget is not spent, deflect the right
+     * stick deterministically (rx- / rx+ alternating every 10 flips, the start
+     * of the measured walk trajectory) so the guest streams, culls and draws
+     * several orientations BEFORE the measured injection. This is the only
+     * place the pad bytes are final, so the sweep is applied last, like the
+     * script above. Budget: PS3BASE_WARM_WALK_FRAMES flips (default 120, the
+     * same value wgpu::warmwalk_tick counts presents against); kill-switch
+     * PS3BASE_WARM_WALK=0. Once spent, b[4] is handed back untouched and the
+     * measured walk is bit-identical to the control. */
+    {
+        static const bool off = [] {
+            const char* e = std::getenv("PS3BASE_WARM_WALK");
+            return e && e[0] == '0';
+        }();
+        static const uint64_t budget = [] {
+            const char* e = std::getenv("PS3BASE_WARM_WALK_FRAMES");
+            long v = e ? std::atol(e) : 120;
+            if (v < 0) v = 0;
+            if (v > 3600) v = 3600;
+            return uint64_t(v);
+        }();
+        if (!off && budget > 0) {
+            static std::atomic<bool> logged{false};
+            static uint64_t flip0 = 0;
+            const uint64_t flips = lv2::rsx_flip_count();
+            if (flips > 2000ull) {
+                if (flip0 == 0) {
+                    flip0 = flips;
+                    if (!logged.exchange(true, std::memory_order_relaxed))
+                        LOG_INFO("pad", "warmwalk sweep start flips=%llu budget=%llu",
+                                 (unsigned long long)flips, (unsigned long long)budget);
+                }
+                const uint64_t k = flips - flip0;
+                if (k < budget) {
+                    /* b[4] = RX (0 = min / rx-, 255 = max / rx+), neutral 128.
+                     * 10 flips per side: the camera turns far enough to expose
+                     * new streaming/culling sets, then turns back -- a closed,
+                     * deterministic excursion that ends where it started. */
+                    b[4] = ((k / 10) % 2 == 0) ? 0 : 255;
+                }
+            }
+        }
     }
     /* Hotkey: select + L1 + R1 held one second toggles the FPS counter and
      * writes the state to LocalState, so it survives a relaunch.

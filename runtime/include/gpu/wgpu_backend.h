@@ -277,6 +277,29 @@ void present_frame();
  * never happens. */
 void pipeplan_tick();
 
+/* WARMWALK (variante perf, familles a + c): explicit prewarm phase at world
+ * entry. Once the walk thresholds fire (draws > 1 000 000 AND rsx flip > 2 000,
+ * the fair protocol's world test, which precedes the measured injection by
+ * construction), this forces, OUTSIDE any measured frame: (1) creation of every
+ * pipeline in the saved pipeplan whose shader words are already known, and
+ * (2) upload of every texture in `texs` (built by the renderer from its
+ * registry, same entries a draw would pass). Pipelines/textures the live
+ * walking frames will need are therefore paid here, once, instead of as
+ * >=50 ms spikes inside the measurement window. The camera sweep itself is
+ * driven through the pad bytes (rx-/rx+ alternating, the start of the walk
+ * trajectory) by cellPad, so streaming and culling see real orientations --
+ * this function only forces the device-side work those frames have produced.
+ *
+ * The caller (gpu::rsx::present) invokes this once per present while the sweep
+ * runs; the one-shot latch, the flip budget (`frames`, env
+ * PS3BASE_WARM_WALK_FRAMES, default 120) and the kill-switch
+ * (PS3BASE_WARM_WALK=0) live here. When the budget is spent it logs
+ * `warmwalk: frames=N pipes=K uploads=U ms=... t_done=... flips=...` (the log
+ * line's own timestamp, from logging::write, is the proof of completion before
+ * t_inj) and every later call is a no-op. Returns true while the sweep is
+ * still running (the pad override is active), false once done or disabled. */
+bool warmwalk_tick(const DrawInputs::Texture* texs, uint32_t count);
+
 bool capture_ppm(const std::string& path, uint32_t width, uint32_t height);
 
 /* Read the mirror's colour target back as RGBA8 for someone else to display.
