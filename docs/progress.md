@@ -1892,3 +1892,14 @@ les attributs dans la couleur : un mauvais stride/offset changerait le FNV.
 Non mesuré : le chemin Xbox/D3D12 (même code, autre backend wgpu) — à rejouer
 sur console ; le run jeu complet du miroir (le backend est Windows/UWP à
 cette base, les chiffres ci-dessus sont l'encodage wgpu-native, pas le titre).
+## perf/uniform — constantes par draw mesurées en ns (04734e67)
+
+- `t_bf_uniform_us` (handover : 0 us / 11 890 053 appels) est un
+  artefact de troncature µs par appel ; la sonde ns
+  `PS3BASE_UNIFORM_PROBE` mesure 2,35-3,00 us/draw reels
+  (reserve 0,10, copie stage 2,15-2,73), banc perf_mirror Harbor RADV.
+- `StageU` manuel sans zero-fill des trous d'alignement (actif) ;
+  reutilisation de slot `PS3BASE_UNIFORM_REUSE` gatee, defaut OFF :
+  +1,5 us/draw si contenu identique, -2,3 si variable (0 hit).
+  Preuve : readback FNV identique `b8d44cde73ae5ce5` dans les 5
+  variantes A/B, skipped=0. Voir docs/perf-uniform.md.

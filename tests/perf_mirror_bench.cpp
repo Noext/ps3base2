@@ -226,11 +226,23 @@ static DrawInputs make_draw(uint32_t seed, uint32_t i, bool unique_shaders,
     d.base_vertex = 0;
     /* Uniforms : tailles reelles du renderer (rsx_renderer.cpp:4315-4322) :
      * 0 = g_vp_constants (468*4 floats = 7488 o), 1 = VertexState (64 o),
-     * 2 = lits (variable, ici 0..511 octets), 3 = FragmentState (112 o). */
+     * 2 = lits (variable, ici 0..511 octets), 3 = FragmentState (112 o).
+     * perf/uniform: mode de contenu (UNIFORM_CONTENT env, lu une fois):
+     *   varying (defaut): chaque draw a son contenu (octet = f(b,i,k)) --
+     *     le chemin actuel, ou la reutilisation ne peut jamais frapper;
+     *   identical: les 4 blocs sont byte-identiques a chaque draw du lot
+     *     (VP/FS constants par trame, comme le renderer quand rien ne
+     *     bouge) -- la reutilisation de slot doit frapper a 100%. */
+    static const int ucontent = [] { const char* e = std::getenv("UNIFORM_CONTENT"); return (e && std::strcmp(e, "identical") == 0) ? 1 : 0; }();
     const uint32_t usize[4] = {468u * 4u * 4u, 64u, uint32_t(splitmix(rng) % 128u) * 4u + 16u, 112u};
     for (uint32_t b = 0; b < 4; ++b) {
         std::vector<uint8_t>& u = lot.uni[lot.uni.size() - 4 + b];
-        u.assign(usize[b], uint8_t(b * 37 + i));
+        if (ucontent == 1) {
+            u.assign(usize[b], uint8_t(0xA0u + b));
+        } else {
+            u.assign(usize[b], uint8_t(b * 37 + i));
+            (void)0;
+        }
         d.uniform[b] = u.data();
         d.uniform_size[b] = uint32_t(u.size());
     }
@@ -408,6 +420,40 @@ int main(int argc, char** argv) {
         if (!ok) { std::printf("BENCH: FIN (audit-uaf en echec)\n"); std::fflush(stdout); return 2; }
     }
     pct(per_draw, "wgpu::draw (backend)");
+    pct(per_draw, "wgpu::draw (backend)");
+    const UniformStats us = uniform_stats();
+    std::printf("BENCH-UNIFORM: reserve %.3f us/draw | stage %.3f | probe %.3f | total %.3f | hit %llu miss %llu stage_bytes %llu fallback %llu\n",
+                us.reserve_ns / 1000.0 / double(per_draw.size()), us.stage_ns / 1000.0 / double(per_draw.size()),
+                us.probe_ns / 1000.0 / double(per_draw.size()),
+                (us.reserve_ns + us.stage_ns + us.probe_ns) / 1000.0 / double(per_draw.size()),
+                (unsigned long long)us.reuse_hit, (unsigned long long)us.reuse_miss,
+                (unsigned long long)us.stage_bytes, (unsigned long long)us.stage_fallback);
+    /* Lecture de retour CPU (preuve d'identite des octets vus par le GPU):
+     * meme lot rejoue, present_frame, read_frame -> empreinte FNV-1a du
+     * cadre. Compare entre variantes (reutilisation OFF vs ON): identique
+     * = preuve. */
+    {
+        Lot lot;
+        lot.draws.reserve(64);
+        for (uint32_t i = 0; i < 64; ++i) {
+            for (int k = 0; k < 3; ++k) lot.verts.emplace_back();
+            lot.idx.emplace_back();
+            for (int k = 0; k < 4; ++k) lot.uni.emplace_back();
+            lot.draws.push_back(make_draw(777, i, false, lot, kVsSpv, sizeof(kVsSpv)/4,
+                                          kFsSpv, sizeof(kFsSpv)/4, texA.data(), texA.size(), texB.data(), texB.size()));
+        }
+        for (auto& dd : lot.draws) draw(dd);
+        present_frame();
+        std::vector<uint8_t> rgba; uint32_t rw = 0, rh = 0;
+        uint64_t fnv = 1469598103934665603ull; size_t nnz = 0;
+        if (read_frame(rgba, rw, rh)) {
+            for (uint8_t byte : rgba) { fnv ^= byte; fnv *= 1099511628211ull; if (byte) nnz++; }
+            std::printf("BENCH-READBACK: ok %ux%u fnv %016llx nonzeros %zu\n", rw, rh,
+                        (unsigned long long)fnv, nnz);
+        } else {
+            std::printf("BENCH-READBACK: echec\n");
+        }
+    }
     const Stats stf = stats();
     std::printf("BENCH: stats draws=%llu pipelines=%llu textures=%llu upload=%.1f MiB skipped=%llu err=%s\n",
                 (unsigned long long)stf.draws, (unsigned long long)stf.pipelines,

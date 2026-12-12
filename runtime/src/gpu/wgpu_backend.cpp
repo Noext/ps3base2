@@ -43,6 +43,10 @@
 
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <climits>
 
 #include <algorithm>
 #include <array>
@@ -423,7 +427,17 @@ Device g;
  * slot de la trame) et verses par UN wgpuQueueWriteBuffer a la fin
  * du draw (flush_stageu), avant tout submit. Aucun write pendant
  * bind_for. Le tampon est reinitialise des que la trame change OU
- * que le ring change (base relative, offsets absolus recalcules). */
+ * que le ring change (base relative, offsets absolus recalcules).
+ *
+ * perf/uniform (base 04734e67): tampon manuel ptr/cap/size au lieu de
+ * std::vector<uint8_t>. L'ancien resize(need) zero-fillait tout le
+ * trou d'alignement (fenetre 8160 o en mode BG_CACHE, ~24 Ko/draw)
+ * avant le memcpy: des octets verses mais jamais lus par un binding
+ * (les bindings couvrent exactement les `size` octets utiles).
+ * ensure() grossit par doublement; place() avance `size` sans ecrire
+ * les trous: seuls les octets copies existent. Meme octets vus par
+ * le GPU aux offsets lies; les trous du bloc verse sont indifferents
+ * (aucun binding ne les lit), comme avant. */
 struct StageU {
     /* 0.8.301.0 perf/mirror: tampon manuel (ptr/cap/size) au lieu de
      * std::vector<uint8_t>. L ancien resize(need) zero-fillait TOUTE la
@@ -449,6 +463,17 @@ struct StageU {
         buf = nb; cap = ncap;
     }
     void clear() { size = 0; }
+    /* perf/uniform: copie utile a l'offset relatif rel; false si alloc
+     * refusee (l'appelant ecrit alors directement dans le ring). Kept on
+     * mirror's manual StageU: uniform windows' tails are zeroed once in
+     * bind_for (audit fix), place() only advances over useful bytes. */
+    bool place(uint64_t rel, const void* src, size_t n) {
+        ensure(size_t(rel) + n);
+        if (!buf || size_t(rel) + n > cap) return false;
+        std::memcpy(buf + rel, src, n);
+        if (size_t(rel) + n > size) size = size_t(rel) + n;
+        return true;
+    }
 };
 static StageU g_stageu;
 /* 0.8.302.0 perf/mirror (audit): queues de fenetres uniformes deja zeroees
@@ -2509,6 +2534,24 @@ std::atomic<uint64_t> t_bind_for_us{0}, t_poll_us{0};
 /* 0.8.133.0 sonde bind_for: ventilation par sous-etape (us cumules). */
 std::atomic<uint64_t> t_bf_uniform_us{0}, t_bf_units_us{0}, t_bf_upload_us{0}, t_bf_cachekey_us{0}, t_bf_set_us{0};
 std::atomic<uint64_t> n_bf_hits{0}, n_bf_miss{0}, n_bf_upload_calls{0};
+/* perf/uniform: ventilation nanoseconde du bloc uniform de bind_for
+ * (reserve du ring / copie tampon stage) + compteurs de reutilisation
+ * de slot. Gatee PS3BASE_UNIFORM_PROBE (defaut: OFF, aucun chrono dans
+ * le chemin chaud). Elle existe parce que t_bf_uniform_us tronque par
+ * appel en microsecondes entieres: un bloc < 1 us/draw y vaut 0 --
+ * le "uniform 0 us" du handover (11 890 053 appels) est un artefact
+ * de troncature, pas une mesure. Les ns par draw, divisees par le
+ * nombre de draws, tranchent sans ce biais.
+ * PS3BASE_UNIFORM_REUSE=1: reutilise l'offset du slot precedent de la
+ * trame quand le contenu du bloc est identique (memcmp complet sur les
+ * octets utiles): le binding vise alors des octets GPU strictement
+ * identiques, aucune copie. Invalide par trame et par changement de
+ * ring; un offset deja soumis n'est jamais reecrit (le ring n'est
+ * recycle qu'apres fence, release_frame_buffers + ring_take_pooled). */
+static bool uniform_probe_on() { static const bool on = std::getenv("PS3BASE_UNIFORM_PROBE") != nullptr; return on; }
+static bool uniform_reuse_on() { static const bool on = std::getenv("PS3BASE_UNIFORM_REUSE") != nullptr; return on; }
+std::atomic<uint64_t> t_un_reserve_ns{0}, t_un_stage_ns{0}, t_un_probe_ns{0};
+std::atomic<uint64_t> n_un_reuse_hit{0}, n_un_reuse_miss{0}, n_un_stage_bytes{0}, n_un_stage_fallback{0};
 /* 0.8.134.0 cache uniforms: meme contenu que le slot precedent de CETTE
  * trame => reutiliser son offset (aucune ecriture). Invalide a chaque
  * nouvelle trame (le ring repart a zero). Fidelite: octets identiques. */
@@ -4180,13 +4223,62 @@ bool bind_for(const DrawInputs& in) {
                          occ, in.uniform_size[3], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11]);
             }
         }
-            /* UniCache: reuse desocts par contenu desactivee (0.8.142).
-             * Le tampon stage (0.8.153+) ecrit chaque bloc a un offset neuf;
-             * l'invalidation UniCache n'avait aucun effet visible. On retire
-             * ce mort (4 lectures atomiques par draw) sans toucher aux offsets
-             * ni aux octets ecrits. */
-            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            /* combine-v2/perf-uniform: sonde ns (reserve/stage/probe) +
+             * reutilisation opt-in PS3BASE_UNIFORM_REUSE (defaut OFF),
+             * gardee sur la StageU manuel de mirror. Desactivee, chaque bloc
+             * est reserve et copie exactement comme mirror (octets identiques).
+             * Actif: memcmp complet sur les octets utiles, invalidation par
+             * trame et par changement de ring, jamais de reecriture d'un
+             * offset soumis. Adapte au tableau fixe be_buf[44] de mirror. */
+            /* 0.8.141.0: ecriture DIRECTE par bloc reserve (le tampon
+             * stage des 0.8.134-140 laissait l ecran noir: chaque bloc
+             * reserve est ecrit a son offset exact, comme ring_upload
+             * d origine. Seul le cache de reutilisation change la donne).
+             *
+             * perf/uniform: reutilisation de slot gardée
+             * (PS3BASE_UNIFORM_REUSE=1, defaut OFF). Le cache 0.8.134 a
+             * ete desactive en 0.8.142 par test d'isolation d'un ecran
+             * noir jamais reproduit depuis; sa reactivation est ici
+             * conditionnee a une preuve par banc (readback identique)
+             * et bornee: contenu compare par memcmp COMPLET sur les
+             * octets utiles, invalidation a chaque trame et a chaque
+             * changement de ring, jamais de reecriture d'un offset
+             * laisse a une soumission (le ring ne repart qu'apres
+             * release_frame_buffers + fence du pool). Desactivee, le
+             * comportement est celui de la base, octets identiques. */
             {
+                UniCache& uc = g_uni_cache[bi];
+                if (g_uni_cache_frame != g_frame_no.load(std::memory_order_relaxed)) {
+                    for (auto& c : g_uni_cache) { c.bytes.clear(); c.buf = nullptr; c.off = 0; c.valid = false; }
+                    g_uni_cache_frame = g_frame_no.load(std::memory_order_relaxed);
+                }
+                /* 0.8.140.0: un ring fraichement alloue invalide les slots
+                 * memorises (ils reference l ancien buffer). */
+                if (!g.ring || uc.buf != g.ring) { uc.bytes.clear(); uc.buf = nullptr; uc.off = 0; uc.valid = false; }
+                const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                const auto un_p0 = uniform_probe_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                const bool un_hit = uniform_reuse_on() && uc.valid && uc.buf && uc.bytes.size() == size && srcp0
+                                    && std::memcmp(uc.bytes.data(), srcp0, size) == 0;
+                if (uniform_probe_on()) t_un_probe_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - un_p0).count()), std::memory_order_relaxed);
+                if (un_hit) {
+                    if (uniform_probe_on()) n_un_reuse_hit.fetch_add(1, std::memory_order_relaxed);
+                    b = uc.buf; boff = uc.off;
+                    dyn[bi] = uint32_t(boff);
+                    WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+                    e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = bgc ? kWindow : size;
+                    be_push(e);
+                    continue;
+                }
+                if (uniform_probe_on()) n_un_reuse_miss.fetch_add(1, std::memory_order_relaxed);
+            }
+            {
+                const auto un_r0 = uniform_probe_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                const bool un_ok = ring_reserve(size, bgc ? kWindow : 0, b, boff);
+                if (uniform_probe_on()) t_un_reserve_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - un_r0).count()), std::memory_order_relaxed);
+                if (!un_ok) return false;
+            }
+            {
+                const auto un_s0 = uniform_probe_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
                     g_stageu.base = boff;
@@ -4194,11 +4286,15 @@ bool bind_for(const DrawInputs& in) {
                     g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
                     g_stageu.active = true;
                 }
+                bool un_staged = false;
                 if (srcp && size && b == g_stageu.ring) {
                     const uint64_t rel = boff - g_stageu.base;
                     /* 0.8.301.0 perf/mirror: ensure() sans zero-fill (voir
                      * StageU). Les octets de la fenetre non copies ne sont
-                     * lus par aucun binding. */
+                     * lus par aucun binding. Combine-v2: on garde cette
+                     * copie + le zero de queue (audit) comme chemin StageU
+                     * unique; perf/uniform ajoute seulement la sonde ns et
+                     * le repli compte (un_staged). */
                     const size_t need = size_t(rel + size);
                     g_stageu.ensure(need);
                     if (g_stageu.buf && need <= g_stageu.cap) {
@@ -4227,19 +4323,28 @@ bool bind_for(const DrawInputs& in) {
                         }
                         if (need > g_stageu.size) g_stageu.size = need;
                         std::memcpy(g_stageu.buf + rel, srcp, size);
-                    } else if (srcp && size) {
-                        if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
-                        wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                        un_staged = true;
+                    } else {
+                        /* alloc stage refusee: ecriture directe ci-dessous */
+                        un_staged = false;
                     }
-                } else if (srcp && size) {
+                }
+                if (!un_staged && srcp && size) {
                     if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                    if (uniform_probe_on()) n_un_stage_fallback.fetch_add(1, std::memory_order_relaxed);
                 }
+                /* Memorisation pour la reutilisation: copie des octets
+                 * utiles dans le slot du cache (hors tampon stage, qui
+                 * est vide apres flush). Seulement si elle est active. */
+                if (uniform_reuse_on() && srcp && size) {
+                    UniCache& uc = g_uni_cache[bi];
+                    uc.bytes.assign(srcp, srcp + size);
+                    uc.buf = b; uc.off = boff; uc.valid = true;
+                    if (uniform_probe_on()) n_un_stage_bytes.fetch_add(size, std::memory_order_relaxed);
+                }
+                if (uniform_probe_on()) t_un_stage_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - un_s0).count()), std::memory_order_relaxed);
             }
-            /* 0.8.195.0: memorisation UniCache supprimee. La reutilisation
-             * est desactivee depuis 0.8.142 (if (false && ...) ci-dessus);
-             * assigner les octets a chaque draw (jusqu a 8160 o par bloc)
-             * ne servait a rien. Le tampon stage fait le travail. */
 
             dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -6596,6 +6701,20 @@ void replay_counters(uint64_t out[10]) {
     out[7] = t_bf_set_us.load(std::memory_order_relaxed);
     out[8] = t_present_us.load(std::memory_order_relaxed);
     out[9] = g_draw_count.load(std::memory_order_relaxed);
+}
+
+/* perf/uniform (combine-v2): ns breakdown read by the bench under
+ * PS3BASE_UNIFORM_PROBE=1. Kept alongside replay_counters (v1). */
+UniformStats uniform_stats() {
+    UniformStats out;
+    out.reserve_ns = t_un_reserve_ns.load(std::memory_order_relaxed);
+    out.stage_ns = t_un_stage_ns.load(std::memory_order_relaxed);
+    out.probe_ns = t_un_probe_ns.load(std::memory_order_relaxed);
+    out.reuse_hit = n_un_reuse_hit.load(std::memory_order_relaxed);
+    out.reuse_miss = n_un_reuse_miss.load(std::memory_order_relaxed);
+    out.stage_bytes = n_un_stage_bytes.load(std::memory_order_relaxed);
+    out.stage_fallback = n_un_stage_fallback.load(std::memory_order_relaxed);
+    return out;
 }
 
 }  // namespace wgpu
