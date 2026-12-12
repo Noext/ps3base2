@@ -458,6 +458,20 @@ int replay_capture(const char* path) {
         const unsigned long v = std::strtoul(s, nullptr, 10);
         if (v) reps = uint32_t(v);
     }
+    /* Pixel proof (perf/pixelproof): optionally dump the rendered target as a
+     * PPM after each repetition so two binaries can be compared on the same
+     * capture. PS3BASE_DRAW_REPLAY_PPM=<path> dumps after the first rep;
+     * PS3BASE_DRAW_REPLAY_PPM_EACH=1 dumps after every rep as <path>_rep<N>.ppm
+     * (derived from the given path, .ppm suffix stripped if present). The dump
+     * is outside the measured wall time: t_end is already taken and the CSV row
+     * is written before the readback. capture_ppm reads the backend's current
+     * colour target (g.color, the one the last draw bound) via its internal
+     * synchronous readback, so no new backend entry point is needed. With
+     * several frames in the capture this is the LAST frame's final target. */
+    const char* ppm_path = std::getenv("PS3BASE_DRAW_REPLAY_PPM");
+    const bool ppm_each = std::getenv("PS3BASE_DRAW_REPLAY_PPM_EACH") != nullptr &&
+                          std::strcmp(std::getenv("PS3BASE_DRAW_REPLAY_PPM_EACH"), "0") != 0;
+    bool ppm_failed = false;
     const char* csv_path = std::getenv("PS3BASE_DRAW_REPLAY_CSV");
     if (!csv_path || !*csv_path) csv_path = "draw_replay.csv";
     FILE* csv = std::fopen(csv_path, "wb");
@@ -495,9 +509,26 @@ int replay_capture(const char* path) {
             std::fprintf(csv, "%u,%zu,%zu,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
                          rep_i, rep.frames.size(), draws, wall_us, p50, p95,
                          d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
+        if (ppm_path && *ppm_path && (ppm_each || rep_i == 0)) {
+            std::string out_path = ppm_path;
+            if (ppm_each) {
+                std::string base = out_path;
+                if (base.size() > 4 && base.compare(base.size() - 4, 4, ".ppm") == 0)
+                    base.erase(base.size() - 4);
+                char suffix[32];
+                std::snprintf(suffix, sizeof suffix, "_rep%u.ppm", rep_i);
+                out_path = base + suffix;
+            }
+            /* capture_ppm(path, w, h): the width/height are ignored by the
+             * backend (it reads g.width/g.height); pass the init size. */
+            const bool ok = gpu::wgpu::capture_ppm(out_path, 1280, 720);
+            std::printf("replay ppm rep %u: %s (%s)\n", rep_i, out_path.c_str(),
+                        ok ? "written" : "FAILED");
+            if (!ok) ppm_failed = true;
+        }
     }
     if (csv) std::fclose(csv);
-    return 0;
+    return ppm_failed ? 2 : 0;
 }
 
 }  // namespace wgpu
