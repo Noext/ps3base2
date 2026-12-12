@@ -1797,3 +1797,36 @@ a ensuite arrêté un `Grove.exe` (pid 3584) qui pouvait être **son** applicati
 non la mienne. C'est signalé plutôt que dissimulé : la règle de partage impose un
 seul agent à la fois, et je n'ai pas vérifié à qui appartenait le processus avant
 de l'arrêter. La console est rendue, le verrou est à LEGO, et je n'y touche plus.
+
+### Ce que le plan ne fait pas : il ne sort pas la création de la trame
+
+Deux logs, même DLL, plans différents, mais **routes différentes** : le run à plan
+vide a fait 1 455 000 draws en 39 trames avec 427 textures, celui à 96 clés
+710 000 draws en 48 trames avec 1 153 textures. Leurs totaux d'à-coups ne sont
+donc pas comparables, et je ne les compare pas.
+
+Ce qui reste comparable est le **coût de compilation par paire**, qui est local :
+
+| paire (vp/fp) | plan vide | plan 96 clés | écart |
+|---|---|---|---|
+| `1803b8cd…/d962a5a2…` | 514,7 ms | 523,3 ms | +8,6 |
+| `f8d24087…/70ce6812…` | 639,2 ms | 690,0 ms | +50,8 |
+| 13 autres paires communes | — | — | tous dans ±9 ms |
+
+Et les horodatages disent pourquoi : pour `1803b8cd…/d962a5a2…`, la ligne
+`planned pipelines pre-created` est à **100,941649** et le `SLOWCREATE` de la même
+paire à **100,940535** — la pré-création est l'appel lent, elle ne le déplace pas.
+Elle s'exécute **dans** le draw qui déclenche la paire, sur le thread RSX, donc
+elle ne retire pas de temps de la trame : elle en ajoute, une fois, pour les clés
+suivantes (8 clés en 36,5 ms, ~4,6 ms chacune).
+
+Conclusion honnête : le correctif générique **prouvé** est la canonisation
+`-0.0f` (175 → 107 clés distinctes sur la même séquence). Le plan et la
+pré-création **fonctionnent** (fichier écrit, relu, paires réchauffées, 42 clés
+pré-créées) mais **aucune mesure ne montre une réduction des à-coups** : les 16
+premiers usages coûtent ce qu'ils coûtaient, et le réchauffement se paie dans une
+trame. Pour retirer ces 16 pics, il faut soit étaler les créations hors des
+trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
+soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
+draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
+avant le run console qui les compare à extent égal.
