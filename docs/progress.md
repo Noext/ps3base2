@@ -1830,3 +1830,192 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## perf/bind -- bind group key and last-set memo (2026-12-12)
+
+**Criterion:** creation/set cost per draw measured on the GPU path, before and
+after, on the same sandbox in the same minute. Micro-bench
+`tools/perf-bind/perf_bind_bench.cpp` (wgpu-native v29.0.1.1, Vulkan/RADV in
+Harbor `perf-bind`, N=2224 draws, REP=20, three runs):
+
+```
+A create+set/draw        : best 17-21 us/draw
+B string+map+set         : best 1.4-1.6 us/draw   (before, 04734e67)
+C cle64+map+set          : best 0.8-1.1 us/draw   (after)
+D C+memo dernier set     : best 0.8-1.3 us/draw, 0 skipped (dyn changes per draw)
+```
+
+The 64-bit FNV key (ring + 44 resource identities) replaces the ~352-byte
+`std::string` key in `std::map`; the last-set memo (pass + key + dyn) skips a
+redundant `SetBindGroup` and is invalidated at every `begin_pass()`. Gain
+measured on Vulkan/RADV: ~0.6 us/draw. On the Xbox D3D12 backend the dominant
+cost remains `SetBindGroup` itself (0.52 ms/draw measured in 0.8.15.0): that
+number must be re-read on console with `PS3BASE_LEDGER_PROBE=1` and the new
+always-on `perf-bind fenetre` counter window. Full build not run here
+(`out/ppu/fw/disc` absent); syntax check on a minimal tree in Harbor: no
+errors on the patched lines.
+## perf/vslots (0.8.290.0) : entrelacement des vertex buffers, 8→1 SetVertexBuffer/draw
+
+Base `04734e67` (branche `perf/vslots`). Le profil de `perf/prof`
+(`docs/perf/profil-draws.md` §8.1) mesurait 0,92 µs/slot/draw en situation et
+estimait −3,7 µs/draw pour 8→4 slots. En mode dense (défaut), chaque attribut
+arrive déjà décodé en `float4` stride 16 (`DrawInputs::vertex[i]`,
+`rsx_renderer.cpp:decode_vertices`) : l'entrelacement se fait donc dans le
+backend wgpu, sans toucher aux shaders ni à la géométrie.
+
+- `pipeline_for` (`wgpu_backend.cpp`) : en dense, UN `VertexBufferLayout`
+  (arrayStride = N·16, attribut k à offset k·16, mêmes `shaderLocation`
+  réelles 0,3,8,…). Le mode sparse garde le layout historique.
+- `draw()` : les N flux sont entrelacés dans le staging du ring en UNE
+  allocation alignée 256 (au lieu de N) et liés par UN
+  `SetVertexBuffer(0)`. Flux manquant (edge-compute) = zéros répétés, comme
+  le stand-in historique. Désactivé par `PS3BASE_WGPU_NO_VSLOTS=1` et
+  automatiquement sous `ALIAS_SLOT`/`CONST_ATTR` (diagnostics par slot).
+- Compteurs `vslots:` dans la fenêtre 5 000 draws : appels émis vs slots
+  historiques, draws entrelacés, octets de padding évités.
+
+Mesure A/B dans le bac `perf-prof` (RADV RX 6600, wgpu-native v29,
+`tests/rsx_vslotsbench.cpp`, 2 224 draws, 5 reps alternées même minute,
+charge ~29) — même séquence que `draw()` sur un hit de cache :
+
+| config | historique | entrelacé | gain |
+|---|---|---|---|
+| 8 slots, 12 verts | 8,42 µs/draw (17 792 appels) | 4,13 µs/draw (2 224) | −51 % |
+| 8 slots, 30 verts | 8,21 µs/draw | 4,90 µs/draw | −40 % |
+| 4 slots, 12 verts | 3,33 µs/draw (8 896 appels) | 2,27 µs/draw (2 224) | −32 % |
+
+Preuve readback : FNV-1a du target 1280×720 identique entre les deux modes
+(8 slots : `88e5ad8e1f518383` ; 4 slots : `27a778e18528c383`), 0 erreur de
+validation, 921 600/921 600 pixels non noirs. Le shader du harnais somme tous
+les attributs dans la couleur : un mauvais stride/offset changerait le FNV.
+`wgpu_backend.cpp` passe `g++ -fsyntax-only -std=c++20` dans le bac.
+Non mesuré : le chemin Xbox/D3D12 (même code, autre backend wgpu) — à rejouer
+sur console ; le run jeu complet du miroir (le backend est Windows/UWP à
+cette base, les chiffres ci-dessus sont l'encodage wgpu-native, pas le titre).
+## perf/uniform — constantes par draw mesurées en ns (04734e67)
+
+- `t_bf_uniform_us` (handover : 0 us / 11 890 053 appels) est un
+  artefact de troncature µs par appel ; la sonde ns
+  `PS3BASE_UNIFORM_PROBE` mesure 2,35-3,00 us/draw reels
+  (reserve 0,10, copie stage 2,15-2,73), banc perf_mirror Harbor RADV.
+- `StageU` manuel sans zero-fill des trous d'alignement (actif) ;
+  reutilisation de slot `PS3BASE_UNIFORM_REUSE` gatee, defaut OFF :
+  +1,5 us/draw si contenu identique, -2,3 si variable (0 hit).
+  Preuve : readback FNV identique `b8d44cde73ae5ce5` dans les 5
+  variantes A/B, skipped=0. Voir docs/perf-uniform.md.
+
+## perf/combine-v2 — vslots + uniform sur v1 (texupload exclue)
+
+Base `perf/combine-v1` (`0d994d2c`), puis `perf/vslots` (`70365553`) et
+`perf/uniform` (`91b5af05`). Conflits gardés : mirror corrigé + passes
+dans `bind_for`/`pipeline_for` (cle exacte `BgKey`, memo invalide par
+generation, StageU manuel avec zero des queues, `be_buf[44]`) ; de
+`uniform` ne sont repris que la sonde ns et la reutilisation opt-in
+`PS3BASE_UNIFORM_REUSE` (defaut OFF), adaptees a `be_push`. L'entrelacement
+vslots est adapte au StageU manuel (repli WriteBuffer si alloc refusee).
+
+**`perf/texupload` (`7c4d5e50`) volontairement exclue de combine-v2.**
+Sa voie directe est prouvee sur RGBA8 (FNV identique, x2,94 sur le poste
+upload du micro-banc), mais pas sur les deux autres formats directs :
+(1) BGRA8 : l'ancien chemin convertit en RGBA8 (`texel_to_float` echange
+R/B explicitement) alors que le patch stocke une texture BGRA8Unorm mais
+la vue `bind_for` reste forcee en RGBA8Unorm — R/B inversés a l'echantillon,
+pas une preuve d'identite ; (2) RGBA16F : l'ancien chemin clamp/quantifie
+en RGBA8Unorm, le direct echantillonne des floats non bornes non quantifies
+— couleur rendue differente par construction hors [0,1]. A reintegrer
+seulement avec vue au format stocke (BGRA8 / sRGB coherent) + readback
+rendu (pas seulement octets source) par format, ou en la limitant a RGBA8.
+
+## perf/combine-v3 — correctifs audit combine-v2 (aacd4f32)
+
+Base `perf/combine-v2` (`aacd4f32`). Cinq points de l'audit independant :
+
+1. **BLOQUANT auto-echantillonnage** (`guard_sampled_before_draw`) : si
+   l'entree de la passe du draw existe, `live_flush_pass` est appele MEME
+   si `pass==null` (apres clear/flush/frontiere), puis copie `g.color` vers
+   scratch et remplissage de `g_self_scratch` TOUJOURS. Avant, la sonde
+   sortait sans scratch, `begin_pass` rouvrait et `bind_for` liait
+   l'attachee comme texture (validation/abandon).
+2. **MOYEN clears differes vs target-backed** (`bind_for`) : le pending de
+   la cible LUE est materialise AVANT le bind
+   (`live_materialize_shared_clears` : flush des passes partageantes
+   d'abord, jamais avant leurs draws anterieurs). Meme regle cote garde
+   cross-cible. Self-sampling exclu (deja en scratch).
+3. **MOYEN StageU multi-fenetres** : recupere `perf/mirror` `e732ac37`
+   (fenetres a taille exacte) : `ring_reserve(size, 0)`, binding declare
+   exactement `size` octets copies, 4 tailles dans `BgKey` (45->49),
+   compteur `Stats::undef_window_bytes` (invariant a zero), suppression
+   de `g_stageu_zero_done` et du memset de queue. Banc : `audit-stageu`.
+4. **MOYEN memo pipeline** : le fold est STOCKe pres du memo
+   (`pipe_memo_fold`/`pipe_memo_fold2`) et compare tel quel ; avant,
+   `memo_valid` refoldait a chaque hit, annulant le gain perf/pipe.
+5. **FAIBLE** : `pit` invalide par `erase` ramene a `end()` (sonde NDC) ;
+   cibles CMake ajoutees pour `index_bench`, `perf_mirror_bench` et
+   `perf_bind_bench` (GPU, bloc wgpu-native comme `rsx_vslotsbench`).
+
+**`perf/passes` appliquee** : le correctif ordre/clears etait encore non
+commite dans son worktree (`first_seq`/`last_seq` + compteur global,
+`live_ensure_order_ready`, `live_materialize_shared_clears`) ; adapte a
+la main dans `begin_pass` (aucun flush quand cibles distinctes). Le
+correctif mirror `e732ac37` etait deja pousse sur `origin`.
+
+## perf/combine-v3 — fix regression pipeline + passes officiel + texupload sur + callcount
+
+Cause racine prouvee (logs perf-alloc, A/A base) : `pipeline_for` appelait
+`precreate_planned(k.vs,k.fs)` a CHAQUE creation reussie ; la pre-creation
+drainait jusqu'a 8 cles du plan EN LIGNE, chacune incrementant
+`g_pipe_created` (~1 creation/draw : 4 148/5 000, p50 explose). Le plan
+`shader_cache/wgpu-pipeplan.bin` accumule entre runs amplifiait le phenomene.
+Correctif : appel en ligne supprime ; drain borne HORS chemin draw
+(`precreate_drain_one`, 1 cle/present_frame apres `flush_all_live`, curseur
+global, saut des paires non cachees / formats lies incompatibles) ; compteurs
+distincts `g_pipe_created` (total) / `g_pipe_created_ondemand` (draw seul) /
+`g_pipe_warming` ; dedup au chargement du plan + borne 100 000 cles dans
+`pipeplan_add` ; `PS3BASE_WGPU_NO_PIPEPLAN=1` desactive le drain.
+
+**`perf/passes` `62d95df3` (officiel) reconcile** : l'adaptation manuelle v3
+(`7c7b53d5`) couvrait seq/ordre ; ajout des ecarts officiels restants --
+reset `first_seq/last_seq` au flush, tri chronologique (`first_seq`) dans
+`flush_all_live`/`live_ensure_order_ready`/`live_materialize_shared_clears`,
+Moyen 3 (`clear()` materialise immediatement si une passe vivante partage
+la texture), Moyen 4 (garde auto-sample : `live_materialize_shared_clears`
+avant la copie scratch, remplace le flush nu).
+
+**`perf/texupload` `7c4d5e50` sur (sous-ensemble)** : voie directe seulement
+si format decode deja wgpu 8 bits (RGBA8 prouve / BGRA8 si la vue suit
+`BGRA8Unorm`) ET mapping identite ; RGBA16F garde la conversion historique
+clamp/quantize en `RGBA8Unorm`. Ventilation create/convert/write + compteurs
+direct/convertis. Porte documentee (`texupload_direct_format`) ;
+`PS3BASE_WGPU_DIRECT_OFF` = A/B.
+
+**`perf/callcount`** : pas de branche origin ; worktree local non committe
+sur base v2 (`PS3BASE_CALL_PERF`, CSV par trame, stats par draw) porte en
+version adaptee v3 (Begin/EndPass, Clear logique, SetBindGroup hit/miss/skip,
+CreateBindGroup, SetVertex/IndexBuffer, SetPipeline, DrawIndexed, Submit/Poll/
+WriteBuffer/WriteTexture gate par `call_any_on`). Chemin par defaut inchange
+(branche statique).
+
+Multi-thread : NON integre (mesure separee ulterieure).
+
+**`perf/pipekeyfix` `1d9befb6` integre (cause racine COMPLETE)** :
+`PipeKey::operator==` etait un memcmp sur sizeof=96 dont 4 octets de padding
+de queue [92,96) non specifies -- `PipeKey k{}` les zero sous g++ mais laisse
+des octets de pile sous clang (mesure : 12 paddings distincts, 556/624 records
+du plan = doublons champ-par-champ). Le fold ignore le padding (bucket trouve),
+`==` echoue, `pipeline_for` evince et recree (~1/draw). Correctif :
+egalite champ par champ sur les 21 champs, `canon_padding()` zero [92,96),
+`pipeplan_load` canonicalise + dedoublonne, `pipeplan_add` canonicalise ;
+test `tests/pipekey_roundtrip.cpp` (100/100 rates avant, 0 apres, gcc+clang).
+Combine au drain differe borne ci-dessus : les deux causes (precreate en
+ligne + padding) sont fermees.
+
+### Preuve A/B capture (perf-bind, RelWithDebInfo/clang, 3 470 draws x3 reps, charge hote ~30-38)
+
+Base (`03d627dc...`, plan froid) : 147 pipelines / 10 000 draws, plan
+144 cles dont 3 tails de padding != 0 ; p50 reps 29,5 / 21,9 / 21,7 us.
+v3 (`0edbaccc`, plan froid) : 68 pipelines / 10 000 draws, plan 64 cles,
+tails tous `00000000` ; run2 (plan charge, 64 cles) : toujours 68, p50
+22,1 / 28,5 / 20,8 us vs base 21,7-29,5 us (bruit de charge d'hote, meme
+minute). 0 erreur des deux cotes. Le compteur `pipelines created total
+/on-demand` (`report_at_exit`, commit 4cb53c6c) distingue drain vs draw.
+Objectif <= ~250/10 000 atteint avec marge (68).

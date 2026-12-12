@@ -579,6 +579,26 @@ target_include_directories(var_import PRIVATE runtime/include)
 target_compile_options(var_import PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(var_import PRIVATE ps3base_ppu_ops)
 add_test(NAME var_import COMMAND var_import)
+# index_parity: the fused index/attribute kernels in rsx_index_bench.h vs the
+# pre-fusion build_indices/expand/decode code at 04734e67, copied verbatim
+# into the header. Self-contained: kernels only, no renderer link.
+add_executable(index_parity tests/index_parity.cpp)
+target_include_directories(index_parity PRIVATE runtime/include runtime/src)
+target_compile_options(index_parity PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME index_parity COMMAND index_parity)
+# index_bench: micro-banc CPU des memes kernels (old/new interleaves, aucun
+# device). Enregistre (combine-v3/audit faible): avant, le fichier existait
+# sans cible -- impossible a construire par ninja.
+add_executable(index_bench tests/index_bench.cpp)
+target_include_directories(index_bench PRIVATE runtime/include runtime/src)
+target_compile_options(index_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME index_bench COMMAND index_bench)
+# pipekey_roundtrip: padding PipeKey (perf/pipekeyfix 1d9befb6). Aucun GPU :
+# reproduit l'ancien == memcmp (100/100 rates avec padding sale) et prouve
+# l'egalite champ par champ + canon_padding + dedup du plan. Self-contained.
+add_executable(pipekey_roundtrip tests/pipekey_roundtrip.cpp)
+target_compile_options(pipekey_roundtrip PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME pipekey_roundtrip COMMAND pipekey_roundtrip)
 # var_link: the write half of link_variable_imports, driven directly (that
 # function lives in ppu_runtime.cpp, which a test cannot link alone). Pins the
 # measured type 1 (32-bit big-endian), the 16-bit halves of 4/6, the 14-bit
@@ -959,6 +979,10 @@ target_include_directories(pipeline_cache PRIVATE runtime/include)
 add_test(NAME pipeline_cache COMMAND pipeline_cache)
 add_executable(pipeline_cost tests/pipeline_cost.cpp runtime/src/gpu/pipeline_cache.cpp)
 target_include_directories(pipeline_cost PRIVATE runtime/include)
+add_executable(pipeline_bench tests/pipeline_bench.cpp runtime/src/gpu/pipeline_cache.cpp)
+target_include_directories(pipeline_bench PRIVATE runtime/include)
+target_compile_options(pipeline_bench PRIVATE -O3)
+add_test(NAME pipeline_bench COMMAND pipeline_bench 2224 5 1)
 add_executable(wgsl_map tests/wgsl_map.cpp runtime/src/gpu/wgsl_map.cpp)
 target_include_directories(wgsl_map PRIVATE runtime/include)
 add_test(NAME wgsl_map COMMAND wgsl_map)
@@ -1037,6 +1061,41 @@ add_test(NAME mmapper_conformance COMMAND mmapper_conformance)
 # dropping a wgpu-native tree there would have enabled wgpu_smoke (which needs
 # a GPU) without anybody asking.
 if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
+    # A/B avant/apres de l'entrelacement des vertex buffers (perf/vslots):
+    # meme sequence que wgpu_backend.cpp::draw(), N SetVertexBuffer contre 1,
+    # preuve readback FNV. Voir tests/rsx_vslotsbench.cpp.
+    add_executable(rsx_vslotsbench tests/rsx_vslotsbench.cpp)
+    target_include_directories(rsx_vslotsbench PRIVATE "${WGPU_DIR}/include" runtime/include)
+    target_link_directories(rsx_vslotsbench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(rsx_vslotsbench PRIVATE wgpu_native pthread)
+    set_target_properties(rsx_vslotsbench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(rsx_vslotsbench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME rsx_vslotsbench COMMAND rsx_vslotsbench 64 1 12 8)
+    # Bancs GPU du chemin draw (combine-v3/audit faible): avant, ces trois
+    # fichiers existaient sans cible CMake. perf_mirror_bench rejoue le VRAI
+    # gpu::wgpu::draw (audit-uaf + audit-stageu integres, lectures FNV) ;
+    # perf_bind_bench mesure le bind group isole (44 entrees, variantes A-D).
+    # Ils tournent sur le device RADV comme rsx_vslotsbench/wgpu_smoke.
+    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
+    # stb_image est appele par les decodeurs HLE du runtime (meme garde que spu_live) :
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/stb/stb_image.h" AND EXISTS "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+        target_sources(perf_mirror_bench PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src/launcher/stb_image_impl.cpp")
+    endif()
+    target_include_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/include" runtime/include "${CMAKE_SOURCE_DIR}/third_party/stb")
+    target_compile_definitions(perf_mirror_bench PRIVATE PS3BASE_HAVE_WGPU=1)
+    target_link_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_mirror_bench PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits wgpu_native pthread)
+    target_link_options(perf_mirror_bench PRIVATE -rdynamic)
+    set_target_properties(perf_mirror_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_mirror_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME perf_mirror_bench COMMAND perf_mirror_bench 1)
+    add_executable(perf_bind_bench tools/perf-bind/perf_bind_bench.cpp)
+    target_include_directories(perf_bind_bench PRIVATE "${WGPU_DIR}/include")
+    target_link_directories(perf_bind_bench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_bind_bench PRIVATE wgpu_native pthread)
+    set_target_properties(perf_bind_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_bind_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME perf_bind_bench COMMAND perf_bind_bench)
     add_executable(wgpu_smoke tests/wgpu_smoke.cpp)
     target_include_directories(wgpu_smoke PRIVATE "${WGPU_DIR}/include" runtime/include)
     target_link_libraries(wgpu_smoke PRIVATE wgpu_map_obj)
@@ -1098,6 +1157,14 @@ target_include_directories(reservation_line PRIVATE runtime/include "${CMAKE_SOU
 target_compile_options(reservation_line PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(reservation_line PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME reservation_line COMMAND reservation_line)
+
+# pgw::fill aligns its store_range chunks to 128 B lines: prove the guest bytes
+# stay identical to a plain memset and every touched line's version advances.
+add_executable(store_fill_invalidation tests/store_fill_invalidation.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
+target_include_directories(store_fill_invalidation PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")
+target_compile_options(store_fill_invalidation PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(store_fill_invalidation PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME store_fill_invalidation COMMAND store_fill_invalidation)
 
 add_executable(lwmutex_contention tests/lwmutex_contention.cpp runtime/src/lv2/lwmutex.cpp runtime/src/lv2/object.cpp runtime/src/ppu_ops.cpp runtime/src/memory.cpp runtime/src/regions.cpp runtime/src/mem.cpp runtime/src/reservation.cpp runtime/src/codewatch.cpp runtime/src/symbols.cpp runtime/src/backtrace_port.cpp runtime/src/host.cpp runtime/src/log.cpp)
 target_include_directories(lwmutex_contention PRIVATE runtime/include "${CMAKE_SOURCE_DIR}/runtime/src")

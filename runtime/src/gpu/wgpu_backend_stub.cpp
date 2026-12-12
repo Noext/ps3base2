@@ -38,6 +38,12 @@ void present_frame() {}
 void pipeplan_tick() {}
 bool read_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 void capture_frame_for_host() {}
+/* perf-draws: sans backend il n'y a rien a capturer ni a rejouer. Les symboles
+ * doivent resoudre, draw_capture.cpp etant compile inconditionnellement. */
+bool capture_active() { return false; }
+void capture_draw(const DrawInputs&, uint32_t) {}
+int replay_capture(const char*) { return 1; }
+void replay_counters(uint64_t*) {}
 bool latest_frame(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 
 uint32_t format_for(int) { return 0; }

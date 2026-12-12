@@ -23,6 +23,7 @@
 #include "gpu/presenter.h"
 #if defined(PS3BASE_HAVE_WGPU)
 #include "gpu/wgpu_backend.h"
+#include "gpu/draw_capture.h"
 #endif
 #include "runtime/thread.h"
 #include "runtime/game_profile.h"
@@ -233,6 +234,19 @@ int main(int argc, char** argv) {
     /* Before settings and the launcher: whichever branch this run takes, the log
      * says which binary took it. */
     ps3base_log_build_id();
+#if defined(PS3BASE_HAVE_WGPU)
+    /* perf-draws: replay a real captured draw stream through the WebGPU backend
+     * instead of booting a title. The bench drives this; a normal run never sets
+     * the variable, so nothing changes for a player. */
+    if (const char* cap = std::getenv("PS3BASE_DRAW_REPLAY")) {
+#ifdef _WIN32
+        _putenv_s("PS3BASE_WGPU", "1");
+#else
+        setenv("PS3BASE_WGPU", "1", 1);
+#endif
+        return gpu::wgpu::replay_capture(cap);
+    }
+#endif
     settings::load();
 #ifdef GOWA_HAVE_LAUNCHER
     if (launcher::wanted(argc, argv) && launcher::run() == launcher::Result::Quit) return 0;
