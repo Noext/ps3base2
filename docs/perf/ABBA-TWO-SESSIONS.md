@@ -1,5 +1,11 @@
 # ABBA en deux sessions (budget superviseur ≤ 10 min)
 
+> **Obsolète (12/12, décision superviseur)** : l'ABBA se fait désormais en
+> **une seule session de 16 min** (budget 960 s, réserve ≈240 s/manche,
+> nav plafonnée 120 s), jamais découpée. Voir `VERDICT-PAR-IMAGE.md` et
+> `xbox-fair-ab-session.sh` (ABBA une session, `WALK_SCHED_FIXE=1`).
+> Le découpage ci-dessous n'est plus appliqué.
+
 ## Pourquoi
 
 - Manche ≈ 4 min (boot + nav + 60 s de marche + restauration) ; l'A/A du

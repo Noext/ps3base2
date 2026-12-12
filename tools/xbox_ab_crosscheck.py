@@ -38,6 +38,15 @@ Method (independent choices, all documented in docs/perf/XBOX-CROSSCHECK.md):
   are then computed on the retained pairs only (raw-window numbers are
   kept as ``*_raw``); zero retained pairs => verdict ``invalide``
   (blocking).  ``--match-draws 0`` disables matching.
+* Frame-aligned (``--align-frames N``, const 1200, ``0`` = off, exclusive
+  with ``--match-draws``): from the flip-counter series, take the first
+  N frames after the ``ly-`` injection instant in each leg (counter
+  interpolated at the anchor), fps = N / elapsed, full inter-flip
+  distribution (p50/p95/p99/max, % <=16.7 / <=33.4 / 33.4-50 / >=50 ms).
+  draws/flip becomes information only (no invalidity gate); validity
+  requires only N frames present on both sides and a coherent covered
+  duration.  On aggregated logs (delta=60 blocks) intervals are block
+  spacings expanded per frame (flagged ``block_average_expanded``).
 
 Deliberate non-choices: no buffer filtering, no freeze-ignore
 thresholds beyond the window, no dedupe.  Known consequence:
@@ -98,6 +107,7 @@ RE_SLOWFRAME = re.compile(
     r"slowframe:\s*present gap\s+([0-9]+(?:\.[0-9]+)?)\s*ms:\s*draw\s+([0-9]+(?:\.[0-9]+)?).*?draws\s+([0-9]+)",
     re.IGNORECASE,
 )
+RE_SUBMIT_ENTER = re.compile(r"submit\(frame\):\s*enter")
 RE_SPIKE = re.compile(r"\bSPIKE\s+([0-9]+(?:\.[0-9]+)?)\s*MS\b", re.IGNORECASE)
 RE_ERR = re.compile(
     r"DEVICE\s+LOST|device lost|segmentation fault|segfault|SIGSEGV|SIGABRT|"
@@ -118,6 +128,7 @@ class Log:
     renderer: list = field(default_factory=list)     # (t, draw_ms)
     slowframes: list = field(default_factory=list)   # (t, gap_ms, draw_ms, draws)
     spikes: list = field(default_factory=list)       # (t, ms)
+    submits: list = field(default_factory=list)      # t of wgpu: submit(frame): enter
     errors: list = field(default_factory=list)       # (t, marker)
     build_id: object = None
     ly_marks: list = field(default_factory=list)     # (t_line, at_s, for_s)
@@ -186,6 +197,11 @@ def scan(path: str) -> Log:
             if mr:
                 if t is not None:
                     lg.renderer.append((t, float(mr.group(1))))
+                continue
+
+            if RE_SUBMIT_ENTER.search(line):
+                if t is not None:
+                    lg.submits.append(t)
                 continue
 
             mslow = RE_SLOWFRAME.search(line)
@@ -266,6 +282,33 @@ def flip_intervals(flips: list) -> list:
 
 def vb_bucket(ms: float) -> int:
     return max(1, int(round(ms / VB_MS)))
+
+
+def per_image_from_blocks(flips):
+    """Per-image >=50/>100 ms tail: plain SUM of the per-block counters.
+
+    The ``>50ms``/``>100ms`` fields of each ``rsx: flip`` summary line are
+    counts *inside that ~60-flip block*, not cumulative counters (verified
+    on real logs: values fall back to 0 constantly; differencing would
+    invent/hide images).  ``flips`` here is the windowed list of
+    (t, counter, worst, over50, over100) tuples; percentages divide by the
+    counter-derived frame delta of the same window.  None counts when no
+    block carries the fields (never invented).
+    """
+    if not flips:
+        return {"ge50_count": None, "ge100_count": None, "ge50_pct": None,
+                "ge100_pct": None, "n_frames": 0, "n_blocks": 0,
+                "source": "per-block counters (absent)"}
+    n_frames = sum(d for _, d, _ in flip_intervals(flips))
+    ge50 = sum(f[3] for f in flips)
+    ge100 = sum(f[4] for f in flips)
+    return {
+        "ge50_count": ge50, "ge100_count": ge100,
+        "ge50_pct": round(100.0 * ge50 / n_frames, 3) if n_frames else None,
+        "ge100_pct": round(100.0 * ge100 / n_frames, 3) if n_frames else None,
+        "n_frames": n_frames, "n_blocks": len(flips),
+        "source": "rsx: flip per-block counters (sum)",
+    }
 
 
 def walk_window(lg: Log):
@@ -350,6 +393,9 @@ def analyse(lg: Log) -> dict:
 
     slow_win = [(t, gap, draw, dr) for (t, gap, draw, dr) in win(lg.slowframes)]
     counters_win = win(lg.counters)
+    # Per-image tail (sum of the per-block >50ms/>100ms counters, see
+    # per_image_from_blocks): the verdict-by-image input next to fps.
+    per_image = per_image_from_blocks(flips)
 
     return {
         "log": lg.path,
@@ -429,6 +475,7 @@ def analyse(lg: Log) -> dict:
             "device_lost": sum(1 for _, m in win(lg.errors) if "device" in m.lower()),
             "events": [{"t_s": t, "marker": m} for t, m in win(lg.errors)],
         },
+        "per_image": per_image,
         "frame_flip_lines": len(win(lg.frame_flips)),
         "_raw": {
             "flips": flips,
@@ -686,6 +733,169 @@ def match_draws(a: dict, b: dict, pct_draws, chunk_s=5.0, lg_a=None, lg_b=None):
     return block, block["fps_a"], block["fps_b"]
 
 
+def _interp_series_t(series, t):
+    """(t, counter) series -> counter at t (linear, clamped at ends)."""
+    if not series:
+        return None
+    if t <= series[0][0]:
+        return float(series[0][1])
+    if t >= series[-1][0]:
+        return float(series[-1][1])
+    ts = [s[0] for s in series]
+    i = bisect.bisect_right(ts, t) - 1
+    t0, c0 = series[i]
+    t1, c1 = series[i + 1]
+    if t1 <= t0:
+        return float(c0)
+    return float(c0) + (float(c1) - float(c0)) * (t - t0) / (t1 - t0)
+
+
+def _interp_series_c(series, c):
+    """(t, counter) series -> t at counter c (linear, clamped at ends)."""
+    if not series:
+        return None
+    if c <= series[0][1]:
+        return float(series[0][0])
+    if c >= series[-1][1]:
+        return float(series[-1][0])
+    cs = [s[1] for s in series]
+    i = bisect.bisect_right(cs, c) - 1
+    t0, c0 = series[i]
+    t1, c1 = series[i + 1]
+    if c1 <= c0:
+        return float(t0)
+    return float(t0) + (float(t1) - float(t0)) * (c - c0) / (c1 - c0)
+
+
+def _frame_series(lg: Log):
+    """Per-frame (t, counter) series for align mode.
+
+    Preferred: the ``rsx: flip`` counter (t, counter) -- on aggregate logs
+    it arrives in blocks (e.g. delta=60) and alignment interpolates the
+    counter; the block spacing is then expanded per frame and flagged.
+    Fallback (no flips at all): ``submit(frame): enter`` timestamps as
+    consecutive counters 0..n-1 (one line == one frame)."""
+    if len(lg.flips) >= 2:
+        series = [(t, float(c)) for t, c, *_ in lg.flips]
+        # restart guard: drop non-increasing steps (same rule as elsewhere)
+        clean = [series[0]]
+        for t, c in series[1:]:
+            if c > clean[-1][1] and t > clean[-1][0]:
+                clean.append((t, c))
+        if len(clean) >= 2:
+            return clean, "rsx_flip_counter"
+    if len(lg.frame_flips) >= 2:
+        series = [(t, float(c)) for t, c in lg.frame_flips]
+        clean = [series[0]]
+        for t, c in series[1:]:
+            if c > clean[-1][1] and t > clean[-1][0]:
+                clean.append((t, c))
+        if len(clean) >= 2:
+            return clean, "frame_flip_counter"
+    if len(lg.submits) >= 2:
+        return [(float(t), float(i)) for i, t in enumerate(lg.submits)], "submit_enter"
+    return [], "none"
+
+
+def align_frames(lg: Log, n_frames: int):
+    """First N frames after the last ``ly-`` injection (anchor: the mark
+    line time + its ``at`` offset; fallback: first flip/submit time).
+
+    Returns (block, ok, reason).  ``block`` always describes what was
+    found (n_available, covered duration, ...) even when ``ok`` is False.
+    Intervals: for the counter series, each step's spacing dt/dcounter
+    expanded once per frame of the step (block_average_expanded when any
+    step delta > 1, else per_frame); for submit_enter, consecutive diffs.
+    """
+    block = {"enabled": True, "n_target": n_frames, "n_intervals": 0,
+             "fps": None, "duration_s": None, "n_frames": 0,
+             "source": "none", "interval_source": None,
+             "dist": None, "draws_per_flip": None, "covers_walk": None,
+             "t_start_s": None, "t_end_s": None, "c_start": None,
+             "counter_span": None, "step_delta_max": None,
+             "n_blocks": 0, "n_available": 0, "injection_t_s": None}
+    if not lg.ly_marks:
+        return block, False, "aucune injection ly- (ancre introuvable)"
+    t_line, at_s, _for_s = lg.ly_marks[-1]
+    anchor = t_line + at_s
+    block["injection_t_s"] = round(anchor, 6)
+    series, src = _frame_series(lg)
+    block["source"] = src
+    if len(series) < 2:
+        return block, False, "aucune serie de frames exploitable (flips/submits)"
+    c0 = _interp_series_t(series, anchor)
+    available = series[-1][1] - c0 if c0 is not None else 0.0
+    block["n_available"] = int(available)
+    block["counter_span"] = round(series[-1][1] - series[0][1], 3)
+    if available < n_frames:
+        return block, False, ("frames insuffisantes apres ly-: %d < %d demandees"
+                              % (int(available), n_frames))
+    t0 = _interp_series_c(series, c0)
+    t1 = _interp_series_c(series, c0 + n_frames)
+    if t0 is None or t1 is None or t1 <= t0:
+        return block, False, "duree couverte incoherente (t_fin <= t_debut)"
+    # steps overlapping [c0, c0+N)
+    ivs = []
+    max_delta = 0
+    n_blocks = 0
+    for (ta, ca), (tb, cb) in zip(series, series[1:]):
+        if cb <= c0 or ca >= c0 + n_frames:
+            continue
+        lo = max(ca, c0)
+        hi = min(cb, c0 + n_frames)
+        if hi <= lo:
+            continue
+        frac = (hi - lo) / (cb - ca)  # partial step: pro-rate its span
+        span_s = (tb - ta) * frac
+        per = span_s / (cb - ca) * 1000.0  # ms per frame inside the step
+        k = int(round(hi - lo))
+        ivs.extend([per] * k)
+        max_delta = max(max_delta, int(round(cb - ca)))
+        n_blocks += 1
+    if len(ivs) < max(2, n_frames - 2):
+        return block, False, "intervalles reconstruits insuffisants (%d)" % len(ivs)
+    srt = sorted(ivs)
+    n_iv = len(ivs)
+    def pct_of(cond):
+        return round(100.0 * sum(1 for v in ivs if cond(v)) / n_iv, 3) if n_iv else None
+    dist = {
+        "n": n_iv,
+        "p50": round(quantile(srt, 0.50), 3), "p95": round(quantile(srt, 0.95), 3),
+        "p99": round(quantile(srt, 0.99), 3), "max": round(max(ivs), 3),
+        "pct_le_16_7": pct_of(lambda v: v <= 16.7),
+        "pct_le_33_4": pct_of(lambda v: v <= 33.4),
+        "pct_33_4_50": pct_of(lambda v: 33.4 < v < 50.0),
+        "pct_ge_50": pct_of(lambda v: v >= 50.0),
+    }
+    # draws/flip over the same aligned span: information only, never a gate.
+    dpf = None
+    dseries = [(t, float(c)) for t, _, _, c in lg.drawprof2]
+    if len(dseries) >= 2:
+        d0 = _interp_series_t(dseries, t0)
+        d1 = _interp_series_t(dseries, t1)
+        if d0 is not None and d1 is not None and d1 > d0:
+            dpf = round((d1 - d0) / n_frames, 4)
+    if dpf is None and len(lg.counters) >= 2:
+        cseries = [(t, float(d)) for t, d, _ in lg.counters]
+        d0 = _interp_series_t(cseries, t0)
+        d1 = _interp_series_t(cseries, t1)
+        if d0 is not None and d1 is not None and d1 > d0:
+            dpf = round((d1 - d0) / n_frames, 4)
+    dur = t1 - t0
+    block.update({
+        "n_frames": n_frames, "n_intervals": n_iv,
+        "fps": round(n_frames / dur, 4), "duration_s": round(dur, 3),
+        "t_start_s": round(t0, 6), "t_end_s": round(t1, 6),
+        "c_start": round(c0, 3), "counter_span": round(series[-1][1] - series[0][1], 3),
+        "step_delta_max": max_delta if max_delta else None,
+        "n_blocks": n_blocks,
+        "interval_source": "block_average_expanded" if max_delta > 1 else "per_frame",
+        "dist": dist, "draws_per_flip": dpf,
+        "covers_walk": bool(dur > 0),
+    })
+    return block, True, ""
+
+
 def delta(a, b):
     if a is None or b is None:
         return None
@@ -700,7 +910,7 @@ def pct(a, b):
 
 def compare(a: dict, b: dict, boot_n: int = 1000,
             match_pct: float = 10.0, match_chunk_s: float = 5.0,
-            lg_a=None, lg_b=None) -> dict:
+            lg_a=None, lg_b=None, align_n: int = 0) -> dict:
     warnings = []
     bid_a, bid_b = a.get("build_id"), b.get("build_id")
     if bid_a and bid_b and bid_a == bid_b:
@@ -717,10 +927,24 @@ def compare(a: dict, b: dict, boot_n: int = 1000,
             warnings.append("durees effectives divergentes >20 %% (A=%.2f s, B=%.2f s)" % (da, db))
     ca, cb = a["draws_counter"]["delta"], b["draws_counter"]["delta"]
     fa, fb = a["fps"]["flips_delta"], b["fps"]["flips_delta"]
+    # draws/flip is a comparability CONTROL (displayed, alert at 25 %) --
+    # no longer an invalidity gate (supervisor decision, VERDICT-PAR-IMAGE).
+    dpf_pct = None
     if ca and cb and fa and fb:
         ratio = (cb / fb) / (ca / fa)
-        if abs(ratio - 1.0) > 0.10:
-            warnings.append("draws/flip divergent >10 %% (ratio %.3f) — monde/trajet differents ?" % ratio)
+        dpf_pct = round(100.0 * (ratio - 1.0), 3)
+        if abs(ratio - 1.0) > 0.25:
+            warnings.append("ALERTE draws/flip >25 %% (ratio %.3f, ecart %s %%) "
+                            "-- scene peu comparable, verdict a relire" % (ratio, dpf_pct))
+    # per-image tail (sum of per-block counters, see per_image_from_blocks)
+    pa, pb = a.get("per_image") or {}, b.get("per_image") or {}
+    ge50_a, ge50_b = pa.get("ge50_pct"), pb.get("ge50_pct")
+    ge50_delta_pct = None  # relative change of the >=50 ms rate, B vs A
+    if ge50_a is not None and ge50_b is not None:
+        if ge50_a > 0:
+            ge50_delta_pct = round(100.0 * (ge50_b - ge50_a) / ge50_a, 3)
+        elif ge50_b == 0:
+            ge50_delta_pct = 0.0
     errs = a["errors"]["n"] + b["errors"]["n"]
     if errs:
         warnings.append("%d ligne(s) d'erreur/crash detectee(s) dans la fenetre" % errs)
@@ -743,10 +967,15 @@ def compare(a: dict, b: dict, boot_n: int = 1000,
     # Matched sub-windows (--match-draws): headline verdict/deltas are the
     # paired ones; raw-window numbers are kept only as *_raw context.
     matched, fps_a_m, fps_b_m = match_draws(a, b, match_pct, match_chunk_s, lg_a, lg_b)
-    matched_invalid = bool(matched and matched.get("pairs_n") == 0)
-    if matched_invalid:
-        warnings.append("aucune paire de sous-fenetres a draws/flip <= %s %% "
-                        "— verdict invalide (fenetres brutes non comparables)" % match_pct)
+    # 0 paire appariee n'invalide plus (décision superviseur) : seulement
+    # une note informative ; les deltas appariés ne remplacent plus les
+    # deltas bruts (fps_weighted reste la fenêtre brute, l'apparié reste
+    # annexe en match_draws).
+    matched_invalid = False
+    if matched and matched.get("pairs_n") == 0:
+        warnings.append("aucune paire appariee draws/flip <= %s %% sur les "
+                        "fenetres brutes — appariement annexe vide, verdict "
+                        "par image inchangé" % match_pct)
     raw_verdict = None
     if d_fps_w_pct is not None and d_fps_w_pct >= 2.0:
         raw_verdict = "adopte"
@@ -754,51 +983,134 @@ def compare(a: dict, b: dict, boot_n: int = 1000,
         raw_verdict = "rejete"
     elif d_fps_w_pct is not None:
         raw_verdict = "neutre"
-    if matched and matched.get("pairs_n"):
-        d_fps_w = delta(fps_a_m, fps_b_m)
-        d_fps_w_pct = pct(fps_a_m, fps_b_m)
-    elif matched_invalid:
-        d_fps_w, d_fps_w_pct = None, None
 
-    # Cross-check verdict: same thresholds as the protocol (fps >= +2 % or
-    # mirror drop) but applied to the *independent* weighted statistics.
-    # With matching enabled the fps above is the matched-pairs one.
+    # Frame-aligned mode (--align-frames): headline verdict/deltas are the
+    # N-aligned ones; draws/flip over the aligned span is info only.
+    aligned = None
+    align_invalid = False
+    align_reason = ""
+    fps_a_al = fps_b_al = None
+    if align_n:
+        ba, oka, ra = align_frames(lg_a, align_n) if lg_a is not None else (
+            None, False, "log A non fourni")
+        bb, okb, rb = align_frames(lg_b, align_n) if lg_b is not None else (
+            None, False, "log B non fourni")
+        aligned = {"enabled": True, "n_target": align_n, "a": ba, "b": bb,
+                   "ok_a": bool(oka), "ok_b": bool(okb)}
+        if oka and okb:
+            fps_a_al, fps_b_al = ba["fps"], bb["fps"]
+            aligned.update({
+                "fps_a": fps_a_al, "fps_b": fps_b_al,
+                "fps_pct": pct(fps_a_al, fps_b_al),
+                "duration_a_s": ba["duration_s"], "duration_b_s": bb["duration_s"],
+                "draws_per_flip_a": ba["draws_per_flip"],
+                "draws_per_flip_b": bb["draws_per_flip"],
+                "draws_per_flip_pct": pct(ba["draws_per_flip"], bb["draws_per_flip"]),
+            })
+            if aligned["fps_pct"] is not None and aligned["fps_pct"] >= 2.0:
+                aligned["verdict_aligned"] = "adopte"
+            elif aligned["fps_pct"] is not None and aligned["fps_pct"] <= -2.0:
+                aligned["verdict_aligned"] = "rejete"
+            elif aligned["fps_pct"] is not None:
+                aligned["verdict_aligned"] = "neutre"
+            else:
+                aligned["verdict_aligned"] = "indetermine"
+            # aligné = annexe informative (fps_weighted reste brut pour
+            # le verdict par image, cf. bloc verdict ci-dessous)
+        else:
+            align_invalid = True
+            align_reason = "; ".join(x for x in (("A: " + ra) if not oka else "",
+                                                  ("B: " + rb) if not okb else "") if x)
+            aligned.update({"fps_a": None, "fps_b": None, "fps_pct": None,
+                            "verdict_aligned": "invalide", "reason": align_reason})
+            # pas d'écrasement : l'alignement refusé reste annexe ; seul
+            # un alignement explicitement demandé (--align-frames N avec
+            # --match-draws 0) rend le verdict invalide (voir cascade).
+
+    # Verdict PAR IMAGE (docs/perf/VERDICT-PAR-IMAGE.md): `gain prouve` iff
+    # fps +>=5 % paired (IC95 excludes 0) AND >=50 ms rate -30 % relative
+    # (or 0 both sides); `neutre`/`perte` otherwise; `invalide` on build-id /
+    # DEVICE LOST / insufficient N.  draws/flip is an alert only (25 %).
+    # fps here is the raw-window weighted rate (paired CI comes from the
+    # bootstrap on flip lines); the matched/aligned fps stays in its blocks.
+    fps_pct_raw = pct(a["fps"]["weighted"], b["fps"]["weighted"])
+    ci_fps = (boot.get("fps_weighted") or {}).get("ci95")
+    ci_excl0 = bool(ci_fps) and fps_pct_raw is not None and fps_pct_raw > 0 \
+        and ci_fps[0] > 0.0
+    ge50_ok = (ge50_delta_pct is not None and ge50_delta_pct <= -30.0) \
+        or (ge50_a == 0 and ge50_b == 0)
+    fps_gain = bool(fps_pct_raw is not None and fps_pct_raw >= 5.0 and ci_excl0)
+    n_min = min((a.get("per_image") or {}).get("n_frames") or 0,
+                (b.get("per_image") or {}).get("n_frames") or 0)
+    lost_dev = (a["errors"].get("device_lost") or 0) \
+        + (b["errors"].get("device_lost") or 0)
     verdict = "indetermine"
     reasons = []
-    if errs:
+    if lost_dev:
+        verdict, reasons = "invalide", ["DEVICE LOST detecte (%d) — invalide" % lost_dev]
+    elif errs:
         verdict, reasons = "rejete", ["crash/erreur detecte (%d)" % errs]
     elif bid_a and bid_b and bid_a == bid_b:
         verdict, reasons = "invalide", ["build-ids identiques (%s)" % bid_a]
-    elif matched_invalid:
+    elif align_invalid:
         verdict, reasons = "invalide", [
-            "aucune paire appariee draws/flip <= %s %% (%d x %s s) — invalide"
-            % (match_pct, (matched or {}).get("a_chunks_n", 0), match_chunk_s)]
-    elif matched and matched.get("pairs_n"):
-        vm = matched.get("verdict_matched")
-        verdict = vm if vm in ("adopte", "rejete", "neutre") else "indetermine"
-        reasons = ["fps apparie A=%.3f B=%.3f (%+.2f %%, %d paires, "
-                   "couverture A=%.1f %% B=%.1f %%)"
-                   % (fps_a_m, fps_b_m, d_fps_w_pct, matched["pairs_n"],
-                      matched["coverage_pct"]["a"] or 0.0,
-                      matched["coverage_pct"]["b"] or 0.0)]
-    elif d_fps_w_pct is not None and d_fps_w_pct >= 2.0:
-        verdict, reasons = "adopte", ["fps pondere %+0.2f %% (>= +2 %%)" % d_fps_w_pct]
-    elif d_fps_w_pct is not None and d_fps_w_pct <= -2.0:
-        verdict, reasons = "rejete", ["fps pondere %+0.2f %% (<= -2 %%)" % d_fps_w_pct]
-    elif d_fps_w_pct is not None:
-        verdict, reasons = "neutre", ["ecart fps pondere sous le seuil (%+.2f %%)" % d_fps_w_pct]
+            "alignement %d frames impossible (%s) — invalide"
+            % (align_n, align_reason)]
+    elif n_min < 300:
+        verdict, reasons = "invalide", [
+            "N frames insuffisant (%d < 300) — invalide" % n_min]
+    elif fps_gain and ge50_ok:
+        verdict = "gain prouve"
+        reasons = ["fps brute %+.2f %% (>=+5 %%, IC95 [%s] exclut 0) et "
+                   "taux >=50 ms %s %% -> %s %% (%s %% relatif)"
+                   % (fps_pct_raw, "%.3f, %.3f" % tuple(ci_fps),
+                      fmt(ge50_a, 2), fmt(ge50_b, 2), fmt(ge50_delta_pct, 1))]
+    elif fps_pct_raw is not None and fps_pct_raw < 0:
+        verdict, reasons = "perte", [
+            "fps brute %+.2f %% < 0, taux >=50 ms %s %% -> %s %%"
+            % (fps_pct_raw, fmt(ge50_a, 2), fmt(ge50_b, 2))]
     else:
-        reasons = ["pas de fps pondere des deux cotes"]
+        verdict, reasons = "neutre", [
+            "fps brute %s %%, taux >=50 ms %s %% -> %s %% (%s %% relatif) — "
+            "seuils gain prouve non reunis (fps>=+5 %% IC95 exclut 0 et "
+            ">=50 ms -30 %% relatif ou 0 des deux cotes)"
+            % (fmt(fps_pct_raw, 2), fmt(ge50_a, 2), fmt(ge50_b, 2),
+               fmt(ge50_delta_pct, 1))]
+    if aligned and aligned.get("ok_a") and aligned.get("ok_b"):
+        reasons.append("fps aligne (%d frames) A=%.3f B=%.3f (%+.2f %%, "
+                       "durees %.2f/%.2f s, draws/flip info A=%s B=%s)"
+                       % (align_n, fps_a_al or 0.0, fps_b_al or 0.0,
+                          d_fps_w_pct if d_fps_w_pct is not None else 0.0,
+                          (aligned.get("duration_a_s") or 0.0),
+                          (aligned.get("duration_b_s") or 0.0),
+                          fmt(aligned.get("draws_per_flip_a"), 1),
+                          fmt(aligned.get("draws_per_flip_b"), 1)))
+    elif matched and matched.get("pairs_n"):
+        reasons.append("fps apparie A=%.3f B=%.3f (%+.2f %%, %d paires, "
+                       "couverture A=%.1f %% B=%.1f %%)"
+                       % (fps_a_m, fps_b_m, d_fps_w_pct, matched["pairs_n"],
+                          matched["coverage_pct"]["a"] or 0.0,
+                          matched["coverage_pct"]["b"] or 0.0))
 
     return {
         "tool": "xbox_ab_crosscheck.py (analyseur independant, 2e methode)",
         "verdict_crosscheck": verdict,
         "verdict_raw": raw_verdict,
         "verdict_matched": (matched or {}).get("verdict_matched"),
+        "verdict_aligned": (aligned or {}).get("verdict_aligned") if aligned else None,
         "reasons": reasons,
-        "comparable": (not matched_invalid) and not any("divergent" in w for w in warnings),
+        # draws/flip is a comparability CONTROL only (alert at 25 %,
+        # never an invalidity gate any more).
+        "comparable": (not align_invalid and not lost_dev),
+        "control_draws_per_flip_pct": dpf_pct,
         "warnings": warnings,
         "match_draws": matched,
+        "align_frames": aligned,
+        "per_image_delta": {
+            "ge50_pct_a": ge50_a, "ge50_pct_b": ge50_b,
+            "ge50_delta_relative_pct": ge50_delta_pct,
+            "ge100_pct_a": pa.get("ge100_pct"), "ge100_pct_b": pb.get("ge100_pct"),
+        },
         "delta": {
             "fps_weighted": d_fps_w, "fps_weighted_pct": d_fps_w_pct,
             "fps_median_interval": d_fps_med,
@@ -808,8 +1120,8 @@ def compare(a: dict, b: dict, boot_n: int = 1000,
             "fps_weighted_raw_pct": pct(a["fps"]["weighted"], b["fps"]["weighted"]),
         },
         "bootstrap95": boot,
-        "a": {k: a[k] for k in ("build_id", "window", "fps", "flip_intervals_ms", "vblanks", "drawprof2", "ledger", "slowframes", "errors")},
-        "b": {k: b[k] for k in ("build_id", "window", "fps", "flip_intervals_ms", "vblanks", "drawprof2", "ledger", "slowframes", "errors")},
+        "a": {k: a[k] for k in ("build_id", "window", "fps", "flip_intervals_ms", "vblanks", "drawprof2", "ledger", "slowframes", "errors", "per_image")},
+        "b": {k: b[k] for k in ("build_id", "window", "fps", "flip_intervals_ms", "vblanks", "drawprof2", "ledger", "slowframes", "errors", "per_image")},
     }
 
 
@@ -849,6 +1161,14 @@ def markdown(comp: dict, a_log: str, b_log: str) -> str:
         fmt(d["before_p50_w_us"], 1)))
     lines.append("| slowframes >500 ms | %s | %s | |" % (
         aa["slowframes"]["over_500ms"], bb["slowframes"]["over_500ms"]))
+    pia, pib = (aa.get("per_image") or {}), (bb.get("per_image") or {})
+    lines.append("| images >=50 ms (somme blocs, %%) | %s (%s %%) | %s (%s %%) | %s %% relatif |" % (
+        pia.get("ge50_count"), fmt(pia.get("ge50_pct"), 2),
+        pib.get("ge50_count"), fmt(pib.get("ge50_pct"), 2),
+        fmt((comp.get("per_image_delta") or {}).get("ge50_delta_relative_pct"), 1)))
+    lines.append("| images >100 ms (somme blocs, %%) | %s (%s %%) | %s (%s %%) | |" % (
+        pia.get("ge100_count"), fmt(pia.get("ge100_pct"), 2),
+        pib.get("ge100_count"), fmt(pib.get("ge100_pct"), 2)))
     lines.append("| erreurs/crash | %s | %s | |" % (aa["errors"]["n"], bb["errors"]["n"]))
     lines.append("| build-id | %s | %s | |" % (aa["build_id"] or "—", bb["build_id"] or "—"))
     lines.append("")
@@ -898,6 +1218,30 @@ def markdown(comp: dict, a_log: str, b_log: str) -> str:
                                 fmt(p["draws_per_flip_delta_pct"], 2),
                                 fmt(p["a_fps"], 2), fmt(p["b_fps"], 2)))
             lines.append("")
+    al = comp.get("align_frames") or {}
+    if al.get("enabled"):
+        lines.append("### Alignement par frames (N=%s, dès ly-)" % al.get("n_target"))
+        lines.append("")
+        for lab, key in (("A", "a"), ("B", "b")):
+            blk = al.get(key) or {}
+            dst = blk.get("dist") or {}
+            lines.append("- %s : fps=%s sur %.3f s (%s frames, %s) ; "
+                         "p50/p95/p99/max=%s/%s/%s/%s ms ; "
+                         "%% ≤16,7=%s ≤33,4=%s 33,4–50=%s ≥50=%s ; draws/flip(info)=%s"
+                         % (lab, fmt(blk.get("fps"), 3), blk.get("duration_s") or 0.0,
+                            blk.get("n_frames"), blk.get("interval_source") or "—",
+                            fmt(dst.get("p50")), fmt(dst.get("p95")),
+                            fmt(dst.get("p99")), fmt(dst.get("max")),
+                            fmt(dst.get("pct_le_16_7"), 1), fmt(dst.get("pct_le_33_4"), 1),
+                            fmt(dst.get("pct_33_4_50"), 1), fmt(dst.get("pct_ge_50"), 1),
+                            fmt(blk.get("draws_per_flip"), 1)))
+        lines.append("- Δfps aligné : **%s %%** (brut : %s) — verdict aligné %s"
+                     % (fmt(al.get("fps_pct"), 2),
+                        fmt(pct(comp["a"]["fps"]["weighted"], comp["b"]["fps"]["weighted"]), 2),
+                        al.get("verdict_aligned") or comp["verdict_crosscheck"]))
+        if al.get("reason"):
+            lines.append("- alignement refusé : %s" % al["reason"])
+        lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -917,6 +1261,12 @@ def single_md(res: dict) -> str:
         "| flips (compteur / lignes) | %s / %s |" % (f["flips_delta"], f["flip_lines"]),
         "| intervalles p50/p95 (ms) | %s / %s |" % (
             fmt(res["flip_intervals_ms"]["p50"]), fmt(res["flip_intervals_ms"]["p95"])),
+        "| images >=50 ms (somme blocs) | %s (%s %%) |" % (
+            (res.get("per_image") or {}).get("ge50_count"),
+            fmt((res.get("per_image") or {}).get("ge50_pct"), 2)),
+        "| images >100 ms (somme blocs) | %s (%s %%) |" % (
+            (res.get("per_image") or {}).get("ge100_count"),
+            fmt((res.get("per_image") or {}).get("ge100_pct"), 2)),
         "| vblanks/flip pondéré | %s |" % fmt(res["vblanks"]["flip_weighted_mean"], 3),
         "| %% 1/2/3 vb | %s / %s / %s |" % (
             fmt(res["vblanks"]["pct_1vb"], 1), fmt(res["vblanks"]["pct_2vb"], 1), fmt(res["vblanks"]["pct_3vb"], 1)),
@@ -929,6 +1279,19 @@ def single_md(res: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+ALIGN_DEFAULT = 1200
+
+
+def _align_parser_type(s):
+    try:
+        v = int(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError("--align-frames attend un entier")
+    if v < 0:
+        raise argparse.ArgumentTypeError("--align-frames doit etre >= 0")
+    return v
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Cross-check indépendant A/B Xbox (lecture seule).")
     ap.add_argument("log", nargs="?", help="ps3base.log unique (mode single)")
@@ -937,19 +1300,56 @@ def main(argv=None) -> int:
     ap.add_argument("--markdown", "--md", action="store_true", help="Markdown seul")
     ap.add_argument("--out", metavar="FICHIER", help="écrit aussi le JSON dans ce fichier")
     ap.add_argument("--bootstrap", type=int, default=1000, metavar="N", help="itérations bootstrap (défaut 1000)")
-    ap.add_argument("--match-draws", type=float, default=10.0, metavar="PCT",
-                    help="appariement sous-fenêtres draws/flip <= PCT %% (défaut 10 ; 0 = désactivé)")
+    ap.add_argument("--match-draws", type=float, default=None, metavar="PCT",
+                    help="appariement sous-fenêtres draws/flip <= PCT %% "
+                         "(défaut 10 hors alignement ; 0 = désactivé)")
     ap.add_argument("--match-chunk-s", type=float, default=5.0, metavar="S",
                     help="taille des sous-fenêtres en s (défaut 5)")
+    ap.add_argument("--align-frames", type=_align_parser_type, default=None, metavar="N",
+                    help="alignement par frames : N premières frames après ly- "
+                         "(défaut 1200 en --paired ; 0 = désactivé ; exclusif "
+                         "avec --match-draws actif explicite)")
     args = ap.parse_args(argv)
+
+    align_explicit = args.align_frames is not None
+    align_n = ALIGN_DEFAULT if not align_explicit else args.align_frames
+    if align_explicit and align_n and args.match_draws not in (None, 0):
+        ap.error("--align-frames (N=%d) et --match-draws (PCT=%s) sont exclusifs : "
+                 "passer --match-draws 0 pour aligner, ou --align-frames 0 pour apparier"
+                 % (align_n, args.match_draws))
+    # En --paired, l'alignement est le défaut ; --match-draws explicite
+    # (ex. scripts de session) bascule sur l'appariement historique.
+    if args.match_draws is None:
+        args.match_draws = 0.0 if align_n else 10.0
+    elif align_n and not align_explicit:
+        align_n = 0  # --match-draws explicite sans align : mode historique
 
     if args.paired:
         a_log, b_log = args.paired
-        lg_a, lg_b = scan(a_log), scan(b_log)
+        try:
+            lg_a, lg_b = scan(a_log), scan(b_log)
+        except FileNotFoundError as e:
+            print("erreur: log introuvable: %s" % e.filename, file=sys.stderr)
+            return 2
+        if align_n:
+            # refus propre (exit 2, sans traceback) si un côté est trop court
+            probes = []
+            for lg in (lg_a, lg_b):
+                blk, ok, reason = align_frames(lg, align_n)
+                probes.append((blk, ok, reason))
+            if not all(ok for _, ok, _ in probes):
+                parts = []
+                for lab, (blk, ok, reason) in zip("AB", probes):
+                    if not ok:
+                        parts.append("%s: %s (disponibles=%s, source=%s)"
+                                     % (lab, reason, blk.get("n_available"),
+                                        blk.get("source")))
+                print("erreur: alignement refuse (%s)" % "; ".join(parts), file=sys.stderr)
+                return 2
         ra, rb = analyse(lg_a), analyse(lg_b)
         comp = compare(ra, rb, boot_n=args.bootstrap,
                        match_pct=args.match_draws, match_chunk_s=args.match_chunk_s,
-                       lg_a=lg_a, lg_b=lg_b)
+                       lg_a=lg_a, lg_b=lg_b, align_n=align_n)
         for res in (ra, rb):
             res.pop("_raw", None)
         comp["a_log"], comp["b_log"] = a_log, b_log
