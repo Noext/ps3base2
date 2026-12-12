@@ -2008,3 +2008,14 @@ egalite champ par champ sur les 21 champs, `canon_padding()` zero [92,96),
 test `tests/pipekey_roundtrip.cpp` (100/100 rates avant, 0 apres, gcc+clang).
 Combine au drain differe borne ci-dessus : les deux causes (precreate en
 ligne + padding) sont fermees.
+
+### Preuve A/B capture (perf-bind, RelWithDebInfo/clang, 3 470 draws x3 reps, charge hote ~30-38)
+
+Base (`03d627dc...`, plan froid) : 147 pipelines / 10 000 draws, plan
+144 cles dont 3 tails de padding != 0 ; p50 reps 29,5 / 21,9 / 21,7 us.
+v3 (`0edbaccc`, plan froid) : 68 pipelines / 10 000 draws, plan 64 cles,
+tails tous `00000000` ; run2 (plan charge, 64 cles) : toujours 68, p50
+22,1 / 28,5 / 20,8 us vs base 21,7-29,5 us (bruit de charge d'hote, meme
+minute). 0 erreur des deux cotes. Le compteur `pipelines created total
+/on-demand` (`report_at_exit`, commit 4cb53c6c) distingue drain vs draw.
+Objectif <= ~250/10 000 atteint avec marge (68).
