@@ -11,6 +11,8 @@ streaming/décodage ; 8 threads réduisent l'attente `sync_decodes` du FIFO.
 À voir en session : spikes début de marche ↓, `tex`/uploads stables,
 0 erreur, CPU hôte (risque : 8 threads sur 8 cœurs → contention).
 
-Livraison : `texthreads-1811`, md5 `fdb55195c3cbd639c460f99cfc096162`,
-63 621 120 o, NAS `_candidates/gta/texthreads-1811.dll` (+ `.json`),
-préflight OK, exports identiques à `c36ba73b`. Aucun run.
+Livraison (recette flipdec, GCC 14-posix, `poll_wait.h` build-local) :
+`texthreads-1919`, md5 `c4aa47fc55e75aee445608e5c4301c1f`, 63 579 136 o,
+`.text` `0x39df000`, imports identiques à `flipdecouple-1656`, NAS
+`_candidates/gta/` (+ `.json`). `texthreads-1811` (win32) : ne pas tester.
+Aucun run.
