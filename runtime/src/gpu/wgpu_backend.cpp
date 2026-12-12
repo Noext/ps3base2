@@ -57,6 +57,9 @@
 #include <unordered_map>
 #include <set>
 
+/* combine-v1: perf/alloc arena temporaries in bind_for superseded by
+ * mirror fixed arrays (0 heap alloc/draw already); the arena still
+ * serves rsx_renderer draw() (inline stream) via frame_arena.h there. */
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
 namespace gpu {
 /* The window the Vulkan presenter created; see presenter.cpp. Used only to

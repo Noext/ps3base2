@@ -32,6 +32,7 @@
 #include "runtime/memory.h"
 #include "runtime/regions.h"
 #include "fp_decompiler.h"
+#include "frame_arena.h"
 #include "ring.h"
 #include "edge_compute.h"
 #include "../spu/edge/edge_gpu.h"
@@ -1481,8 +1482,8 @@ float as_float(uint32_t bits) { float f; std::memcpy(&f, &bits, sizeof f); retur
 uint32_t clip_w() { return R(SURFACE_CLIP_HORIZONTAL) >> 16; }
 uint32_t clip_h() { return R(SURFACE_CLIP_VERTICAL) >> 16; }
 
-std::vector<Surface*> color_targets() {
-    std::vector<Surface*> out;
+gpu::SmallVector<Surface*, 4> color_targets() {
+    gpu::SmallVector<Surface*, 4> out;
     uint32_t w = clip_w(), h = clip_h();
     if (!w || !h) return out;
     VkFormat f = color_format(R(SURFACE_FORMAT));
@@ -1520,7 +1521,7 @@ void transition(Surface* s, VkImageLayout to) {
     s->layout = to;
 }
 
-void begin_pass(const std::vector<Surface*>& colors, Surface* depth, uint32_t w, uint32_t h);
+void begin_pass(const gpu::SmallVector<Surface*, 4>& colors, Surface* depth, uint32_t w, uint32_t h);
 uint32_t g_draws_since_submit = 0;
 
 struct DynState {
@@ -1552,7 +1553,7 @@ void clear(uint32_t mask) {
                       R(SCISSOR_HORIZONTAL), R(SCISSOR_VERTICAL));
     g_clears++;
     uint32_t w = clip_w(), h = clip_h();
-    std::vector<Surface*> colors = color_targets();
+    gpu::SmallVector<Surface*, 4> colors = color_targets();
     Surface* depth = depth_target();
     if (!w || !h || (colors.empty() && !depth)) return;
     uint32_t sx = R(SCISSOR_HORIZONTAL) & 0xFFFF, sw = R(SCISSOR_HORIZONTAL) >> 16;
@@ -1567,7 +1568,7 @@ void clear(uint32_t mask) {
         y1 = std::min(y1, depth->height);
     }
     if (x1 <= x0 || y1 <= y0) return;
-    std::vector<VkClearAttachment> atts;
+    gpu::SmallVector<VkClearAttachment, 5> atts; /* <=4 colors + depth */
     if (mask & 0xF0) {
         uint32_t v = R(COLOR_CLEAR_VALUE);
         VkClearColorValue cv{};
@@ -2337,7 +2338,7 @@ TempImage* copy_to_temp(Surface* s, uint32_t w, uint32_t h, bool redirect) {
     return t;
 }
 
-Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth);
+Binding bind_texture_impl(uint32_t unit, uint32_t dim, const gpu::SmallVector<Surface*, 4>& colors, Surface* depth);
 
 void dump_texture(const TextureRegs& t, uint32_t ea) {
     static std::set<uint64_t> done;
@@ -2392,7 +2393,7 @@ void dump_texture(const TextureRegs& t, uint32_t ea) {
     }
 }
 
-Binding bind_texture(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth) {
+Binding bind_texture(uint32_t unit, uint32_t dim, const gpu::SmallVector<Surface*, 4>& colors, Surface* depth) {
     g_bind_kind = "dummy";
     Binding b = bind_texture_impl(unit, dim, colors, depth);
     /* NDC PATH PROBE (log only, AFTER the bind). Which branch served this
@@ -2442,7 +2443,7 @@ Binding bind_texture(uint32_t unit, uint32_t dim, const std::vector<Surface*>& c
     return b;
 }
 
-Binding bind_texture_impl(uint32_t unit, uint32_t dim, const std::vector<Surface*>& colors, Surface* depth) {
+Binding bind_texture_impl(uint32_t unit, uint32_t dim, const gpu::SmallVector<Surface*, 4>& colors, Surface* depth) {
     Binding b{g_dummy[dim].view, VK_NULL_HANDLE};
     /* Always describe the mapping of THIS bind: identity (all IDENTITY) means
      * "the view applies no swizzle", which is what a dummy or a binding that
@@ -3291,7 +3292,7 @@ bool upload_uniform_cached(uint32_t slot, const void* data, size_t size, VkDescr
     return true;
 }
 
-void begin_pass(const std::vector<Surface*>& colors, Surface* depth, uint32_t w, uint32_t h) {
+void begin_pass(const gpu::SmallVector<Surface*, 4>& colors, Surface* depth, uint32_t w, uint32_t h) {
     bool same = g_pass.active && g_pass.color_count == colors.size() && g_pass.depth == depth && g_pass.width == w && g_pass.height == h;
     for (uint32_t i = 0; same && i < colors.size(); i++) same = g_pass.colors[i] == colors[i];
     if (same) return;
@@ -3354,7 +3355,7 @@ bool skip(int line) {
 
 bool g_mv_done = false;
 std::string g_mv_hudless;
-void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
+void mv_draw(const gpu::SmallVector<Surface*, 4>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
 
 /* Where do the seconds go? slowframe counts ~7.9 ms per draw and the mirror's own
  * marks explain at most 2 ms, so time the RENDERER side of a draw and the mirror call
@@ -3398,6 +3399,10 @@ void draw_begin_dump() {
 }  // namespace
 
 bool draw() {
+    /* Per-draw temporaries (inline vertex stream below, and nested scopes in
+     * the wgpu mirror) carve from the thread-local arena instead of the heap;
+     * this scope rewinds on every exit path, including the skip() returns. */
+    gpu::FrameArenaScope arena_scope(gpu::frame_arena());
     const auto _rd_t0 = std::chrono::steady_clock::now();
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
@@ -3443,7 +3448,7 @@ bool draw() {
     uint32_t w = clip_w(), h = clip_h();
     if (!w || !h) return skip(__LINE__);
     bool imv_draw = false;
-    std::vector<Surface*> colors = color_targets();
+    gpu::SmallVector<Surface*, 4> colors = color_targets();
     Surface* depth = depth_target();
     if (g_prim == 8) {
         /* PS3BASE_DRAW_TEX: the surface this draw actually renders into, as
@@ -3765,12 +3770,17 @@ bool draw() {
     const float* vdata[16] = {};
     uint32_t div_ops = R(FREQUENCY_DIVIDER);
     uint32_t inline_offset = 0;
-    std::vector<uint8_t> stream;
+    /* Byte-swapped inline vertex words, in arena memory for this draw only
+     * (decoded below, never stored). stream_n is the byte length the decode
+     * loop bounds-checks against, exactly as stream.size() did. */
+    uint8_t* stream = nullptr;
+    size_t stream_n = 0;
     if (inline_draw) {
-        stream.resize(g_inline.size() * 4);
-        /* Whole-stream bswap with one shuffle per 4 words (was one scalar
-         * bswap32 + memcpy per word). Parity-pinned in index_parity. */
-        bswap_stream_new(g_inline.data(), stream.data(), g_inline.size());
+        /* combine-v1: alloc-arena (perf/alloc) + bswap vectorise de
+         * perf/index (parite pinnee dans index_parity). */
+        stream_n = g_inline.size() * 4;
+        stream = gpu::frame_arena().alloc_array<uint8_t>(stream_n);
+        bswap_stream_new(g_inline.data(), stream, g_inline.size());
     }
     struct PendingDecode {
         uint32_t type, size, stride;
@@ -3856,7 +3866,7 @@ bool draw() {
              * count * inline_stride bytes, and vertices past the end keep
              * whatever the ring held, as before (decode was skipped). */
             uint32_t last_pos = size_t(vmin + vcount - 1) * inline_stride + my_inline;
-            if (vcount && last_pos + attribute_bytes(type, size) <= stream.size())
+            if (vcount && last_pos + attribute_bytes(type, size) <= stream_n)
                 decode_vertices_new(type, size, &stream[size_t(vmin) * inline_stride + my_inline],
                                     inline_stride, vcount, out);
             else if (vcount) {
@@ -3864,7 +3874,7 @@ bool draw() {
                  * keep the old behaviour (untouched ring memory) */
                 uint32_t fit = 0;
                 if (inline_stride)
-                    fit = uint32_t((stream.size() - my_inline) / inline_stride);
+                    fit = uint32_t((stream_n - my_inline) / inline_stride);
                 if (fit > vmin) fit -= vmin; else fit = 0;
                 if (fit > vcount) fit = vcount;
                 if (fit)
@@ -5688,7 +5698,7 @@ bool display_target(uint32_t offset) {
     return false;
 }
 
-void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts) {
+void mv_draw(const gpu::SmallVector<Surface*, 4>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts) {
     if (colors.empty() || !display_target(colors[0]->offset)) return;
     static int hud_log = std::getenv("GOWA_HUD_LOG") ? std::atoi(std::getenv("GOWA_HUD_LOG")) : 0;
     static uint32_t hud_draw = 0;
