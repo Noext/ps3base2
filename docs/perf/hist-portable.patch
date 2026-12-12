@@ -1,7 +1,7 @@
-From 34be7c133fa61d05412bfe5e1eef1682af8460f0 Mon Sep 17 00:00:00 2001
+From c96b31347589d8425db5e43cf3f8a645c6e8d8e2 Mon Sep 17 00:00:00 2001
 From: Noext <1674541+Noext@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 17:55:33 +0100
-Subject: [PATCH 1/4] =?UTF-8?q?perf(frames):=20sonde=20par=20image=20sessi?=
+Subject: [PATCH 1/5] =?UTF-8?q?perf(frames):=20sonde=20par=20image=20sessi?=
  =?UTF-8?q?onframes=20=E2=80=94=20sentinelle,=20frametimeline.csv,=20atten?=
  =?UTF-8?q?tes=20FIFO?=
 MIME-Version: 1.0
@@ -610,10 +610,10 @@ index 3b5f86fb..54adcdfd 100644
 2.43.0
 
 
-From 72874be674079ae1e7f4cfddd4976d24072a40c1 Mon Sep 17 00:00:00 2001
+From 08d3889ea7c0f22474920eed155ce59e5ac06d76 Mon Sep 17 00:00:00 2001
 From: Noext <1674541+Noext@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:21:07 +0100
-Subject: [PATCH 2/4] =?UTF-8?q?perf(frames):=20corrige=20la=20sonde=20sess?=
+Subject: [PATCH 2/5] =?UTF-8?q?perf(frames):=20corrige=20la=20sonde=20sess?=
  =?UTF-8?q?ionframes=20=E2=80=94=20slowframe=20off,=20CSV=20flush=C3=A9,?=
  =?UTF-8?q?=20arme=20logg=C3=A9?=
 MIME-Version: 1.0
@@ -1025,10 +1025,10 @@ index 6801770f..612c949e 100644
 2.43.0
 
 
-From af36e029cc07c73afd194dab10cda8aaf00ed86f Mon Sep 17 00:00:00 2001
+From 6f405d1bfd042204a65cc50af62b7daf7b8791b2 Mon Sep 17 00:00:00 2001
 From: finishgate <finishgate@local>
 Date: Sat, 12 Dec 2026 22:52:26 +0100
-Subject: [PATCH 3/4] perf(frames): summary 5 buckets demi-ouverts per-flip +
+Subject: [PATCH 3/5] perf(frames): summary 5 buckets demi-ouverts per-flip +
  legacy derive (VARIANT-FRAMES-HIST)
 
 ---
@@ -1082,39 +1082,141 @@ index 43771666..f4a45a61 100644
 2.43.0
 
 
-From 72bb28f7272dbe2da7237ffcfb10901f704d3333 Mon Sep 17 00:00:00 2001
+From 4893cf9632f0a9f16de83015ad44ea0060047aad Mon Sep 17 00:00:00 2001
 From: finishgate <finishgate@local>
-Date: Sat, 12 Dec 2026 23:47:15 +0100
-Subject: [PATCH 4/4] =?UTF-8?q?perf(frames):=20patch=20portable=20?=
- =?UTF-8?q?=E2=80=94=20alias=20GOWA=5FFRAMES=5FHIST=20+=20timer=20sema=20g?=
- =?UTF-8?q?ate=20(inerte=20desarme)?=
+Date: Sat, 12 Dec 2026 23:51:35 +0100
+Subject: [PATCH 4/5] =?UTF-8?q?perf(frames):=20armement=20explicite=20?=
+ =?UTF-8?q?=E2=80=94=20constante=20partagee=20GOWA=5FFRAMES=5FHIST=20+=20a?=
+ =?UTF-8?q?lias,=20sentinelle=20seule=20suffit=20(mesure=20seule)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 ---
- runtime/src/frametimeline.cpp      |  5 +++++
- runtime/src/lv2/rsx.cpp            | 11 ++++++-----
- runtime/src/platform/uwp_entry.cpp |  5 +++++
- 3 files changed, 16 insertions(+), 5 deletions(-)
+ runtime/include/runtime/frametimeline.h | 29 ++++++++++++++++++-------
+ runtime/src/frametimeline.cpp           |  7 +++++-
+ runtime/src/platform/uwp_entry.cpp      |  7 ++++++
+ runtime/src/session.cpp                 |  3 ++-
+ 4 files changed, 36 insertions(+), 10 deletions(-)
 
+diff --git a/runtime/include/runtime/frametimeline.h b/runtime/include/runtime/frametimeline.h
+index c44d72b5..7e105b8d 100644
+--- a/runtime/include/runtime/frametimeline.h
++++ b/runtime/include/runtime/frametimeline.h
+@@ -2,19 +2,32 @@
+ 
+ #include <cstdint>
+ 
++/* Arming variable names — ONE definition site for the probe (header
++ * constants, no .cpp): the canonical name is GOWA_FRAMES_HIST, the
++ * historical alias GOWA_FRAMETIMELINE is accepted identically. The
++ * session scripts pre-check the binary for the canonical string
++ * (xbox-fair-ab-session.sh --probe frames-hist refuses a DLL without it),
++ * so both literals must stay present in every probe build. Arming is by
++ * the LocalState\sessionframes sentinel ALONE (uwp_entry.cpp sets both
++ * variables + GOWA_SESSION_DIR); no env.txt is ever read by this runtime,
++ * so the sentinel suffices and neither variable needs an external setter. */
++inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
++inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
++
+ /* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
+  * the four FIFO-silence wait accumulators, armed only by the
+- * LocalState\sessionframes sentinel (uwp_entry.cpp sets GOWA_FRAMETIMELINE=1
+- * and a session dir). One clock for every stamp: steady_clock ns. Segments
+- * are summed per image and printed next to the flip-to-flip gap, so the
+- * residual proves (or refutes) that the measured waits cover the gap.
+- * Measurement only: no hook changes what is rendered, queued or waited on.
+- * While unarmed every entry point is one predictable branch on a static
+- * const bool -- the same shape execute() already uses for its stats. */
++ * LocalState\sessionframes sentinel (uwp_entry.cpp sets the arming
++ * variables above and a session dir). One clock for every stamp:
++ * steady_clock ns. Segments are summed per image and printed next to the
++ * flip-to-flip gap, so the residual proves (or refutes) that the measured
++ * waits cover the gap. Measurement only: no hook changes what is
++ * rendered, queued or waited on. While unarmed every entry point is one
++ * predictable branch on a static const bool -- the same shape execute()
++ * already uses for its stats. */
+ namespace frametimeline {
+ 
+ bool enabled(); /* armed AND session began */
+-bool armed();   /* GOWA_FRAMETIMELINE only; true before session::begin() */
++bool armed();   /* arming env only; true before session::begin() */
+ int64_t now_ns();
+ 
+ /* FIFO thread: one packet about to be dispatched, put = the guest value the
 diff --git a/runtime/src/frametimeline.cpp b/runtime/src/frametimeline.cpp
-index f4a45a61..2b03373a 100644
+index f4a45a61..9c46ee1f 100644
 --- a/runtime/src/frametimeline.cpp
 +++ b/runtime/src/frametimeline.cpp
 @@ -44,7 +44,12 @@ struct Row {
   * first hook call, which is after the sentinel has run. */
  bool env_on() {
      static const bool on = [] {
-+        /* GOWA_FRAMES_HIST=1 (env.txt déposé par xbox-fair-ab-session.sh
-+         * --probe frames-hist) arme exactement comme GOWA_FRAMETIMELINE=1
-+         * (sentinelle LocalState\sessionframes). Alias historique du
-+         * script : sans ce nom, son pré-contrôle binaire refuse la DLL. */
-         const char* e = std::getenv("GOWA_FRAMETIMELINE");
-+        if (!e || !*e || e[0] == '0') e = std::getenv("GOWA_FRAMES_HIST");
+-        const char* e = std::getenv("GOWA_FRAMETIMELINE");
++        /* Canonical GOWA_FRAMES_HIST first, historical GOWA_FRAMETIMELINE
++         * alias identical. Both names come from frametimeline.h constants
++         * (single definition site); the canonical literal stays in the
++         * binary so the session scripts' pre-check accepts the DLL. */
++        const char* e = std::getenv(kEnvHist);
++        if (!e || !*e || e[0] == '0') e = std::getenv(kEnvHistAlt);
          return e && *e && e[0] != '0';
      }();
      return on;
+diff --git a/runtime/src/platform/uwp_entry.cpp b/runtime/src/platform/uwp_entry.cpp
+index 14e9f5b7..e7cc38bc 100644
+--- a/runtime/src/platform/uwp_entry.cpp
++++ b/runtime/src/platform/uwp_entry.cpp
+@@ -510,6 +510,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+                 SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
+                 _putenv_s("GOWA_SESSION_DIR", narrow);
+             }
++            /* Canonical GOWA_FRAMES_HIST + historical GOWA_FRAMETIMELINE,
++             * both from frametimeline.h constants (wide forms kept literal:
++             * the binary must carry the canonical name in UTF-16LE too, for
++             * the session scripts' pre-check). Sentinel alone arms: this
++             * runtime never reads env.txt, so no external setter is needed. */
++            SetEnvironmentVariableW(L"GOWA_FRAMES_HIST", L"1");
++            _putenv_s("GOWA_FRAMES_HIST", "1");
+             SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
+             _putenv_s("GOWA_FRAMETIMELINE", "1");
+             SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");
+diff --git a/runtime/src/session.cpp b/runtime/src/session.cpp
+index 612c949e..18619eb1 100644
+--- a/runtime/src/session.cpp
++++ b/runtime/src/session.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/session.h"
++#include "runtime/frametimeline.h"
+ #include "runtime/log.h"
+ 
+ #include <chrono>
+@@ -57,7 +58,7 @@ bool begin() {
+     /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
+      * this mirror, so the armed line the operator greps for must be emitted
+      * here, after mirror_to(), where it lands in the session log. */
+-    if (const char* ft = std::getenv("GOWA_FRAMETIMELINE"))
++    if (const char* ft = std::getenv(frametimeline::kEnvHist))
+         if (*ft && ft[0] != '0')
+             LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+     return true;
+-- 
+2.43.0
+
+
+From 9329f743fd07e9bd645bfe8dbf4203f41ba51163 Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sat, 12 Dec 2026 23:51:48 +0100
+Subject: [PATCH 5/5] =?UTF-8?q?perf(frames):=20patch=20portable=20?=
+ =?UTF-8?q?=E2=80=94=20timer=20sema=20gate=20sur=20arbre=20corrige=20(alia?=
+ =?UTF-8?q?s=20deja=20en=204893cf96)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ runtime/src/lv2/rsx.cpp | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
 diff --git a/runtime/src/lv2/rsx.cpp b/runtime/src/lv2/rsx.cpp
 index 150db74a..00e0c34b 100644
 --- a/runtime/src/lv2/rsx.cpp
@@ -1143,22 +1245,6 @@ index 150db74a..00e0c34b 100644
      static const uint64_t tdr_us = std::getenv("GOWA_TDR_US") ? std::strtoull(std::getenv("GOWA_TDR_US"), nullptr, 10) : 1000000;
      g_rsx.waiting_addr = addr;
      g_rsx.waiting_value = value;
-diff --git a/runtime/src/platform/uwp_entry.cpp b/runtime/src/platform/uwp_entry.cpp
-index 14e9f5b7..999d5d14 100644
---- a/runtime/src/platform/uwp_entry.cpp
-+++ b/runtime/src/platform/uwp_entry.cpp
-@@ -512,6 +512,11 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
-             }
-             SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
-             _putenv_s("GOWA_FRAMETIMELINE", "1");
-+            /* Alias lu par frametimeline::env_on() et exigé par le
-+             * pré-contrôle binaire de xbox-fair-ab-session.sh --probe
-+             * frames-hist (chaîne présente dans le binaire). */
-+            SetEnvironmentVariableW(L"GOWA_FRAMES_HIST", L"1");
-+            _putenv_s("GOWA_FRAMES_HIST", "1");
-             SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");
-             _putenv_s("GOWA_SLOW_FRAME_MS", "0");
-             SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
 -- 
 2.43.0
 

@@ -1,8 +1,10 @@
 # HIST-PORTABLE — histogramme par image sur `76ae9448`
 
-Patch : `docs/perf/hist-portable.patch` (`format-patch` `76ae9448..72bb28f7`
-= `c96b3134+08d3889e+6f405d1b` + alias `GOWA_FRAMES_HIST`). Mesure seule :
+Patch : `docs/perf/hist-portable.patch` (`format-patch` `76ae9448..9329f743`
+= `c96b3134+08d3889e+6f405d1b+4893cf96` + gate sémaphore). Mesure seule :
 frametimeline/image, 5 buckets demi-ouverts + p50/p95/p99/max, inerte désarmée.
+Armement : constante partagée `frametimeline.h` (`GOWA_FRAMES_HIST` +
+alias), sentinelle `LocalState\sessionframes` seule suffit (0 `env.txt` lu).
 
 ## Application
 
@@ -13,8 +15,7 @@ git apply docs/perf/hist-portable.patch
 
 Fichiers : `frametimeline.{h,cpp}` (nouveaux, glob CMake), hooks
 `rsx_renderer.cpp`, `wgpu_backend.cpp`, `lv2/rsx.cpp`, sentinelle
-`uwp_entry.cpp`, `session.cpp`. Armement : `LocalState\sessionframes`
-(→ `GOWA_FRAMETIMELINE=1`+`GOWA_FRAMES_HIST=1`) ou `GOWA_FRAMES_HIST=1`.
+`uwp_entry.cpp`, `session.cpp`.
 Sorties : `LocalState\session\{frames.bin,frametimeline.csv,frametimeline-summary.txt}`.
 
 ## Tests réels (`git apply`, worktrees jetables)
