@@ -2,8 +2,11 @@
 # UNE session console MESURE frametimeline (mono-manche, ≤10 min) : DLL
 # unique frames-timeline construite DEPUIS 76ae9448 (contenu c36ba73b +
 # sonde frametimeline), armée par la sentinelle vide LocalState\sessionframes
-# (+ env.txt GOWA_SESSION=1 / GOWA_SESSION_DIR=session\frames /
-# GOWA_FRAMETIMELINE=1). Récupère frametimeline.csv + frames.bin +
+# : la DLL elle-même pose alors GOWA_SESSION=1 /
+# GOWA_SESSION_DIR=<LocalState>\session / GOWA_FRAMETIMELINE=1 /
+# GOWA_SLOW_FRAME_MS=33 / GOWA_CRITPATH=0 (branche perf/sessionframes,
+# uwp_entry.cpp). AUCUN env.txt : le runtime ne le lit pas (0 occurrence
+# dans runtime/src). Récupère frametimeline.csv + frames.bin +
 # ps3base.log, puis restaure c36ba73b prouvée. Modèle :
 # xbox-mirror-probe-session.sh (verrou flock fd9, portail
 # https://192.168.100.6:11443 + CSRF, déploiement lien signé pipe
@@ -11,14 +14,16 @@
 # restauration c36ba73b, trap EXIT) — réduit à la mesure timeline :
 # marche+conduite 120 s (captures t0/t30/t60/t90/t120), budget total 600 s.
 #
-# Chemin de session FIXE (vérifié dans le code) : uwp_entry pose le CWD sur
-# LocalState (SetCurrentDirectoryW(writable_dir)) et session::begin()
-# prend GOWA_SESSION_DIR tel quel (create_directories, chemin relatif →
-# LocalState\session\frames) ; session::open(name) écrit
-# frametimeline.csv/frames.bin dans ce dossier. Si la DLL retombe sur le
-# dossier horodaté par défaut (sessions/<YYYYMMDD-HHMMSS>), repli :
-# découverte via GET /api/filesystem/apps/files (liste du portail),
-# dossiers déjà présents AVANT lancement exclus (instantané pré-lancement).
+# Chemin de session (vérifié dans le code NON POUSSÉ de perf/sessionframes,
+# uwp_entry.cpp l.492-518 : à re-vérifier quand la branche sera poussée) :
+# si LocalState\sessionframes existe, la DLL pose
+# GOWA_SESSION_DIR=<LocalState>\session (absolu) et session::open(name)
+# écrit frametimeline.csv/frames.bin dans LocalState\session. Défaut
+# paramétrable : SESSION_REL=session (adapter si la DLL livrée change le
+# nom). Si la DLL retombe sur le dossier horodaté par défaut
+# (sessions/<YYYYMMDD-HHMMSS>), repli : découverte via
+# GET /api/filesystem/apps/files (liste du portail), dossiers déjà présents
+# AVANT lancement exclus (instantané pré-lancement).
 #
 # Enchaîne, dans la MÊME prise de verrou : refus si un Grove étranger
 # tourne, porte d'entrée c36ba73b exigée sur le partage (md5 relu en flux,
@@ -27,9 +32,9 @@
 # par lien signé + pipe smbclient (curl | smbclient put /dev/stdin) OU
 # fichier local durable — jamais de copie dans /tmp, aucun dépôt
 # intermédiaire sur noext — md5 relu en flux avant lancement (refus si
-# différent de $FRAMES_MD5), sentinelle sessionframes (vide) + env.txt
-# (ancien env.txt sauvegardé et restauré ensuite) + fps_overlay=3 +
-# vpad `ly-@0.20:62,cross@63:62,lx-@63:62` déposés et relus (LocalState),
+# différent de $FRAMES_MD5), sentinelle sessionframes (vide) +
+# fps_overlay=3 + vpad `ly-@0.20:62,cross@63:62,lx-@63:62` déposés et
+# relus (LocalState) — les variables de session sont posées par la DLL,
 # lancement Grove (paquet local.privategrove.unif via portail), nav cross@
 # jusqu'au monde (draws > 1 000 000 ET flips > 2 000), vpad de mesure
 # redéposé et relu, captures t0/t30/t60/t90/t120, arrêt du seul paquet
@@ -74,7 +79,9 @@
 #       c36ba73bee…/69076418 FIXES, validés contre le fichier)
 #   NAV_SECONDS=180  BUDGET=600 (plafond dur : >600 refusé, session ≤10 min)
 #   WALK_SCHED='ly-@0.20:62,cross@63:62,lx-@63:62'
-#   SESSION_DIR=session\frames (GOWA_SESSION_DIR, relatif au CWD=LocalState)
+#   SESSION_REL=session (dossier de session sous LocalState, posé par la DLL
+#       via GOWA_SESSION_DIR ; vérifié dans perf/sessionframes non poussée,
+#       adapter si la DLL livrée change le nom)
 #   OUT=/root/Dev/ps3/xbox-proof/frametimeline-session[-tag]
 #   BASE=https://192.168.100.6:11443  PFN=local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe
 #   AUMID=local.privategrove.unif_6w2t429x7kbpe!App
@@ -131,7 +138,7 @@ SHARE_DIR=gta-unif
 OUT="${OUT:-/root/Dev/ps3/xbox-proof/frametimeline-session${TAG:+-$TAG}}"
 AGENT="frametimeline${TAG:+:$TAG}"
 WALK_SCHED="${WALK_SCHED:-ly-@0.20:62,cross@63:62,lx-@63:62}"
-SESSION_DIR="${SESSION_DIR:-session\frames}"   # GOWA_SESSION_DIR (relatif, CWD=LocalState)
+SESSION_REL="${SESSION_REL:-session}"   # dossier posé par la DLL (GOWA_SESSION_DIR=LocalState\<SESSION_REL>)
 NAV_SECONDS="${NAV_SECONDS:-180}"
 BUDGET="${BUDGET:-600}"   # plafond dur : session ≤10 min
 DEADLINE=0
@@ -272,8 +279,8 @@ if [ "$DRY_RUN" = 1 ]; then
     fi
     echo "  référence A : $A_DLL md5=$A_MD5 size=$A_SIZE (restaurée et prouvée en fin de session)"
     echo "  portail=$BASE paquet=$PFN partage=$SHARE/$SHARE_DIR budget=${BUDGET}s nav=${NAV_SECONDS}s mesure=120s (t0/t30/t60/t90/t120) vpad='$WALK_SCHED'"
-    echo "  sentinelle LocalState : sessionframes (vide) + env.txt GOWA_SESSION=1/GOWA_SESSION_DIR=$SESSION_DIR/GOWA_FRAMETIMELINE=1 (ancien env.txt restauré ensuite)"
-    echo "  récupère : ps3base.log frametimeline.csv frames.bin depuis LocalState\\${SESSION_DIR} (repli : découverte des dossiers horodatés via /api/filesystem/apps/files)"
+    echo "  sentinelle LocalState : sessionframes (vide, déposée et relue) — la DLL pose GOWA_SESSION/GOWA_SESSION_DIR/GOWA_FRAMETIMELINE/GOWA_SLOW_FRAME_MS=33/GOWA_CRITPATH=0 ; aucun env.txt (jamais lu par le runtime)"
+    echo "  récupère : ps3base.log frametimeline.csv frames.bin depuis LocalState\\$SESSION_REL (repli : découverte des dossiers horodatés via /api/filesystem/apps/files)"
     echo "  validation post-session : csv présent/non vide (en-tête frame,), build-id${EXPECT_ID:+ préfixe $EXPECT_ID}, sentinelle armée — sinon code 4"
     echo "  sortie : $OUT/  (rejouable hors console : --validate-only $OUT)"
     echo "  garde-fous : flock -n fd9, porte d'entrée c36ba73b exigée, md5 relu par flux avant lancement,"
@@ -291,7 +298,6 @@ alarm() { printf 'ALARME: %s\n' "$*" | tee -a "$LOG" >&2; }
 
 LOCKED=0; APP_PID=""; TOK=""; RESULT="unknown"; LAUNCHED=0
 SHARE_TOUCHED=0; RESTORED=0; CLEANUP_DONE=0
-ENV_SAVED=0   # 1 si un ancien env.txt a été sauvegardé (à restaurer en fin)
 SMB_AUTH="${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}"
 [ -r "$SMB_AUTH" ] || SMB_AUTH=/root/.xbox-smb
 die() { say "ABORT: $*"; exit 1; }
@@ -480,9 +486,8 @@ release_lock() {
     fi
 }
 # trap EXIT : arrêt de l'app, suppression de la sentinelle sessionframes,
-# restauration de l'ancien env.txt (ou suppression du nôtre), RESTAURATION
-# c36ba73b (si le partage a été touché et n'est pas déjà prouvé restauré),
-# temporaires purgés, verrou rendu. Les sorties restent sous $OUT.
+# RESTAURATION c36ba73b (si le partage a été touché et n'est pas déjà
+# prouvé restauré), temporaires purgés, verrou rendu. Sorties sous $OUT.
 cleanup() {
     [ "$CLEANUP_DONE" = 1 ] && return 0
     CLEANUP_DONE=1
@@ -494,13 +499,7 @@ cleanup() {
     fi
     if [ -n "${TOK:-}" ]; then
         del_file sessionframes >/dev/null 2>&1 || true
-        if [ "$ENV_SAVED" = 1 ] && [ -s "$OUT/env.txt.saved" ]; then
-            put_file "$OUT/env.txt.saved" env.txt '%5CLocalState' >/dev/null 2>&1 || true
-            say "cleanup: ancien env.txt restauré"
-        else
-            del_file env.txt >/dev/null 2>&1 || true
-        fi
-        say "cleanup: sentinelle sessionframes supprimée, env.txt remis (best-effort)"
+        say "cleanup: sentinelle sessionframes supprimée (best-effort)"
     fi
     if [ "$SHARE_TOUCHED" = 1 ] && [ "$RESTORED" != 1 ]; then
         say "cleanup: restauration c36ba73b (lancée=$LAUNCHED)"
@@ -572,7 +571,7 @@ fi
 for stale in ledger call_counters chunk150 mirrorphases.csv callperf.csv critpath.bin frameprof.csv; do
     del_file "$stale" >/dev/null 2>&1 || true
 done
-FIXED_PORTAL='\LocalState\session\frames'
+FIXED_PORTAL='\LocalState\'"$SESSION_REL"
 for stale in frametimeline.csv frames.bin ps3base.log; do
     del_file_path "$stale" "$FIXED_PORTAL" >/dev/null 2>&1 || true
 done
@@ -583,14 +582,6 @@ say "LocalState nettoyé des sentinelles/sondes et sorties périmées précéden
 # d'une manche antérieure).
 { list_dir '\LocalState\session'; list_dir '\LocalState\sessions'; } > "$OUT/dirs-before.txt" 2>/dev/null || true
 say "dossiers de session avant lancement : $(wc -l < "$OUT/dirs-before.txt" 2>/dev/null || echo 0) entrées"
-
-# ancien env.txt éventuel : sauvegardé pour restauration en fin de session
-get_file env.txt "$OUT/env.txt.saved" 30
-if [ -s "$OUT/env.txt.saved" ]; then
-    ENV_SAVED=1; say "ancien env.txt sauvegardé ($(stat -c %s "$OUT/env.txt.saved") octets, restauré en fin de session)"
-else
-    rm -f "$OUT/env.txt.saved"; say "aucun env.txt préexistant (le nôtre sera supprimé en fin de session)"
-fi
 
 # ---- déploiement de la DLL frames-timeline + md5 relu en flux (avant lancement) -
 if [ "$FRAMES_KIND" = url ]; then
@@ -611,21 +602,14 @@ done
 say "DLL frames-timeline vérifiée sur le partage: md5=$SHARE_MD5 size=${SHARE_SIZE:-?}"
 printf '%s\n' "$SHARE_MD5" > "$OUT/share-md5.txt"
 
-# sentinelle sessionframes (vide) + env.txt (session fixe) + fps_overlay + vpad,
-# tous prouvés par relecture (LocalState)
+# sentinelle sessionframes (vide) + fps_overlay + vpad, prouvés par
+# relecture (LocalState). Les variables de session (GOWA_SESSION=1,
+# GOWA_SESSION_DIR=<LocalState>\$SESSION_REL, GOWA_FRAMETIMELINE=1,
+# GOWA_SLOW_FRAME_MS=33, GOWA_CRITPATH=0) sont posées par la DLL quand la
+# sentinelle existe (uwp_entry.cpp, branche perf/sessionframes) : aucun
+# env.txt à écrire — le runtime ne le lit pas.
 : > "$OUT/sessionframes"
 seed "$OUT/sessionframes" sessionframes '' || die "sentinelle sessionframes non déposée"
-printf 'GOWA_SESSION=1\nGOWA_SESSION_DIR=%s\nGOWA_FRAMETIMELINE=1\n' "$SESSION_DIR" > "$OUT/env.txt"
-env_code=$(put_file "$OUT/env.txt" env.txt '%5CLocalState'); say "put env.txt http=$env_code"
-[ "$env_code" = 200 ] || die "env.txt non déposé"
-sleep 1; get_file env.txt "$OUT/env.txt.readback"
-if grep -qxF "GOWA_SESSION_DIR=$SESSION_DIR" "$OUT/env.txt.readback" 2>/dev/null \
-   && grep -qxF 'GOWA_SESSION=1' "$OUT/env.txt.readback" 2>/dev/null \
-   && grep -qxF 'GOWA_FRAMETIMELINE=1' "$OUT/env.txt.readback" 2>/dev/null; then
-    say "env.txt déposé et relu (GOWA_SESSION_DIR=$SESSION_DIR)"
-else
-    die "env.txt relu différent: $(tr '\n' ';' < "$OUT/env.txt.readback" 2>/dev/null)"
-fi
 printf '3' > "$OUT/fps_overlay"
 seed "$OUT/fps_overlay" fps_overlay '3' || die "fps_overlay non déposé"
 printf '%s\n' "$WALK_SCHED" > "$OUT/vpad.txt"
@@ -713,7 +697,7 @@ grep -a 'vpad file:' "$OUT/ps3base.log" 2>/dev/null | tail -4 | tee -a "$LOG" ||
 D=$(max_counter "$OUT/ps3base.log" 'counters: draws [0-9]+'); F=$(max_counter "$OUT/ps3base.log" 'rsx: flip [0-9]+')
 say "totaux fin: draws=${D:-?} flips=${F:-?}"
 
-# 1) dossier fixe LocalState\session\frames (GOWA_SESSION_DIR relatif, CWD=LocalState)
+# 1) dossier fixe LocalState\$SESSION_REL (GOWA_SESSION_DIR absolu posé par la DLL)
 # 2) repli : dossier horodaté découvert (absent de l'instantané pré-lancement)
 retrieve_from() { # $1=chemin portail du dossier de session ; peuple $OUT si csv non vide
     local p="$1" f sz
