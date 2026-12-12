@@ -1,47 +1,48 @@
 # Preuves horodatées — découpage de la trame Xbox
 
-Journaux : `run2-ref/ps3base.log` (référence `c36ba73b`) et
-`run-base76/ps3base.log` (combinaison). Fenêtres demandées : **112,8–169,8 s**
-(référence) et **86,5–148,5 s** (base76). Horodatages en secondes, tels quels
-dans le journal. Les chiffres agrégés sont signalés comme tels ; le calcul est
-donné à côté de la ligne.
+Logs : `run2-ref/ps3base.log` (réf. `c36ba73b`) et `run-base76/ps3base.log`
+(combinaison). Fenêtres : **112,8–169,8 s** (réf.) et **86,5–148,5 s**
+(base76). Lignes ≤120 car., `…` = suite omise ; agrégats signalés.
+`usleep` est échantillonné 1/500.
 
 ## Référence `c36ba73b`
 
 | chiffre | t (s) | ligne (extrait) |
 |---|---|---|
-| renderer draw **23,5 ms** | 125.285 / 122.841 | `renderer per frame: draw 23.46 ms` / `draw 23.68 ms` |
-| | agrégat | 25 relevés 112,8–169,8 : médiane 23,68 ; 30 relevés 108,9–168,7 : moyenne 23,48 |
-| before mirror **6 µs** | 160.017 | `drawprof2: renderer draw: before mirror 6 us, mirror 17 us` |
-| mirror **16–17 µs** | 164.339 / 160.017 | `before mirror 6 us, mirror 16 us` / `... mirror 17 us` |
-| **1 041 draws** | 113.196 | `slowframe: ... draw 23.5 ..., draws 1041` |
-| **38,3 ms**/image | 108.901 / 168.693 | `rsx: flip 3301 (buffer 0)` / `rsx: flip 4861 (buffer 0)` |
-| | calcul | 1 560 flips / 59,792 s = 26,09 fps ; 1000/26,09 = 38,33 ms |
-| **2,3 vb** | 118.147 / 143.172 | `vblank sonde ... flips=131 vblanks/flip=2.29` / `flips=129 vblanks/flip=2.33` |
-| FIFO **79,5 %** | 145.465 / 150.466 | `fifo 5s: busy 79.3%, idle 20.7%` / `busy 79.7%, idle 20.3%` |
-| coût/draw **22,7 µs** | 124.330 | `slowframe: ... draw 23.5 ..., draws 1034` → 23,5×1000/1034 = 22,7 |
+| draw **23,x ms** | 122.841615 | `rsx: renderer per frame: draw 23.68 ms (textures 0.29 ms), present 0.00…` |
+| | 125.285251 | `rsx: renderer per frame: draw 23.46 ms (textures 0.28 ms), present 0.00…` |
+| before mirror **6 µs** | 132.093029 | `drawprof2: renderer draw: before mirror 6 us, mirror 17 us (per draw…` |
+| mirror **16 µs** | 164.339804 | `drawprof2: renderer draw: before mirror 6 us, mirror 16 us (per draw…` |
+| **1 041** draws | 113.196065 | `slowframe: present gap 50.6 ms: draw 23.5 …, draws 1041, pipelines 0…` |
+| FIFO busy **79,5 %** * | 145.465789 | `rsx: fifo 5s: busy 79.3%, idle 20.7%, semaphore wait 0.0% (0/s), 182…` |
+| vblanks/flip **2,3** | 118.147401 | `rsx: vblank sonde 5s: n=300 flips=131 vblanks/flip=2.29 intervalle ms…` |
+| | 143.172450 | `rsx: vblank sonde 5s: n=300 flips=129 vblanks/flip=2.33 intervalle ms…` |
+| usleep lr `0x57268`, **130 µs** | 112.826535 | `lv2: usleep caller lr 0x00057268 us 130` |
+
+\* Agrégat : aucune ligne à 79,5 % dans les deux logs entiers ; encadrée par
+79,3 % (145.465789, ci-dessus) et 79,7 % (150.466641).
 
 ## `base76`
 
 | chiffre | t (s) | ligne (extrait) |
 |---|---|---|
-| draw **26,2 ms** | 145.113 | `renderer per frame: draw 26.22 ms (textures 0.26 ms), present 0.00 ms` |
-| | agrégat | 23 relevés 86,5–148,5 : médiane 26,22 |
-| before mirror **9 µs** | 144.431 | `drawprof2: renderer draw: before mirror 9 us, mirror 14 us` |
-| mirror **14–16 µs** | 144.431 / 111.027 | `... mirror 14 us` / `... mirror 16 us` |
-| **44,4 ms**/image | 86.490 / 147.788 | `rsx: flip 2761 (buffer 0)` / `rsx: flip 4141 (buffer 0)` |
-| | calcul | 1 380 flips / 61,298 s = 22,51 fps ; 1000/22,51 = 44,4 ms |
-| **2,66 vb** | calcul | 44,4 / 16,68 = 2,66 ; sondes 97.653 (2.63) et 147.703 (2.61) |
-| **231 slowframes** | 91.642–147.788 | 231 lignes `slowframe` comptées ; ex. 92.524 `draw 25.4`, 141.496 `draw 26.7` |
-| coût/draw **22,2 µs** | 141.496 | `slowframe: ... draw 26.7 ..., draws 1205` → 26,7×1000/1205 = 22,2 |
+| draw **26,x ms** | 145.113389 | `rsx: renderer per frame: draw 26.22 ms (textures 0.26 ms), present 0.00…` |
+| before mirror **9 µs** | 138.024891 | `drawprof2: renderer draw: before mirror 9 us, mirror 14 us (per draw…` |
+| mirror **14-16 µs** | 111.027576 | `drawprof2: renderer draw: before mirror 9 us, mirror 16 us (per draw…` |
+| **1 500** draws | 116.362564 | `slowframe: present gap 53.1 ms: draw 31.0 …, draws 1500, pipelines 0…` |
+| vblanks/flip **2,7** | 142.698093 | `rsx: vblank sonde 5s: n=300 flips=111 vblanks/flip=2.70 intervalle ms…` |
+| usleep lr `0x57268`, **130 µs** | 86.530528 | `lv2: usleep caller lr 0x00057268 us 130` |
 
 ## Vérification des fenêtres
 
-- **112,8–169,8 s** : les 25 `renderer per frame`, les `drawprof2` cités,
-  `draws 1041` (113,196), les sondes 2,29/2,33 et les FIFO 79,3/79,7 sont
-  dedans. Deux exceptions : la ligne `flip 3301` (108,901) précède la fenêtre
-  de 3,9 s — dedans, 3 421→4 861 flips donnent 37,9 ms ; aucun relevé FIFO
-  n'affiche 79,5 % littéralement (79,3 et 79,7 encadrent).
-- **86,5–148,5 s** : toutes les lignes citées sont dedans, sauf `flip 2761`
-  à 86,490 (10 ms avant le bord). Le comptage 231 est fait sur la
-  sous-fenêtre 91,642–147,788, incluse.
+- Tous les t cités ∈ [112,8 ; 169,8] (réf.) et [86,5 ; 148,5] (base76), y
+  compris 112.826535 et 86.530528, à ~0,03 s des bords gauches.
+- Agrégats `draw` : réf. n=25, médiane 23,68, moy. 23,63, min 20,93,
+  max 25,66 ; base76 n=23, médiane 26,22, min 20,82, max 35,01.
+- `drawprof2` : réf. before=6 sur 1 302 lignes (mirror 16×124, 17×751,
+  18×427) ; base76 before=9 sur 1 398 (mirror 14–19). `draws 1500` : 10×
+  base76 dans la fenêtre. FIFO busy réf. : médiane 79,7 % (n=11, 70,8–81,5).
+- Vblank : réf. médiane 2,29 (n=12, 2,17–2,54) ; base76 médiane 2,70 (n=13).
+- `usleep` : seule valeur au site `0x57268` = 130 µs partout (1 794 réf.,
+  1 561 base76 sur le log entier) ; fenêtres : 723 éch. (112.826535–
+  169.768407) et 814 (86.530528–148.473087).
