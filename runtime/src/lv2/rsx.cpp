@@ -1033,6 +1033,7 @@ LV2_SYSCALL(670, sys_rsx_context_allocate) {
     q->size = 0x20;
     q->name = "_gcmQ";
     g_rsx.queue_id = add_object(0x8D000000, q);
+    register_for_report(g_rsx.queue_id, q);  /* _gcmQ: absent from PS3BASE_QUEUE_COUNTS otherwise */
     g_rsx.port_id = add_object(0x0E000000, std::make_shared<DummyPort>());
     vm::write32(d + 0x12D0, g_rsx.queue_id);
     pgw::fill(area, 0, 0x100);

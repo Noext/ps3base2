@@ -27,9 +27,12 @@ struct EventQueue : Object {
      * out of it by a receive. A push without a matching receive leaves the queue
      * full and the sender's later sends return CELL_EBUSY; a receive count below
      * the push count is the difference between "the producer sent" and "the
-     * consumer woke". Read only by the PS3BASE_QUEUE_COUNTS report. */
+     * consumer woke". Read only by the PS3BASE_QUEUE_COUNTS report. `refused`
+     * counts the pushes CELL_EBUSY turned away because the queue was full --
+     * the difference between "the producer tried" and "the event was dropped". */
     uint64_t delivered = 0;
     uint64_t received = 0;
+    uint64_t refused = 0;
 };
 
 /* What sys_event_queue_tryreceive must refuse, pulled out of the handler so a
@@ -74,11 +77,18 @@ uint32_t create_queue_by_key(uint64_t key, uint32_t size, const char* name);
 bool send_event_by_key(uint64_t key, uint64_t source, uint64_t data1, uint64_t data2, uint64_t data3);
 
 /* N5b: PS3BASE_QUEUE_COUNTS dumps, per queue, how many events were pushed into
- * it and how many a receive took out (runtime/src/lv2/event.cpp). A push count
+ * it, how many a receive took out, and how many pushes were refused with
+ * CELL_EBUSY because the queue was full (runtime/src/lv2/event.cpp). A push count
  * above the receive count is the difference between "the producer sent an event"
  * and "the consumer woke and took it", which is the question a notification
  * queue exists to answer. Called from the process-exit path, because a title
  * that ends by stopping never reaches main()'s summary. */
 void queue_counts_report(const char* where);
+
+/* Add a queue to the PS3BASE_QUEUE_COUNTS registry. The two creation paths in
+ * event.cpp call it; sys_rsx_context_allocate (rsx.cpp) creates _gcmQ outside
+ * event.cpp, so it must call this too or the RSX queue never appears in the
+ * report. Weak reference: destroy removes the object, the entry goes stale. */
+void register_for_report(uint32_t id, const std::shared_ptr<EventQueue>& q);
 
 }

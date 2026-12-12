@@ -27,11 +27,6 @@ std::map<uint64_t, uint32_t> g_keys;
 std::mutex g_report_lock;
 std::map<uint32_t, std::weak_ptr<EventQueue>> g_report;
 
-void register_for_report(uint32_t id, const std::shared_ptr<EventQueue>& q) {
-    std::lock_guard lk(g_report_lock);
-    g_report[id] = q;
-}
-
 /* SSX round 66 measurement: is this the Job Manager queue (guest id
  * 0x8d014300)? Pointer identity against the registry. */
 bool is_jobmgr_queue(const EventQueue* q) {
@@ -44,10 +39,15 @@ bool is_jobmgr_queue(const EventQueue* q) {
 
 }
 
+void register_for_report(uint32_t id, const std::shared_ptr<EventQueue>& q) {
+    std::lock_guard lk(g_report_lock);
+    g_report[id] = q;
+}
+
 int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e) {
     std::lock_guard lk(q->m);
     if (q->destroyed) return CELL_ESRCH;
-    if (q->events.size() >= q->size) return CELL_EBUSY;
+    if (q->events.size() >= q->size) { q->refused++; return CELL_EBUSY; }
     q->events.push_back(e);
     q->delivered++;
     q->cv.notify_all();
@@ -79,7 +79,7 @@ std::shared_ptr<EventQueue> queue_by_key(uint64_t key) {
 void queue_counts_report(const char* where) {
     if (!std::getenv("PS3BASE_QUEUE_COUNTS")) return;
     std::lock_guard lk(g_report_lock);
-    LOG_INFO("queuecount", "per-queue delivered/received at %s: %zu queue(s)", where, g_report.size());
+    LOG_INFO("queuecount", "per-queue delivered/received/refused at %s: %zu queue(s)", where, g_report.size());
     for (auto& [id, weak] : g_report) {
         auto q = weak.lock();
         if (!q) {
@@ -87,10 +87,11 @@ void queue_counts_report(const char* where) {
             continue;
         }
         std::lock_guard ql(q->m);
-        LOG_INFO("queuecount", "  q=0x%x key=0x%llx name='%s' size=%u delivered=%llu received=%llu waiters=%u pending=%zu",
+        LOG_INFO("queuecount", "  q=0x%x key=0x%llx name='%s' size=%u delivered=%llu received=%llu refused=%llu waiters=%u pending=%zu",
                  id, static_cast<unsigned long long>(q->key), q->name.c_str(), q->size,
                  static_cast<unsigned long long>(q->delivered),
                  static_cast<unsigned long long>(q->received),
+                 static_cast<unsigned long long>(q->refused),
                  q->waiters, q->events.size());
     }
 }
