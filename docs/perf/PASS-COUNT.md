@@ -1,5 +1,12 @@
 # Pass-count Xbox — réel vs proxy « ~18 »
 
+> **Note réalignement (12/12)** : les structures décrites ici (`LivePass`,
+> `PendingClear`, `guard_sampled_before_draw`, `live_flush_pass`, passes
+> multiples par cible) sont celles de `perf/base76` (`0db9c388`),
+> **absentes de `76ae9448` (`c36ba73b`, référence Xbox)** — voir
+> `ARCH-ALIGNMENT.md`. Ne pas appliquer les devis ci-dessous à la référence.
+
+
 `precreate/bindlayout A|B` + `smoke-203426`, fenêtre `ly+5,2..+65,2 s` :
 
 | /flip | `ly` | hors fenêtre |

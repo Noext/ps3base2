@@ -1,5 +1,12 @@
 # Record — composition (16,5 ms/image)
 
+> **Note réalignement (12/12)** : les structures décrites ici (`LivePass`,
+> `PendingClear`, `guard_sampled_before_draw`, `live_flush_pass`, passes
+> multiples par cible) sont celles de `perf/base76` (`0db9c388`),
+> **absentes de `76ae9448` (`c36ba73b`, référence Xbox)** — voir
+> `ARCH-ALIGNMENT.md`. Ne pas appliquer les devis ci-dessous à la référence.
+
+
 Analyse statique. Aucun run.
 
 ## 1. Définition

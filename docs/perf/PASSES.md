@@ -1,5 +1,12 @@
 # Passes — coût par passe (base76, 12/12)
 
+> **Note réalignement (12/12)** : les structures décrites ici (`LivePass`,
+> `PendingClear`, `guard_sampled_before_draw`, `live_flush_pass`, passes
+> multiples par cible) sont celles de `perf/base76` (`0db9c388`),
+> **absentes de `76ae9448` (`c36ba73b`, référence Xbox)** — voir
+> `ARCH-ALIGNMENT.md`. Ne pas appliquer les devis ci-dessous à la référence.
+
+
 Modèle (`wgpu_backend.cpp` :1894) : passe vivante par `(color,depth)` ;
 bascule = pointeur seul. Réouverture : première du segment, après
 `clear()` (→`loadOp`, :6462), ou flush forcé (texture partagée

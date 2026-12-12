@@ -118,3 +118,39 @@ cf. CHUNK800-REJECT.md) : ligne V3 ci-dessus périmée, ne pas retester.
 Non testés : `chunk0` (courbe 0/400/800 déjà tranchée, gain prédit négatif),
 `texthreads-1919` (réfuté, TEXTURE-DECODE-WAIT), `vtxoffload-1916` (doublon
 `interleave`), `ppuprio-posix` / `texbatch` (gain ≤1 ms non décisif).
+
+## Guardless — écartée sans build (12/12 21:16)
+
+Court-circuit de `guard_sampled_before_draw` : **non livrable sur
+`76ae9448`** — la fonction, les passes vivantes et les clears différés
+n'existent pas sur la référence Xbox (encoder unique, ordre =
+enregistrement, aucun flush producteur). Le poste 0–3,6 µs/draw de
+`RECORD-COMPOSITION.md` est propre à l'arbre combiné (`perf/guard`).
+Aucune DLL déposée ; cf. `VARIANT-GUARDLESS.md`. Cibles suivantes sur
+la référence : attente au flip (17,76 ms/image, 44,6 %) et
+compilations de pipelines en jeu (spikes famille 1).
+
+## Réalignement 76ae9448 (12/12) — file corrigée
+
+Vérifié par `merge-base --is-ancestor 76ae9448 <branche>` + `diff --stat`
+runtime. Détail : `ARCH-ALIGNMENT.md`.
+
+**Applicable sur `c36ba73b` (diff ancré 76ae, sans base76)** — ordre inchangé :
+
+1. `precreate-probe-2021` — spikes famille 1 (compilations en jeu).
+2. `statememo-2023` — mémo BG/VB/IB sur l'encoder unique (pipeline/blend
+   déjà mémoisés en base `g_cur_pipeline/g_cur_blend`).
+3. `pollless-1927`, 4. `putspin-2015`, 5. `interleave-1720`,
+   6. `fifoaffinity-1918`, 7. `chunkbudget-2056` ;
+   conditionnels inchangés (`asyncpipe-posix-2043`, `ppuprio-posix-2041`).
+   + `clearless` (`0a8dd578`) : diff ancré 76ae (clear différé dans
+   l'encoder de trame, `flush_pending_clear` avant tout submit) —
+   levier réel sur la passe de clear dédiée `wgpu::clear():4890`,
+   gain borné ≤0,5 ms/image. À classer après `statememo`.
+   Chunk : 400 est la valeur live (rejet 800 confirmé) ; `chunk0` non testé.
+
+**Non applicable rétiré de la file** (contient l'arbre combiné base76 :
+`guard`, `passes`, `crossflush`, `submitbatch`, `encoderreuse`,
+`flushless`) et `guardless` (aucune structure à court-circuiter sur 76ae).
+Leurs devis (passes vivantes, `flush_all_live`, batch submits) supposent
+`LivePass/PendingClear`, absents de la référence.
