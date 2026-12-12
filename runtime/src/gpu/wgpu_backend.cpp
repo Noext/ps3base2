@@ -2263,6 +2263,12 @@ std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
  * Aucune donnee de jeu : seul le SPIR-V que le backend doit honorer.
  * Illisible (magic, taille, ids hors bornes) -> 0 = repli legacy. */
 uint32_t reflected_layout_mask(const uint32_t* spv, size_t words, bool vertex_stage);
+/* perf/bindlayout (combine-v4): declarations anticipees -- set_curr_layout
+ * (defini avant make_mask_layouts) appelle make_mask_layouts, et les
+ * compteurs atomiques sont lus par make_mask_layouts (l.2412) alors qu'ils
+ * sont definis pres de bind_for (l.4793). Le stash WIP ne compilait pas. */
+void make_mask_layouts(uint32_t mask, WGPUBindGroupLayout& bl_out, WGPUPipelineLayout& pl_out);
+extern std::atomic<uint64_t> bg_layout_entries_created, mask_layout_created_total;
 
 bool layout_variants_on() {
     /* Defaut ON ; PS3BASE_WGPU_LEGACY_LAYOUT=1 restaure le layout unique. */
