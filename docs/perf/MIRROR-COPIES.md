@@ -1,6 +1,6 @@
 # Mirror wgpu — copies/hash/draw (base76 `0db9c388`, sonde Xbox)
 
-Mirror 17,4 µs = `bind_for` 6,04 + `bind+vert` 1,40 + pipe 0,11 + chunkpost 6,66 + reste ~3,6. Débit réf. : hit vtxcache 5,9 Mo/1,10 ms ≈5,6 Go/s.
+Mirror 17,4 µs : `bind_for` 6,04+`bind+vert` 1,40+pipe 0,11+chunkpost 6,66+reste ~3,6. Débit réf. : 5,9 Mo/1,10 ms ≈5,6 Go/s.
 
 | Opération | Octets | /draw | µs est. | Piste |
 |---|---|---|---|---|
@@ -15,10 +15,10 @@ Mirror 17,4 µs = `bind_for` 6,04 + `bind+vert` 1,40 + pipe 0,11 + chunkpost 6,6
 | PipeKey fold+`==` `:2363` | 96 o | 1 | **0,11** | — |
 | Uniform-reuse OFF `:4871` | 8 Ko cmp si ON | 4 | +0,32 annulé | ① |
 
-\*Hit moy. 1 470 o/attr ≈92 verts ; `vcount` moy. Xbox non loggé.
+\*Hit 1 470 o ≈92 verts ; `vcount` moy. non loggé.
 
-**Pages : renderer oui, mirror non.** Watch+epoch/page textures `rsx:2010`, vertices `:2859` (repli `fast_hash`) ; régime ≈0,00 µs. Mirror : copie aveugle, clé=`content_hash` fourni (`rsx:4596`→`:3775`), repli échantillonné `:3779`.
+**Pages : renderer oui, mirror non.** Watch+epoch textures `rsx:2010`, vertices `:2859` ; régime ≈0,00 µs. Mirror : copie aveugle, clé=`content_hash` fourni (`rsx:4596`→`:3775`), repli `:3779` si 0.
 
-**Copies pures ≈2,6 µs + hash/compare ~0,5 ≈3/17 µs** ; solde ~14 µs = appels wgpu/D3D12.
+**Copies pures ≈2,6 µs+hash/compare ~0,5 ≈3/17 µs** ; solde ~14 µs = appels wgpu/D3D12.
 
-**Réductions.** ① vp-consts 7 488 o si dirty/serial seulement (`rsx:3831` modèle) : ≤1,3 µs, risque moyen ; preuve Linux A/B FNV (net −0,07 mesuré, Xbox exigée). ② Cache interleave `(ptrs,verts,inputs)` invalidé par epoch : ≤1,0 µs, risque faible-moyen ; preuve rejeu Linux hits+RMS. ③ Hash BgKey incrémental : ≤0,3 µs, risque faible ; preuve banc `cachekey`. Reste ~14 µs : mur = chunk/validation.
+**Réductions.** ① vp-consts 7 488 o si dirty/serial seulement (`rsx:3831` modèle) : ≤1,3 µs, risque moyen ; preuve Linux A/B FNV (net −0,07, Xbox exigée). ② Cache interleave `(ptrs,verts,inputs)` invalidé par epoch : ≤1,0 µs, risque faible-moyen ; preuve rejeu hits+RMS. ③ Hash BgKey incrémental : ≤0,3 µs, risque faible ; preuve banc `cachekey`. Reste ~14 µs : mur = chunk/validation.
