@@ -130,11 +130,15 @@ EV_FLIP du thread RSX ; le correctif du parseur reste à faire.
 | Renderer — `draw()` / mirror | **31,2 ms** / **19,9 µs/draw** avec la sonde (référence 23,5 ms / 16–17 µs ; overhead timers ≈+15 %) |
 | Frame | **20,63 fps / 48,48 ms** sur la fenêtre de marche (`critpath.bin`, 1 278 intervalles flip, médiane 46,52 ms) avec la sonde ; 21,4 fps/46,7 ms par le compteur flip du log (référence 26,37 fps / 37,9 ms) |
 
-**Ventilation du mirror (lignes `ledger`, fenêtre de marche).** `bind_for`
-**5 µs/draw** (uniform 2,15, units 3,10, cache 0, set 0) ; `drawprof` : pipeline
-≈0, bind+vert 1 µs, index 0, tail/bind **6 µs** ; travail in-draw ≈6,8 µs. Le
-mirror de 16–17 µs est donc dominé par `bind_for` (uniform + unités) et le
-bind/draw de queue, **pas** par le pipeline ni l'index.
+**Ventilation du mirror (lignes `ledger`, fenêtre 86,9–148,9 s, 1,615 M draws).**
+Mirror ≈**17,4 µs/draw** (bornes 16,1–18,6). `ledger in_draw` **7,11** (prof 1,49
++ tail 5,61) ; `drawprof` : pipeline 1,29 (0,11 en régime), bind+vert 1,40,
+index 0, tail 6,08 (bind 6,04) ; `bind_for` : uniform **2,30**, unités pures
+**1,18** (upload 0,19), cachekey 0,26, set 0,10. Surtout, **`chunkpost`
+6,66 µs/draw (38 %)**, non ventilable dans ce log, et **3,6 µs/draw (21 %)
+non couverts** (tête de `draw`, retours précoces, quantification). Les postes à
+attaquer sont donc `chunkpost` (38 %), uniformes+unités (~3,5) et le tail/bind
+(6,0) ; le pipeline et l'index sont marginaux.
 
 **Conclusion.** Le PPU n'est pas le chemin critique : il n'a aucun `EV_WAIT`
 de profondeur 0 enregistré et passe 71,6 % de la fenêtre de marche à attendre
