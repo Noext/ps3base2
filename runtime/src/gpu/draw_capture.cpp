@@ -222,6 +222,34 @@ double us_since(std::chrono::steady_clock::time_point a, std::chrono::steady_clo
     return std::chrono::duration<double, std::micro>(b - a).count();
 }
 
+bool env_on(const char* name) {
+    const char* v = std::getenv(name);
+    return v && *v && std::strcmp(v, "0") != 0;
+}
+/* Fichier PPM P6 ecrit par capture_ppm : en-tete saute, FNV-1a des octets
+ * pixels (RGB). Binaire illisible/tronque = 0 (dump deja signale en echec). */
+uint64_t ppm_fnv(const char* path, size_t& bytes) {
+    bytes = 0;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return 0;
+    char magic[3] = {};
+    unsigned w = 0, h = 0, maxv = 0;
+    if (std::fscanf(f, "%2s %u %u %u", magic, &w, &h, &maxv) != 4 || std::strcmp(magic, "P6") != 0 || maxv != 255) {
+        std::fclose(f);
+        return 0;
+    }
+    std::fgetc(f);
+    uint64_t hh = 14695981039346656037ull;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
+        bytes += n;
+        hh = fnv(buf, n, hh);
+    }
+    std::fclose(f);
+    return hh;
+}
+
 }  // namespace
 
 bool capture_active() {
@@ -458,6 +486,15 @@ int replay_capture(const char* path) {
         const unsigned long v = std::strtoul(s, nullptr, 10);
         if (v) reps = uint32_t(v);
     }
+    /* Preuve pixel (perf/replay-pixelproof): PS3BASE_DRAW_REPLAY_PPM=<path>
+     * dump PPM apres la 1re repetition mesuree ; _EACH=1 dump a chaque rep
+     * (<path>_rep<N>.ppm). PS3BASE_DRAW_REPLAY_FNV=1 calcule le FNV-1a sur le
+     * readback meme sans PPM. Hors temps mesure (apres la ligne CSV),
+     * capture_ppm relit la cible couleur finale via son readback synchrone. */
+    const char* ppm_path = std::getenv("PS3BASE_DRAW_REPLAY_PPM");
+    const bool ppm_each = env_on("PS3BASE_DRAW_REPLAY_PPM_EACH");
+    const bool fnv_on = env_on("PS3BASE_DRAW_REPLAY_FNV");
+    bool proof_failed = false;
     const char* csv_path = std::getenv("PS3BASE_DRAW_REPLAY_CSV");
     if (!csv_path || !*csv_path) csv_path = "draw_replay.csv";
     FILE* csv = std::fopen(csv_path, "wb");
@@ -495,9 +532,26 @@ int replay_capture(const char* path) {
             std::fprintf(csv, "%u,%zu,%zu,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
                          rep_i, rep.frames.size(), draws, wall_us, p50, p95,
                          d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
+        if ((ppm_path && *ppm_path && (ppm_each || rep_i == 0)) || fnv_on) {
+            std::string out_path = (ppm_path && *ppm_path) ? ppm_path : "replay_proof.ppm";
+            if (ppm_each && ppm_path && *ppm_path) {
+                std::string base = out_path;
+                if (base.size() > 4 && base.compare(base.size() - 4, 4, ".ppm") == 0) base.erase(base.size() - 4);
+                char suffix[32];
+                std::snprintf(suffix, sizeof suffix, "_rep%u.ppm", rep_i);
+                out_path = base + suffix;
+            }
+            const bool ok = gpu::wgpu::capture_ppm(out_path, 1280, 720);
+            size_t nbytes = 0;
+            const uint64_t hh = ok ? ppm_fnv(out_path.c_str(), nbytes) : 0;
+            std::printf("replay pixel proof: frame=%u/%zu fnv=%016llx bytes=%zu ppm=%s\n",
+                        rep_i, rep.frames.size(), (unsigned long long)hh, nbytes, out_path.c_str());
+            if (!ok) proof_failed = true;
+            if (!ppm_path || !*ppm_path) std::remove(out_path.c_str());
+        }
     }
     if (csv) std::fclose(csv);
-    return 0;
+    return proof_failed ? 2 : 0;
 }
 
 }  // namespace wgpu
