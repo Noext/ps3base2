@@ -1048,6 +1048,16 @@ add_test(NAME mmapper_conformance COMMAND mmapper_conformance)
 # dropping a wgpu-native tree there would have enabled wgpu_smoke (which needs
 # a GPU) without anybody asking.
 if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
+    # A/B avant/apres de l'entrelacement des vertex buffers (perf/vslots):
+    # meme sequence que wgpu_backend.cpp::draw(), N SetVertexBuffer contre 1,
+    # preuve readback FNV. Voir tests/rsx_vslotsbench.cpp.
+    add_executable(rsx_vslotsbench tests/rsx_vslotsbench.cpp)
+    target_include_directories(rsx_vslotsbench PRIVATE "${WGPU_DIR}/include" runtime/include)
+    target_link_directories(rsx_vslotsbench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(rsx_vslotsbench PRIVATE wgpu_native pthread)
+    set_target_properties(rsx_vslotsbench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(rsx_vslotsbench PRIVATE ${PS3BASE_ARCH_FLAGS})
+    add_test(NAME rsx_vslotsbench COMMAND rsx_vslotsbench 64 1 12 8)
     add_executable(wgpu_smoke tests/wgpu_smoke.cpp)
     target_include_directories(wgpu_smoke PRIVATE "${WGPU_DIR}/include" runtime/include)
     target_link_libraries(wgpu_smoke PRIVATE wgpu_map_obj)

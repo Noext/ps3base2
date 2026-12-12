@@ -1854,3 +1854,41 @@ number must be re-read on console with `PS3BASE_LEDGER_PROBE=1` and the new
 always-on `perf-bind fenetre` counter window. Full build not run here
 (`out/ppu/fw/disc` absent); syntax check on a minimal tree in Harbor: no
 errors on the patched lines.
+## perf/vslots (0.8.290.0) : entrelacement des vertex buffers, 8→1 SetVertexBuffer/draw
+
+Base `04734e67` (branche `perf/vslots`). Le profil de `perf/prof`
+(`docs/perf/profil-draws.md` §8.1) mesurait 0,92 µs/slot/draw en situation et
+estimait −3,7 µs/draw pour 8→4 slots. En mode dense (défaut), chaque attribut
+arrive déjà décodé en `float4` stride 16 (`DrawInputs::vertex[i]`,
+`rsx_renderer.cpp:decode_vertices`) : l'entrelacement se fait donc dans le
+backend wgpu, sans toucher aux shaders ni à la géométrie.
+
+- `pipeline_for` (`wgpu_backend.cpp`) : en dense, UN `VertexBufferLayout`
+  (arrayStride = N·16, attribut k à offset k·16, mêmes `shaderLocation`
+  réelles 0,3,8,…). Le mode sparse garde le layout historique.
+- `draw()` : les N flux sont entrelacés dans le staging du ring en UNE
+  allocation alignée 256 (au lieu de N) et liés par UN
+  `SetVertexBuffer(0)`. Flux manquant (edge-compute) = zéros répétés, comme
+  le stand-in historique. Désactivé par `PS3BASE_WGPU_NO_VSLOTS=1` et
+  automatiquement sous `ALIAS_SLOT`/`CONST_ATTR` (diagnostics par slot).
+- Compteurs `vslots:` dans la fenêtre 5 000 draws : appels émis vs slots
+  historiques, draws entrelacés, octets de padding évités.
+
+Mesure A/B dans le bac `perf-prof` (RADV RX 6600, wgpu-native v29,
+`tests/rsx_vslotsbench.cpp`, 2 224 draws, 5 reps alternées même minute,
+charge ~29) — même séquence que `draw()` sur un hit de cache :
+
+| config | historique | entrelacé | gain |
+|---|---|---|---|
+| 8 slots, 12 verts | 8,42 µs/draw (17 792 appels) | 4,13 µs/draw (2 224) | −51 % |
+| 8 slots, 30 verts | 8,21 µs/draw | 4,90 µs/draw | −40 % |
+| 4 slots, 12 verts | 3,33 µs/draw (8 896 appels) | 2,27 µs/draw (2 224) | −32 % |
+
+Preuve readback : FNV-1a du target 1280×720 identique entre les deux modes
+(8 slots : `88e5ad8e1f518383` ; 4 slots : `27a778e18528c383`), 0 erreur de
+validation, 921 600/921 600 pixels non noirs. Le shader du harnais somme tous
+les attributs dans la couleur : un mauvais stride/offset changerait le FNV.
+`wgpu_backend.cpp` passe `g++ -fsyntax-only -std=c++20` dans le bac.
+Non mesuré : le chemin Xbox/D3D12 (même code, autre backend wgpu) — à rejouer
+sur console ; le run jeu complet du miroir (le backend est Windows/UWP à
+cette base, les chiffres ci-dessus sont l'encodage wgpu-native, pas le titre).

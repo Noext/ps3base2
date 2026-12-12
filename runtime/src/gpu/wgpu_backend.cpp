@@ -53,6 +53,7 @@
 #include <chrono>
 #include <cstring>
 #include <climits>
+#include <bit>
 #include <map>
 #include <unordered_map>
 #include <set>
@@ -236,6 +237,43 @@ std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}
 bool bg_cache_enabled() {
     static const bool on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
     return on;
+}
+
+/* 0.8.290.0 VSLOTS (perf/vslots): entrelacement des attributs en UN buffer.
+ * En mode dense (slots buffer 0,1,2.. vers les locations RSX reelles), chaque
+ * attribut arrive deja decode en float4 stride 16 (DrawInputs::vertex[i]).
+ * Le pipeline historique declare N buffers (1 par attribut) et draw() emet N
+ * SetVertexBuffer + N ring_upload alignes 256 o. Ici: UN buffer layout,
+ * arrayStride = N*16, attribut k a offset k*16, meme shaderLocation reel --
+ * aucun changement de shader ni de geometrie, pixels identiques par
+ * construction. draw() entrelace les N flux dans le ring en UNE allocation
+ * (plus de padding 256 par slot) et emet UN SetVertexBuffer(0).
+ * Metriques (atomiques, lecture seule): draws entrelaces, appels sauves,
+ * octets de padding evites. Retour: PS3BASE_WGPU_NO_VSLOTS=1. */
+bool vslots_enabled() {
+    /* Les env de diagnostic qui re-routent les donnees (ALIAS_SLOT remplace
+     * le flux du slot 0, CONST_ATTR remplace un flux par une constante)
+     * exigent le chemin historique par slot: les desactiver des DEUX cotes
+     * (pipeline et draw) -- sinon le pipeline entrelace serait lie avec N
+     * buffers separes et wgpu rejetterait le draw. */
+    static const bool on = std::getenv("PS3BASE_WGPU_NO_VSLOTS") == nullptr &&
+                           std::getenv("PS3BASE_WGPU_ALIAS_SLOT") == nullptr &&
+                           std::getenv("PS3BASE_WGPU_CONST_ATTR") == nullptr;
+    return on;
+}
+std::atomic<uint64_t> g_vslots_draws{0};    /* draws entrelaces (N>=2) */
+std::atomic<uint64_t> g_vslots_saved{0};    /* SetVertexBuffer evites (= N-1 par draw) */
+std::atomic<uint64_t> g_vslots_padbytes{0}; /* octets de padding ring evites */
+std::atomic<uint64_t> g_svb_calls{0};       /* SetVertexBuffer emis (chemin draw) */
+std::atomic<uint64_t> g_svb_draw_slots{0};  /* slots lierait l ancien chemin, meme fenetre */
+std::atomic<uint64_t> g_svb_draws{0};       /* draws comptes par la fenetre */
+
+/* Nombre de buffers du layout dense pour un masque d entrees: les slots
+ * declares, dans l ordre croissant -- exactement l ordre que draw() lie
+ * historiquement. Fonction pure, partagee pipeline/draw pour que les deux
+ * ne puissent pas desynchroniser. */
+inline uint32_t dense_slot_count(uint32_t inputs) {
+    return uint32_t(std::popcount(inputs & 0xFFFFu));
 }
 
 namespace {
@@ -2060,8 +2098,15 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         for (uint32_t i = 0; i < 16; i++) if (k.inputs & (1u << i)) { buf_of_slot[i] = uint32_t(slot_of_buf.size()); slot_of_buf.push_back(i); }
         highest = uint32_t(slot_of_buf.size());
     }
-    std::vector<WGPUVertexBufferLayout> vbl(highest);
-    std::vector<WGPUVertexAttribute> attribs(highest);
+    /* 0.8.290.0 VSLOTS: en dense, UN seul VertexBufferLayout entrelace
+     * (arrayStride = N*16, attribut k a offset k*16, meme location reelle).
+     * Attribues alloues pour le cas dense (= N). highest reste le compte de
+     * slots declares dans les deux branches (utilise par les logs ci-dessous
+     * et par vstate.bufferCount). Le mode sparse garde le layout historique. */
+    const bool interleave = dense_slots && vslots_enabled();
+    const uint32_t attr_count = interleave ? uint32_t(slot_of_buf.size()) : highest;
+    std::vector<WGPUVertexBufferLayout> vbl(interleave ? 1u : highest);
+    std::vector<WGPUVertexAttribute> attribs(interleave ? attr_count : highest);
     /* PS3BASE_WGPU_PACK_LOCS=1: number the attributes densely (0,1,2,...) instead
      * of by slot (0,3,8,...). The RSX shaders declare sparse locations, and
      * measured behaviour is that the shader receives location 0 (the position)
@@ -2070,8 +2115,26 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * here. */
     static const bool pack_locs = std::getenv("PS3BASE_WGPU_PACK_LOCS") != nullptr;
     uint32_t loc_counter = 0;
+    if (interleave) {
+        /* Un buffer, N attributs: l attribut k lit le k-eme float4 du sommet
+         * entrelace, donc offset = k*16 et stride = N*16. Les locations sont
+         * les locations RSX reelles (0,3,8,...), inchangees. */
+        const uint32_t n = uint32_t(slot_of_buf.size());
+        vbl[0] = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+        vbl[0].arrayStride = uint64_t(n) * 16;
+        vbl[0].stepMode = WGPUVertexStepMode_Vertex;
+        vbl[0].attributeCount = n;
+        vbl[0].attributes = n ? attribs.data() : nullptr;
+        for (uint32_t k = 0; k < n; k++) {
+            attribs[k] = WGPU_VERTEX_ATTRIBUTE_INIT;
+            attribs[k].format = WGPUVertexFormat_Float32x4;
+            attribs[k].offset = uint64_t(k) * 16;
+            attribs[k].shaderLocation = slot_of_buf[k];
+        }
+    }
     for (uint32_t i = 0; i < highest; i++) {
         if (dense_slots) {
+            if (interleave) continue;  /* deja rempli ci-dessus (un seul buffer) */
             const uint32_t real = slot_of_buf[i];
             attribs[i] = WGPU_VERTEX_ATTRIBUTE_INIT;
             attribs[i].format = WGPUVertexFormat_Float32x4;
@@ -2117,22 +2180,30 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
          * entry of the pipeline's `buffers` array. Side B is printed by draw().
          * They must match one to one -- wgpu's setVertexBuffer index is the
          * POSITION in this array, not the shader location and not the PS3
-         * attribute number. */
+         * attribute number. 0.8.290.0: en mode entrelace il n y a qu UNE
+         * entree (stride = N*16, attributs aux offsets k*16); la boucle
+         * ci-dessous parcourt les entrees REELLES du tableau. */
         static std::atomic<uint32_t> nb{0};
         if (nb.fetch_add(1) < 4) {
-            std::fprintf(stderr, "wgpu: pipebuf vp %016llx count %u\n", (unsigned long long)in.vp_hash, highest);
-            for (uint32_t i = 0; i < highest; i++)
+            const uint32_t nbuf = interleave ? (highest ? 1u : 0u) : highest;
+            std::fprintf(stderr, "wgpu: pipebuf vp %016llx count %u%s\n", (unsigned long long)in.vp_hash, highest,
+                         interleave ? " (VSLOTS: 1 buffer entrelace)" : "");
+            const uint32_t na = interleave ? highest : nbuf;
+            for (uint32_t i = 0; i < na; i++)
                 std::fprintf(stderr, "wgpu:   buffers[%u] loc %u stride %llu offset %llu fmt %d attrs %zu\n",
-                             i, unsigned(attribs[i].shaderLocation), (unsigned long long)vbl[i].arrayStride,
-                             (unsigned long long)(vbl[i].attributeCount ? attribs[i].offset : 0),
-                             int(attribs[i].format), size_t(vbl[i].attributeCount));
+                             interleave ? 0u : i, unsigned(attribs[i].shaderLocation),
+                             (unsigned long long)vbl[interleave ? 0u : i].arrayStride,
+                             (unsigned long long)(vbl[interleave ? 0u : i].attributeCount ? attribs[i].offset : 0),
+                             int(attribs[i].format), size_t(vbl[interleave ? 0u : i].attributeCount));
         }
     }
     WGPUVertexState vstate = WGPU_VERTEX_STATE_INIT;
     vstate.module = vs;
     vstate.entryPoint = {"main", 4};
-    vstate.bufferCount = highest;
-    vstate.buffers = highest ? vbl.data() : nullptr;
+    /* En entrelace: 1 buffer declare si au moins un attribut, 0 sinon -- meme
+     * compte que le draw side (dense_slot_count), jamais `highest`. */
+    vstate.bufferCount = interleave ? (highest ? 1u : 0u) : highest;
+    vstate.buffers = vstate.bufferCount ? vbl.data() : nullptr;
 
     WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
     ct.format = WGPUTextureFormat(k.color_format);
@@ -4023,6 +4094,26 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)(t_bg_create_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)(t_bg_set_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)(t_bg_scope_us.load(std::memory_order_relaxed) / nd));
+                /* 0.8.290.0 VSLOTS: fenetre 5000 draws -- appels emis vs slots
+                 * qu aurait lies le chemin historique, draws entrelaces, padding. */
+                {
+                    static uint64_t p_svb, p_slots, p_draws, p_vd, p_saved, p_pad;
+                    const uint64_t svb = g_svb_calls.load(std::memory_order_relaxed);
+                    const uint64_t slots = g_svb_draw_slots.load(std::memory_order_relaxed);
+                    const uint64_t drw = g_svb_draws.load(std::memory_order_relaxed);
+                    LOG_INFO("wgpu", "vslots: setvertexbuffer %llu appels (%llu slots historiques) sur %llu draws = %.2f appels/draw (historique %.2f) | entrelaces %llu draws, sauves %llu, padding evite %llu o",
+                             (unsigned long long)(svb - p_svb), (unsigned long long)(slots - p_slots),
+                             (unsigned long long)(drw - p_draws),
+                             drw > p_draws ? double(svb - p_svb) / double(drw - p_draws) : 0.0,
+                             drw > p_draws ? double(slots - p_slots) / double(drw - p_draws) : 0.0,
+                             (unsigned long long)(g_vslots_draws.load(std::memory_order_relaxed) - p_vd),
+                             (unsigned long long)(g_vslots_saved.load(std::memory_order_relaxed) - p_saved),
+                             (unsigned long long)(g_vslots_padbytes.load(std::memory_order_relaxed) - p_pad));
+                    p_svb = svb; p_slots = slots; p_draws = drw;
+                    p_vd = g_vslots_draws.load(std::memory_order_relaxed);
+                    p_saved = g_vslots_saved.load(std::memory_order_relaxed);
+                    p_pad = g_vslots_padbytes.load(std::memory_order_relaxed);
+                }
                 LOG_INFO("wgpu", "resize sub2: ring %llu us, bg %llu us, buf %llu us, clearsubmit %llu us, clearrelcb %llu us",
                          (unsigned long long)t_rb_ring_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_rb_bg_us.load(std::memory_order_relaxed),
@@ -5152,7 +5243,112 @@ void draw(const DrawInputs& in) {
      * while v3 and v8 read zero, with identical buffers built the same way. */
     static const int alias_slot = std::getenv("PS3BASE_WGPU_ALIAS_SLOT") ? std::atoi(std::getenv("PS3BASE_WGPU_ALIAS_SLOT")) : -1;
     static const bool dense_draw = !std::getenv("PS3BASE_WGPU_SPARSE_SLOTS");
+    /* PS3BASE_WGPU_CONST_ATTR=<slot>: upload a MAGENTA constant for that slot
+     * instead of its data, then read it back with GOWA_VP_DEBUG=4 (the
+     * vertex program routes v3 into the colour). Magenta on screen means the
+     * slot's binding works and the bytes were lost on the way; black means
+     * the slot is not wired at all. Diagnostic uniquement: il desactive
+     * l entrelacement (le flux remplace doit rester un slot separe). */
+    static const int const_attr = std::getenv("PS3BASE_WGPU_CONST_ATTR") ? std::atoi(std::getenv("PS3BASE_WGPU_CONST_ATTR")) : -1;
+    /* 0.8.290.0 VSLOTS: entrelacement actif seulement en dense, sans env de
+     * diagnostic qui re-route les donnees (ALIAS/CONST), et quand le pipeline
+     * courant est celui que pipeline_for a construit pour CE masque
+     * (dense_slot_count(vhighest...) == popcount(vertex_inputs)) -- le
+     * pipeline_for utilise le meme predicat (dense && vslots_enabled()),
+     * donc les deux faces restent synchrones. N==1: un seul flux, le code
+     * entrelace degenererait en copie identique; le chemin historique
+     * ci-dessous le gere sans surcout. */
+    const uint32_t ndeclared = dense_slot_count(in.vertex_inputs);
+    /* vslots_enabled() exclut deja ALIAS/CONST: le predicat est donc le meme
+     * des deux cotes (dense && enabled), sans condition supplementaire. */
+    const bool interleave_draw = dense_draw && vslots_enabled() &&
+                                 ndeclared >= 2 && in.vertex_count > 0;
+    g_svb_draws.fetch_add(1, std::memory_order_relaxed);
+    g_svb_draw_slots.fetch_add(dense_draw ? ndeclared : vhighest, std::memory_order_relaxed);
     uint32_t dense_slot = 0;
+    if (interleave_draw) {
+        /* Entrelacer: sommet v = [attr0(v), attr1(v), ..., attrN-1(v)], chaque
+         * flux manquant (src null, chemin edge-compute historique: un float4
+         * de zeros lies) rempli de zero_vertex repete. Une allocation ring
+         * alignée 256 (au lieu de N), un seul SetVertexBuffer(0) -- le buffer
+         * 0 du layout entrelace. Les attributs manquants lisent les memes
+         * zeros que le stand-in historique, case par case. */
+        const uint32_t n = ndeclared;
+        const uint64_t vert_bytes = uint64_t(in.vertex_count) * 16;
+        const uint64_t total = uint64_t(n) * vert_bytes;
+        WGPUBuffer vb = nullptr;
+        uint64_t voff = 0;
+        if (!ring_upload(total, nullptr, vb, voff)) return;
+        /* Ecriture dans le tampon CPU de staging contigu (meme mecanisme que
+         * ring_upload(data): rel = offset - base du ring). Le ring vient
+         * d avancer de `aligned` octets; on ecrit total octets a voff. */
+        if (!g_stageu.active || g_stageu.ring != g.ring) {
+            stageu_flush();
+            g_stageu.base = voff;
+            g_stageu.ring = g.ring;
+            g_stageu.frame = 0;  /* comme ring_upload: flush via ring en tete de bind_for */
+            g_stageu.active = true;
+            g_stageu.clear();
+        }
+        {
+            const uint64_t rel = voff - g_stageu.base;
+            /* combine-v2: StageU manuel de mirror (ptr/cap/size). ensure()
+             * grossit sans zero-fill; seuls les float4 utiles sont copies.
+             * Repli WriteBuffer direct si l'alloc stage refusee (comme
+             * ring_upload), meme geometrie entrelacee. */
+            g_stageu.ensure(size_t(rel + total));
+            if (!g_stageu.buf || rel + total > g_stageu.cap) {
+                std::vector<uint8_t> tmp(size_t(total));
+                float* td = reinterpret_cast<float*>(tmp.data());
+                uint32_t kk2 = 0;
+                for (uint32_t ii = 0; ii < 16; ii++) {
+                    if (!(in.vertex_inputs & (1u << ii))) continue;
+                    const float* ss = in.vertex[ii];
+                    for (uint32_t vv = 0; vv < in.vertex_count; vv++)
+                        std::memcpy(td + size_t(vv) * n * 4 + size_t(kk2) * 4, ss ? ss + size_t(vv) * 4 : zero_vertex, 16);
+                    if (ss) s.upload_bytes += vert_bytes;
+                    kk2++;
+                }
+                if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                wgpuQueueWriteBuffer(g.queue, vb, voff, tmp.data(), size_t(total));
+            } else {
+                if (rel + total > g_stageu.size) g_stageu.size = size_t(rel + total);
+                float* dst = reinterpret_cast<float*>(g_stageu.buf + rel);
+                uint32_t k = 0;
+                for (uint32_t i = 0; i < 16; i++) {
+                    if (!(in.vertex_inputs & (1u << i))) continue;
+                    const float* src = in.vertex[i];
+                    if (src) {
+                        for (uint32_t v = 0; v < in.vertex_count; v++)
+                            std::memcpy(dst + size_t(v) * n * 4 + size_t(k) * 4, src + size_t(v) * 4, 16);
+                        s.upload_bytes += vert_bytes;
+                    } else {
+                        for (uint32_t v = 0; v < in.vertex_count; v++)
+                            std::memcpy(dst + size_t(v) * n * 4 + size_t(k) * 4, zero_vertex, 16);
+                    }
+                    k++;
+                }
+            }
+        }
+        {
+            static std::atomic<uint32_t> ns{0};
+            const uint32_t kk = ns.fetch_add(1);
+            if (kk < 40)
+                std::fprintf(stderr, "wgpu:   setvb[%u] slot 0 buf %p size %llu (VSLOTS entrelace n=%u)\n",
+                             kk, (void*)vb, (unsigned long long)total, n);
+        }
+        wgpuRenderPassEncoderSetVertexBuffer(g.pass, 0, vb, voff, total);
+        g_svb_calls.fetch_add(1, std::memory_order_relaxed);
+        g_vslots_draws.fetch_add(1, std::memory_order_relaxed);
+        g_vslots_saved.fetch_add(uint64_t(n - 1), std::memory_order_relaxed);
+        /* Padding historique: N allocations alignees 256 contre 1. */
+        {
+            const uint64_t old_span = ((vert_bytes + 255) & ~255ull) * n;
+            const uint64_t new_span = (total + 255) & ~255ull;
+            if (old_span > new_span)
+                g_vslots_padbytes.fetch_add(old_span - new_span, std::memory_order_relaxed);
+        }
+    } else
     for (uint32_t i = 0; i < 16; i++) {
         if (i >= vhighest) break;
         /* With dense slots, a HOLE occupies no buffer index at all: only the
@@ -5163,12 +5359,8 @@ void draw(const DrawInputs& in) {
         const uint64_t bytes = uint64_t(in.vertex_count) * 16;
         const float* src = in.vertex[i];
         if (i == 0 && alias_slot > 0 && alias_slot < 16 && in.vertex[alias_slot]) src = in.vertex[alias_slot];
-        /* PS3BASE_WGPU_CONST_ATTR=<slot>: upload a MAGENTA constant for that slot
-         * instead of its data, then read it back with GOWA_VP_DEBUG=4 (the
-         * vertex program routes v3 into the colour). Magenta on screen means the
-         * slot's binding works and the bytes were lost on the way; black means
-         * the slot is not wired at all. */
-        static const int const_attr = std::getenv("PS3BASE_WGPU_CONST_ATTR") ? std::atoi(std::getenv("PS3BASE_WGPU_CONST_ATTR")) : -1;
+        /* combine-v2/vslots: const_attr is hoisted above (vslots needs it to
+         * gate interleaving); keep mirror's thread_local reuse buffer. */
         thread_local std::vector<float> const_fill;  /* 0.8.301.0 perf/mirror: reutilise, pas reconstruit par slot */
         if (const_attr >= 0 && uint32_t(const_attr) == i && src) {
             const_fill.assign(size_t(in.vertex_count) * 4, 0.0f);
@@ -5197,6 +5389,7 @@ void draw(const DrawInputs& in) {
                              bind_slot == i ? "" : "  <-- DENSE");
         }
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
+        g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         if (src) s.upload_bytes += bytes;
     }
     const auto t2 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
