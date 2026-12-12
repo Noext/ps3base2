@@ -15,7 +15,7 @@ sleep>0 : 0/3000. Menus 16,68 ms → médiane 16,68, sleep majoritaire.
 La grille ne freine qu'en avance ; en retard elle se réarme à `now+T`,
 donc l'intervalle = travail réel, jamais ramené à k·T (33,4/50,0).
 39,8 = 2,38·T par le travail (draw 22,0 + prod. ~12 + divers 5,7),
-pas par la grille : intervalle continu.
+pas la grille : continu.
 
 ## Logs Xbox
 
