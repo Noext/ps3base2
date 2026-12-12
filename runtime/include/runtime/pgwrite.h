@@ -175,10 +175,27 @@ inline void fill(uint32_t addr, int value, uint32_t size) {
     g_bytes.fetch_add(size, std::memory_order_relaxed);
     /* rsv::store_range wants the bytes, not a length, so the fill is built in
      * chunks rather than reimplementing the group locking. 512 bytes covers every
-     * structure-sized memset in the tree; a larger one is streamed. */
+     * structure-sized memset in the tree; a larger one is streamed.
+     *
+     * The chunks used to be 512 B regardless of destination alignment, so a
+     * fill starting mid-line (the common shape: a structure inside a 128 B
+     * line) crossed a line boundary at every chunk and paid the multi-line
+     * store_range path (saved[256]/changed[256] stack walks) once per 512 B.
+     * The first chunk now ends at the next 128 B boundary, so every following
+     * chunk starts line-aligned; a 512 B chunk from a line start is four whole
+     * lines handled by the general path in one call, instead of five lines
+     * straddling a boundary per chunk. Contiguous chunks still feed
+     * store_range one after another, so every touched line is versioned
+     * exactly as before; only the straddling calls (and their stack walks of
+     * saved[]/changed[]) go away. */
     uint8_t buf[512];
     std::memset(buf, value, sizeof buf);
     uint32_t done = 0;
+    const uint32_t head = (128u - (addr & 127u)) & 127u;
+    if (head && head < size) {
+        rsv::store_range(addr, buf, head);
+        done = head;
+    }
     while (done < size) {
         const uint32_t n = (size - done) < sizeof buf ? (size - done) : static_cast<uint32_t>(sizeof buf);
         rsv::store_range(addr + done, buf, n);
