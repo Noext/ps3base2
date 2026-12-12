@@ -58,7 +58,7 @@ bool begin() {
     /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
      * this mirror, so the armed line the operator greps for must be emitted
      * here, after mirror_to(), where it lands in the session log. */
-    if (const char* ft = std::getenv(frametimeline::kEnvHist))
+    if (const char* ft = std::getenv(::frametimeline::kEnvHist))
         if (*ft && ft[0] != '0')
             LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
     return true;
