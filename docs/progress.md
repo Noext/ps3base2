@@ -2019,3 +2019,23 @@ tails tous `00000000` ; run2 (plan charge, 64 cles) : toujours 68, p50
 minute). 0 erreur des deux cotes. Le compteur `pipelines created total
 /on-demand` (`report_at_exit`, commit 4cb53c6c) distingue drain vs draw.
 Objectif <= ~250/10 000 atteint avec marge (68).
+
+### Combine-v4 (`perf/combine-v4` `02ddddc6`) : ubuild + bindlayout
+
+`perf/ubuild` (`318a0988`, stores non temporels du bloc VP) et le WIP
+`perf/bindlayout` (branche jamais poussee, stash `d6c257a2` partant de v3 ;
+declarations anticipees `4ca8a348`, cle BG apres reparation `69e64931`,
+masque decompile prioritaire `270dd17b`) integres sur v3 `6a34d5b2` (merge
+sans conflit). `perf/mt2` vide (identique a v3) et `perf/mt` (`aca763dc`,
+1,29x < seuil 1,3x) exclus.
+
+Preuve A/B capture (bac `perf-alloc`, RelWithDebInfo/clang, `capture-
+cutscene.gta` 3 470 draws, cache BG ON des deux cotes, entrelace v4/v3 x3,
+rep0 jetee, charge hote ~30) : v4 p50 median 5,27 us/draw (p95 14,14) vs v3
+6,49 (p95 14,85), ratio median 1,23x (paires 1,10 / 1,44 / 1,03) ; v3 reste
+sous son 7,88 historique dans la paire 1 (5,60) -- fenetre plus calme que le
+banc 6x8, a corroborer. bindlayout actif : 14,80 entrees/draw (vs 44 legacy),
+stages bind 2,31 vs 3,05 et units 1,68 vs 2,11 us/draw ; ubuild present
+(binaire, `PS3BASE_UBUILD_PROBE`). Pipelines created 68 des deux cotes,
+0 erreur wgpu. Objectif 2x (<= 6,75 vs base 13,50) : 5,27 <= 6,75 atteint sur cette fenetre,
+sans gonfler : le poste restant est `draw` (~15-16 us/draw des deux cotes).
