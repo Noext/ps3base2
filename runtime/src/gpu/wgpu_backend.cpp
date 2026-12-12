@@ -53,6 +53,7 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
@@ -64,6 +65,7 @@ void* native_window();
 #endif
 #include <thread>
 #include <atomic>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -139,6 +141,7 @@ std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0},
 static bool ledger_probe_cached() { static const bool on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr; return on; }
 #define ledger_probe_on ledger_probe_cached()
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
+std::atomic<uint64_t> t_chunk_draw_us{0}, n_chunk_draw{0};  /* banc perf-draws: mur du bloc chunk par draw (measurement only) */
 std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
  * draw in SetBindGroup; that run also returned BEFORE the per-draw poll, so the
@@ -315,7 +318,11 @@ void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVi
     std::fflush(stderr);
     /* Defined by the DRED patch inside wgpu-native: prints GetDeviceRemovedReason
      * and the DRED breadcrumbs. Looked up at run time, so a wgpu_native.dll without
-     * the patch still works (the line above is then the only trace). */
+     * the patch still works (the line above is then the only trace). The lookup
+     * is a Win32 one; on a POSIX host the DLL is a shared object and this
+     * diagnostic is not built (perf/linux-wgpu: the block used to be compiled
+     * unconditionally and stopped the Linux wgpu build at HMODULE). */
+#if defined(_WIN32)
     static void (*report)(void) = nullptr;
     static bool looked = false;
     if (!looked) {
@@ -324,6 +331,7 @@ void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVi
         if (m) report = reinterpret_cast<void (*)(void)>(GetProcAddress(m, "wgpu_dred_report_lost"));
     }
     if (report) report();
+#endif
 }
 
 void on_uncaptured(WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* u1, void*) {
@@ -513,6 +521,15 @@ WGPUBuffer make_buffer(WGPUBufferUsage usage, uint64_t size, const void* data) {
 }
 #endif  /* 0.8.212.0 make_buffer */
 
+/* Piste perf-chunks : octets de ring consommes depuis le dernier submit
+ * intermediaire. Compteur de politique (mesure + seuil), aucune effet GPU. */
+std::atomic<uint64_t> g_ring_bytes_since_chunk{0};
+/* Piste perf-chunks : nombre de rings retires a la trame parce qu'aucune
+ * soumission ne les avait lus. Mesure seule : avant la correction, ces rings
+ * partaient au pool avec last_submit=0 et etaient reprenables immediatement,
+ * donc reecrits sous des tirages deja enregistres. */
+std::atomic<uint64_t> g_ring_retired_unsubmitted{0};
+
 /* 0.8.117.0: callback d une soumission terminee (userdata1 = compteur). */
 void ring_submit_done_cb(WGPUQueueWorkDoneStatus, WGPUStringView, void* u1, void*) {
     if (u1) static_cast<std::atomic<uint64_t>*>(u1)->fetch_add(1, std::memory_order_relaxed);
@@ -597,7 +614,16 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * vue reste valide: ne pas vider. Vidage seulement pour un buffer
          * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        /* Piste perf-chunks : un ring qu AUCUNE soumission n a lu est encore
+         * reference par l encodeur en cours. Le remettre au pool avec
+         * last_submit=0 le rendrait reprenable immediatement (0 > done est
+         * faux) et ses octets seraient ecrits sous des tirages deja
+         * enregistres. Il part donc aux buffers de trame, liberes au present. */
+        if (g.ring) {
+            if (g.ring_cur_submit || !g.encoder) g.ring_pool.push_back({g.ring, g.ring_cur_submit});
+            else { g.ring_retired.push_back(g.ring); g_ring_retired_unsubmitted.fetch_add(1, std::memory_order_relaxed); }
+            g.ring_cur_submit = 0;
+        }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
@@ -628,6 +654,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }
     }
     g.ring_used += aligned;
+    g_ring_bytes_since_chunk.fetch_add(aligned, std::memory_order_relaxed);  /* piste perf-chunks */
     return true;
 }
 
@@ -659,7 +686,11 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             return false;
         }
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        if (g.ring) {
+            if (g.ring_cur_submit || !g.encoder) g.ring_pool.push_back({g.ring, g.ring_cur_submit});
+            else { g.ring_retired.push_back(g.ring); g_ring_retired_unsubmitted.fetch_add(1, std::memory_order_relaxed); }  /* cf. ring_upload */
+            g.ring_cur_submit = 0;
+        }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
@@ -667,6 +698,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
     buf = g.ring;
     offset = g.ring_used;
     g.ring_used += aligned;
+    g_ring_bytes_since_chunk.fetch_add(aligned, std::memory_order_relaxed);  /* piste perf-chunks */
     return true;
 }
 
@@ -3051,6 +3083,7 @@ bool init(uint32_t width, uint32_t height) {
      * conclure. 148: thread sonde qui re-echantillonne a +2 s/+10 s,
      * journalise le chargement de l API, et liste les CPU sets de CE
      * thread (assignes par le systeme) via GetThreadCpuSetInformation. */
+#if defined(_WIN32)
     {
         typedef BOOL(WINAPI* HasFn)(void);
 #ifdef _WIN32
@@ -3088,6 +3121,11 @@ bool init(uint32_t width, uint32_t height) {
         if (ht) CloseHandle(ht);
 #endif
     }
+#else
+    /* perf/linux-wgpu: the expanded-resources probe is a Win32 diagnostic; on a
+     * POSIX host there is nothing to sample and the block does not compile. */
+    LOG_INFO("wgpu", "mode processus: sonde Windows absente sur cet hote");
+#endif
 
     DeviceResult dr;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
@@ -4089,6 +4127,77 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+/* Piste perf-chunks : politique de submits intermediaires.
+ *
+ * Mesure 0.8.20.0 : sans submit intermediaire la trame devient UNE liste, et
+ * l'enregistrement d'un draw croit avec la LONGUEUR de la liste (tail 437 ms
+ * -> 9 859 ms / 1 000 draws) alors que le GPU suit (backlog 1-2). Le cout
+ * depend du nombre de draws par liste, pas du submit : on borne la liste.
+ *
+ * Trois budgets, le premier atteint ferme la liste courante. Zero desactive
+ * un budget. Aucun draw n'est retire ni fusionne : on ne decoupe que
+ * l'enregistrement, jamais la presentation.
+ *   PS3BASE_WGPU_CHUNK_DRAWS  draws par liste (defaut 150)
+ *   PS3BASE_WGPU_CHUNK_BYTES  octets de ring par liste (defaut 12 Mio)
+ *   PS3BASE_WGPU_CHUNK_US     duree d'enregistrement par liste (defaut 0 = off)
+ *
+ * Le budget en octets n'est pas qu'un confort : il ferme la liste bien avant
+ * que le ring (64 Mio en production) ait besoin d'etre remplace, ce qui
+ * garantit qu'aucun ring encore lu par une liste en vol n'est reecrit.
+ */
+namespace {
+struct ChunkPolicy {
+    uint64_t draws = 0, bytes = 0, us = 0;
+    bool on() const { return draws || bytes || us; }
+};
+ChunkPolicy& chunk_policy_mutable() {
+    static ChunkPolicy p = [] {
+        ChunkPolicy p;
+        const char* d = std::getenv("PS3BASE_WGPU_CHUNK_DRAWS");
+        const char* b = std::getenv("PS3BASE_WGPU_CHUNK_BYTES");
+        const char* u = std::getenv("PS3BASE_WGPU_CHUNK_US");
+        p.draws = d ? std::strtoull(d, nullptr, 0) : 150ull;
+        p.bytes = b ? std::strtoull(b, nullptr, 0) : (12ull << 20);
+        p.us = u ? std::strtoull(u, nullptr, 0) : 0ull;
+        return p;
+    }();
+    return p;
+}
+const ChunkPolicy& chunk_policy() { return chunk_policy_mutable(); }
+uint64_t chunk_draws_in = 0;                         /* draws dans la liste courante */
+std::chrono::steady_clock::time_point chunk_started{}; /* debut de la liste courante */
+
+/* Ferme la liste courante et la soumet (fin + submit + fence note). Sans
+ * encoder, ne soumet rien : le budget est simplement remis a zero. */
+void chunk_submit() {
+    chunk_draws_in = 0;
+    g_ring_bytes_since_chunk.store(0, std::memory_order_relaxed);
+    stageu_flush();
+    if (!g.encoder) return;
+    end_pass();
+    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
+    wgpuCommandEncoderRelease(g.encoder);
+    g.encoder = nullptr;
+    if (!cb) return;
+    if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed);
+    wgpuQueueSubmit(g.queue, 1, &cb);
+    ring_note_submit();
+    wgpuCommandBufferRelease(cb);
+}
+}  // namespace
+
+/* Banc perf-chunks : bascule la politique entre deux trames pour un A/B dans
+ * le meme processus (le decoupage est lu une fois en production). Reset des
+ * compteurs de chunk pour que la trame suivante parte d'une liste vide. */
+void bench_set_chunk(uint64_t draws, uint64_t bytes, uint64_t us) {
+    ChunkPolicy& p = chunk_policy_mutable();
+    p.draws = draws;
+    p.bytes = bytes;
+    p.us = us;
+    chunk_draws_in = 0;
+    g_ring_bytes_since_chunk.store(0, std::memory_order_relaxed);
+}
+
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
@@ -4099,6 +4208,19 @@ void draw(const DrawInputs& in) {
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
+    /* Piste perf-chunks : fermer la liste AVANT que le ring n'ait besoin
+     * d'etre remplace. ring_upload remplace le ring quand il est plein ; ce
+     * remplacement ne doit jamais laisser un ring encore reference par une
+     * liste non soumise repartir au pool (voir ring_upload). 8 Mio de marge
+     * couvrent largement un tirage (le plus gros bloc mesure fait ~25 Kio). */
+    if (chunk_policy().on() && g.encoder && g.ring && g.ring_cur_submit == 0 &&
+        g.ring_size > (8ull << 20) && g.ring_used + (8ull << 20) > g.ring_size) {
+        /* Une seule fois par ring : apres ce submit, ring_cur_submit est pose
+         * et une croissance du ring (ring_upload) est sure. Sans cette
+         * condition, la garde se re-declenchait a chaque draw du dernier
+         * huitieme du ring et cassait la liste en tirages d'un draw. */
+        chunk_submit();
+    }
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
     gpu::overlay::stats::draw();
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
@@ -4653,55 +4775,31 @@ void draw(const DrawInputs& in) {
         }
     }
     const auto lg_chunk_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.217.0 sonde post-ledger gatee */
-    /* CHUNKED SUBMIT. Measured 0.8.20.0: with no intermediate submit the whole
-     * frame becomes ONE command list, and recording a draw inside it costs 20x
-     * more (tail 437 ms -> 9 859 ms per 1 000 draws), while the fence probe shows
-     * the GPU keeps up (backlog 1-2, Execute 0.04 ms). So the cost grows with the
-     * NUMBER OF DRAWS PER COMMAND LIST, not with the submit. Bound it: submit
-     * every N draws (PS3BASE_WGPU_CHUNK_DRAWS), keeping the ring and the frame
-     * buffers alive because the submitted list still references them.
-     * No image is skipped: this only splits recording, never presentation. */
-    {
-        static const uint64_t chunk = [] {
-            const char* e = std::getenv("PS3BASE_WGPU_CHUNK_DRAWS");
-            return e ? std::strtoull(e, nullptr, 0) : 0ull;
-        }();
-        if (chunk) {
-            static uint64_t since = 0;
-            /* Position dependence: wall time of each CHUNK of `chunk` draws. If the
-             * per-draw cost rises from the first chunk of a frame to the last,
-             * something in the recording is quadratic in the list length. */
-            static auto chunk_begin = std::chrono::steady_clock::now();
-            static const uint64_t chunk_len = chunk;
-            if (since == 0) chunk_begin = std::chrono::steady_clock::now();
-            if (++since >= chunk) {
-                /* 0.8.204.0: le log de position coutait un steady_clock::now()
-                 * + une duration<double> a CHAQUE chunk; il ne sert qu au
-                 * diagnostic de position (jamais pose en prod). On ne paie
-                 * l horloge que sur les chunks effectivement logues. */
-                static std::atomic<uint64_t> nchunk{0};
-                const uint64_t k = nchunk.fetch_add(1, std::memory_order_relaxed);
-                if ((k % 4) == 0) {
-                    const auto chunk_end = std::chrono::steady_clock::now();
-                    const double ms = std::chrono::duration<double, std::milli>(chunk_end - chunk_begin).count();
-                    LOG_INFO("wgpu", "chunk %llu: %llu draws in %.1f ms (%.3f ms/draw)",
-                             (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
-                }
-                since = 0;
-                { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
-                if (g.encoder) {
-                    { end_pass(); }  /* 0.8.214.0 */
-                    WGPUCommandBuffer cb = nullptr;
-                    cb = wgpuCommandEncoderFinish(g.encoder, nullptr);  /* 0.8.214.0: horloge chunk gatee */
-                    wgpuCommandEncoderRelease(g.encoder);
-                    g.encoder = nullptr;
-                    if (cb) {
-                        { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0/0.8.214.0 */
-                        ring_note_submit();  /* 0.8.214.0 */
-                        wgpuCommandBufferRelease(cb);
-                    }
-                }
+    /* Piste perf-chunks : le decoupage est decide par chunk_policy() (draws,
+     * octets de ring, duree). Voir le bloc au-dessus de draw(). */
+    if (chunk_policy().on()) {
+        const ChunkPolicy& cp = chunk_policy();
+        const uint64_t since = ++chunk_draws_in;
+        const auto chunk_now = std::chrono::steady_clock::now();  /* une horloge par chunk */
+        if (since == 1) chunk_started = chunk_now;
+        const char* why = nullptr;
+        if (cp.draws && since >= cp.draws) why = "draws";
+        if (!why && cp.bytes && g_ring_bytes_since_chunk.load(std::memory_order_relaxed) >= cp.bytes) why = "bytes";
+        if (!why && cp.us &&
+            uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(chunk_now - chunk_started).count()) >= cp.us) why = "time";
+        if (why) {
+            /* Diagnostic de position (0.8.204.0) : une horloge par chunk
+             * seulement, et le log tous les 4 chunks. La ligne nomme le budget
+             * qui a ferme la liste, pour lire la politique dans le journal. */
+            static std::atomic<uint64_t> nchunk{0};
+            const uint64_t k = nchunk.fetch_add(1, std::memory_order_relaxed);
+            if ((k % 4) == 0) {
+                const double ms = std::chrono::duration<double, std::milli>(chunk_now - chunk_started).count();
+                LOG_INFO("wgpu", "chunk %llu: %llu draws in %.1f ms (%.3f ms/draw, %s budget)",
+                         (unsigned long long)k, (unsigned long long)since, ms, ms / double(since ? since : 1), why);
             }
+            chunk_submit();
+            if (ledger_probe_on) { t_chunk_draw_us.fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count(), std::memory_order_relaxed); n_chunk_draw.fetch_add(1, std::memory_order_relaxed); }
         }
     }
     /* 0.8.168.0 SONDE POST-LEDGER (mesure seule): temps du bloc chunk
@@ -5708,6 +5806,85 @@ void shutdown() {
     g.color_view = nullptr;
     g.depth_view = nullptr;
     g.ready = false;
+}
+
+/* Banc perf-chunks : attente de fence explicite, en fin d'image seulement.
+ * Le chemin de production ne l'appelle pas (present_frame ne bloque pas) ;
+ * elle sert a mesurer le temps d'image bout-en-bout et le debit GPU reels.
+ * Mode AllowProcessEvents : le callback est fait avancer par le poll, comme
+ * ring_submit_done_cb. Retourne l'attente en microsecondes. */
+uint64_t bench_wait_gpu_us() {
+    if (!g.ready) return 0;
+    static std::atomic<uint64_t> waits{0};
+    const auto t0 = std::chrono::steady_clock::now();
+    WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    wi.mode = WGPUCallbackMode_AllowProcessEvents;
+    wi.callback = ring_submit_done_cb;
+    wi.userdata1 = &waits;
+    wgpuQueueOnSubmittedWorkDone(g.queue, wi);
+    const uint64_t target = waits.load(std::memory_order_relaxed) + 1;
+    while (waits.load(std::memory_order_relaxed) < target) {
+        if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed);
+        wgpuDevicePoll(g.device, false, nullptr);
+        wgpuInstanceProcessEvents(g.instance);
+        host::yield();
+    }
+    return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - t0).count());
+}
+
+Counters counters_snapshot() {
+    Counters c;
+    c.t_draw_us = t_draw_us.load(std::memory_order_relaxed);
+    c.t_present_us = t_present_us.load(std::memory_order_relaxed);
+    c.t_fence_us = t_fence_us.load(std::memory_order_relaxed);
+    c.n_timed_frames = n_timed_frames.load(std::memory_order_relaxed);
+    c.t_bind_for_us = t_bind_for_us.load(std::memory_order_relaxed);
+    c.t_poll_us = t_poll_us.load(std::memory_order_relaxed);
+    c.t_bf_uniform_us = t_bf_uniform_us.load(std::memory_order_relaxed);
+    c.t_bf_units_us = t_bf_units_us.load(std::memory_order_relaxed);
+    c.t_bf_upload_us = t_bf_upload_us.load(std::memory_order_relaxed);
+    c.t_bf_cachekey_us = t_bf_cachekey_us.load(std::memory_order_relaxed);
+    c.t_bf_set_us = t_bf_set_us.load(std::memory_order_relaxed);
+    c.n_bf_hits = n_bf_hits.load(std::memory_order_relaxed);
+    c.n_bf_miss = n_bf_miss.load(std::memory_order_relaxed);
+    c.n_bf_upload_calls = n_bf_upload_calls.load(std::memory_order_relaxed);
+    c.t_pre_t0_us = t_pre_t0_us.load(std::memory_order_relaxed);
+    c.t_resize_us = t_resize_us.load(std::memory_order_relaxed);
+    c.n_resize = n_resize.load(std::memory_order_relaxed);
+    c.lg_pre_us = lg_pre_us.load(std::memory_order_relaxed);
+    c.lg_prof_us = lg_prof_us.load(std::memory_order_relaxed);
+    c.lg_tail_us = lg_tail_us.load(std::memory_order_relaxed);
+    c.lg_post_us = lg_post_us.load(std::memory_order_relaxed);
+    c.lg_n = lg_n.load(std::memory_order_relaxed);
+    c.lg_chunk_us = lg_chunk_us.load(std::memory_order_relaxed);
+    c.t_chunk_draw_us = t_chunk_draw_us.load(std::memory_order_relaxed);
+    c.n_chunk_draw = n_chunk_draw.load(std::memory_order_relaxed);
+    c.t_bg_create_us = t_bg_create_us.load(std::memory_order_relaxed);
+    c.t_bg_set_us = t_bg_set_us.load(std::memory_order_relaxed);
+    c.t_bg_poll_us = t_bg_poll_us.load(std::memory_order_relaxed);
+    c.t_bg_scope_us = t_bg_scope_us.load(std::memory_order_relaxed);
+    c.c_wbuf = c_wbuf.load(std::memory_order_relaxed);
+    c.c_wtex = c_wtex.load(std::memory_order_relaxed);
+    c.c_bgcrea = c_bgcrea.load(std::memory_order_relaxed);
+    c.c_texcrea = c_texcrea.load(std::memory_order_relaxed);
+    c.c_viewcrea = c_viewcrea.load(std::memory_order_relaxed);
+    c.c_bufcrea = c_bufcrea.load(std::memory_order_relaxed);
+    c.c_samplercrea = c_samplercrea.load(std::memory_order_relaxed);
+    c.c_submit = c_submit.load(std::memory_order_relaxed);
+    c.c_poll = c_poll.load(std::memory_order_relaxed);
+    c.c_enccrea = c_enccrea.load(std::memory_order_relaxed);
+    c.c_passcrea = c_passcrea.load(std::memory_order_relaxed);
+    c.g_frame_no = g_frame_no.load(std::memory_order_relaxed);
+    c.g_draw_count = g_draw_count.load(std::memory_order_relaxed);
+    c.n_ring_retired_unsubmitted = g_ring_retired_unsubmitted.load(std::memory_order_relaxed);
+    c.stats_draws = s.draws;
+    c.stats_pipelines = s.pipelines;
+    c.stats_textures = s.textures;
+    c.stats_upload_bytes = s.upload_bytes;
+    c.stats_skipped = s.skipped;
+    c.first_error = s.first_error.c_str() ? s.first_error : "";
+    return c;
 }
 
 Stats stats() {

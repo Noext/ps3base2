@@ -196,14 +196,18 @@ extern "C" __declspec(dllexport) int ps3base_uwp_gpu_preinit(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
     /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
      * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
-    /* 0.8.265.0 ESSAI: 800 au lieu de 400. La mesure 0.8.264 (ledger) donne
-     * chunkpost 7,8 ms/1000 draws = 2,5 flush par fenetre: chaque Finish+Submit
-     * d une liste de 400 draws coute ~3 ms. Une liste deux fois plus longue
-     * divise le nombre de flush; le cout d enregistrement par draw dans une
-     * liste plus longue est le risque mesure a surveiller (tail). */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"800");
+    /* perf/chunks, A/B apparie (2 224 draws/image, RADV, 16 cycles x 4 trames,
+     * ordre ABBA, meme minute) : 150 draws par liste gagne 14/16 cycles contre
+     * 800 (image mediane -12,9 %, microsecondes par draw p50 -22 % sur la
+     * passe calme ; -4,5 % sous forte charge, l'ordre ne s'inverse jamais) ;
+     * contre 400 l'ecart est plus petit (-8 % a -2 %). 50/75 ne font pas mieux :
+     * le cout du submit par liste reprend le dessus. Le budget en octets
+     * (defaut 12 Mio) borne la liste si un tirage porte de gros sommets et
+     * garde le ring hors de la zone ou il devrait etre remplace en vol.
+     * Voir docs/perf/chunks.md. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"150");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "800");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "150");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.115.0: cache bind group (hit sans poll, prouve PC run29/run30:
@@ -393,9 +397,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_TEX_BUDGET_MB", L"512");
     /* ESSAI 0.8.21.0 : borner la liste de commandes (mesure de la croissance par
      * nombre de tirages enregistres). A retirer ou a regler apres mesure. */
-    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
+    /* perf/chunks : 150 draws par liste (mesure A/B appariee, voir le bloc
+     * UWP ci-dessus et docs/perf/chunks.md). Le budget en octets par defaut
+     * (12 Mio) borne la liste quand les sommets sont volumineux. */
+    SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"150");
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
-    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
+    _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "150");
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et

@@ -314,5 +314,31 @@ struct Stats {
 };
 Stats stats();
 
+/* Banc perf-draws : snapshot des compteurs deja accumules par le backend
+ * (sondes internes gatees PS3BASE_LEDGER_PROBE / PS3BASE_CALL_COUNTERS).
+ * Lecture seule, aucun effet sur le rendu. */
+struct Counters {
+    uint64_t t_draw_us = 0, t_present_us = 0, t_fence_us = 0, n_timed_frames = 0;
+    uint64_t t_bind_for_us = 0, t_poll_us = 0;
+    uint64_t t_bf_uniform_us = 0, t_bf_units_us = 0, t_bf_upload_us = 0, t_bf_cachekey_us = 0, t_bf_set_us = 0;
+    uint64_t n_bf_hits = 0, n_bf_miss = 0, n_bf_upload_calls = 0;
+    uint64_t t_pre_t0_us = 0, t_resize_us = 0, n_resize = 0;
+    uint64_t lg_pre_us = 0, lg_prof_us = 0, lg_tail_us = 0, lg_post_us = 0, lg_n = 0, lg_chunk_us = 0;
+    uint64_t t_chunk_draw_us = 0, n_chunk_draw = 0;
+    uint64_t t_bg_create_us = 0, t_bg_set_us = 0, t_bg_poll_us = 0, t_bg_scope_us = 0;
+    uint64_t c_wbuf = 0, c_wtex = 0, c_bgcrea = 0, c_texcrea = 0, c_viewcrea = 0, c_bufcrea = 0, c_samplercrea = 0, c_submit = 0, c_poll = 0, c_enccrea = 0, c_passcrea = 0;
+    uint64_t g_frame_no = 0, g_draw_count = 0;
+    uint64_t n_ring_retired_unsubmitted = 0;
+    uint64_t stats_draws = 0, stats_pipelines = 0, stats_textures = 0, stats_upload_bytes = 0, stats_skipped = 0;
+    std::string first_error;
+};
+Counters counters_snapshot();
+/* Banc perf-chunks : attente de fence explicite (mesure du temps d'image
+ * bout-en-bout). Hors du chemin de production. Retourne l'attente en us. */
+uint64_t bench_wait_gpu_us();
+/* Banc perf-chunks : change la politique de decoupage entre deux trames (A/B
+ * dans un meme processus). Mesure seule. */
+void bench_set_chunk(uint64_t draws, uint64_t bytes, uint64_t us);
+
 }
 }

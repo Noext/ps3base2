@@ -47,6 +47,9 @@ uint32_t equation_for(int) { return 0; }
 uint32_t cull_for(int) { return 0; }
 
 Stats stats() { return Stats{}; }
+Counters counters_snapshot() { return Counters{}; }
+uint64_t bench_wait_gpu_us() { return 0; }
+void bench_set_chunk(uint64_t, uint64_t, uint64_t) {}
 
 }  // namespace wgpu
 }  // namespace gpu

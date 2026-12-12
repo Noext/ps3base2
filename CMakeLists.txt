@@ -1036,6 +1036,26 @@ add_test(NAME mmapper_conformance COMMAND mmapper_conformance)
 # no-op once the entry exists, so the "empty by default" comment was false and
 # dropping a wgpu-native tree there would have enabled wgpu_smoke (which needs
 # a GPU) without anybody asking.
+# Banc perf-chunks : rejoue des DrawInputs GTA-like contre le VRAI backend wgpu
+# et balaie la politique de submits intermediaires (PS3BASE_WGPU_CHUNK_*).
+# Liaison minimale : backend + overlay + log/host reels. Aucun PPU/SPU/jeu.
+# Build dans Harbor uniquement (DISPLAY=:0, RADV) ; sans wgpu-native la cible
+# n'existe pas.
+if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so" AND EXISTS "${WGPU_DIR}/include/webgpu/webgpu.h")
+    add_executable(perf_chunks_bench
+        tools/perf_chunks_bench.cpp
+        runtime/src/gpu/wgpu_backend.cpp
+        runtime/src/gpu/overlay.cpp)
+    target_include_directories(perf_chunks_bench PRIVATE
+        runtime/include
+        runtime/src
+        "${WGPU_DIR}/include")
+    target_compile_definitions(perf_chunks_bench PRIVATE PS3BASE_HAVE_WGPU=1)
+    target_link_directories(perf_chunks_bench PRIVATE "${WGPU_DIR}/lib")
+    target_link_libraries(perf_chunks_bench PRIVATE wgpu_native pthread ${CMAKE_DL_LIBS})
+    set_target_properties(perf_chunks_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
+    target_compile_options(perf_chunks_bench PRIVATE ${PS3BASE_ARCH_FLAGS} ${PS3BASE_EH})
+endif()
 if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
     add_executable(wgpu_smoke tests/wgpu_smoke.cpp)
     target_include_directories(wgpu_smoke PRIVATE "${WGPU_DIR}/include" runtime/include)

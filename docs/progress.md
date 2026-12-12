@@ -1830,3 +1830,34 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## Milestone: perf/chunks — 150 draws par liste, borne par 12 Mio de ring
+
+Mesuré au banc `perf_chunks_bench` (2 224 draws/image × 4 trames par variante,
+16 cycles × 4 trames, ordre ABBA, RADV RX 6600, même minute) :
+
+- `d150` 80,51 ms d'image médiane, 19,97 µs/draw p50, 27,6 k draws/s ;
+- `d400` 86,92 ms (+8,0 %), 22,28 µs/draw p50 — 400 gagne 6 cycles sur 16 ;
+- `d800` 90,90 ms (+12,9 %), 24,37 µs/draw p50 — perd 14 cycles sur 16.
+
+Cinq passes (ordre fixe et ABBA, charge 21 à 34) donnent le même ordre
+`150 ≤ 400 ≤ 800` ; l'écart au 800 va de 4,5 % (forte charge) à 12,9 %
+(passe calme) sur l'image, de 8 % à 22 % sur les µs/draw p50.
+
+Politique : 150 draws **ou** 12 Mio d'octets de ring, le premier atteint ferme
+la liste ; budget temps coupé. L'entrée de production force désormais 150
+(`uwp_entry.cpp`, les deux profils). Le ring reste sûr : un ring qu'aucune
+soumission n'a lu part aux buffers de trame au lieu du pool (6 000 draws/image,
+d0 : 4 rings retirés non soumis ; d150 : 0).
+
+Preuve :
+
+```
+loadavg 21.27 avant, 22.40 apres
+perf_chunks_bench --draws=2224 --frames=16 --block=4 --ab=d150,d400,d800
+  d150 frame_med 81.552 ms  draw_p50 20.252 us
+  d400 frame_med 87.509 ms
+  d800 frame_med 91.869 ms
+```
+
+Détail, tableaux et limites : `docs/perf/chunks.md`.
