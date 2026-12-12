@@ -314,6 +314,13 @@ struct Stats {
      * un binding uniforme mais jamais copies (queues de fenetres). Doit
      * rester a zero. */
     uint64_t undef_window_bytes = 0;
+    /* perf/bindlife: bind-group cache counters (cumulative). hits/miss count
+     * every bg_cache_find decision in bind_for; clears_* split the former
+     * single clear counter by cause (ring replace no longer clears). */
+    uint64_t bind_hits = 0, bind_miss = 0, bind_create = 0;
+    uint64_t bind_clears_ring = 0, bind_clears_tex = 0, bind_clears_frame = 0;
+    uint64_t bind_clears_shutdown = 0, bind_clears_evict = 0;
+    uint64_t bind_stale_rejected = 0;
     std::string first_error;
 };
 /* perf/uniform: ventilation ns du bloc uniform de bind_for, lue par

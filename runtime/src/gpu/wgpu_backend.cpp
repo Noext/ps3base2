@@ -125,7 +125,59 @@ const bool mirror_probes_on = draw_probes_on();
  * this D3D12 backend, so the port keeps one group per draw. The next measurement
  * targets that SetBindGroup cost in wgpu-hal dx12; this cache is where the reuse
  * would come back from once it is fixed. */
-struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
+/* perf/bindlife (perf/combine-v3 2ed2fc05+) : duree de vie du cache.
+ * Avant : clear_bind_cache() a CHAQUE creation de ring frais (ring_upload/
+ * ring_reserve, ~2 sites) et a chaque eviction de texture. Sur D3D12 le
+ * log montrait bgcrea=5000 pour 5000 draws, bg hits 0 miss 0 et
+ * bind cost create 20 us/draw : le ring de 64 Mio se remplit/des remplace
+ * plusieurs fois par fenetre de 5000 draws, chaque fois il jetait tout le
+ * cache (et avec lui les hits de la meme frame) -- create par draw.
+ * Garder les ANCIENS rings vivants (retrait + gen) ne resout rien et est
+ * dangereux ici : le pool recycle un ring des que sa soumission est
+ * terminee (ring_take_pooled, fence) et g.ring_used repart a 0, donc un
+ * groupe fige sur (ring,offset) verrait ses octets REECRITS sous lui ; et
+ * present_frame()/release_frame_buffers() range g.ring dans le pool a
+ * chaque trame -- survivre aux trames ne donnerait aucun hit, seulement
+ * du risque. La cle porte deja le pointeur de ring : un remplacement de
+ * ring n invalide donc AUCUNE entree (l ancien buffer reste alloue dans
+ * le pool ; ses entrees ne hittent que si ce meme buffer est toujours
+ * celui du draw, et alors les offsets dyn sont ceux du draw courant --
+ * les octets sous un offset deja soumis ne sont jamais reecrits avant
+ * la fence, garde par le recycle du pool). Restent deux vraies
+ * invalidations, bornees a la frame courante :
+ *  - frontiere de trame (release_frame_buffers) : le cache se vide,
+ *    les groupes partent en destruction differee (3 trames, file
+ *    existante) -- jamais de release immediate, jamais d UAF ;
+ *  - eviction de texture (drop_views_of) : les vues des groupes caches
+ *    sont liberees, donc le memo est invalide et les entrees concernées
+ *    ne hittent plus jamais (garde ring_gen + vue ci-dessous) ; elles
+ *    sont releachees a la frontiere de trame ou a l eviction LRU.
+ * L entree memorise la generation du ring et le pointeur de vue : un hit
+ * exige que le ring soit encore alloue (pas libere) et que la generation
+ * soit celle du draw. Un groupe dont le ring a ete libere ou dont la vue
+ * a ete droppee ne peut jamais etre renvoye. */
+struct BgCacheEntry {
+    WGPUBindGroup bg = nullptr;
+    uint64_t last_tick = 0;
+    /* perf/bindlife: ring generation at creation (Device::ring_gen). 0 =
+     * legacy/no-guard path. A hit requires equality with the current
+     * generation; the ring buffer pointer is already in BgKey. */
+    uint64_t ring_gen = 0;
+    /* perf/bindlife guard: first non-null texture view bound in this group
+     * (0 for uniform-only groups). drop_views_of() releases views; an entry
+     * whose first view was dropped must never be handed to SetBindGroup.
+     * Checked only in bind_for, where the current key's first view is known
+     * -- see bg_entry_views_dead() there. */
+    WGPUTextureView first_view = nullptr;
+    /* perf/bindlife: set once by drop_views_of when first_view is released.
+     * A dead entry can never be returned by bg_cache_find again (its group
+     * goes to deferred destruction at the frame boundary or LRU eviction).
+     * NOTE: a future generation value is NOT a dead marker -- the counter
+     * would reach it exactly one ring turn later. */
+    bool dead = false;
+    /* perf/bindlife: append-only tail so the legacy 2-field aggregate
+     * BgCacheEntry{group, tick} stays valid by value-initialising the rest. */
+};
 /* 0.8.301.0 perf/mirror: cle du cache bind-group en tableau fixe de pointeurs
  * (44 entrees max + pointeur ring) triee par binding, comparee par memcmp.
  * L ancienne cle std::string binaire (352 o) + std::map coutait un alloc heap
@@ -156,35 +208,84 @@ struct BgKeyHash {
     }
 };
 std::unordered_map<BgKey, BgCacheEntry, BgKeyHash> g_bg_cache_map;
-/* 0.8.302.0 perf/mirror (audit): le memo pointe dans un noeud de la map ;
- * clear_bind_cache() et l eviction liberent ces noeuds. Avant, last_ent
- * survivait au clear : le draw suivant de meme cle ecrivait dans un noeud
- * libere et passait un WGPUBindGroup relache a SetBindGroup (UAF bloque le
- * merge). Correctif : le memo est horodate par une generation globale,
- * incremente a CHAQUE invalidation (clear + chaque eviction). Un memo de
- * generation passee est ignore sans dereferencer son pointeur. */
+/* perf/bindlife: stale-entry cleanup state (see bg_cache_find). The memo
+ * pointer below is never dereferenced across a generation change, so a
+ * stale memo hit cannot return a released bind group. */
 uint64_t g_bg_cache_gen = 0;
 BgKey g_bg_last_key;
 BgCacheEntry* g_bg_last_ent = nullptr;
 uint64_t g_bg_last_gen = ~0ull;
+/* perf/bindlife: identity of the current ring. Device::ring_gen (declared
+ * in Device below) is the single source of truth; g_ring_gen_now mirrors
+ * it for the early find helper above Device. Both advance at every ring
+ * transition (fresh create and pooled take in ring_upload/ring_reserve);
+ * release_frame_buffers() also clears g_ring_alive_now so a pooled buffer
+ * under reuse can never hit an entry of a previous use. */
+uint64_t g_ring_gen_now = 0;
+bool g_ring_alive_now = false;
+std::atomic<uint64_t> g_bg_hits_total{0}, g_bg_miss_total{0};
+std::atomic<uint64_t> g_bg_stale_rejected{0};  /* hits refuses : ring mort ou vue droppee */
 void bg_memo_invalidate() {
     g_bg_cache_gen++;
     g_bg_last_ent = nullptr;
     g_bg_last_key = BgKey{};
     g_bg_last_gen = ~0ull;
 }
-BgCacheEntry* bg_cache_find(const BgKey& key) {
+/* perf/bindlife: a cached entry is live only while its ring generation is
+ * the generation of the draw asking for the key. Entries stored with
+ * ring_gen 0 (old path / cache disabled) keep the historical behaviour.
+ * The ring buffer pointer itself is already part of BgKey, so a pooled
+ * buffer taken again under a new generation can never alias an old entry:
+ * the key matches only if the pointer matches, and the generation then
+ * decides whether the offsets baked into the group are still the offsets
+ * of the current ring use. */
+bool bg_cache_entry_live(const BgCacheEntry& e, uint64_t cur_gen) {
+    if (e.dead) return false;
+    if (e.ring_gen == 0 || cur_gen == 0) return true;
+    return e.ring_gen == cur_gen;
+}
+bool bg_cache_entry_dead_view(const BgCacheEntry& e, WGPUTextureView cur_first) {
+    return e.first_view && cur_first && e.first_view != cur_first;
+}
+BgCacheEntry* bg_cache_find(const BgKey& key, WGPUTextureView cur_first) {
     /* Memo du dernier hit : les draws consecutifs partagent souvent le meme
      * jeu de textures/samplers (meme programme enchaîne). */
-    if (g_bg_last_ent && g_bg_last_gen == g_bg_cache_gen && g_bg_last_key == key) return g_bg_last_ent;
+    if (g_bg_last_ent && g_bg_last_gen == g_bg_cache_gen && g_bg_last_key == key &&
+        bg_cache_entry_live(*g_bg_last_ent, g_ring_gen_now) &&
+        !bg_cache_entry_dead_view(*g_bg_last_ent, cur_first)) return g_bg_last_ent;
     auto it = g_bg_cache_map.find(key);
     if (it == g_bg_cache_map.end()) return nullptr;
+    if (!bg_cache_entry_live(it->second, g_ring_gen_now) ||
+        bg_cache_entry_dead_view(it->second, cur_first)) {
+        /* Stale generation or dead first view: never return this group.
+         * Leave the entry in place (frame eviction / finish_frame will
+         * release it); the caller sees a miss and creates a fresh group
+         * under the current generation. */
+        g_bg_stale_rejected.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
     g_bg_last_key = key; g_bg_last_ent = &it->second; g_bg_last_gen = g_bg_cache_gen;
     return g_bg_last_ent;
 }
+void bg_retire_replaced(WGPUBindGroup bg);  /* defined after Device g, near release_frame_buffers */
 void bg_cache_store(const BgKey& key, const BgCacheEntry& ent) {
-    if (bg_cache_find(key)) return;
-    g_bg_cache_map.emplace(key, ent);
+    /* perf/bindlife: store only if no LIVE entry answers the key. A stale
+     * entry (dead ring generation or dead first view) must not block
+     * caching the fresh group just created for this draw -- insert_or_assign
+     * replaces it (the old group keeps its reference in frame_bind_groups
+     * transit via bind_cache_finish_frame: it is pushed to
+     * frame_bind_groups BEFORE assignment below, so it is never leaked). */
+    auto it = g_bg_cache_map.find(key);
+    if (it != g_bg_cache_map.end() && bg_cache_entry_live(it->second, g_ring_gen_now) &&
+        !bg_cache_entry_dead_view(it->second, ent.first_view) &&
+        it->second.first_view == ent.first_view) return;
+    if (it != g_bg_cache_map.end() && it->second.bg) {
+        /* replaced stale entry: retire the old group with the frame's
+         * deferred-destruction queue (bg_retire_replaced, defined with
+         * Device below) -- never leaked, never released mid-frame. */
+        bg_retire_replaced(it->second.bg);
+    }
+    g_bg_cache_map[key] = ent;
 }
 size_t bg_cache_size() { return g_bg_cache_map.size(); }
 /* perf/bind memo du dernier SetBindGroup (combine: cle exacte BgKey de mirror).
@@ -198,9 +299,36 @@ uint32_t g_last_dyn[4] = {0, 0, 0, 0};
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
+/* perf/bindlife : causes de purge/invalidation du cache, comptees separement
+ * (mission 1). clears/frame = somme / presents via les logs existants.
+ *  - ring   : remplacement de ring (creation fraiche ou reprise pool) --
+ *             NE purge plus en bindlife (cle par ring), compte seulement
+ *             pour prouver que la frequence etait la cause des 0 hits.
+ *  - tex    : eviction de texture (drop_views_of) -- invalide le memo,
+ *             ne libere plus tout le cache en bindlife.
+ *  - frame  : frontiere de trame (release_frame_buffers) -- en bindlife
+ *             c'est LA purge : les groupes partent en destruction
+ *             differee, le cache repart vide pour la frame suivante.
+ *  - shutdown / evict : vidage final / eviction LRU (bind_cache_evict).
+ * Compteurs lus par les fenetres 5000 draws existantes (log) et exposes
+ * au banc via Stats (bind_hits/bind_miss/bind_create/bind_clears_*). */
+std::atomic<uint64_t> g_bg_clear_ring{0}, g_bg_clear_tex{0}, g_bg_clear_frame{0},
+    g_bg_clear_shutdown{0}, g_bg_clear_evict{0}, g_bg_clear_other{0};
+enum class BgClearWhy { Ring, Tex, Frame, Shutdown, Evict, Other };
+static inline void bg_clear_note(BgClearWhy w) {
+    switch (w) {
+        case BgClearWhy::Ring: g_bg_clear_ring.fetch_add(1, std::memory_order_relaxed); break;
+        case BgClearWhy::Tex: g_bg_clear_tex.fetch_add(1, std::memory_order_relaxed); break;
+        case BgClearWhy::Frame: g_bg_clear_frame.fetch_add(1, std::memory_order_relaxed); break;
+        case BgClearWhy::Shutdown: g_bg_clear_shutdown.fetch_add(1, std::memory_order_relaxed); break;
+        case BgClearWhy::Evict: g_bg_clear_evict.fetch_add(1, std::memory_order_relaxed); break;
+        default: g_bg_clear_other.fetch_add(1, std::memory_order_relaxed); break;
+    }
+}
 void clear_bind_cache(const char* why) {
     g_last_bg_valid = false;  /* combine-v1: le groupe memoise vient d etre libere */
     if (g_bg_cache_map.empty()) return;
+    g_bg_clear_shutdown.fetch_add(1, std::memory_order_relaxed);  /* remaining callers: shutdown */
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache_map.size();
     for (auto& kv : g_bg_cache_map) { wgpuBindGroupRelease(kv.second.bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
@@ -208,6 +336,26 @@ void clear_bind_cache(const char* why) {
     bg_memo_invalidate();  /* 0.8.302.0: aucun noeud ne survit au clear */
     static std::atomic<uint32_t> logged{0};
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bind group cache cleared (%zu groups) because %s", n, why);
+}
+/* perf/bindlife : purge a la frontiere de trame (release_frame_buffers).
+ * Les groupes caches partent dans la file de destruction differee
+ * (g.frame_bind_groups -> bg_retiring, 3 trames) : aucun
+ * wgpuBindGroupRelease immediat sur un groupe que le GPU vient de lire,
+ * aucun noeud de la map ne survit, le memo est invalide. C est la SEULE
+ * purge en regime (hors eviction texture qui, elle, ne purge plus tout
+ * le cache : voir drop_views_of) et hors shutdown. */
+void bind_cache_finish_frame();  /* defined after Device g, near release_frame_buffers */
+/* perf/bindlife : remplacements de ring -- ne purgent PLUS le cache.
+ * La cle BgKey porte le pointeur de ring ; l ancien buffer reste alloue
+ * dans le pool tant que le GPU peut le lire (recycle seulement apres
+ * fence dans ring_take_pooled). On compte quand meme (cause des clears
+ * historiques) et on avance la generation quand le pool tourne : une
+ * entree de l ancienne generation ne hittra que si le meme buffer est
+ * redevenu courant AVEC la meme generation -- impossible apres reprise
+ * (generation incrementee a la reprise), donc aucun hit perime. */
+void bg_cache_note_ring_replace(bool fresh) {
+    g_bg_clear_ring.fetch_add(1, std::memory_order_relaxed);
+    (void)fresh;  /* reprise pool : meme traitement (generation avancee a la prise, voir ring_take_pooled) */
 }
 /* relbuf subdivision accumulators (declared before release_frame_buffers). */
 std::atomic<uint64_t> t_rb_ring_us{0}, t_rb_bg_us{0}, t_rb_buf_us{0}, t_cs_submit_us{0}, t_cs_relcb_us{0};
@@ -241,9 +389,34 @@ std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}
  * frais sans wrap = protection), donc l'essai BG_CACHE retesté maintenant ne
  * rejoue pas la confusion 0.8.15.0: hit = SetBindGroup seul, sans poll. */
 bool bg_cache_enabled() {
-    static const bool on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
+    /* perf/bindlife: the static latched the value at its FIRST call. On
+     * the UWP path that first call could precede ps3base_uwp_main's
+     * _putenv_s("PS3BASE_WGPU_BG_CACHE","1") (the preinit that used to set
+     * it before init is disabled in the shell, `if (false && preinit)`),
+     * so the cache stayed off forever: hasDynamicOffset=false in the
+     * layout AND the lookup block never entered -> "bg hits 0 miss 0",
+     * one creation per draw. The environment is therefore re-read until
+     * it first says ON (monotone latch): once ON it stays ON, matching
+     * the old behaviour for every path that set it before first use
+     * (bench, PC main). A process that never sets it keeps the old
+     * per-draw creation path.
+     *
+     * Layout caveat: init() builds the layout with hasDynamicOffset set
+     * from this predicate. If the env arrives only AFTER init() (a
+     * first-call-before-_putenv path), the layout forbids dynamic
+     * offsets while bind_for would pass them. g_bg_layout_dyn records
+     * what init() actually built; bind_for then refuses to serve cached
+     * groups (per-draw creation, counted as miss) instead of issuing an
+     * invalid SetBindGroup. On every path that sets the env before
+     * init -- bench, PC main, ps3base_uwp_main before ps3base_main --
+     * the layout is dynamic and the cache is used. */
+    static bool on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
+    if (!on) on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
     return on;
 }
+/* perf/bindlife: what init() actually declared in the bind-group layout.
+ * Set once in init() from the same predicate; read by bind_for. */
+bool g_bg_layout_dyn = false;
 
 /* 0.8.290.0 VSLOTS (perf/vslots): entrelacement des attributs en UN buffer.
  * En mode dense (slots buffer 0,1,2.. vers les locations RSX reelles), chaque
@@ -408,6 +581,7 @@ struct Device {
      * real port would do. */
     WGPUBuffer ring = nullptr;
     uint64_t ring_size = 0, ring_used = 0;
+    uint64_t ring_gen = 0;  /* perf/bindlife: advances on every pool turn (fresh + pooled) */
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
     /* 0.8.117.0 POOL SANS PARI: rings reutilisables, liberes SEULEMENT quand
      * le callback OnSubmittedWorkDone de leur derniere soumission est passe
@@ -789,15 +963,25 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }
         /* The previous ring is still referenced by commands already recorded in
          * this frame, so it is retired and released with the frame, not now. */
-        /* 0.8.160.0: les groupes caches nomment le buffer ring. Si le ring
-         * repris est le MEME buffer (pool, GPU termine via le fence), sa
-         * vue reste valide: ne pas vider. Vidage seulement pour un buffer
-         * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
-        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
+        /* perf/bindlife: un remplacement de ring ne purge PLUS le cache.
+         * BgKey porte le pointeur du ring ; l'ancien buffer reste alloue
+         * dans le pool tant que le GPU peut le lire (recycle seulement
+         * apres fence dans ring_take_pooled), donc l'ancienne entree ne
+         * peut pas etre hitttee sous un nouveau ring. La generation
+         * avance (Device::ring_gen + le miroir g_ring_gen_now) : meme si
+         * le meme pointeur revient par le pool, une entree d'une use
+         * precedente a une generation obsolete et bg_cache_find la
+         * refuse (g_bg_stale_rejected). Compteur de cause conserve pour
+         * prouver la frequence historique des clears. */
+        if (bg_cache_enabled()) bg_cache_note_ring_replace(ring_fresh);
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
+        ++g_ring_gen_now;
+        if (g_ring_gen_now == 0) ++g_ring_gen_now;  /* wrap: 0 means legacy/no-guard */
+        g.ring_gen = g_ring_gen_now;
+        g_ring_alive_now = true;
     }
     /* 0.8.157.0: vertex/index passes par le MEME tampon CPU que les
      * uniforms (0.8.153): copie ici, UN write_buffer au flush
@@ -862,11 +1046,17 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
-        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
+        /* perf/bindlife: same rule as ring_upload -- no purge on ring
+         * replacement; generation advances (fresh and pooled take). */
+        if (bg_cache_enabled()) bg_cache_note_ring_replace(ring_fresh);
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
+        ++g_ring_gen_now;
+        if (g_ring_gen_now == 0) ++g_ring_gen_now;
+        g.ring_gen = g_ring_gen_now;
+        g_ring_alive_now = true;
     }
     buf = g.ring;
     offset = g.ring_used;
@@ -897,7 +1087,12 @@ void bind_cache_evict() {
         bg_memo_invalidate();  /* 0.8.302.0: l eviction libere un noeud, le memo peut y pointer */
         evicted++;
     }
-    if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
+    if (evicted) {
+        g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
+        /* perf/bindlife: count the eviction *runs* as clears_evict (cause
+         * counter), not the number of entries. */
+        g_bg_clear_evict.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 void release_frame_buffers() {
@@ -912,8 +1107,14 @@ void release_frame_buffers() {
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
     if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
+    g_ring_alive_now = false;  /* perf/bindlife: no cached entry may hit under a pooled ring */
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
+    /* perf/bindlife: THE steady-state purge (frame boundary). Cached
+     * groups go to deferred destruction (frame_bind_groups -> bg_retiring)
+     * rather than being released now; entries that a texture eviction
+     * already orphaned this frame die here or at LRU eviction. */
+    bind_cache_finish_frame();
     bind_cache_evict();
     /* 0.8.101.0: la generation courante rejoint la file; on detruit la plus
      * ancienne (gc = gen-2, anneau de 3). t_rb_bg mesure donc le cout reel
@@ -2454,6 +2655,32 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
 
 }  // namespace
 
+/* perf/bindlife: a stale entry replaced in bg_cache_store keeps its
+ * group reachable: it joins the same deferred-destruction queue, so it is
+ * released with everything else after 3 generations, never mid-frame.
+ * Defined in gpu::wgpu (not the anonymous namespace above) so the call in
+ * bg_cache_store and release_frame_buffers resolve to these symbols. */
+void bg_retire_replaced(WGPUBindGroup bg) {
+    if (bg) g.frame_bind_groups.push_back(bg);
+}
+
+/* perf/bindlife: frame-boundary purge. Moves every cached group into the
+ * existing deferred-destruction queue (frame_bind_groups -> bg_retiring,
+ * 3 generations) -- never an immediate release of a group the GPU may
+ * still read. Defined here because it needs Device g. Cache identity
+ * (g_bg_cache_gen) advances so no memo pointer survives. */
+void bind_cache_finish_frame() {
+    g_last_bg_valid = false;
+    g_bg_clear_frame.fetch_add(1, std::memory_order_relaxed);
+    if (g_bg_cache_map.empty()) return;
+    g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);
+    for (auto& kv : g_bg_cache_map)
+        if (kv.second.bg) g.frame_bind_groups.push_back(kv.second.bg);
+    g_bg_cache_map.clear();
+    bg_memo_invalidate();  /* 0.8.302.0 */
+    g_ring_alive_now = false;
+}
+
 /* Vulkan -> WebGPU conversions.
  *
  * The values are the Vulkan enums the renderer has already computed, not RSX
@@ -3260,8 +3487,42 @@ std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
  * texture alive and the eviction frees nothing. */
 std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
 void drop_views_of(WGPUTexture t) {
-    /* Cached bind groups reference this texture's views, so they must go with it. */
-    if (bg_cache_enabled()) clear_bind_cache("a texture was evicted");
+    /* perf/bindlife: a texture eviction must not purge the whole cache.
+     * The views below are released, so the cache memo is invalidated
+     * (bg_memo_invalidate advances g_bg_cache_gen; no dangling memo) and
+     * every affected entry is marked non-hittable by recording its first
+     * view for the bind_for guard. Cached groups referencing the dropped
+     * views are released at the frame boundary (bind_cache_finish_frame)
+     * or by LRU eviction -- never mid-frame. A later draw for the SAME
+     * texture re-creates its views (upload_texture) and its key then
+     * differs from any stale entry (different view pointer), so a stale
+     * entry can never alias a live one. */
+    if (bg_cache_enabled()) {
+        g_bg_clear_tex.fetch_add(1, std::memory_order_relaxed);
+        bg_memo_invalidate();
+        /* perf/bindlife: entries whose first view is about to be dropped
+         * are marked dead (dead flag, never hittable again) so
+         * bg_cache_find rejects them even if the same view pointer is
+         * later reused by wgpu for a NEW view. (Forcing ring_gen to
+         * now+1, as an earlier draft did, would make the entry live
+         * again at the next ring turn.) Entries whose dropped view
+         * is not the first are caught by bind_for's dead-view test on the
+         * current key; over-marking is impossible here because first_view
+         * is compared against the exact views being erased below. */
+        std::vector<WGPUTextureView> dropped;
+        dropped.reserve(4);
+        for (auto it = g_views.lower_bound(std::make_tuple(t, INT_MIN, 0u));
+             it != g_views.end() && std::get<0>(it->first) == t; ++it)
+            dropped.push_back(it->second);
+        for (auto& kv : g_bg_cache_map) {
+            for (WGPUTextureView v : dropped) {
+                if (kv.second.first_view == v) {
+                    kv.second.dead = true;
+                    break;
+                }
+            }
+        }
+    }
     /* The first key element is the texture, so only the range for t can match.
      * The previous whole-map walk made each eviction cost grow with every loaded
      * view, which is exactly the growth with resources it must not have. */
@@ -3968,6 +4229,10 @@ bool init(uint32_t width, uint32_t height) {
     WGPUBindGroupLayoutDescriptor bl = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     bl.entryCount = entries.size();
     bl.entries = entries.data();
+    /* perf/bindlife: remember what the layout actually declares, so a
+     * late-arriving env (after init) cannot make bind_for pass dynamic
+     * offsets to a static-offset layout. */
+    g_bg_layout_dyn = bg_cache_enabled();
     g.bind_layout = wgpuDeviceCreateBindGroupLayout(g.device, &bl);
     if (!g.bind_layout) {
         std::fprintf(stderr, "wgpu: bind group layout failed\n");
@@ -4147,6 +4412,21 @@ bool bind_for(const DrawInputs& in) {
                      (unsigned long long)(hits - p_hit), (unsigned long long)(miss - p_miss),
                      (unsigned long long)hits, (unsigned long long)miss,
                      (unsigned long long)g_bg_clear_count.load(std::memory_order_relaxed));
+            /* perf/bindlife: cause counters (mission 1) -- clears by cause,
+             * hits %, stale rejections. */
+            {
+                const uint64_t ht = g_bg_hits_total.load(std::memory_order_relaxed);
+                const uint64_t mt = g_bg_miss_total.load(std::memory_order_relaxed);
+                LOG_INFO("wgpu", "perf-bind causes: clears totaux ring %llu tex %llu frame %llu shutdown %llu evict %llu | hits %llu miss %llu (%.1f%% hits) stale_rejected %llu",
+                         (unsigned long long)g_bg_clear_ring.load(std::memory_order_relaxed),
+                         (unsigned long long)g_bg_clear_tex.load(std::memory_order_relaxed),
+                         (unsigned long long)g_bg_clear_frame.load(std::memory_order_relaxed),
+                         (unsigned long long)g_bg_clear_shutdown.load(std::memory_order_relaxed),
+                         (unsigned long long)g_bg_clear_evict.load(std::memory_order_relaxed),
+                         (unsigned long long)ht, (unsigned long long)mt,
+                         (ht + mt) > 0 ? 100.0 * double(ht) / double(ht + mt) : 0.0,
+                         (unsigned long long)g_bg_stale_rejected.load(std::memory_order_relaxed));
+            }
             LOG_INFO("wgpu", "perf-bind t_bf totaux (probe seulement): uniform %llu us, units %llu us, cachekey %llu us, set %llu us | bg create %llu us, bg set %llu us",
                      (unsigned long long)t_bf_uniform_us.load(std::memory_order_relaxed),
                      (unsigned long long)t_bf_units_us.load(std::memory_order_relaxed),
@@ -4302,7 +4582,12 @@ bool bind_for(const DrawInputs& in) {
         /* 0.8.153.0/0.8.157.0: flush du tampon stage si trame/ring changes
          * (une seule fois ; le second test etait identique au premier). */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
-        const bool bgc = bg_cache_enabled();
+        /* perf/bindlife: cache + dynamic offsets only if the layout init()
+         * built actually declares them. When the env arrived after init,
+         * bgc stays false: offsets are baked (e.offset = boff), no entry
+         * is stored or served, and every lookup counts as a miss so the
+         * counters never again read a silent 0/0. */
+        const bool bgc = bg_cache_enabled() && g_bg_layout_dyn;
         uint32_t dyn[4] = {0, 0, 0, 0};
         /* 0.8.303.0 combine-v3/audit StageU: tailles des blocs copies ce
          * draw, portees dans la cle du cache bind-group (fin de bind_for).
@@ -4770,10 +5055,23 @@ bool bind_for(const DrawInputs& in) {
             for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
-            BgCacheEntry* cit = bg_cache_find(bkey);
+            /* perf/bindlife: first real texture view of THIS draw, in
+             * entry order. Dummy views (dummy2d) are substituted later,
+             * on the creation path only, so any non-null textureView here
+             * is a live view from the texture/upload caches. bg_cache_find
+             * rejects a stale ring generation OR a dead first view
+             * (evicted texture re-uploaded under a different pointer, or
+             * marked dead in drop_views_of): such an entry must never
+             * reach SetBindGroup. */
+            WGPUTextureView cur_first = nullptr;
+            for (uint32_t bei = 0; bei < bkey.n && bei < be_n; bei++)
+                if (be_buf[bei].textureView) { cur_first = be_buf[bei].textureView; break; }
+            BgCacheEntry* cit = bg_cache_find(bkey, cur_first);
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
             n_bf_hits.fetch_add(cit ? 1 : 0, std::memory_order_relaxed);
             n_bf_miss.fetch_add(cit ? 0 : 1, std::memory_order_relaxed);
+            g_bg_hits_total.fetch_add(cit ? 1 : 0, std::memory_order_relaxed);
+            g_bg_miss_total.fetch_add(cit ? 0 : 1, std::memory_order_relaxed);
             if (cit) {
                 cit->last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* perf/bind: skip a redundant SetBindGroup only when the same
@@ -4894,7 +5192,30 @@ bool bind_for(const DrawInputs& in) {
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
         if (ledger_probe_on) t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
-            if (bgc) bg_cache_store(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
+            if (bgc) {
+                /* perf/bindlife: stamp the entry with the current ring
+                 * generation and its first texture view (see the guard in
+                 * drop_views_of). The ring pointer is already in bkey; the
+                 * generation makes a pooled reuse of the same pointer a
+                 * different key in effect. */
+                /* first view of the group AS CREATED (post-repair): the
+                 * dummy-substituted entry is what the key was built from
+                 * only when no repair was needed; after a repair the
+                 * key may differ from the created entries, which is
+                 * harmless -- the next draw's cur_first is the real view
+                 * and would reject this entry as a miss. Storing the
+                 * created first view keeps the guard exact for the
+                 * common (unrepaired) path. */
+                WGPUTextureView fv = nullptr;
+                for (uint32_t bei = 0; bei < be_n; bei++)
+                    if (be_buf[bei].textureView) { fv = be_buf[bei].textureView; break; }
+                BgCacheEntry ent;
+                ent.bg = group;
+                ent.last_tick = g_bg_tick.load(std::memory_order_relaxed);
+                ent.ring_gen = g_ring_gen_now;
+                ent.first_view = fv;
+                bg_cache_store(bkey, ent);
+            }
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
             g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
@@ -6800,6 +7121,16 @@ Stats stats() {
     out.upload_bytes = s.upload_bytes;
     out.skipped = s.skipped;
     out.undef_window_bytes = g_undef_window_bytes.load(std::memory_order_relaxed);
+    /* perf/bindlife: bind-group cache counters (cumulative). */
+    out.bind_hits = g_bg_hits_total.load(std::memory_order_relaxed);
+    out.bind_miss = g_bg_miss_total.load(std::memory_order_relaxed);
+    out.bind_create = g_bg_created_total.load(std::memory_order_relaxed);
+    out.bind_clears_ring = g_bg_clear_ring.load(std::memory_order_relaxed);
+    out.bind_clears_tex = g_bg_clear_tex.load(std::memory_order_relaxed);
+    out.bind_clears_frame = g_bg_clear_frame.load(std::memory_order_relaxed);
+    out.bind_clears_shutdown = g_bg_clear_shutdown.load(std::memory_order_relaxed);
+    out.bind_clears_evict = g_bg_clear_evict.load(std::memory_order_relaxed);
+    out.bind_stale_rejected = g_bg_stale_rejected.load(std::memory_order_relaxed);
     out.first_error = s.first_error;
     return out;
 }

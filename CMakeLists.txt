@@ -1070,10 +1070,16 @@ if(EXISTS "${WGPU_DIR}/lib/libwgpu_native.so")
     # gpu::wgpu::draw (audit-uaf + audit-stageu integres, lectures FNV) ;
     # perf_bind_bench mesure le bind group isole (44 entrees, variantes A-D).
     # Ils tournent sur le device RADV comme rsx_vslotsbench/wgpu_smoke.
-    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp $<TARGET_OBJECTS:ps3base_runtime>)
-    target_include_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/include" runtime/include)
+    add_executable(perf_mirror_bench tests/perf_mirror_bench.cpp "${PS3BASE_GENERATED_DIR}/table.cpp" runtime/src/launcher/stb_image_impl.cpp $<TARGET_OBJECTS:ps3base_runtime> $<TARGET_OBJECTS:ps3base_volk>)
+    target_include_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/include" runtime/include third_party/stb)
+    # perf/bindlife: the bench links the whole runtime object library, which
+    # references logging::write/host::* (log.cpp/host.cpp are removed from
+    # the runtime glob and live in ps3base_ppu_ops) -- link the same set the
+    # ps3base executable uses, or the bench does not link at all.
+    target_compile_definitions(perf_mirror_bench PRIVATE PS3BASE_HAVE_WGPU=1)
     target_link_directories(perf_mirror_bench PRIVATE "${WGPU_DIR}/lib")
-    target_link_libraries(perf_mirror_bench PRIVATE wgpu_native pthread)
+    target_link_libraries(perf_mirror_bench PRIVATE ps3base_ppu ps3base_spu ps3base_ppu_ops ${PS3BASE_SYS_LIBS} glslang SPIRV glslang-default-resource-limits wgpu_native pthread)
+    target_link_options(perf_mirror_bench PRIVATE -rdynamic)
     set_target_properties(perf_mirror_bench PROPERTIES BUILD_RPATH "${WGPU_DIR}/lib")
     target_compile_options(perf_mirror_bench PRIVATE ${PS3BASE_ARCH_FLAGS})
     add_test(NAME perf_mirror_bench COMMAND perf_mirror_bench 1)

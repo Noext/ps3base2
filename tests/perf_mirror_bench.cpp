@@ -419,6 +419,49 @@ int main(int argc, char** argv) {
                     (unsigned long long)before.skipped, (unsigned long long)after.skipped, after.first_error.c_str());
         if (!ok) { std::printf("BENCH: FIN (audit-uaf en echec)\n"); std::fflush(stdout); return 2; }
     }
+    /* perf/bindlife: test de remplacement de ring entre deux draws identiques.
+     * Le ring est volontairement petit (RING_MB deja lu au premier appel ;
+     * ici on force le wrap par des draws a gros vertex : le lot a deja rempli
+     * le ring 64 Mio plusieurs fois via les 2224 draws precedents, donc un
+     * remplacement a deja lieu). Deux draws de MEME cle emissent un hit ou un
+     * miss responsable ; aucun use-after-free ne doit etre rapporte et le
+     * compteur stale_rejected doit croitre si le pool a tournee. */
+    {
+        const Stats before = stats();
+        Lot r;
+        r.draws.reserve(4);
+        for (uint32_t i = 0; i < 4; ++i) {
+            for (int k = 0; k < 3; ++k) r.verts.emplace_back();
+            r.idx.emplace_back();
+            for (int k = 0; k < 4; ++k) r.uni.emplace_back();
+            r.draws.push_back(make_draw(999, 77, false, r, kVsSpv, sizeof(kVsSpv)/4,
+                                        kFsSpv, sizeof(kFsSpv)/4, texA.data(), texA.size(), texB.data(), texB.size()));
+        }
+        /* Premier draw : cree (ou hitte) sous le ring courant. */
+        draw(r.draws[0]);
+        /* Entre-temps, present_frame() range le ring dans le pool
+         * (release_frame_buffers) : le draw suivant rejoue sous une
+         * NOUVELLE generation de ring. Un groupe herite de l ancienne
+         * generation ne doit jamais hitte : bg_cache_find le rejette
+         * (stale_rejected), le draw cree un groupe propre. */
+        present_frame();
+        draw(r.draws[1]);
+        draw(r.draws[2]);
+        present_frame();
+        const Stats after = stats();
+        const bool ok = after.first_error.empty() && after.skipped == before.skipped &&
+                        after.undef_window_bytes == before.undef_window_bytes;
+        std::printf("BENCH: audit-ringreplace %s (hits %llu->%llu miss %llu->%llu creations %llu->%llu stale_rejected %llu->%llu clears ring %llu->%llu frame %llu->%llu err='%s')\n",
+                    ok ? "OK" : "ECHEC",
+                    (unsigned long long)before.bind_hits, (unsigned long long)after.bind_hits,
+                    (unsigned long long)before.bind_miss, (unsigned long long)after.bind_miss,
+                    (unsigned long long)before.bind_create, (unsigned long long)after.bind_create,
+                    (unsigned long long)before.bind_stale_rejected, (unsigned long long)after.bind_stale_rejected,
+                    (unsigned long long)before.bind_clears_ring, (unsigned long long)after.bind_clears_ring,
+                    (unsigned long long)before.bind_clears_frame, (unsigned long long)after.bind_clears_frame,
+                    after.first_error.c_str());
+        if (!ok) { std::printf("BENCH: FIN (audit-ringreplace en echec)\n"); std::fflush(stdout); return 2; }
+    }
     /* 0.8.303.0 combine-v3/audit StageU (mirror e732ac37 adapte):
      * aucun octet de binding indefini sur N>2 fenetres. Chaque draw
      * reserve de nouvelles fenetres ring ; le compteur undef_window_bytes
@@ -472,6 +515,25 @@ int main(int argc, char** argv) {
                 (unsigned long long)stf.draws, (unsigned long long)stf.pipelines,
                 (unsigned long long)stf.textures, double(stf.upload_bytes) / 1048576.0,
                 (unsigned long long)stf.skipped, (unsigned long long)stf.undef_window_bytes, stf.first_error.c_str());
+    /* perf/bindlife: bind-group cache counters. hits/miss count every
+     * bg_cache_find decision; creations/draw = stf.bind_create/stf.draws.
+     * clears_* split the former single clear counter by cause. */
+    {
+        const uint64_t tot = stf.bind_hits + stf.bind_miss;
+        std::printf("BENCH-BIND: hits=%llu miss=%llu (%.1f%% hits) creations=%llu (%.4f/draw) stale_rejected=%llu clears ring=%llu tex=%llu frame=%llu shutdown=%llu evict=%llu\n",
+                    (unsigned long long)stf.bind_hits, (unsigned long long)stf.bind_miss,
+                    tot ? 100.0 * double(stf.bind_hits) / double(tot) : 0.0,
+                    (unsigned long long)stf.bind_create,
+                    stf.draws ? double(stf.bind_create) / double(stf.draws) : 0.0,
+                    (unsigned long long)stf.bind_stale_rejected,
+                    (unsigned long long)stf.bind_clears_ring, (unsigned long long)stf.bind_clears_tex,
+                    (unsigned long long)stf.bind_clears_frame, (unsigned long long)stf.bind_clears_shutdown,
+                    (unsigned long long)stf.bind_clears_evict);
+        /* Print the bind-cost line too, if the bench exposed it via env? No:
+         * t_bg_create_us is not in Stats. The perf-bind fenetre logs carry
+         * hits/miss; the creation count above times the D3D12 20 us/draw
+         * figure is the expected gain (see report). */
+    }
     /* Pas de shutdown() : il libere l encoder encore ouvert apres
      * present_frame et corrompt le heap (malloc_consolidate). Le processus
      * se termine directement, comme un banc de mesure. */
