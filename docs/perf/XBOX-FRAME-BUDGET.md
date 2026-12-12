@@ -36,6 +36,12 @@ Comparaison B (bindlayout-clean) : draw 22,52 ms, **record 14,05**,
 **vertices 3,68** (+1,9), textures+ubo 3,94 ; frame 39,91 ms. Le gain de
 record (−1,4 ms) est reperdu en vertices (+1,9) — même total.
 
+**Réserve de méthode** : B n'est pas « c36ba73b + bindlayout ». A = `c36ba73b`
+(base `76ae9448`, sans vtxcache) ; B = `bindlayout-clean` sur `base76`
+(`0db9c388`, avec vtxcache). L'écart `vertices` (+1,9 ms) est la signature
+vtxcache de base76, pas bindlayout (cf. `XBOX-BEFORE-ANOMALY.md`). La colonne
+B sert donc à montrer où va le temps, pas à attribuer un gain à bindlayout.
+
 ## 2. Liste des spikes (images ≥ 50 ms = 3 vblanks ou plus)
 
 Fenêtre de marche : **41 spikes en A (2,8 % des images), 37 en B (2,7 %)**.
