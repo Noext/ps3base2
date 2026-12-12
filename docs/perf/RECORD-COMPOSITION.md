@@ -17,13 +17,13 @@ comparables. Mirror 16 µs/draw (B) × ~1 100 ≈ le total.
 - `SetIndexBuffer` `:6120` — 0,000 µs.
 - `SetBlendConstant` 0–1, élagué `:6195` ; 0,000 µs.
 - `DrawIndexed` `:6207` — différé ; ≈0 en record.
-- `QueueWriteBuffer` ~0 — stage CPU, 1 flush/trame.
-- `DevicePoll` 0 (pollless) — créations ≈0 en régime.
+- `QueueWriteBuffer` ~0 (stage CPU).
+- `DevicePoll` 0 (pollless).
 
 `bind_for` 6,04 µs/draw (37 %) : uniform 2,30 + units 1,18 + cachekey
 0,26 + set 0,10 — **CPU pur**. `chunkpost` 6,66 µs/draw (40 %) :
 `End+Finish+Submit`/chunk 400 (Finish 76 %). Reste ≈3,6 µs/draw :
-`begin_pass`+`guard_sampled`. Barriers aux seules transitions.
+`begin_pass`+`guard_sampled`. Barriers aux transitions seules.
 
 ## 3. Leviers
 
