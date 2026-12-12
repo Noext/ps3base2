@@ -1085,6 +1085,67 @@ void end_pass() {
     g.pass = nullptr;
 }
 
+/* ---- plan des pipelines vus ------------------------------------------------
+ *
+ * Chaque PipeKey qui a coute une creation est ecrite dans
+ * shader_cache/wgpu-pipeplan.bin. Ce n'est pas encore la pre-creation (une paire
+ * de shaders n'existe qu'au draw, et la cle porte le format de la cible liee) :
+ * c'est la mesure dont la pre-creation a besoin -- combien de cles distinctes un
+ * titre produit, et combien sont nouvelles a chaque lancement. Un plan qui
+ * grossit de zero cle entre deux runs signifie que la creation au premier usage
+ * se paie une seule fois dans la vie du cache, et que la pre-creation ne peut
+ * rien y gagner ; un plan qui grossit encore est le cas a traiter.
+ *
+ * Format : "PPK1", u32 count, puis count * sizeof(PipeKey) octets. Aucune
+ * dependance de version : une taille differente invalide le fichier. */
+std::vector<Device::PipeKey> g_pipeplan;
+bool g_pipeplan_dirty = false;
+
+void pipeplan_load() {
+    static bool once = false;
+    if (once) return;
+    once = true;
+    std::FILE* f = std::fopen("shader_cache/wgpu-pipeplan.bin", "rb");
+    if (!f) { LOG_INFO("wgpu", "pipeplan: none yet (first run records the keys)"); return; }
+    char magic[4] = {};
+    uint32_t n = 0;
+    if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "PPK1", 4) != 0 ||
+        std::fread(&n, sizeof n, 1, f) != 1 || n > 100000 ||
+        n * sizeof(Device::PipeKey) > (64u << 20)) {
+        std::fclose(f);
+        LOG_WARN("wgpu", "pipeplan: unreadable, ignored");
+        return;
+    }
+    g_pipeplan.resize(n);
+    const size_t got = std::fread(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
+    std::fclose(f);
+    g_pipeplan.resize(got);
+    LOG_INFO("wgpu", "pipeplan: %zu keys loaded from the previous run", g_pipeplan.size());
+}
+
+void pipeplan_add(const Device::PipeKey& k) {
+    pipeplan_load();
+    for (const Device::PipeKey& o : g_pipeplan)
+        if (o == k) return;
+    g_pipeplan.push_back(k);
+    g_pipeplan_dirty = true;
+}
+
+void pipeplan_save() {
+    if (!g_pipeplan_dirty || g_pipeplan.empty()) return;
+    std::FILE* f = std::fopen("shader_cache/wgpu-pipeplan.bin", "wb");
+    if (!f) return;
+    const uint32_t n = uint32_t(g_pipeplan.size());
+    std::fwrite("PPK1", 1, 4, f);
+    std::fwrite(&n, sizeof n, 1, f);
+    std::fwrite(g_pipeplan.data(), sizeof(Device::PipeKey), n, f);
+    std::fclose(f);
+    g_pipeplan_dirty = false;
+    LOG_INFO("wgpu", "pipeplan: %u keys written for the next run", n);
+}
+
+struct PipeplanFlush { ~PipeplanFlush() { pipeplan_save(); } } g_pipeplan_flush;
+
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
@@ -1499,6 +1560,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         gpu::overlay::stats::pipeline_created();
+        pipeplan_add(k);
         s.pipelines++;
         static std::atomic<uint32_t> nok{0};
         if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
