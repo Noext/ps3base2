@@ -99,6 +99,7 @@ Le script de session accepte `smb:_candidates/gta/<build-id>.dll` (copie NAS→j
 | `vtxoffload-1916` | `17e72927…` | 63 583 232 | décodage vertex déporté | prête |
 | `fifoaffinity-1918` | `e1b2c015…` | 63 580 160 | affinité FIFO | prête |
 | `vtxcache2-1839` | `57268e84…` | 64 439 808 | cache vertex | testé, **neutre** apparié |
+| `chunk0-2050` | `a7711871…` | 63 578 624 | chunk 0 (1 submit/trame) | prête (courbe 0/400/800, cf. VARIANT-CHUNK0.md) |
 
 ## Ordre d'exécution (12/12 — voir QUEUE-ORDER.md)
 
