@@ -312,6 +312,17 @@ struct Stats {
     uint64_t skipped = 0;
     std::string first_error;
 };
+/* perf/uniform: ventilation ns du bloc uniform de bind_for, lue par
+ * le banc (PS3BASE_UNIFORM_PROBE=1). reserve = ring_reserve par bloc ;
+ * stage = copie dans le tampon CPU g_stageu (+ repli WriteBuffer) ;
+ * probe = la comparaison memcmp de la reutilisation (0 si desactivee).
+ * reuse_hit/miss = blocs reutilises / (re)copies ; stage_bytes = octets
+ * utiles copies dans le tampon quand la reutilisation est active. */
+struct UniformStats {
+    uint64_t reserve_ns = 0, stage_ns = 0, probe_ns = 0;
+    uint64_t reuse_hit = 0, reuse_miss = 0, stage_bytes = 0, stage_fallback = 0;
+};
+UniformStats uniform_stats();
 Stats stats();
 
 }
