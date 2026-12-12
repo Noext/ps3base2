@@ -3032,14 +3032,23 @@ std::atomic<uint64_t> n_bf_hits{0}, n_bf_miss{0}, n_bf_upload_calls{0};
  * le "uniform 0 us" du handover (11 890 053 appels) est un artefact
  * de troncature, pas une mesure. Les ns par draw, divisees par le
  * nombre de draws, tranchent sans ce biais.
- * PS3BASE_UNIFORM_REUSE=1: reutilise l'offset du slot precedent de la
- * trame quand le contenu du bloc est identique (memcmp complet sur les
+ * Reutilisation de slot ON par defaut (perf/mirror2, mesure rejeu
+ * 2026-12-12: ABBA meme binaire, medianes 18 reps: bind 3,54 -> 3,20
+ * us/draw, uniform 1,37 -> 1,06, p95 19,1 -> 16,3, 0 erreur wgpu;
+ * banc probe: stage 2,47 -> 0,21 us/draw, FNV readback identique):
+ * reutilise l'offset du slot precedent de la trame
+ * quand le contenu du bloc est identique (memcmp complet sur les
  * octets utiles): le binding vise alors des octets GPU strictement
  * identiques, aucune copie. Invalide par trame et par changement de
  * ring; un offset deja soumis n'est jamais reecrit (le ring n'est
- * recycle qu'apres fence, release_frame_buffers + ring_take_pooled). */
+ * recycle qu'apres fence, release_frame_buffers + ring_take_pooled).
+ * Kill-switch: PS3BASE_UNIFORM_REUSE=0 restaure le defaut historique
+ * (reserve + copie par bloc, octets identiques). */
 static bool uniform_probe_on() { static const bool on = std::getenv("PS3BASE_UNIFORM_PROBE") != nullptr; return on; }
-static bool uniform_reuse_on() { static const bool on = std::getenv("PS3BASE_UNIFORM_REUSE") != nullptr; return on; }
+static bool uniform_reuse_on() {
+    static const char* e = std::getenv("PS3BASE_UNIFORM_REUSE");
+    return !(e && e[0] == '0');
+}
 std::atomic<uint64_t> t_un_reserve_ns{0}, t_un_stage_ns{0}, t_un_probe_ns{0};
 std::atomic<uint64_t> n_un_reuse_hit{0}, n_un_reuse_miss{0}, n_un_stage_bytes{0}, n_un_stage_fallback{0};
 /* 0.8.134.0 cache uniforms: meme contenu que le slot precedent de CETTE
@@ -4798,9 +4807,10 @@ bool bind_for(const DrawInputs& in) {
             }
         }
             /* combine-v2/perf-uniform: sonde ns (reserve/stage/probe) +
-             * reutilisation opt-in PS3BASE_UNIFORM_REUSE (defaut OFF),
-             * gardee sur la StageU manuel de mirror. Desactivee, chaque bloc
-             * est reserve et copie exactement comme mirror (octets identiques).
+             * reutilisation de slot (defaut ON, perf/mirror2; kill-switch
+             * PS3BASE_UNIFORM_REUSE=0), gardee sur la StageU manuel de
+             * mirror. Desactivee, chaque bloc est reserve et copie
+             * exactement comme mirror (octets identiques).
              * Actif: memcmp complet sur les octets utiles, invalidation par
              * trame et par changement de ring, jamais de reecriture d'un
              * offset soumis. Adapte au tableau fixe be_buf[44] de mirror. */
@@ -4810,7 +4820,8 @@ bool bind_for(const DrawInputs& in) {
              * d origine. Seul le cache de reutilisation change la donne).
              *
              * perf/uniform: reutilisation de slot gardée
-             * (PS3BASE_UNIFORM_REUSE=1, defaut OFF). Le cache 0.8.134 a
+             * (defaut ON depuis perf/mirror2, kill-switch
+             * PS3BASE_UNIFORM_REUSE=0). Le cache 0.8.134 a
              * ete desactive en 0.8.142 par test d'isolation d'un ecran
              * noir jamais reproduit depuis; sa reactivation est ici
              * conditionnee a une preuve par banc (readback identique)
