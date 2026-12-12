@@ -5,44 +5,48 @@ Base `76ae9448` (= c36ba73b) + commits `b5ec04d4`, `bd0c6b3d`, `762dea7c`
 
 ## Paquet de test
 
-- **Artefact** : `precreate-1711c.dll` — profil `gta`/BLES02219, wgpu,
-  cible `ps3base_uwp` (mingw64, Harbor), strippée.
-- **Taille** : 64 490 496 octets.
-- **md5** : `fad0237de1817e22859bb71993954c36`
-- **Id runtime** : `precreate-1711c` (requis « tout sauf unversioned » ;
-  lu par `strings` et par `dll-preflight.py`).
-- **PE Time/Date** : `Sat Dec 12 18:13:58 2026`, CheckSum `03d8c180`.
-- **Copie flux** : `/root/Dev/ps3/artifacts/xbox/precreate-1711c.dll`
-  (md5 relu identique après transfert).
-- **Lien repo_serve** : `http://192.168.101.249:3010/api/v1/transfer?sandbox=sbx_ralivgr47k&path=%2Fworkspace%2Fprecreate-1711c.dll&expires=1797101043325&token=SBRCqsl7fRf0dMCdQz1X5Gt-HesaUYer6CU2a3B-HPg`
-  (lien signé, expire ; la copie flux fait foi).
-- **Rebuild propre** : bac NEUF `precreate-uwp-c`, dossier `build-fresh` neuf
-  (aucun CMakeCache réutilisé), defines vérifiés (`-DPS3BASE_BUILD_ID=
-  "precreate-1711c"`, `PS3BASE_HAVE_WGPU=1`; sanitizers seulement sur la
-  cible test `commit_if_merge`, pas sur `ps3base_uwp`).
-- `precreate-1711` (id `unversioned`) refusée ; `precreate-1711b` crashée au
-  démarrage en session (log 48 o, id seul) — suspect cache CMake périmé,
-  d’où ce rebuild propre.
+- **Artefact** : `precreate-1711d.dll` — profil `gta`/BLES02219, wgpu,
+  cible `ps3base_uwp` (mingw64 **posix**, Harbor `unif-uwp-xl`), strippée.
+- **Taille** : 63 588 864 octets (flipdecouple-1656 : 63 582 720, +6 144).
+- **md5** : `e1e2d7680966483fb318ad24f877b9f1`
+- **Id runtime** : `precreate-1711d` (lu par `strings` et `dll-preflight.py`).
+- **PE Time/Date** : `Sat Dec 12 19:28:41 2026`, CheckSum `03cb0afd`.
+- **Sections** : `.text 0x39e1180` (flipdecouple-1656 : `0x39dfa80`,
+  +0x1700 = coût du seul levier) ; `.data 0x57c0`, `.rdata 0x16e800`.
+- **Dépôt NAS** : `//192.168.100.100/xbox-dev/_candidates/gta/precreate-1711d.dll(.json)` ;
+  copie locale `/root/Dev/ps3/artifacts/xbox/precreate-1711d.dll` (md5 identique).
+- **Recette** (celle de flipdecouple-1656) : arbre **vierge** `76ae9448`
+  (`git archive`, aucun dépôt) + **seul patch** `wgpu_backend.cpp`
+  (`git apply` vérifié) ; `poll_wait.h` build-local depuis
+  `/workspace/probe-src/` (md5 `d213cbd5ed18a964b744462d52d482e3`, non
+  committé) ; `out-gta` + wgpu-native copiés comme la recette ; bac
+  `unif-uwp-xl`, `rm -rf build`, cmake 3.31.6, ninja 1.12.1,
+  **mingw 14-posix**, `RelWithDebInfo`, `-DPS3BASE_EXPORT_GATE=OFF`,
+  `-j8`, `strip --strip-all`. Aucun run, console non touchée.
+- `precreate-1711` (id `unversioned`) refusée ; `precreate-1711b`/`1711c`
+  crashées au boot (builds **win32** / cache contaminé) — remplacées par
+  ce rebuild posix sur arbre vierge.
 
 ## Préflight (requis avant session)
 
-`python3 /root/Dev/ps3/dll-preflight.py precreate-1711c.dll` →
-**VERDICT: OK** (sortie complète : `precreate-1711c-preflight.txt` à côté
-de la DLL). Contrôles : delta PE = 0, `ps3base_uwp_main` exporté,
-`wgpu_native.dll` 51 fonctions (≥40 requis), id `precreate-1711c` lu dans
-le binaire, `bin/gta/EBOOT.elf` + `BLES02219` présents.
+`python3 /root/Dev/ps3/dll-preflight.py precreate-1711d.dll` →
+**VERDICT: OK** (sortie : `precreate-1711d-preflight.txt` à côté de la
+DLL). Modèle MinGW **posix** détecté, ensemble DLL 12/12 OK,
+`ps3base_uwp_main` exporté, `wgpu_native.dll` 51 fonc., id présent,
+`bin/gta/EBOOT.elf` + `BLES02219` présents, delta PE = 0.
 
 ## Diff imports/exports vs référence c36ba73b
 
-Exports **identiques** (6/6 : `ps3base_build_id*`, `ps3base_uwp_main`,
-`ps3base_uwp_gpu_preinit`, `ps3base_uwp_read_frame`).
-Imports : même jeu de DLL sauf `libwinpthread-1.dll` (11 fonc., présent
-dans la réf, absent ici — notre build lie `-static` pour winpthread,
-voir `cmake/toolchain-mingw64.cmake`). Écarts internes expliqués :
-KERNEL32 +10 (sommeil/condition/TLS ajoutés par `poll_wait.h` et les
-chemins fichiers), libstdc++ +1 (`this_thread::sleep_for`), msvcrt −1
-(`rename` remplacé par `filesystem::rename`). Aucune DLL MinGW ajoutée ;
-`wgpu_native.dll` 51 fonctions des deux côtés.
+Exports **identiques** à la référence (6/6). Imports : **12 DLL des deux
+côtés**, 10 identiques fonction par fonction vs `c36ba73b`. Deux écarts :
+- `libstdc++-6.dll` (161 = 161) : `_M_replace`/`_M_append` (char) à la
+  place de `resize` (char/wchar), internes `std::string` — **identiques à
+  `flipdecouple-1656`**, donc artefact de la recette posix, pas du levier ;
+- `msvcrt.dll` 89 → 88 : `rename` retiré (`std::rename` →
+  `std::filesystem::rename`) — **le seul delta imputable au levier**.
+Vs `flipdecouple-1656` (qui démarre) : mêmes comptes partout sauf ce
+`rename`. `IMPORTS_IDENTICAL` vs `c36ba73b` au sens strict = **False**
+(les deux écarts ci-dessus, expliqués).
 
 ## Ce qui change
 

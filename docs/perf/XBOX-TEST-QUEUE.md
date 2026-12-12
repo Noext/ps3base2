@@ -17,7 +17,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 
 | # | variante (un changement) | sous-agent | état | verdict |
 |---|---|---|---|---|
-| V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711c` md5 `fad0237d…`, id `precreate-1711c`, préflight OK, rebuild bac+cache neufs (`precreate-uwp-c`/`build-fresh`) ; `1711b` crashée au boot | à tester |
+| V1 | pré-création pipelines/modules au chargement | precreate | **DLL prête** `precreate-1711d` md5 `e1e2d768…`, 63 588 864 o, `.text 0x39e1180`, mingw **posix**, arbre vierge `76ae9448`+patch seul, préflight **OK**, NAS `_candidates/gta/precreate-1711d.dll(.json)` ; `1711b`/`1711c` (win32) crashées au boot | à tester (smoke) |
 | V1b | pré-création + sonde frames | precreate-probe | build en cours | — |
 | V2 | découplage attente vblank du FIFO (`flipdecouple`) + sonde corrigée | flipdecouple-probe | **DLL prête** `flipdecouple-probe-1835` md5 `a146ca2e…` (63 596 032 o) ; variante seule déjà **REJETÉE** : B 19,25 fps vs A 22,81 (−15,6 %), 3,02 vb (100 % à 3) vs 2,60, 516 slowframes — diagnostic histo par image | à retester avec sonde |
 | V3 | chunk de submit 400 → 800 (moins de flushs) | chunk800 | **DLL prête** `chunk800-1807` md5 `1ca387d1…` (63 578 624 o, NAS `_candidates/gta/`) | à tester |
