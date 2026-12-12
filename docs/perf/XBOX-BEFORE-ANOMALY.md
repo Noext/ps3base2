@@ -1,10 +1,9 @@
 # XBOX-BEFORE-ANOMALY — before +3 : base76 (vtxcache), pas bindlayout
 
-Session BA (`bindlayout-session`), verdict `rejete`. A = c36ba73b
-(= `76ae9448`, sans vtxcache) ; B = `bindlayout-clean-1435`
-(`6613a56c` sur base76 `0db9c388`). Le diff bindlayout ne touche que
-`wgpu_backend.cpp`/`draw_capture` (intérieur du mirror) : hors `before`
-(`_rd_t0→_rd_t1`, décodage RSX).
+Session BA, verdict `rejete`. A = c36ba73b (`76ae9448`, sans vtxcache) ;
+B = `bindlayout-clean-1435` (`6613a56c` sur base76 `0db9c388`). Le diff
+bindlayout ne touche que `wgpu_backend.cpp`/`draw_capture` (intérieur du
+mirror) : hors `before` (`_rd_t0→_rd_t1`, décodage RSX).
 
 **Fenêtres** (taux Δ(cumulé·N)/ΔN, marche `ly-` A 88,11 s, B 86,64 s → fin) :
 before A 6,00 [5,26;7,74] vs B 9,00 [8,31;10,69] µs/draw (bornes disjointes) ;
