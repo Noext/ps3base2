@@ -1096,8 +1096,9 @@ void end_pass() {
  * se paie une seule fois dans la vie du cache, et que la pre-creation ne peut
  * rien y gagner ; un plan qui grossit encore est le cas a traiter.
  *
- * Format : "PPK1", u32 count, puis count * sizeof(PipeKey) octets. Aucune
- * dependance de version : une taille differente invalide le fichier. */
+ * Format : "PPK2", u32 count, u32 sizeof(PipeKey), puis les enregistrements.
+ * La taille enregistree est comparee a celle du build courant : un desaccord
+ * invalide le fichier au lieu de le lire de travers. */
 std::vector<Device::PipeKey> g_pipeplan;
 bool g_pipeplan_dirty = false;
 
@@ -1154,8 +1155,6 @@ void pipeplan_save() {
     LOG_INFO("wgpu", "pipeplan: %u keys written for the next run", n);
 }
 
-struct PipeplanFlush { ~PipeplanFlush() { pipeplan_save(); } } g_pipeplan_flush;
-
 /* SPIR-V par hash : la pre-creation a besoin des mots du shader au moment ou
  * une paire planifiee devient complete, et le draw ne les a plus apres coup.
  * Une copie par hash, prise au premier usage, suffit (les mots sont petits
@@ -1182,7 +1181,14 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
     if (vw == g_vs_words.end() || fw == g_fs_words.end()) return false;
     std::vector<Device::PipeKey> todo;
-    for (const Device::PipeKey& p : g_pipeplan) {
+    /* Reprise : le plafond de 8 par appel ne doit pas affamer les cles suivantes
+     * d'une paire. On repart de la ou l'appel precedent s'est arrete. */
+    static std::map<uint64_t, size_t> resume;
+    const uint64_t pair_key = (vs_hash * 0x9E3779B97F4A7C15ull) ^ fs_hash;
+    size_t& start_at = resume[pair_key];
+    if (start_at >= g_pipeplan.size()) start_at = 0;
+    for (size_t i = start_at; i < g_pipeplan.size(); ++i) {
+        const Device::PipeKey& p = g_pipeplan[i];
         if (p.vs != vs_hash || p.fs != fs_hash) continue;
         if (g.pipelines.count(p)) continue;
         /* pipeline_for takes the colour/depth format from the BOUND pass, not
@@ -1193,7 +1199,7 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
             (g.bound_depth_format && p.depth_format != g.bound_depth_format))
             continue;
         todo.push_back(p);
-        if (todo.size() >= 8) break;   /* bounded: never a hundred in one draw */
+        if (todo.size() >= 8) { start_at = i + 1; break; }   /* bounded, and resumes */
     }
     if (todo.empty()) return false;
     warming = true;
