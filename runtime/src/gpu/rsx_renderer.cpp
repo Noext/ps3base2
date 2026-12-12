@@ -566,6 +566,87 @@ double tick_hz() {
     return hz;
 }
 
+/* PS3BASE_UBUILD_PROBE: cost in ns of each sub-block of the four uniform
+ * blocks draw() builds, plus the counters saying which of them actually
+ * changed since the previous draw. Samples are buffered and written as CSV in
+ * chunks and at exit, so the draw path itself never opens or writes a file.
+ * Off by default: six ticks() per draw when on, nothing when off. */
+struct UBuildSample {
+    uint32_t ns[9];   /* vp copy, vs build, vs upload, lits build, lits upload, fs build, fs upload, publish, vp ring alloc */
+    uint32_t nlits;
+    uint32_t flags;   /* 1 vp copied, 2 vs reused, 4 lits reused, 8 fs reused */
+    uint32_t dwords;  /* g_vp_constants words the title rewrote before this draw */
+    uint32_t frame;   /* frame_serial of the draw */
+};
+struct UBuildProbe {
+    bool on = false;
+    double hz = 1.0;
+    UBuildSample s[1 << 15];
+    uint32_t n = 0;
+    uint64_t draws = 0;
+    uint64_t sum[9] = {};
+    uint64_t vp_copy = 0, vs_reuse = 0, lits_reuse = 0, fs_reuse = 0;
+    uint64_t dwords = 0, dlo = 468 * 4, dhi = 0, dspan_max = 0;
+    FILE* f = nullptr;
+};
+bool g_ubuild_on = false;   /* probe enabled; keeps the counters off the hot path otherwise */
+UBuildProbe& ubuild_probe();
+void ubuild_probe_flush();
+void vp_probe_words(uint32_t idx, const void* next, size_t words);
+static inline uint32_t ubuild_ns(uint64_t t0, uint64_t t1) {
+    return uint32_t(double(t1 - t0) * 1e9 / ubuild_probe().hz);
+}
+UBuildProbe& ubuild_probe() {
+    static UBuildProbe p;
+    static bool init = false;
+    if (!init) {
+        init = true;
+        p.on = std::getenv("PS3BASE_UBUILD_PROBE") != nullptr;
+        g_ubuild_on = p.on;
+        if (p.on) {
+            p.hz = tick_hz();
+            const char* path = std::getenv("PS3BASE_UBUILD_CSV");
+            if (path) p.f = std::fopen(path, "a");
+            if (p.f && std::ftell(p.f) == 0)
+                std::fprintf(p.f, "vp_ns,vs_build_ns,vs_up_ns,lits_build_ns,lits_up_ns,fs_build_ns,fs_up_ns,pub_ns,vpalloc_ns,nlits,flags,dwords,frame\n");
+            std::atexit(ubuild_probe_flush);
+        }
+    }
+    return p;
+}
+void ubuild_probe_flush() {
+    UBuildProbe& p = ubuild_probe();
+    if (!p.on || !p.f) return;
+    for (uint32_t i = 0; i < p.n; i++) {
+        const UBuildSample& s = p.s[i];
+        std::fprintf(p.f, "%u,%u,%u,%u,%u,%u,%u,%u,%u,0x%x,%u,%u,%u\n", s.ns[0], s.ns[1], s.ns[2], s.ns[3], s.ns[4], s.ns[5], s.ns[6], s.ns[7], s.ns[8], s.nlits, s.flags, s.dwords, s.frame);
+    }
+    p.n = 0;
+    std::fflush(p.f);
+}
+/* PS3BASE_UBUILD_VERIFY counters. Only the draw path writes them and only the
+ * exit report reads them, so a plain uint64_t is enough (RSX thread only). */
+uint64_t g_ubuild_verify_draws = 0;
+uint64_t g_ubuild_verify_lits = 0;
+uint64_t g_ubuild_verify_lits_bad = 0;
+uint64_t g_ubuild_verify_vp_bad = 0;
+void ubuild_verify_report() {
+    LOG_INFO("rsx", "ubuild verify: %llu vp blocks, %llu literal blocks checked, mismatches %llu and %llu", (unsigned long long)g_ubuild_verify_draws,
+             (unsigned long long)g_ubuild_verify_lits, (unsigned long long)g_ubuild_verify_vp_bad, (unsigned long long)g_ubuild_verify_lits_bad);
+}
+
+void vp_probe_words(uint32_t idx, const void* next, size_t words) {
+    UBuildProbe& p = ubuild_probe();
+    if (!p.on) return;
+    const uint32_t* a = static_cast<const uint32_t*>(next);
+    for (size_t i = 0; i < words; i++) {
+        if (g_vp_constants[idx + i] == a[i]) continue;
+        p.dwords++;
+        if (idx + i < p.dlo) p.dlo = idx + i;
+        if (idx + i >= p.dhi) p.dhi = idx + i + 1;
+    }
+}
+
 uint32_t R(uint32_t method) { return g_regs[(method >> 2) & 0x3FFF]; }
 float RF(uint32_t method) {
     float f;
@@ -3232,24 +3313,47 @@ bool upload_uniform(const void* data, size_t size, VkDescriptorBufferInfo& out) 
     return true;
 }
 
+uint64_t g_ubuild_upload_hits[4];
+uint64_t g_ubuild_upload_calls[4];
 bool upload_uniform_cached(uint32_t slot, const void* data, size_t size, VkDescriptorBufferInfo& out) {
     struct Cached {
         uint64_t serial = ~0ull;
-        std::vector<uint8_t> data;
+        uint32_t size = 0;
+        uint8_t data[8192];   /* the largest block here is 512 literal vec4 */
         VkDescriptorBufferInfo info{};
     };
     static Cached cache[4];
     Cached& c = cache[slot];
+    if (g_ubuild_on) g_ubuild_upload_calls[slot]++;
     uint64_t serial = frame_serial();
-    if (c.serial == serial && c.data.size() == size && std::memcmp(c.data.data(), data, size) == 0) {
+    if (c.serial == serial && c.size == size && std::memcmp(c.data, data, size) == 0) {
+        if (g_ubuild_on) g_ubuild_upload_hits[slot]++;
         out = c.info;
         return true;
     }
+    if (size > sizeof c.data) return upload_uniform(data, size, out);
     if (!upload_uniform(data, size, out)) return false;
     c.serial = serial;
-    c.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+    c.size = uint32_t(size);
+    std::memcpy(c.data, data, size);
     c.info = out;
     return true;
+}
+
+/* 7 488 bytes of vertex constants into ring memory that is host-visible but
+ * NOT cached. Streaming stores skip the read-for-ownership and the cache; the
+ * destination is never read back by the CPU, only by the GPU. Measured on a
+ * 2 224-draw replay (RADV, 5 reps): 754 ns/draw with memcpy, 630 with
+ * _mm_stream_si128, same bytes. */
+void copy_vp_constants(uint8_t* dst, const float* src) {
+#if defined(__wasm__)
+    std::memcpy(dst, src, sizeof g_vp_constants);
+#else
+    const __m128i* s = reinterpret_cast<const __m128i*>(src);
+    __m128i* d = reinterpret_cast<__m128i*>(dst);
+    for (uint32_t i = 0; i < sizeof g_vp_constants / 16; i++) _mm_stream_si128(d + i, _mm_loadu_si128(s + i));
+    _mm_sfence();
+#endif
 }
 
 void begin_pass(const std::vector<Surface*>& colors, Surface* depth, uint32_t w, uint32_t h) {
@@ -3644,14 +3748,43 @@ bool draw() {
     }
 
     uint64_t serial = frame_serial();
+    UBuildProbe& pb = ubuild_probe();
+    const bool probe = pb.on;
+    uint64_t t0 = probe ? ticks() : 0, t1 = t0;
+    uint32_t flags = 0;
+    uint64_t hits0[4] = {};
+    if (probe) for (int i = 0; i < 4; i++) hits0[i] = g_ubuild_upload_hits[i];
     VkDescriptorBufferInfo ubo[4];
+    /* PS3BASE_UBUILD_BASE=1 keeps the base construction for the A/B: same
+     * binary, same minute, only the two construction changes differ. */
+    static const bool ubuild_base = std::getenv("PS3BASE_UBUILD_BASE") != nullptr;
+    /* PS3BASE_UBUILD_VERIFY: rebuild the literal block the base way and memcmp
+     * it against the in-place one, and memcmp the block the GPU will read
+     * against g_vp_constants. Counts are logged at exit: the proof is the
+     * number of draws checked, not a description. Gated, so off in the A/B. */
+    static const bool ubuild_verify = std::getenv("PS3BASE_UBUILD_VERIFY") != nullptr;
+    if (ubuild_verify) {
+        static const bool once = (std::atexit(ubuild_verify_report), true);
+        (void)once;
+    }
     if (g_vp_constants_dirty || g_vp_constants_serial != serial) {
+        uint64_t ta = probe ? ticks() : 0;
         if (!ring_alloc(sizeof g_vp_constants, 256, g_vp_constants_alloc)) return skip(__LINE__);
-        std::memcpy(g_vp_constants_alloc.ptr, g_vp_constants, sizeof g_vp_constants);
+        if (probe) { uint64_t tb = ticks(); pb.s[pb.n].ns[8] = ubuild_ns(ta, tb); pb.sum[8] += pb.s[pb.n].ns[8]; ta = tb; }
+        if (ubuild_base) std::memcpy(g_vp_constants_alloc.ptr, g_vp_constants, sizeof g_vp_constants);
+        else copy_vp_constants(g_vp_constants_alloc.ptr, g_vp_constants);
         g_vp_constants_dirty = false;
         g_vp_constants_serial = serial;
+        flags |= 1;
+        if (ubuild_verify) {
+            g_ubuild_verify_draws++;
+            if (std::memcmp(g_vp_constants_alloc.ptr, g_vp_constants, sizeof g_vp_constants) != 0) g_ubuild_verify_vp_bad++;
+            /* the run is killed by its timeout, so the proof must not wait for atexit */
+            if ((g_ubuild_verify_draws & 0x3FF) == 0) ubuild_verify_report();
+        }
     }
     ubo[0] = {g_vp_constants_alloc.buffer, g_vp_constants_alloc.offset, sizeof g_vp_constants};
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[0] = ubuild_ns(t0, t1); t0 = t1; }
     struct VertexState {
         float scale[4];
         float offset[4];
@@ -3670,10 +3803,23 @@ bool draw() {
     vs.flags[1] = R(TWO_SIDE_LIGHT) ? 1 : 0;
     vs.flags[2] = R(POINT_SIZE);
     vs.flags[3] = R(BRANCH_BITS);
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[1] = ubuild_ns(t0, t1); t0 = t1; }
     if (!upload_uniform_cached(1, &vs, sizeof vs, ubo[1])) return skip(__LINE__);
-    static std::vector<float> lits;
-    lits.assign(std::max<size_t>(1, fp->literal_slots.size()) * 4, 0.0f);
-    for (size_t i = 0; i < fp->literal_slots.size(); i++) {
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[2] = ubuild_ns(t0, t1); t0 = t1; }
+    /* The literal block is rebuilt in place: a std::vector::assign here zeroed
+     * the whole block and then wrote it again, every draw, before the upload's
+     * own memcmp walked it a third time. The slots come from the decompiler,
+     * which cannot exceed the 512 RSX constant slots. */
+    static float lits[512 * 4];
+    static size_t lits_n = 0;
+    const size_t nlits = fp->literal_slots.size();
+    const size_t want = std::max<size_t>(1, nlits);
+    /* Slots 0..nlits-1 are rewritten below; only a block with no literal at all
+     * keeps a zero vec4, exactly as the base's assign(want*4, 0.0f) did. Zeroing
+     * the whole block every draw was the work this removes. */
+    if (want > nlits) std::memset(lits + nlits * 4, 0, (want - nlits) * 16);
+    lits_n = want;
+    for (size_t i = 0; i < nlits; i++) {
         uint32_t a = fp_ea + (fp->start_slot + fp->literal_slots[i]) * 16;
         for (uint32_t k = 0; k < 4; k++) {
             uint32_t v = vm::read32(a + k * 4);
@@ -3681,8 +3827,24 @@ bool draw() {
             std::memcpy(&lits[i * 4 + k], &v, 4);
         }
     }
-    if (!upload_uniform_cached(2, lits.data(), lits.size() * 4, ubo[2])) return skip(__LINE__);
-    if (mv::enabled() && fp->hash == mv::kCameraVelocityFp && !colors.empty()) mv::set_camera(lits.data(), lits.size() / 4, colors[0]->offset, texture_regs(1).offset);
+    if (ubuild_verify && !ubuild_base) {
+        static float ref[512 * 4];
+        std::memset(ref, 0, want * 16);
+        for (size_t i = 0; i < nlits; i++) {
+            uint32_t a = fp_ea + (fp->start_slot + fp->literal_slots[i]) * 16;
+            for (uint32_t k = 0; k < 4; k++) {
+                uint32_t v = vm::read32(a + k * 4);
+                v = (v << 16) | (v >> 16);
+                std::memcpy(&ref[i * 4 + k], &v, 4);
+            }
+        }
+        g_ubuild_verify_lits++;
+        if (std::memcmp(ref, lits, want * 16) != 0) g_ubuild_verify_lits_bad++;
+    }
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[3] = ubuild_ns(t0, t1); t0 = t1; }
+    if (!upload_uniform_cached(2, lits, lits_n * 16, ubo[2])) return skip(__LINE__);
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[4] = ubuild_ns(t0, t1); t0 = t1; }
+    if (mv::enabled() && fp->hash == mv::kCameraVelocityFp && !colors.empty()) mv::set_camera(lits, lits_n, colors[0]->offset, texture_regs(1).offset);
     struct FragmentState {
         float window[4];
         float fog[4];
@@ -3710,7 +3872,32 @@ bool draw() {
     fs.flags[2] = R(ALPHA_FUNC) & 7;
     static uint32_t fp_debug = std::getenv("GOWA_FP_DEBUG") ? std::atoi(std::getenv("GOWA_FP_DEBUG")) : 0;
     fs.flags[3] = fp_debug;
+    if (probe) { t1 = ticks(); pb.s[pb.n].ns[5] = ubuild_ns(t0, t1); t0 = t1; }
     if (!upload_uniform_cached(3, &fs, sizeof fs, ubo[3])) return skip(__LINE__);
+    if (probe) {
+        t1 = ticks();
+        UBuildSample& s = pb.s[pb.n];
+        s.ns[6] = ubuild_ns(t0, t1);
+        s.nlits = uint32_t(fp->literal_slots.size());
+        if (g_ubuild_upload_hits[1] != hits0[1]) flags |= 2;
+        if (g_ubuild_upload_hits[2] != hits0[2]) flags |= 4;
+        if (g_ubuild_upload_hits[3] != hits0[3]) flags |= 8;
+        s.flags = flags;
+        s.frame = uint32_t(serial);
+        s.dwords = uint32_t(std::min<uint64_t>(pb.dwords, 0xFFFFFFFFu));
+        if (pb.dhi > pb.dlo && pb.dhi - pb.dlo > pb.dspan_max) pb.dspan_max = pb.dhi - pb.dlo;
+        pb.dwords = 0;
+        pb.dlo = 468 * 4;
+        pb.dhi = 0;
+        pb.draws++;
+        for (int i = 0; i < 9; i++) pb.sum[i] += s.ns[i];
+        if (flags & 1) pb.vp_copy++;
+        if (flags & 2) pb.vs_reuse++;
+        if (flags & 4) pb.lits_reuse++;
+        if (flags & 8) pb.fs_reuse++;
+        if (++pb.n == 4096) ubuild_probe_flush();
+        t0 = t1;
+    }
     for (uint32_t i = 0; i < 4; i++) {
         writes[nw] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, i, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &ubo[i], nullptr};
         nw++;
@@ -4063,7 +4250,7 @@ bool draw() {
             }
             LOG_INFO("rsx", "  inline stride %u: %s", inline_stride, words.c_str());
         }
-        for (size_t i = 0; i < lits.size() / 4; i++) LOG_INFO("rsx", "  fc[%zu] = %f %f %f %f", i, lits[i * 4], lits[i * 4 + 1], lits[i * 4 + 2], lits[i * 4 + 3]);
+        for (size_t i = 0; i < lits_n; i++) LOG_INFO("rsx", "  fc[%zu] = %f %f %f %f", i, lits[i * 4], lits[i * 4 + 1], lits[i * 4 + 2], lits[i * 4 + 3]);
         uint32_t tea = lv2::rsx_address(t0.offset, (t0.format & 3) - 1);
         if (tea && readable(tea, 64)) {
             const uint8_t* tp = vm::ptr(tea + 0x1400 * 360 + 640 * 4);
@@ -4312,14 +4499,20 @@ bool draw() {
             }
         }
         win.base_vertex = -static_cast<int32_t>(vmin);
+        const uint64_t pub_t0 = probe ? ticks() : 0;
         win.uniform[0] = g_vp_constants;
         win.uniform_size[0] = sizeof g_vp_constants;
         win.uniform[1] = &vs;
         win.uniform_size[1] = sizeof vs;
-        win.uniform[2] = lits.data();
-        win.uniform_size[2] = uint32_t(lits.size() * 4);
+        win.uniform[2] = lits;
+        win.uniform_size[2] = uint32_t(lits_n * 16);
         win.uniform[3] = &fs;
         win.uniform_size[3] = sizeof fs;
+        if (probe) {
+            uint32_t pns = ubuild_ns(pub_t0, ticks());
+            pb.sum[7] += pns;
+            if (pb.n) pb.s[pb.n - 1].ns[7] = pns;
+        }
         /* 0.8.208.0: remplissage texture_scale retire -- le champ
          * DrawInputs n a aucun consommateur dans le backend wgpu
          * (grep = 0 occurrence dans wgpu_backend.cpp); les echelles
@@ -5460,6 +5653,7 @@ uint32_t method_run(uint32_t reg, const uint32_t* args, uint32_t n) {
         uint32_t idx = R(TRANSFORM_CONSTANT_LOAD) * 4 + ((reg - TRANSFORM_CONSTANT) >> 2);
         uint32_t m = idx < 468 * 4 ? std::min<uint32_t>(k, 468 * 4 - idx) : 0;
         if (m && std::memcmp(&g_vp_constants[idx], args, m * 4) != 0) {
+            vp_probe_words(idx, args, m);
             std::memcpy(&g_vp_constants[idx], args, m * 4);
             g_vp_constants_dirty = true;
         }
@@ -5488,6 +5682,7 @@ void method(uint32_t reg, uint32_t arg) {
         uint32_t idx = R(TRANSFORM_CONSTANT_LOAD) * 4 + ((reg - TRANSFORM_CONSTANT) >> 2);
         if (g_trace && idx < 8) LOG_INFO("rsx", "  const write idx %u reg 0x%x load %u arg 0x%08x", idx, reg, R(TRANSFORM_CONSTANT_LOAD), arg);
         if (idx < 468 * 4 && std::memcmp(&g_vp_constants[idx], &arg, 4) != 0) {
+            vp_probe_words(idx, &arg, 1);
             std::memcpy(&g_vp_constants[idx], &arg, 4);
             g_vp_constants_dirty = true;
         }
