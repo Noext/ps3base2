@@ -1161,7 +1161,14 @@ void pipeplan_save() {
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
+/* Cles du plan en attente de creation. Elles ne sont plus creees en grappe dans
+ * le draw qui les decouvre (8 cles = 36 ms sur une trame) : une seule sort par
+ * present, soit ~4,6 ms au lieu de ~150 ms pour un premier usage et de 36 ms
+ * pour une grappe. */
+std::vector<Device::PipeKey> g_pending;
+size_t g_pending_at = 0;
 bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
+bool precreate_drain_one();
 
 /* Pre-creation des cles du plan pour une paire de shaders desormais connue.
  *
@@ -1176,36 +1183,38 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
  * La garde thread_local empeche la recursion : pipeline_for appelle cette
  * fonction, qui rappelle pipeline_for. */
 bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
-    static thread_local bool warming = false;
-    if (warming) return false;
     auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
     if (vw == g_vs_words.end() || fw == g_fs_words.end()) return false;
-    std::vector<Device::PipeKey> todo;
-    /* Reprise : le plafond de 8 par appel ne doit pas affamer les cles suivantes
-     * d'une paire. On repart de la ou l'appel precedent s'est arrete. */
-    static std::map<uint64_t, size_t> resume;
-    const uint64_t pair_key = (vs_hash * 0x9E3779B97F4A7C15ull) ^ fs_hash;
-    size_t& start_at = resume[pair_key];
-    if (start_at >= g_pipeplan.size()) start_at = 0;
-    for (size_t i = start_at; i < g_pipeplan.size(); ++i) {
-        const Device::PipeKey& p = g_pipeplan[i];
+    uint32_t queued = 0;
+    for (const Device::PipeKey& p : g_pipeplan) {
         if (p.vs != vs_hash || p.fs != fs_hash) continue;
         if (g.pipelines.count(p)) continue;
-        /* pipeline_for takes the colour/depth format from the BOUND pass, not
-         * from the DrawInputs. Pre-creating a key recorded under another format
-         * would build a different pipeline, cache it and write that phantom back
-         * into the plan. Skip it here; its first real draw will build it. */
-        if ((g.bound_color_format && p.color_format != g.bound_color_format) ||
-            (g.bound_depth_format && p.depth_format != g.bound_depth_format))
-            continue;
-        todo.push_back(p);
-        if (todo.size() >= 8) { start_at = i + 1; break; }   /* bounded, and resumes */
+        bool dup = false;
+        for (size_t i = g_pending_at; i < g_pending.size() && !dup; ++i)
+            if (g_pending[i] == p) dup = true;
+        if (dup) continue;
+        g_pending.push_back(p);
+        ++queued;
     }
-    if (todo.empty()) return false;
-    warming = true;
-    const uint64_t created_before = g_pipe_created.load(std::memory_order_relaxed);
-    uint32_t made = 0;
-    for (const Device::PipeKey& p : todo) {
+    if (queued)
+        LOG_INFO("wgpu", "pipeplan: %u planned pipelines queued for vp %016llx fp %016llx",
+                 queued, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
+    return queued != 0;
+}
+
+/* Une cle par present, hors de toute passe : le cout de compilation est sorti de
+ * la trame qui decouvre la paire. Les formats de la cible liee sont remis a zero
+ * le temps de l'appel pour que pipeline_for prenne ceux de la cle -- sinon il
+ * prendrait ceux de la derniere passe et creerait une cle differente de celle du
+ * plan, qui serait cachee puis re-ecrite dans le plan (cle fantome). */
+bool precreate_drain_one() {
+    static thread_local bool warming = false;
+    if (warming) return false;
+    while (g_pending_at < g_pending.size()) {
+        const Device::PipeKey p = g_pending[g_pending_at++];
+        if (g.pipelines.count(p)) continue;
+        auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
+        if (vw == g_vs_words.end() || fw == g_fs_words.end()) continue;
         DrawInputs x{};
         x.vp_hash = p.vs; x.fp_hash = p.fs;
         x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
@@ -1221,13 +1230,24 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
         x.depth_compare = p.depth_compare;
         x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
         x.vertex_inputs = p.inputs;
+        const uint32_t sc = g.bound_color_format, sd = g.bound_depth_format;
+        g.bound_color_format = 0; g.bound_depth_format = 0;
+        warming = true;
+        const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
         pipeline_for(x);
+        warming = false;
+        g.bound_color_format = sc; g.bound_depth_format = sd;
+        const uint32_t made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - before);
+        if (made)
+            LOG_INFO("wgpu", "pipeplan: 1 planned pipeline pre-created at present for vp %016llx fp %016llx",
+                     (unsigned long long)p.vs, (unsigned long long)p.fs);
+        if (g_pending_at > 256 && g_pending_at * 2 > g_pending.size()) {
+            g_pending.erase(g_pending.begin(), g_pending.begin() + long(g_pending_at));
+            g_pending_at = 0;
+        }
+        return made != 0;
     }
-    warming = false;
-    made = uint32_t(g_pipe_created.load(std::memory_order_relaxed) - created_before);
-    if (made) LOG_INFO("wgpu", "pipeplan: %u planned pipelines pre-created for vp %016llx fp %016llx",
-                       made, (unsigned long long)vs_hash, (unsigned long long)fs_hash);
-    return made != 0;
+    return false;
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
@@ -4977,6 +4997,14 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
+    /* Une cle du plan par present : le cout de compilation des cles deja vues
+     * sort des trames qui les demandent. pipeline_for reste le chemin pour une
+     * cle jamais vue. */
+    precreate_drain_one();
+    /* Le plan est ecrit au present, donc jamais perdu a la fin : la console tue
+     * le processus, ou aucun destructeur ne tourne. pipeplan_save sort
+     * immediatement quand rien n'est nouveau -- un booléen par trame. */
+    if (g_pipeplan_dirty) pipeplan_save();
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
         const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;
