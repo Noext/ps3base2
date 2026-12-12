@@ -14,6 +14,7 @@
 #include "runtime/reservation.h"
 #include "runtime/hooks.h"
 #include "runtime/hostsleep.h"
+#include "runtime/frametimeline.h"
 
 #include <algorithm>
 #include <array>
@@ -175,6 +176,7 @@ void rsx_write32(uint32_t addr, uint32_t value) {
 }
 
 void flip_done(uint32_t buffer) {
+    frametimeline::flip_done(buffer);
     uint32_t h = head_addr(1);
     vm::write32(h + 8, vm::read32(h + 8) | 0x80000000u);
     vm::write64(h, ppu::timebase());
@@ -228,7 +230,9 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
          * ~60/s by its own timestamps while the window shows 24.9, so the question
          * is whether the difference is lost here or further down. */
         static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
+        frametimeline::flip_requested(buffer);
         const bool presented = gpu::rsx::present(buffer);
+        frametimeline::present_done();
         /* A console calls the title's flip handler once per presented frame. The address is
          * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
          * the callback was stored and never invoked, so a signal the world waits for was
@@ -303,7 +307,21 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
     }
 }
 
+/* Per-image timeline (frametimeline.cpp): the measured wait is reported
+ * even when it is ~0, so the distribution is real. Cost when unarmed: one
+ * branch at entry and exit. */
+struct SemaWaitTimer {
+    std::chrono::steady_clock::time_point t0;
+    ~SemaWaitTimer() {
+        frametimeline::add_sema_wait_us(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - t0).count());
+    }
+};
+
 void semaphore_wait(uint32_t addr, uint32_t value) {
+    SemaWaitTimer _ft;
+    _ft.t0 = std::chrono::steady_clock::now();
     static const uint64_t tdr_us = std::getenv("GOWA_TDR_US") ? std::strtoull(std::getenv("GOWA_TDR_US"), nullptr, 10) : 1000000;
     g_rsx.waiting_addr = addr;
     g_rsx.waiting_value = value;
@@ -620,10 +638,12 @@ void fifo_thread() {
     uint32_t put = vm::read32(ctrl + 0x40);
         uint32_t get = vm::read32(ctrl + 0x44);
         if (get == put) {
+            frametimeline::fifo_starved();
             empty_n++;  /* 0.8.163.0 */
             idle_wait(256);
             continue;
         }
+        frametimeline::packet_consumed(put);
         if (idle_since) {
             idle_ticks += host::qpc() - idle_since;
             idle_since = 0;
@@ -927,6 +947,7 @@ void vblank_thread() {
                 probe_last_flips = flips;
             }
         }
+        frametimeline::vblank_tick();
         uint32_t h = head_addr(1);
         vm::write64(h + 0x30, vm::read64(h + 0x30) + 1);
         uint64_t tb = ppu::timebase();
