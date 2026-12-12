@@ -27,6 +27,16 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V7 | threads de décodage 3 → 8 | texthreads | build | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
 
+## Préflight obligatoire (avant TOUTE session)
+
+Une DLL n'entre dans la file que si le sous-agent qui la livre fournit :
+1. build depuis un **dossier neuf** (`rm -rf build`, aucun cache partagé) ;
+2. **build-id lu dans la DLL** = id annoncé ;
+3. `/root/Dev/ps3/dll-preflight.py <dll>` → **VERDICT: OK** (colle la sortie) ;
+4. **imports/exports diffés vs `dll-gta-ref-c36ba73b.dll`** : identiques hors build-id ;
+5. `uwp_entry`, `bin/gta/EBOOT.elf`, `BLES02219` présents ;
+6. taille/sections comparées à un build qui tourne (`flipdecouple-1656`, 63 582 720 o).
+
 ## Protocole de session (≤10 min, autorisation permanente)
 
 1. verrou `console.lock` ; refus Grove étranger ;
