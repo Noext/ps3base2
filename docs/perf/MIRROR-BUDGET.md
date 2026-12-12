@@ -3,7 +3,10 @@
 Modèle validé (réf. `c36ba73b`) : 26,37 fps, 37,9 ms ; `draw` 23,5 ms à
 1 041 draws/flip = mirror 16,7–17,7 ms (16,0–17,0 µs/draw) + `before` 6,2 ms
 (6,0 µs/draw) ; autres RSX ≈7 ms **hors** `draw`, absorbés dans
-`frame=ceil((draw+6,3)/16,68)×16,68`. Plafonds : 30 fps (2 vblanks)
+`frame=ceil((draw+6,3)/16,68)×16,68`. Le « before fixe 6 µs » ci-dessous est la
+lecture cumulée tronquée `[6,7)` ; en régime, phases `rsx_renderer`
+(`_rd_t0`→`_rd_t1`) : Σ 6,21 µs/draw réf. (bind textures 3,19 + vertices 1,73)
+— `BEFORE-BREAKDOWN.md`. Plafonds : 30 fps (2 vblanks)
 `draw<26,5 ms` ; 60 fps (1 vblank) `draw≤10,3 ms`. « Stable » = plafond −2 ms.
 
 | draws/flip | scénario | budget `draw` | µs/draw total | mirror cible, before fixe (6 µs) | mirror, before÷2 | mirror, before=0 |

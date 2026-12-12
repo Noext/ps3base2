@@ -1,5 +1,15 @@
 # `chunkpost` — définition, réglages, politique
 
+> **Non vérifié — voir `CHUNK-VERIFY.md` (commit `03984f89`).** La table RADV
+> ci-dessous est jugée incohérente en interne et non vérifiable (aucun log
+> RADV commité ni retrouvé sur disque ; `draw+present` : 44,9/44,3/40,6/43,0 —
+> 150 devrait être pire que 400/800, il est médian ; coûts/chunk annoncés faux
+> d'un facteur ~10). Ne pas citer ses valeurs ni sa conclusion « 400–800 »
+> comme mesurées. Valeurs vérifiées : D3D12 chunk 150 = **−7 à −8 %**
+> `stage_draw` (pas −9 %) ; repro RADV `draw+present` médian unset 44,6 /
+> 150 → 37,9 / 400 → 47,4 µs/draw (`CHUNK-VERIFY.md` l.3-15). Xbox : poser 150,
+> remesurer apparié.
+
 Temps du bloc « chunked submit » par draw (`wgpu_backend.cpp:6310`),
 hors `in draw`, dans `outside draw`. Tous les
 `PS3BASE_WGPU_CHUNK_DRAWS` draws (défaut code **0** ; prod 400/800) :

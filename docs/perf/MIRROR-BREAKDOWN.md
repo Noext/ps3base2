@@ -20,7 +20,10 @@ Mirror `drawprof2` fenêtre ≈ **17,4 µs/draw** (16,1–18,6 ; cumulé lu 19,9
 Cohérence : drawprof 8,76 ≈ ledger 8,40 (pics inclus) ; tail-bind
 6,04 ≈ bind_for lu 6,1. Fenêtre 37,0 = in_draw + outside 29,84.
 `appels/trame` : wtex 3,28, bgcrea 2,0, texcrea 0,57/trame, reste 0.
-`before mirror` : 7,0 µs/draw (drawprof2 86,9283).
+`before mirror` : 7,0 µs/draw (drawprof2 86,9283) — lecture cumulée tronquée
+depuis draw 0, mesurée dans `rsx_renderer` `_rd_t0`→`_rd_t1` (pas le backend) ;
+ventilation en régime : `BEFORE-BREAKDOWN.md` (bind textures 3,19 + vertices
+1,73 µs/draw réf., Σ 6,21).
 
 Sans sonde : 16–17 µs/draw. Surcoût ledger ≈ +0,4 à +2,9 µs/draw
 (timers/draw), non ventilable par poste dans ce log.

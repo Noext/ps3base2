@@ -17,7 +17,9 @@ absente). Médianes chaudes (def n=15, autres n=6) :
 `set_bind`/`drawidx` 1,000/draw, `create_bind` 961/invocation (0 en
 régime) : inchangés. **0 erreur** partout (aucun DEVICE LOST).
 
-**Meilleure taille : 150** (−9 % vs défaut ; ratios ABBA 0,909/0,930) :
+**Meilleure taille : 150** (−7 à −8 % `stage_draw` vs défaut, recalcul
+indépendant `CHUNK-VERIFY.md`, commit `03984f89`, l.3-6 ; les ratios ABBA
+d'origine ne sont pas retrouvés) :
 `prof` −8,8 ms/1000 dépasse le `chunkpost` payé (+6,8). 400 : −2,6 % ;
 800/1600 : bruit. Coût/chunk plat en régime (0,015 ms/draw à 150/400).
 

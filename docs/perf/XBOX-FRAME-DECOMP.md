@@ -6,6 +6,18 @@ Source : journaux console `run2-ref/ps3base.log` (référence `c36ba73b`) et
 ligne à ligne (horodatages cités dans l'audit) ; aucune optimisation n'est
 proposée ici, seul le découpage mesuré.
 
+> **Correctif mesure `before` — voir `BEFORE-BREAKDOWN.md` (commit
+> `49927c2f`).** `before` n'est pas mesuré dans le backend wgpu mais dans
+> `rsx_renderer.cpp::draw()` (`_rd_t0` l.3543 → `_rd_t1` l.4928). Répartition
+> référence : textures+ubo 3,80 µs/draw dont `bind_texture` ×16 = **3,19**,
+> vertices **1,73**, Σ p0..p5 = 6,21. Les « 6 » / « 9 µs/draw » des tableaux
+> ci-dessous sont les lectures cumulées tronquées `[6,7)` / `[9,10)` depuis
+> draw 0 (warmup inclus), pas des mesures exactes ; en régime, Σ passe de
+> 6,21 (réf.) à 7,71 (base76), soit +1,50. **La cible du `before` est le bind
+> de textures (3,19), pas `vtxcache`** (timers mesurés : copy 0,88, decode
+> 0,03, hash 0,000 µs/draw — inférieurs au +1,65 de vertices ; `find`/LRU non
+> timer, attribution non prouvée).
+
 ## Référence `c36ba73b` — 26,37 fps, 37,9 ms/image
 
 | étage | mesure | part |
@@ -105,6 +117,15 @@ contre 16–18, méd. 17 en référence). Le test discriminant sous Linux
 70–94 µs (pacing et charge différents, 561 vs 753 échantillons), il ne ramène
 pas `before` à 6 µs. L'attribution reste donc probable mais **non prouvée** ;
 elle ne change pas le chemin critique (le mirror).
+
+> **Mise à jour `BEFORE-BREAKDOWN.md` (`49927c2f`) :** `before` = intervalle
+> `rsx_renderer` `_rd_t0` (:3543) → `_rd_t1` (:4928), pas du backend. Réf. :
+> bind textures **3,19** µs/draw (textures+ubo 3,80), vertices **1,73**,
+> Σ p0..p5 = 6,21 ; base76 : 3,07 / 3,38, Σ = 7,71 (+1,50, dont vertices
+> +1,65). Timers `vtxcache` : copy 0,88, decode 0,03, hash 0,000 µs/draw
+> (`L21575`) — sous le +1,65 ; `find`/LRU non timer. Lire « attribution non
+> prouvée » au sens : aucun poste timer ne porte le +1,50 à lui seul. La
+> cible corrective est d'abord le bind de textures de la réf. (3,19).
 
 ### Sonde critpath (session unique)
 

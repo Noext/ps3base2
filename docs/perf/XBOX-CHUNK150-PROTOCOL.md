@@ -6,7 +6,8 @@ ni le SMB. La session réelle exige l'accord explicite du superviseur et le
 verrou console libre. Modèle : `/tmp/opencode/xbox-proof/probe-session.sh`
 (session sonde du 12/12, restaurations prouvées).
 
-Question : le chunk 150, meilleur sur rejeu D3D12 (-9 %, `CHUNK-D3D12.md`),
+Question : le chunk 150, meilleur sur rejeu D3D12 (−7 à −8 % `stage_draw`,
+recalcul `CHUNK-VERIFY.md` `03984f89` ; `CHUNK-D3D12.md` corrigé en ce sens),
 tient-il sur Xbox réelle (D3D12 nu, même DLL de référence) ?
 
 ## 1. Constantes (reprises telles quelles)

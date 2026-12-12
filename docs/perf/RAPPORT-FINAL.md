@@ -274,7 +274,11 @@ console depuis `perf/base76` (12/12 12:41, md5 relu sur le partage,
 sur `gta-unif` (md5 `c36ba73bee…`)**. Le tableau ci-dessus reste sans
 ligne base76 (<<XBOX OPT>> non rempli, pour l'agent de synthèse).
 
-**Découpage Xbox** (`docs/perf/XBOX-FRAME-DECOMP.md`) :
+**Découpage Xbox** (`docs/perf/XBOX-FRAME-DECOMP.md`, corrigé par
+`BEFORE-BREAKDOWN.md` `49927c2f` pour le `before` : `rsx_renderer`
+`_rd_t0`→`_rd_t1`, bind textures 3,19 + vertices 1,73 µs/draw ; et chunks par
+`CHUNK-VERIFY.md` `03984f89` : D3D12 −7 à −8 %, table `CHUNKPOST.md` non
+vérifiable) :
 
 - Renderer 23,5 ms / mirror 16,7 ms (44 %) / présent 0.
 - PPU attend la RenderQueue 82-86 % du temps — le RSX est le chemin critique.
