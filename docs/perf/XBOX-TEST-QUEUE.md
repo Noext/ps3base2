@@ -11,7 +11,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 
 | # | variante | sous-agent | état | verdict |
 |---|---|---|---|---|
-| V0 | `c36ba73b` + sonde `frames` (SLOW=0, CSV flushé) | sessionframes (correction) | build en cours | — |
+| V0 | `c36ba73b` + sonde `frames-timeline` seule (SLOW=0, CSV flushé) | sessionframes | **prête NAS** `frames-timeline-2050` md5 `a30f2e6c…`, 63 591 936 o, commit `08d3889e`, posix, préflight OK, NAS `_candidates/gta/frames-timeline-2050.dll(.json)` ; remplace `1812`/`1641` absentes | mesure seule |
 
 ## File
 
@@ -26,6 +26,8 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V6 | chunk de submit 400 → 1600 | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` | à tester |
 | V7 | threads de décodage 3 → 8 | texthreads | build | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
+| V9 | bloc uniforme contigu / draw (`PS3BASE_UNIF_ONE=0`) | unifone | **build en cours** bac `unifone-2206` (`ninja -j4` depuis 21:13Z, aucune DLL produite) ; commit `8eee2f81` poussé ; NAS : aucun `unifone-2206.dll(.json)` (seul `out-gta-unifone.tgz`/`wgpu-native-unifone.tgz`, pas des candidates) | — |
+| V10 | priorité PPU ciblée `MainThread`/`RenderQueue` (`PS3BASE_GUEST_PRIO=0`) | guestprio | **build en cours** bac `guestprio-posix` (`ninja -j8` depuis 21:20Z, ~102/317, aucune DLL produite) ; commit `6eaa7668` poussé ; NAS : aucun `guestprio-2220.dll(.json)` (seuls `guestprio-*.tgz`) | — |
 
 ## Dépôt des candidates (NAS, pas noext)
 
@@ -120,3 +122,30 @@ cf. CHUNK800-REJECT.md) : ligne V3 ci-dessus périmée, ne pas retester.
 Non testés : `chunk0` (courbe 0/400/800 déjà tranchée, gain prédit négatif),
 `texthreads-1919` (réfuté, TEXTURE-DECODE-WAIT), `vtxoffload-1916` (doublon
 `interleave`), `ppuprio-posix` / `texbatch` (gain ≤1 ms non décisif).
+
+## Inventaire NAS × file — 12/12 22:27 (aucun run)
+
+NAS `_candidates/gta/` relu en flux (`smbclient dir`) : **37 DLL, 36 JSON**.
+Seule DLL sans JSON : `vtxcache2-1839` (neutre, déjà jugée). Aucun JSON orphelin.
+Détail vert/rouge : `NAS-AUDIT.md` (branche `discovery-split-interior`, 22:20,
+31 DLL alors). Depuis : 2 nouveaux dépôts (`frames-timeline-2050`,
+`ppuprio-20261212`) ; `async-20261212` (0 o) et `ringsize-2144` (tronquée)
+redéposés en taille pleine — tous avec JSON.
+
+Annoncées absentes du NAS (`NT_STATUS_NO_SUCH_FILE`, dll et json) :
+
+| build-id annoncé | dernière mention file | bac Harbor vérifié | statut exact |
+|---|---|---|---|
+| `asyncpipe-1837` (win32 `28d1a0b6`) | « en session » 19:00 | `asyncpipe-posix`, `asyncpipe-posix-2xxx` : rien | **abandonnée** — remplacée par `asyncpipe-1931`/`-posix-2043` puis rebuild court `async-20261212` NAS prêt |
+| `flipdecouple-1656` | réf. préflight | `unif-uwp-xl/flipdec/` : DLL présente, non déposée | **build en bac, non déposée** — levier rejeté (−15,6 %), dépôt inutile sauf diagnostic |
+| `flipdecouple-probe-1835` / `1815` | V2 « DLL prête » | `unif-uwp-xl/flipprobe2/` : DLL présentes, non déposées | **build en bac, non déposée** (×2 variantes) — idem, rejetée |
+| `chunk1600-1811` (ancien id) | incident boot | bac arrêté, non relancé pour l’inventaire | **abandonnée** — remplacée par `chunk1600-1812` NAS (prédite ≤ `chunk800`) |
+| `precreate-1711b` / `1711c` (win32) | crash boot | `asyncpipe-posix` : rien | **abandonnée** — crash boot prouvé ; seule `1711d` posix NAS |
+| `frames-timeline-1812` / `1641` | V0 / run 17:56 invalide | `unif-uwp-xl/frames-src/` : DLL présentes, non déposées | **superseded** — remplacées par `frames-timeline-2050` **prête NAS** (ci-dessus) |
+| `unifone-2206` | nouvelle (V9) | `unifone-2206` : ninja actif, aucune DLL | **build en cours** |
+| `guestprio-2220` | nouvelle (V10) | `guestprio-posix` : ninja actif, aucune DLL | **build en cours** |
+
+Aucun build terminé non déposé à signaler pour `unifone`/`guestprio` :
+les deux bacs compilent encore. Les DLL `flipdecouple*`/`frames-*-1812`
+en bac `unif-uwp-xl` sont des artefacts de sessions passées, pas des
+dépôts en attente — ne pas déposer sans accord (cf. `PENDING-BUILDS.md`).
