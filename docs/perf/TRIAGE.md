@@ -1,15 +1,27 @@
-# TRIAGE — ordre Xbox au seuil ≥5 % apparié (aucun run)
+# TRIAGE — ordre Xbox, seuils d'effet : le seuil de 5 % ne se prouve pas sur un ABBA unique (aucun run)
 
 Réf. **39,78 ms/image** ; +5 % fps ⇔ **levier seul ≥1,89 ms**.
-Stack : −6,4 ms. ABBA = 2 sessions ≈16 min/candidat. **Lecture
-spikes** : le taux ≥50 ms de la référence varie de 2,2 à 12,5 % entre
-sessions → seul un ABBA même session conclut ; une manche A
-anormalement lente (fps de A vs autres sessions) se signale, ne se
-lit pas comme un effet.
+Stack : −6,4 ms. Bruit entre-démarrages mesuré (2 A/A BA, même code,
+`AA-NOISE-2026-12-12.md`) : Δfps = **+8,96 %** (22:28) puis **−8,63 %**
+brut crosscheck (**−9,48 %** script session ; apparié 10 % :
++4,75 % / −9,89 % ; aligné 1200 : +7,14 % / −13,14 %) → σ_manche
+≈ 7–10 pts (s_Δ ≈ 12–14 pts). **Pas de biais d'ordre fixe** : à ordre
+BA constant le signe s'inverse. Un Δ unique (BA, ABBA ou apparié)
+entre −10 % et +10 % est dans le bruit entre-démarrages. Prouver
++5 % exige soit n répétitions (n≈16 paires borne optimiste à σ=10 % ;
+n≈32–65 à puissance 80 % au σ mesuré), soit une comparaison
+intra-session (kill-switch vivant). Un ABBA unique (2 manches/bras,
+SE ≈ σ_manche) ne conclut donc pas ; il reste utile comme
+screening (dérive intra-session, spikes), pas comme preuve ≥5 %. Le
+critère « ≥5 % apparié IC∌0 » ne s'applique qu'à une estimation
+poolée sur n répétitions ou intra-session. **Lecture spikes** : le
+taux ≥50 ms de la référence varie de 2,2 à 12,5 % entre sessions
+(4,09→3,40 % en AA 22:28, 6,25→7,42 % en AA 23:12) → une manche A
+anormalement lente se signale, ne se lit pas comme un effet.
 
 | Candidate | Borne haute (ms/img) | Mécanisme / preuve déjà là | Pixel | Coût | P(≥5 %) |
 |---|---|---|---|---|---|
-| `pollless-2120` | **prometteur, non prouvé** | ≥50 ms : 1,09 % (B) vs réf saine 1,88–2,20 % (A/A) ⇒ **÷~2 plausible, pas ÷8** (la manche A pollless, 8,83 %, 21,05 fps vs 23,16 en A/A, était anormale) ; fps +15 % observé − ~9 % biais d'ordre ≈ **+6 %** ; paire appariée invalide (draws/flip −14,2 %) ⇒ ABBA requis | a P0 | ABBA | **moyenne** : seul levier à effet documenté sur les spikes ; +6 % estimé au-dessus du seuil 5 % |
+| `pollless-2120` | **prometteur, non prouvé** | ≥50 ms : 1,09 % (B) vs réf saine 1,88–2,20 % (A/A) ⇒ **÷~2 plausible, pas ÷8** (la manche A pollless, 8,83 %, 21,05 fps vs 23,16 en A/A, était anormale) ; fps +15 % observé : la correction « −~9 % biais d'ordre » est **retirée** (pas de biais d'ordre fixe démontré : Δ AA BA = +8,96 % puis −8,63 %/−9,48 %, `AA-NOISE-2026-12-12.md`) ⇒ effet compatible avec le bruit entre-démarrages, non quantifié ; paire appariée invalide (draws/flip −14,2 %) ⇒ rejouer (n répétitions ou intra-session) | a P0 | n répétitions / intra-session | **moyenne** : seul levier à effet documenté sur les spikes ; le « +6 % » n'est pas établi (dans σ_manche ≈ 7–10 pts) |
 | `submitbatch2-2126` | **2,0** (0–1,9 µs/draw) | 1 `QueueSubmit`/trame vs ~4 ; `chunkpost` 6,66 µs/draw dont `Finish` ~76 % non adressé → seul `Submit` supprimé (`PASS-COUNT`) ; préflight OK, non testé | c* P2 | ABBA | **moyenne** : seule borne ≥1,89 hors cumul ; si `Submit`<15 % du poste → <1 ms |
 | `unifone-2206` | 2,41 (2,30 µs/draw) | 4 `ring_reserve`+resize → 1 bloc/draw (`DRAW-COST`) ; non testé | c P2 | ABBA | **moyenne** : borne calée sur poste mesuré, mais P2 avant verdict fps |
 | `statememo-2023` | n.i., ≤3,19+1,73* | mémo BG/VB/IB sur encoder unique ; `before` bind 3,19 hors `record` | b P1 | ABBA | basse : aucun poste isolé ; `saved=0` possible |
@@ -47,6 +59,10 @@ lit pas comme un effet.
 | 5 | S1 `unifone` (A1,B1) | idem | ≤10 min |
 | 6 | S2 `unifone` (B2,A2) | idem | ≤10 min |
 
-**Arrêt** après chaque ABBA si Δ<+5 %, IC ∋ 0, dérive>4 %,
-draws/flip>12 % ou preuve pixel en échec. Cumul par stack ensuite.
-Total : **48 min**.
+**Arrêt** : pas d'arrêt « Δ<+5 % après un ABBA » (un ABBA unique ne
+prouve ni n'infirme +5 %, SE ≈ 9 pts) ; arrêter sur effet estimé
+poolé intra-session ou sur n répétitions (IC95 incluant le bruit
+entre-démarrages, cf. `AA-NOISE-2026-12-12.md`), dérive intra-session
+ou preuve pixel en échec. Budget « 2 sessions ≈16 min/candidat »
+(48 min pour 3 candidats) = screening seulement, pas preuve ≥5 %.
+Cumul par stack ensuite.
