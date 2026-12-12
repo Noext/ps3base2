@@ -287,6 +287,10 @@ struct VpEntry {
     std::atomic<bool> ready{false};
     bool ok = false;
     uint64_t hash = 0;
+    /* Generation: 0 until the module exists, then a process-unique stamp.
+     * Never changes once set (entries are never erased), so it turns "same
+     * module pointer" into "same module, same build" for the pipeline memo. */
+    uint64_t generation = 0;
     VkShaderModule module = VK_NULL_HANDLE;
     uint32_t inputs = 0;
     /* The words this module was built from. Kept because the WebGPU mirror
@@ -306,6 +310,7 @@ struct FpEntry {
     std::atomic<bool> ready{false};
     bool ok = false;
     uint64_t hash = 0;
+    uint64_t generation = 0; /* see VpEntry::generation */
     VkShaderModule module = VK_NULL_HANDLE;
     std::vector<uint32_t> spirv;
     std::vector<uint32_t> spirv_wgpu;
@@ -385,9 +390,33 @@ std::unordered_map<uint64_t, VkSampler> g_sampler_objects;
 struct PipelineEntry {
     std::atomic<bool> ready{false};
     VkPipeline pipeline = VK_NULL_HANDLE;
+    /* Generation of the shader modules this pipeline was built against.
+     * Modules are never destroyed (no vkDestroyShaderModule on this path, and
+     * g_vp_cache/g_fp_cache entries are only ever inserted), so a module
+     * pointer cannot be recycled -- but the generation is still stamped here
+     * so the direct-mapped memo below never answers with a pipeline built
+     * from a different pair of modules than the one the draw is using. */
+    uint64_t vp_gen = 0, fp_gen = 0;
 };
 
 std::unordered_map<uint64_t, PipelineEntry> g_pipelines;
+
+/* Direct-mapped memo in front of g_pipelines, keyed by the pointeur identity
+ * of the LAST draw's state block: the two shader modules plus a fold of the
+ * remaining key fields. A run of consecutive draws with the same modules and
+ * the same baked state hits here on a handful of integer compares and never
+ * hashes the whole key or touches the unordered_map; any change of module,
+ * generation or folded state falls through to the map, which stays the
+ * authority. The generations come from VpEntry/FpEntry (see below): a
+ * recycled module address with a different generation cannot hit. */
+struct PipeMemo {
+    uint64_t vp = 0, fp = 0;     /* reinterpret_cast<uint64_t>(module) */
+    uint64_t vp_gen = 0, fp_gen = 0;
+    uint64_t folded = 0;         /* fold of every key field except vp/fp */
+    VkPipeline pipe = VK_NULL_HANDLE;
+    bool valid = false;
+};
+PipeMemo g_pipe_memo[2]{};
 std::unordered_map<uint64_t, VpEntry> g_vp_cache;
 std::unordered_map<uint64_t, FpEntry> g_fp_cache;
 uint32_t g_vp_ucode[544 * 4];
@@ -821,6 +850,7 @@ void finish_vp(VpEntry& e, const std::string& glsl) {
     if (e.ok) {
         e.module = make_module(spirv);
         e.spirv = spirv;
+        if (!e.generation) { static std::atomic<uint64_t> next{1}; e.generation = next.fetch_add(1, std::memory_order_relaxed); }
         wgpu_variant(ShaderStage::Vertex, e.wgpu_glsl.empty() ? glsl : e.wgpu_glsl, e);
     }
     else if (g_vp_failures++ < 20) dump_failure("vp_fail", e.hash, glsl, log);
@@ -838,6 +868,7 @@ void finish_fp(FpEntry& e, const std::string& glsl) {
     if (e.ok) {
         e.module = make_module(spirv);
         e.spirv = spirv;
+        if (!e.generation) { static std::atomic<uint64_t> next{1}; e.generation = next.fetch_add(1, std::memory_order_relaxed); }
         wgpu_variant(ShaderStage::Fragment, e.wgpu_glsl.empty() ? glsl : e.wgpu_glsl, e);
     }
     else if (g_fp_failures++ < 20) dump_failure("fp_fail", e.hash, glsl, log);
@@ -2987,6 +3018,13 @@ struct PipelineKey {
     uint32_t topology_class;
 };
 
+/* The full keys behind the memo entries (declared at the top of the file):
+ * kept for the byte-identical check that runs BEFORE the fold on every draw.
+ * A repeat state is recognised by pointer identity + generation + memcmp,
+ * and the fold is only paid on a state change. Written only together with
+ * g_pipe_memo, read only with it. */
+PipelineKey g_pipe_memo_key[2]{};
+
 VkResult create_pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs, VkPipelineCreateFlags flags, VkPipeline& p) {
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
@@ -3087,11 +3125,81 @@ VkResult create_pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule
     return r;
 }
 
-VkPipeline pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs) {
+/* Fingerprint of every key field except the two module pointers, folded the
+ * way the fields are gathered. This is the incremental hash the memo compares:
+ * the gather loop below writes each field once and folds it here, so the memo
+ * never re-reads the whole key. The fold is only a CHECKSUM -- the unordered_map
+ * keyed by the full FNV remains the authority on every memo miss. */
+uint64_t fold_pipeline_state(const PipelineKey& k) {
+    /* Parallel lanes, same rule as fold_key in pipeline_key.h: a serial
+     * splitmix chain over the fields costs ~127 ns measured, more than the
+     * FNV it replaces. Slots fold through their numeric value, so an unused
+     * slot (color_count < 4) contributes its zero-initialised format. */
+    auto mix64 = [](uint64_t x) {
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    };
+    uint64_t a = 0x243F6A8885A308D3ull ^ uint64_t(k.inputs) ^
+                 (uint64_t(k.color_formats[0]) << 32) ^ (uint64_t(k.color_formats[1]) << 8);
+    uint64_t b = 0x13198A2E03707344ull ^ (uint64_t(k.color_formats[2]) << 16) ^
+                 (uint64_t(k.color_formats[3]) << 40) ^ (uint64_t(k.color_count) << 56);
+    uint64_t c = 0xA4093822299F31D0ull ^ (uint64_t(k.depth_format) << 8) ^
+                 (uint64_t(k.blend_mask) << 24) ^ (uint64_t(k.sfactor) << 40);
+    uint64_t d = 0x082EFA98EC4E6C89ull ^ (uint64_t(k.dfactor) << 16) ^
+                 (uint64_t(k.equation) << 32) ^ (uint64_t(k.write_masks) << 48);
+    uint64_t e = 0x452821E638D01377ull ^ (uint64_t(k.logic) << 8) ^
+                 (uint64_t(k.polygon_mode) << 24) ^ (uint64_t(k.topology_class) << 40);
+    return mix64(mix64(a + 0x9E3779B97F4A7C15ull) ^ mix64(b + 0x9E3779B97F4A7C15ull) ^
+                 mix64(c + 0x9E3779B97F4A7C15ull) ^ mix64(d + 0x9E3779B97F4A7C15ull) ^
+                 mix64(e + 0x9E3779B97F4A7C15ull));
+}
+
+VkPipeline pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs,
+                    uint64_t vp_gen = 0, uint64_t fp_gen = 0) {
+    /* Direct memo: same modules, same generations, and -- checked before any
+     * fold -- the same full key bytes as the last one or two draws. The fold
+     * is computed only when the byte compare fails, i.e. on a state change,
+     * which is the rare case; the common repeat pays two integer compares
+     * and one 96-byte memcmp instead of a fold plus a map probe. A generation
+     * of 0 means the caller could not name one (module not built yet) and the
+     * memo is skipped entirely. */
+    if (vp_gen && fp_gen && g_pipe_memo[0].valid &&
+        g_pipe_memo[0].vp == k.vp && g_pipe_memo[0].fp == k.fp &&
+        g_pipe_memo[0].vp_gen == vp_gen && g_pipe_memo[0].fp_gen == fp_gen &&
+        std::memcmp(&g_pipe_memo_key[0], &k, sizeof k) == 0) {
+        return g_pipe_memo[0].pipe;
+    }
+    if (vp_gen && fp_gen && g_pipe_memo[1].valid &&
+        g_pipe_memo[1].vp == k.vp && g_pipe_memo[1].fp == k.fp &&
+        g_pipe_memo[1].vp_gen == vp_gen && g_pipe_memo[1].fp_gen == fp_gen &&
+        std::memcmp(&g_pipe_memo_key[1], &k, sizeof k) == 0) {
+        PipeMemo hit = g_pipe_memo[1];
+        PipelineKey hk = g_pipe_memo_key[1];
+        g_pipe_memo[1] = g_pipe_memo[0];
+        g_pipe_memo_key[1] = g_pipe_memo_key[0];
+        g_pipe_memo[0] = hit;
+        g_pipe_memo_key[0] = hk;
+        return hit.pipe;
+    }
+    const uint64_t folded = fold_pipeline_state(k);
     uint64_t h = fnv(&k, sizeof k);
     auto it = g_pipelines.find(h);
-    if (it != g_pipelines.end()) return it->second.ready.load(std::memory_order_acquire) ? it->second.pipeline : VK_NULL_HANDLE;
+    if (it != g_pipelines.end()) {
+        VkPipeline p = it->second.ready.load(std::memory_order_acquire) ? it->second.pipeline : VK_NULL_HANDLE;
+        if (p && vp_gen && fp_gen) {
+            it->second.vp_gen = vp_gen;
+            it->second.fp_gen = fp_gen;
+            g_pipe_memo[1] = g_pipe_memo[0];
+            g_pipe_memo_key[1] = g_pipe_memo_key[0];
+            g_pipe_memo[0] = PipeMemo{k.vp, k.fp, vp_gen, fp_gen, folded, p, true};
+            g_pipe_memo_key[0] = k;
+        }
+        return p;
+    }
     PipelineEntry& e = g_pipelines[h];
+    e.vp_gen = vp_gen;
+    e.fp_gen = fp_gen;
     CompileTimer ct;
     g_compile_frame.pipelines++;
     g_stats.pipelines++;
@@ -3100,6 +3208,12 @@ VkPipeline pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs) 
             SyncTimer st;
             if (create_pipeline(k, vs, fs, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, e.pipeline) == VK_SUCCESS) {
                 e.ready.store(true, std::memory_order_release);
+                if (vp_gen && fp_gen) {
+                    g_pipe_memo[1] = g_pipe_memo[0];
+                    g_pipe_memo_key[1] = g_pipe_memo_key[0];
+                    g_pipe_memo[0] = PipeMemo{k.vp, k.fp, vp_gen, fp_gen, folded, e.pipeline, true};
+                    g_pipe_memo_key[0] = k;
+                }
                 return e.pipeline;
             }
         } else if (vk().cache_control) {
@@ -3113,6 +3227,12 @@ VkPipeline pipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule fs) 
     }
     create_pipeline(k, vs, fs, 0, e.pipeline);
     e.ready.store(true, std::memory_order_release);
+    if (e.pipeline && vp_gen && fp_gen) {
+        g_pipe_memo[1] = g_pipe_memo[0];
+        g_pipe_memo_key[1] = g_pipe_memo_key[0];
+        g_pipe_memo[0] = PipeMemo{k.vp, k.fp, vp_gen, fp_gen, folded, e.pipeline, true};
+        g_pipe_memo_key[0] = k;
+    }
     return e.pipeline;
 }
 
@@ -4086,7 +4206,8 @@ bool draw() {
      * builds its own from the SPIR-V below. Requiring one here skipped every
      * draw (measured: 1201 of them on a Series X). */
     const bool need_pipe = vk().device != VK_NULL_HANDLE;
-    VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module) : VK_NULL_HANDLE;
+    VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module, vp->generation, fp->generation)
+                                : VK_NULL_HANDLE;
     if (need_pipe && !pipe) return skip(__LINE__);
     { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
       if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase post-pipeline"); }

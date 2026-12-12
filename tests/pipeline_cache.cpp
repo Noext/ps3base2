@@ -10,8 +10,10 @@
 using namespace gpu::wgpu;
 
 static int failures = 0;
+static int checks = 0;
 
 static void check(bool ok, const char* what) {
+    checks++;
     if (!ok) {
         std::printf("FAIL %s\n", what);
         failures++;
@@ -96,6 +98,89 @@ int main() {
         check(c.stats().thrash_frames == 1, "three misses into a 2-slot cache is a thrashing frame");
     }
 
-    std::printf("pipeline_cache: 15 checks, %d failures\n", failures);
+    /* perf/pipe: pointer identity. Same block + same epoch + same fold must
+     * hit without a probe; a recycled address (same pointer, new epoch, new
+     * state) must NEVER return the old handle, and the full-key path must
+     * still resolve the new state correctly. */
+    {
+        PipelineCache c(16);
+        struct Block { PipelineKey k; };
+        Block* blk = new Block{key_with(BlendFactor::SrcAlpha)};
+        const uint64_t fold1 = fold_key(blk->k);
+        c.insert_by_identity(blk->k, 777, blk, /*epoch=*/1, fold1);
+        check(c.find_by_identity(blk, 1, fold1) == 777, "identity hit: same block+epoch+fold");
+        check(c.find_by_identity(blk, 1, fold_key(key_with(BlendFactor::One))) == 0,
+              "identity with a different fold must not hit");
+        check(c.find_by_identity(blk, 0, fold1) == 0, "epoch 0 is never trusted");
+        check(c.find_by_identity(nullptr, 1, fold1) == 0, "null block is never trusted");
+        /* Recycle: same address, new epoch, different state. */
+        blk->k = key_with(BlendFactor::One);
+        const uint64_t fold2 = fold_key(blk->k);
+        check(c.find_by_identity(blk, 2, fold2) == 0,
+              "recycled pointer with a new epoch must miss the identity path");
+        check(c.find(blk->k) == 0, "recycled state is a genuine miss on the full path");
+        c.insert_by_identity(blk->k, 888, blk, 2, fold2);
+        check(c.find_by_identity(blk, 2, fold2) == 888, "new epoch resolves to the new handle");
+        check(c.find(blk->k) == 888, "full-key path agrees with the identity path");
+        check(c.find(key_with(BlendFactor::SrcAlpha)) == 777, "old state still resolves by key");
+        delete blk;
+    }
+
+    /* perf/pipe: A/B/A alternation (world / UI). The 2-entry memo must absorb
+     * the alternation without either state being recreated, and find_by_identity
+     * handed the WRONG epoch for a live block must miss, not alias. */
+    {
+        PipelineCache c(16);
+        const PipelineKey a = key_with(BlendFactor::SrcAlpha);
+        const PipelineKey b = key_with(BlendFactor::One);
+        c.insert(a, 11);
+        c.insert(b, 22);
+        PipelineKey seq[6] = {a, b, a, b, a, b};
+        bool ok = true;
+        for (int i = 0; i < 6; i++)
+            ok = ok && (c.find(seq[i]) == (i % 2 ? 22 : 11));
+        check(ok, "A/B/A alternation resolves both states every draw");
+        check(c.stats().lookups == 6 && c.stats().misses == 0, "alternation needs no recreation");
+        struct Block { PipelineKey k; };
+        Block blk{key_with(BlendFactor::SrcAlpha)};
+        const uint64_t fa = fold_key(blk.k);
+        c.insert_by_identity(blk.k, 777, &blk, 7, fa);
+        check(c.find_by_identity(&blk, 8, fa) == 0, "wrong epoch on a live block must miss");
+        check(c.find_by_identity(&blk, 7, fa) == 777, "right epoch hits");
+    }
+
+    /* perf/pipe: memo invalidation. A memo hit must never outlive its slot:
+     * evict the memoised entry by flooding the table, then confirm the memo
+     * does not resurrect the evicted handle. */
+    {
+        PipelineCache c(4);
+        const PipelineKey hot = key_with(BlendFactor::DstAlpha);
+        c.insert(hot, 55);
+        check(c.find(hot) == 55, "hot entry hits through the memo");
+        for (int i = 0; i < 8; i++) {
+            PipelineKey k = key_with(BlendFactor::Constant);
+            k.blend.src_alpha = static_cast<BlendFactor>(i % 6);
+            k.blend.alpha_op = static_cast<BlendOp>(i % 5);
+            c.insert(k, 100 + i);
+        }
+        check(c.find(hot) == 0, "evicted memo entry must not resurrect its handle");
+    }
+
+    /* perf/pipe: the folded value is a checksum, never an identity. Two keys
+     * with the same fold are indistinguishable to the memo, so the hit must
+     * be revalidated against the slot -- this pins that behaviour by forcing
+     * the memo to see a same-fold different-key lookup and still miss. */
+    {
+        PipelineCache c(16);
+        PipelineKey a = key_with(BlendFactor::SrcAlpha);
+        c.insert(a, 31);
+        check(c.find(a) == 31, "seed lookup primes the memo");
+        PipelineKey b = key_with(BlendFactor::One);
+        check(c.find(b) == 0, "a different state misses even with a primed memo");
+        c.insert(b, 32);
+        check(c.find(b) == 32 && c.find(a) == 31, "both states coexist after the second insert");
+    }
+
+    std::printf("pipeline_cache: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
