@@ -76,6 +76,8 @@ struct Capture {
     uint32_t frames = 0;
     uint32_t cur_frame = 0xFFFFFFFFu;
     uint32_t cur_draws = 0;
+    uint32_t frames_seen = 0;
+    uint32_t max_draws = 0;
     std::vector<uint8_t> buf;
     std::unordered_map<uint64_t, uint32_t> tex_ids, ubo_ids, spv_ids;
     uint32_t next_tex = 1, next_ubo = 1, next_spv = 1;
@@ -104,6 +106,15 @@ void cap_init() {
 
 void cap_flush_frame() {
     if (!g_cap.f || !g_cap.active) return;
+    ++g_cap.frames_seen;
+    if (g_cap.cur_draws > g_cap.max_draws) {
+        g_cap.max_draws = g_cap.cur_draws;
+        LOG_INFO("capture", "new max: frame %u has %u draws (seen %u frames, kept %u)",
+                 g_cap.cur_frame, g_cap.cur_draws, g_cap.frames_seen, g_cap.frames);
+    }
+    if ((g_cap.frames_seen % 1000) == 0)
+        LOG_INFO("capture", "progress: %u frames seen, max %u draws, %u kept",
+                 g_cap.frames_seen, g_cap.max_draws, g_cap.frames);
     if (g_cap.cur_draws >= g_cap.min_draws && g_cap.frames < g_cap.max_frames) {
         const char tag[4] = {'F', 'R', 'A', 'M'};
         const uint32_t meta[2] = {g_cap.cur_frame, g_cap.cur_draws};
