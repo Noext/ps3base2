@@ -5762,7 +5762,12 @@ bool present(uint32_t buffer_id) {
     }
     static uint64_t presents = 0;
     static const double slow_ms = std::getenv("GOWA_SLOW_FRAME_MS") ? std::atof(std::getenv("GOWA_SLOW_FRAME_MS")) : 0.0;
-    static FILE* frames_out = [] {
+    /* vblanksync (GVBS1): when armed, emit_pending is the single writer of
+     * frames.bin (header + alternating GFRM1[n]/GVBS1[n] pairs); this block
+     * then only stashes images. When disarmed the historic direct open/write
+     * below is unchanged. The GFRM1 header is unchanged either way. */
+    static FILE* frames_out = [&] {
+        if (frametimeline::armed()) return static_cast<FILE*>(nullptr);
         FILE* f = session::open("frames.bin");
         if (f) {
             const char magic[8] = {'G', 'F', 'R', 'M', '1', 0, 0, 0};
@@ -5775,7 +5780,7 @@ bool present(uint32_t buffer_id) {
         Stats& prev = g_slow_prev;
         uint64_t now = ticks();
         double ms = 1000.0 / tick_hz();
-        if (frames_out && last) {
+        if ((frames_out || frametimeline::armed()) && last) {
             const Stats& s = g_stats;
             struct {
                 double t;
@@ -5800,9 +5805,18 @@ bool present(uint32_t buffer_id) {
                   uint32_t((s.upload_bytes - prev.upload_bytes) >> 10),
                   uint32_t(s.pipelines - prev.pipelines),
                   uint32_t(s.copies - prev.copies)};
-            std::fwrite(&rec, sizeof rec, 1, frames_out);
-            static uint32_t n = 0;
-            if (++n % 120 == 0) std::fflush(frames_out);
+            /* vblanksync (GVBS1): when armed, this block only stashes the
+             * GFRM1 image; emit_pending is then the single writer of
+             * frames.bin and writes GFRM1[n] then GVBS1[n] adjacently once
+             * flip_done closes the row (one cursor, index-aligned). When
+             * disarmed the historic direct write is unchanged. */
+            if (frametimeline::armed()) {
+                frametimeline::stash_gfrm(&rec, sizeof rec);
+            } else {
+                std::fwrite(&rec, sizeof rec, 1, frames_out);
+                static uint32_t n = 0;
+                if (++n % 120 == 0) std::fflush(frames_out);
+            }
         }
         if (slow_ms > 0.0 && last && double(now - last) * ms >= slow_ms) {
             const Stats& s = g_stats;
