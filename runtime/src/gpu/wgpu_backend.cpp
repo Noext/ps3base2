@@ -2045,17 +2045,22 @@ void guard_sampled_before_draw(const DrawInputs& in) {
         for (uint32_t u = 0; u < 16; u++) {
             if (!in.texture_offset[u]) continue;
             if (in.texture_offset[u] == draw_pk.color.offset && in.texture_main[u] == draw_pk.color.main) continue;
-            for (auto& kv : g_live_passes) {
+            /* Matérialiser un clear partagé ferme/efface des entrées des DEUX
+             * maps : itérer directement dessus invalide l'itérateur et le prochain
+             * ++ saute dans un nœud libéré (crash pendant le chargement du monde,
+             * mesuré : std::_Rb_tree_increment depuis draw). On prend les clés
+             * d'abord, on agit ensuite ; la fonction ignore une clé déjà partie. */
+            std::vector<PassKey> live_hit, pend_hit;
+            for (auto& kv : g_live_passes)
                 if (kv.first.color.offset == in.texture_offset[u] &&
                     kv.first.color.main == in.texture_main[u])
-                    live_materialize_shared_clears(kv.first);
-            }
-            /* Surface sans passe vivante mais avec clear pendant : */
-            for (auto& kv : g_pending_pass) {
+                    live_hit.push_back(kv.first);
+            for (auto& kv : g_pending_pass)
                 if (kv.first.color.offset == in.texture_offset[u] &&
                     kv.first.color.main == in.texture_main[u])
-                    live_materialize_shared_clears(kv.first);
-            }
+                    pend_hit.push_back(kv.first);
+            for (const PassKey& k : live_hit) live_materialize_shared_clears(k);
+            for (const PassKey& k : pend_hit) live_materialize_shared_clears(k);
         }
     }
     /* Auto-echantillonnage de la passe du draw (combine-v3/audit BLOQUANT):
