@@ -5732,6 +5732,23 @@ Stats stats() {
     return out;
 }
 
+/* perf-draws: per-stage sums for the capture replay. Same counters the console
+ * ledger already prints, exposed so the replay can report a delta per
+ * repetition without parsing a log. */
+void replay_counters(uint64_t out[10]) {
+    if (!out) return;
+    out[0] = t_draw_us.load(std::memory_order_relaxed);
+    out[1] = t_pre_t0_us.load(std::memory_order_relaxed);
+    out[2] = t_bind_for_us.load(std::memory_order_relaxed);
+    out[3] = t_bf_uniform_us.load(std::memory_order_relaxed);
+    out[4] = t_bf_units_us.load(std::memory_order_relaxed);
+    out[5] = t_bf_upload_us.load(std::memory_order_relaxed);
+    out[6] = t_bf_cachekey_us.load(std::memory_order_relaxed);
+    out[7] = t_bf_set_us.load(std::memory_order_relaxed);
+    out[8] = t_present_us.load(std::memory_order_relaxed);
+    out[9] = g_draw_count.load(std::memory_order_relaxed);
+}
+
 }  // namespace wgpu
 }  // namespace gpu
 

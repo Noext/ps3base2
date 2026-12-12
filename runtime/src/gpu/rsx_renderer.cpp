@@ -38,6 +38,7 @@
 #include "texture_decode.h"
 #include "vk_context.h"
 #include "gpu/wgpu_backend.h"
+#include "gpu/draw_capture.h"
 #include "vp_decompiler.h"
 
 #include <algorithm>
@@ -4691,6 +4692,7 @@ bool draw() {
         }
         {
             const auto _rd_t1 = std::chrono::steady_clock::now();
+            if (wgpu::capture_active()) wgpu::capture_draw(win, g_frame_no_rsx);
             wgpu::draw(win);
             const auto _rd_t2 = std::chrono::steady_clock::now();
             auto us = [](auto a, auto b) { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count()); };
