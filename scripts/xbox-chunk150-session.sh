@@ -1,35 +1,44 @@
 #!/usr/bin/env bash
 # UNE session console pour valider PS3BASE_WGPU_CHUNK_DRAWS=150 sur Xbox.
 # Enchaîne : verrou console.lock, refus si un Grove étranger tourne, contrôle
-# que c36ba73b est bien en place sur le partage, sauvegarde de la DLL du
-# partage, déploiement de la DLL chunk150, md5 relu, sentinelle
-# LocalState\chunk150 déposée et relue, fps_overlay=3 + vpad `ly-@0.20:62`,
-# lancement, nav jusqu'au monde (draws > 1 000 000 et flips > 2 000),
-# vérification que le log a vu la sentinelle chunk150, marche 60 s,
-# captures t0/t30/t60, ps3base.log + frameprof.csv (+ critpath.bin si la DLL
-# le produit), arrêt du seul paquet GTA, RESTAURATION c36ba73b vérifiée par
-# md5 relu, « aucun Grove », verrou rendu.
+# que c36ba73b est bien en place sur le partage, déploiement de la DLL
+# chunk150 (lien signé + pipe smbclient, aucun dépôt intermédiaire sur noext),
+# md5 relu par flux tar sur SMB, sentinelle LocalState\chunk150 déposée et
+# relue, fps_overlay=3 + vpad `ly-@0.20:62`, lancement, nav jusqu'au monde
+# (draws > 1 000 000 et flips > 2 000), vérification que le log a vu la
+# sentinelle chunk150, marche 60 s, captures t0/t30/t60, ps3base.log +
+# frameprof.csv (+ critpath.bin si la DLL le produit), arrêt du seul paquet
+# GTA, RESTAURATION c36ba73b vérifiée par md5 relu en flux, « aucun Grove »,
+# verrou rendu. Aucun fichier >50 Mo n'est écrit hors des artefacts durables
+# (/root/Dev/ps3/artifacts, /root/Dev/ps3/xbox-proof) ; les temporaires de
+# session sont purgés en fin de course (trap EXIT).
 #
 # ★ NE LANCER QUE SUR AUTORISATION EXPLICITE DU SUPERVISEUR. Ce script ne
 #   construit rien : la DLL chunk150 doit avoir été construite par une
 #   session séparée (arbre c36ba73b + patch sentinelle décrit dans
 #   docs/perf/XBOX-CHUNK150-PROTOCOL.md), son md5 est journalisé avant tout
-#   contact avec la console.
+#   contact avec la console. Le déploiement se fait par lien signé
+#   (sandbox_fetch depuis le bac de build Harbor, ou sandbox_repo_serve)
+#   pipé dans smbclient — jamais par un fichier déposé sur noext.
 #
-# Usage : xbox-chunk150-session.sh <dll-chunk150> [tag]
+# Usage : xbox-chunk150-session.sh <lien-signe-ou-dll-locale> [tag] [md5-attendu] [taille-attendue]
+#   lien signé (http/https) : md5-attendu obligatoire (arg3 ou $CHUNK_MD5),
+#   taille optionnelle (arg4 ou $CHUNK_SIZE). DLL locale : md5/taille calculés.
 #   tag (optionnel) suffixe le dossier de sortie : chunk150-session-<tag>
-# Sorties : /tmp/opencode/xbox-proof/chunk150-session/   (ou chunk150-session-<tag>/)
-#   session.log  prev-ps3base_uwp.dll  prev-md5.txt  share-md5.txt
+# Sorties : /root/Dev/ps3/xbox-proof/chunk150-session/   (ou chunk150-session-<tag>/)
+#   session.log  prev-md5.txt  share-md5.txt
 #   ps3base.log  frameprof.csv  critpath.bin (si produit)  t0.png t30.png t60.png
-#   restore-readback.dll (preuve de restauration, supprimée si conforme)
 #
-# Référence à restaurer (OBLIGATOIRE) :
-#   /tmp/opencode/xbox-proof/ref-c36ba73b.dll  md5 c36ba73beeb2ce327c031a3249c4a6ff
+# Référence à restaurer (OBLIGATOIRE, artefact durable) :
+#   /root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll  md5 c36ba73beeb2ce327c031a3249c4a6ff
 # Restauration manuelle si la machine est perdue en cours de route :
-#   smbclient -A /tmp/opencode/xbox-proof/smb.auth //192.168.100.100/xbox-dev \
-#     -D gta-unif -c "put /tmp/opencode/xbox-proof/ref-c36ba73b.dll ps3base_uwp.dll"
-#   puis relire le md5 du partage : il doit valoir c36ba73beeb2ce327c031a3249c4a6ff
-#   (69 076 418 octets). Sans cette preuve, NE PAS relancer de session.
+#   smbclient -A /root/.xbox-smb //192.168.100.100/xbox-dev \
+#     -D gta-unif -c "put /root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll ps3base_uwp.dll"
+#   puis relire le md5 du partage par flux (aucune copie locale) :
+#   smbclient -A /root/.xbox-smb //192.168.100.100/xbox-dev -D gta-unif \
+#     -Tc - ps3base_uwp.dll | tar -xOf - | md5sum
+#   doit valoir c36ba73beeb2ce327c031a3249c4a6ff (69 076 418 octets).
+#   Sans cette preuve, NE PAS relancer de session.
 #
 # Le script REFUSE de démarrer si le partage ne porte pas c36ba73b (sonde
 # précédente non restaurée), et REFUSE de finir si la restauration n'est pas
@@ -37,22 +46,24 @@
 set -uo pipefail
 export LC_ALL=C
 
-DLL="${1:?usage: xbox-chunk150-session.sh <dll-chunk150> [tag]}"
+DLL="${1:?usage: xbox-chunk150-session.sh <lien-signe-ou-dll-locale> [tag] [md5-attendu] [taille]}"
 TAG="${2:-}"
+CHUNK_MD5="${3:-${CHUNK_MD5:-}}"
+CHUNK_SIZE="${4:-${CHUNK_SIZE:-}}"
 BASE="${BASE:-https://192.168.100.6:11443}"
 PFN="${PFN:-local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe}"
 AUMID="${AUMID:-local.privategrove.unif_6w2t429x7kbpe!App}"
 LOCK=/root/Dev/ps3/console.lock
 SHARE=//192.168.100.100/xbox-dev
 SHARE_DIR=gta-unif
-OUT="${OUT:-/tmp/opencode/xbox-proof/chunk150-session${TAG:+-$TAG}}"
+OUT="${OUT:-/root/Dev/ps3/xbox-proof/chunk150-session${TAG:+-$TAG}}"
 AGENT="chunk150${TAG:+:$TAG}"
 WALK_SCHED='ly-@0.20:62'
 NAV_SECONDS="${NAV_SECONDS:-300}"
 BUDGET=1200
 DEADLINE=0
 
-REF_DLL="${REF_DLL:-/tmp/opencode/xbox-proof/ref-c36ba73b.dll}"
+REF_DLL="${REF_DLL:-/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll}"
 REF_MD5=c36ba73beeb2ce327c031a3249c4a6ff
 REF_SIZE=69076418
 PROBE_CSV="${PROBE_CSV:-frameprof.csv}"   # écrit par une DLL sonde dans \LocalState (absent sur c36ba73b nu)
@@ -153,38 +164,61 @@ seed() { # $1=fichier local $2=nom distant $3=contenu attendu
     [ "$rb" = "$3" ] || { say "relecture $2 = '$rb' (attendu '$3')"; return 1; }
     say "$2 déposé et relu = $3"; return 0
 }
-# auth SMB : $SMB_AUTH si fourni, sinon fichier temporaire (600) dérivé de
-# /root/.xbox-smb ("utilisateur:motdepasse") ; le mot de passe n'est jamais
-# affiché ni journalisé, et le fichier temporaire est supprimé au trap.
+# auth SMB : $SMB_AUTH si fourni, sinon /root/.xbox-smb passé directement à
+# smbclient -A (même format que xbox-bindlayout-transfer.sh : aucune copie
+# temporaire, aucun fichier créé). Le mot de passe n'est jamais affiché.
 setup_smb_auth() {
     if [ -n "${SMB_AUTH:-}" ]; then
         [ -r "$SMB_AUTH" ] || die "auth SMB illisible: $SMB_AUTH"
         return 0
     fi
     [ -r /root/.xbox-smb ] || die "auth SMB absente: ni \$SMB_AUTH ni /root/.xbox-smb"
-    TMP_AUTH=$(mktemp) || die "mktemp échoué pour l'auth SMB temporaire"
-    chmod 600 "$TMP_AUTH" || die "chmod 600 de l'auth SMB temporaire échoué"
-    awk -F: '{ u=$1; $1=""; sub(/^:/,""); print "username = " u; print "password = " $0 }' \
-        /root/.xbox-smb > "$TMP_AUTH" || die "conversion de /root/.xbox-smb échouée"
-    SMB_AUTH="$TMP_AUTH"
-    say "auth SMB: fichier temporaire dérivé de /root/.xbox-smb (jamais affiché)"
+    SMB_AUTH=/root/.xbox-smb
+    say "auth SMB: /root/.xbox-smb en direct (-A, aucun fichier temporaire)"
 }
-# md5 de la DLL du partage, relue par SMB ; renseigne SHARE_MD5 / SHARE_SIZE
+# taille de la DLL du partage ( announced par ls ; vide si illisible)
+share_size() {
+    local sz
+    sz=$(timeout 60 smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" \
+            -c "ls ps3base_uwp.dll" 2>/dev/null \
+        | awk '$1 == "ps3base_uwp.dll" { print $2; exit }')
+    case "${sz:-}" in ''|*[!0-9]*) return 1 ;; *) echo "$sz" ;; esac
+}
+# md5 de la DLL du partage relu PAR FLUX (smbclient -Tc - | tar -xOf - |
+# md5sum) : aucune copie locale. Renseigne SHARE_MD5 (et SHARE_SIZE si ls ok).
 share_md5() {
-    local i dest="${1:-$OUT/share-current.dll}"
+    local i got
     for i in 1 2 3; do
-        rm -f "$dest"
-        if timeout 240 smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" \
-                -c "get ps3base_uwp.dll $dest" >/dev/null 2>&1; then
-            SHARE_SIZE=$(stat -c %s "$dest" 2>/dev/null) || return 1
-            SHARE_MD5=$(md5sum "$dest" | cut -d' ' -f1) || return 1
+        got=$(timeout 240 smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" \
+                -Tc - ps3base_uwp.dll 2>/dev/null \
+            | tar -xOf - 2>/dev/null | md5sum | cut -d' ' -f1)
+        if [ -n "$got" ] && [ "${#got}" -eq 32 ]; then
+            SHARE_MD5="$got"
+            SHARE_SIZE=$(share_size || true)
             return 0
         fi
-        say "lecture du partage $i échouée"; sleep 3
+        say "lecture du partage par flux $i échouée"; sleep 3
     done
     return 1
 }
-put_share() { # $1=dll locale
+# déploiement de la DLL candidate PAR LIEN SIGNÉ : curl pipe dans smbclient,
+# aucun fichier local, aucun dépôt intermédiaire. SHARE_TOUCHED est armé dès
+# la première tentative (un put partiel doit déclencher la restauration).
+put_share_url() { # $1=lien signé
+    local i
+    SHARE_TOUCHED=1
+    for i in 1 2 3; do
+        if curl -fsL "$1" | timeout 300 smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" \
+                -c "put /dev/stdin ps3base_uwp.dll" >/dev/null 2>&1; then
+            return 0
+        fi
+        say "déploiement par lien signé tentative $i échouée"; sleep 3
+    done
+    return 1
+}
+# déploiement d'une DLL locale (restauration depuis l'artefact durable sous
+# /root/Dev/ps3/artifacts, ou DLL locale explicite) ; jamais de copie dans /tmp.
+put_share() { # $1=dll locale durable
     local i
     for i in 1 2 3; do
         if timeout 180 smbclient -A "$SMB_AUTH" "$SHARE" -D "$SHARE_DIR" \
@@ -195,19 +229,19 @@ put_share() { # $1=dll locale
     done
     return 1
 }
-# restaure c36ba73b et PROUVE le md5 par relecture ; 0 seulement si conforme
+# restaure c36ba73b depuis l'artefact durable et PROUVE le md5 par relecture
+# en flux tar ; 0 seulement si conforme
 restore_ref() {
     local i
     for i in 1 2 3; do
         put_share "$REF_DLL" || { say "put de restauration $i refusé"; sleep 3; continue; }
         sleep 2
-        if share_md5 "$OUT/restore-readback.dll"; then
-            if [ "$SHARE_MD5" = "$REF_MD5" ] && [ "$SHARE_SIZE" = "$REF_SIZE" ]; then
-                rm -f "$OUT/restore-readback.dll"
-                say "c36ba73b restaurée: $SHARE_SIZE octets md5=$SHARE_MD5"
+        if share_md5; then
+            if [ "$SHARE_MD5" = "$REF_MD5" ] && { [ -z "${SHARE_SIZE:-}" ] || [ "$SHARE_SIZE" = "$REF_SIZE" ]; }; then
+                say "c36ba73b restaurée: md5=$SHARE_MD5 (flux, aucune copie locale)"
                 return 0
             fi
-            say "restauration $i non conforme: md5=$SHARE_MD5 size=$SHARE_SIZE"
+            say "restauration $i non conforme: md5=$SHARE_MD5 size=${SHARE_SIZE:-?}"
         else say "relecture de restauration $i expirée"; fi
         sleep 3
     done
@@ -220,7 +254,9 @@ release_lock() {
         LOCKED=0; say "lock released result=$RESULT"
     fi
 }
-# trap EXIT : arrêt de l'app, RESTAURATION c36ba73b, verrou rendu, auth purgée.
+# trap EXIT : arrêt de l'app, RESTAURATION c36ba73b, temporaires purgés,
+# verrou rendu. Les sorties de session (logs, captures) restent sous $OUT
+# (artefact durable) ; seuls les fichiers-volants de session sont supprimés.
 cleanup() {
     [ "$CLEANUP_DONE" = 1 ] && return 0
     CLEANUP_DONE=1
@@ -237,6 +273,9 @@ cleanup() {
         RESTORED=1   # le partage n'a jamais été modifié
     fi
     [ -n "${TMP_AUTH:-}" ] && rm -f "$TMP_AUTH"
+    rm -f "$OUT"/*.readback "$OUT"/share-current.dll "$OUT"/readback.dll \
+          "$OUT"/restore-readback.dll "$OUT"/prev-ps3base_uwp.dll 2>/dev/null || true
+    say "temporaires purgés (aucun dépôt intermédiaire, aucun fichier >50 Mo hors artefacts)"
     release_lock
     if [ "$RESTORED" != 1 ]; then
         say "fin de session result=$RESULT restore=FAILED"
@@ -252,14 +291,26 @@ trap 'exit 129' HUP
 budget_left() { echo $(( DEADLINE - $(date +%s) )); }
 
 # ---- pré-contrôles (aucune modification, aucun contact console/SMB) ----------
-[ -r "$DLL" ] || { echo "DLL chunk150 illisible: $DLL" >&2; exit 2; }
 [ -r "$REF_DLL" ] || { echo "référence absente: $REF_DLL" >&2; exit 2; }
 ref_md5=$(md5sum "$REF_DLL" | cut -d' ' -f1)
 [ "$ref_md5" = "$REF_MD5" ] || { echo "référence $REF_DLL md5=$ref_md5 != $REF_MD5" >&2; exit 2; }
-want_md5=$(md5sum "$DLL" | cut -d' ' -f1); want_size=$(stat -c %s "$DLL")
-say "chunk150 $DLL md5=$want_md5 size=$want_size"
-say "référence à restaurer $REF_MD5 ($REF_SIZE octets)"
-[ "$want_md5" = "$REF_MD5" ] && die "la DLL passée EST la référence c36ba73b — ce n'est pas la DLL chunk150"
+ref_size=$(stat -c %s "$REF_DLL")
+[ "$ref_size" = "$REF_SIZE" ] || { echo "référence $REF_DLL taille=$ref_size != $REF_SIZE" >&2; exit 2; }
+IS_URL=0
+case "$DLL" in
+    http://*|https://*)
+        IS_URL=1
+        [ -n "$CHUNK_MD5" ] || { echo "lien signé : md5 attendu requis (arg3 ou \$CHUNK_MD5)" >&2; exit 2; }
+        want_md5="$CHUNK_MD5"; want_size="$CHUNK_SIZE"
+        ;;
+    *)
+        [ -r "$DLL" ] || { echo "DLL chunk150 illisible: $DLL" >&2; exit 2; }
+        want_md5=$(md5sum "$DLL" | cut -d' ' -f1); want_size=$(stat -c %s "$DLL")
+        ;;
+esac
+say "chunk150 source=$DLL md5=$want_md5 size=${want_size:-?}"
+say "référence à restaurer $REF_MD5 ($REF_SIZE octets) depuis $REF_DLL"
+[ "$want_md5" = "$REF_MD5" ] && die "la DLL à déployer EST la référence c36ba73b — ce n'est pas la DLL chunk150"
 command -v smbclient >/dev/null || die "smbclient absent du PATH"
 command -v curl >/dev/null || die "curl absent du PATH"
 command -v python3 >/dev/null || die "python3 absent du PATH"
@@ -291,30 +342,33 @@ done <<< "$rows"
 for p in $ours; do stop_ours "$p" || die "arrêt du Grove précédent impossible"; done
 say "aucun Grove.exe actif"
 
-# ---- porte d'entrée : c36ba73b doit être en place ----------------------------
-share_md5 "$OUT/prev-ps3base_uwp.dll" || die "lecture de la DLL du partage impossible"
-prev_md5="$SHARE_MD5"; prev_size="$SHARE_SIZE"
-say "DLL du partage: $prev_size octets md5=$prev_md5"
-printf '%s  %s\n' "$prev_md5" "$prev_size" > "$OUT/prev-md5.txt"
+# ---- porte d'entrée : c36ba73b doit être en place (md5 relu en flux) --------
+share_md5 || die "lecture de la DLL du partage impossible"
+prev_md5="$SHARE_MD5"; prev_size="${SHARE_SIZE:-}"
+say "DLL du partage: md5=$prev_md5 size=${prev_size:-?}"
+printf '%s  %s\n' "$prev_md5" "${prev_size:-flux-md5-seul}" > "$OUT/prev-md5.txt"
 if [ "$prev_md5" != "$REF_MD5" ]; then
     die "c36ba73b absente du partage (md5=$prev_md5) — sonde précédente non restaurée : restaurer avant de mesurer"
 fi
 
-# ---- déploiement de la DLL chunk150 + md5 relu -------------------------------
-put_share "$DLL" || die "smbclient put de la DLL chunk150 échoué 3 fois"
+# ---- déploiement de la DLL chunk150 (lien signé + pipe) + md5 relu en flux --
+if [ "$IS_URL" = 1 ]; then
+    put_share_url "$DLL" || die "déploiement chunk150 par lien signé échoué 3 fois"
+else
+    put_share "$DLL" || die "smbclient put de la DLL chunk150 échoué 3 fois"
+fi
 sleep 2
 verified=0
 for i in 1 2 3; do
-    if share_md5 "$OUT/readback.dll"; then
-        if [ "$SHARE_MD5" = "$want_md5" ] && [ "$SHARE_SIZE" = "$want_size" ]; then verified=1; break; fi
-        say "relecture $i différente: md5=$SHARE_MD5 size=$SHARE_SIZE"
+    if share_md5; then
+        if [ "$SHARE_MD5" = "$want_md5" ] && { [ -z "$want_size" ] || [ "$SHARE_SIZE" = "$want_size" ]; }; then verified=1; break; fi
+        say "relecture $i différente: md5=$SHARE_MD5 size=${SHARE_SIZE:-?}"
     else say "relecture $i expirée"; fi
     sleep 3
 done
 [ "$verified" = 1 ] || die "md5 de la DLL chunk150 non vérifié sur le partage"
-say "DLL chunk150 vérifiée sur le partage: $SHARE_SIZE octets md5=$SHARE_MD5"
+say "DLL chunk150 vérifiée sur le partage: md5=$SHARE_MD5 size=${SHARE_SIZE:-?}"
 printf '%s\n' "$SHARE_MD5" > "$OUT/share-md5.txt"
-rm -f "$OUT/readback.dll" "$OUT/share-current.dll"
 
 # ---- sentinelles + fps_overlay + vpad, prouvés par relecture -----------------
 printf '3' > "$OUT/fps_overlay"

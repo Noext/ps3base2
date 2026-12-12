@@ -9,6 +9,22 @@ Question : le layout réfléchi par masque (`perf/bl76-bindlayout` `4ac42364`,
 −1,80 µs/draw p50 apparié sur rejeu RADV, 44→14,8 entrées/draw) tient-il
 sur Xbox/D3D12 elle-même, contre la référence `c36ba73b` ?
 
+### Provenance (vérifiée en lecture seule le 12/12)
+
+| objet | valeur vérifiée |
+|---|---|
+| `c36ba73b` | = `76ae9448` (« base qui marche ») ; ancêtre de `perf/base76` (`0db9c388`) |
+| `uwp_entry.cpp` | **identique** entre `perf/base76` et `c36ba73b` : `git diff` vide, md5 `93107cdba377ecd6b763b7c62d872120` des deux côtés (`runtime/src/platform/uwp_entry.cpp`) |
+| conséquence | le build de la candidate B, bâti sur `perf/base76`, est identique à la référence **hors bindlayout** — le seul écart imputable reste le layout réfléchi |
+
+### Règle de transfert — plus aucun dépôt intermédiaire sur noext
+
+- bac → bac : liens signés + `sandbox_fetch` (jamais de dépôt dans `/tmp`)
+- bac → VM Windows : lien + `curl.exe` sur la VM
+- bac → partage Xbox : `curl -fsL <lien> | smbclient -A /root/.xbox-smb //192.168.100.100/xbox-dev -D gta-unif -c "put /dev/stdin ps3base_uwp.dll"`, puis md5 relu par `smbclient -Tc - | tar -xOf - | md5sum` (aucune copie locale)
+- aucun fichier > 50 Mo dans `/tmp` ; artefacts dans `/root/Dev/ps3/artifacts`
+- modèle de référence : `/root/Dev/ps3/xbox-proof/scripts/xbox-bindlayout-transfer.sh`
+
 ## 0. Vérification de branche (faite en lecture seule, 12/12)
 
 | objet | valeur vérifiée |
@@ -37,7 +53,7 @@ fonctionnalité testée, désactivable par `PS3BASE_WGPU_LEGACY_LAYOUT=1`.
 ### Porte hôte de la DLL (faite, lecture seule)
 
 ```sh
-D=/tmp/opencode/xbox-proof/bindlayout/ps3base_uwp-bindlayout-1411.dll
+D=/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll
 md5sum "$D"          # 2596c37f4922f9f812229b18a6108369
 stat -c '%s' "$D"    # 63688192
 grep -a -c 'bindlayout-1411'            "$D"  # 1 (build-id en cache)
@@ -58,12 +74,12 @@ grep -a -c 'out-gta'                    "$D"  # 1 ; out-lego : 0
 | portail | `https://192.168.100.6:11443` (CSRF cookie + en-tête) |
 | paquet | `local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe`, AUMID `local.privategrove.unif_6w2t429x7kbpe!App` |
 | partage | `//192.168.100.100/xbox-dev`, dossier `gta-unif`, DLL `ps3base_uwp.dll` |
-| auth SMB | un **seul** fichier par session (`/root/.xbox-smb` ou `/tmp/opencode/xbox-proof/smb.auth`) — `/tmp/smbauth` est volatil, ne pas mélanger put et restauration |
-| référence A | `/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, **69 076 418 o** (md5 relu le 12/12) |
-| candidate B | build-id `bindlayout-1411`, md5 `2596c37f4922f9f812229b18a6108369`, **63 688 192 o** (§0) |
+| auth SMB | `/root/.xbox-smb` passé directement à `smbclient -A` (jamais affiché) ; aucun fichier temporaire créé |
+| référence A | `/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, **69 076 418 o** (md5 relu le 12/12) |
+| candidate B | build-id `bindlayout-1411`, md5 `2596c37f4922f9f812229b18a6108369`, **63 688 192 o** (§0) ; artefact durable `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll` |
 | nav / marche | `loop… cross@` jusqu'à `draws > 1 000 000` ET `flips > 2 000` ; marche `ly-@0.20:62`, 60 s (`t0/t30/t60`) |
 | budget | 1 200 s bout en bout, garde 240 s pour la restauration |
-| outil métriques | `/tmp/opencode/xbox-metrics.py` (lecture seule, figé) ; fenêtre = **dernière** injection `ly- … for 62`, fit `t_inj+5,20 → t_inj+62,20` |
+| outil métriques | `/root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py` (lecture seule, figé) ; fenêtre = **dernière** injection `ly- … for 62`, fit `t_inj+5,20 → t_inj+62,20` |
 
 Interdits (inchangés) : `local.privatelego.*`, `local.privategrove.shell`
 (étalon, aucun lancement). N'arrêter que le PFN `unif` ci-dessus ; refuser
@@ -79,20 +95,22 @@ même enchaînement, deux manches appariées dans la **même séance console**
 # 2a. garde verrou (lecture seule — ne rien prendre soi-même ici)
 tail -n 1 /root/Dev/ps3/console.lock        # doit être 'free …'
 fuser /root/Dev/ps3/console.lock            # doit ne rien afficher
-ls -l /root/.xbox-smb /tmp/opencode/xbox-proof/smb.auth  # choisir UN fichier
-md5sum /root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll  # = c36ba73b…
-md5sum /tmp/opencode/xbox-proof/bindlayout/ps3base_uwp-bindlayout-1411.dll
+ls -l /root/.xbox-smb                       # auth directe smbclient -A
+md5sum /root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll  # = c36ba73b…
+md5sum /root/Dev/ps3/artifacts/xbox/ps3base_uwp-bindlayout-1411.dll
 ```
 
 Pour **chaque** manche (A puis B), dans l'ordre :
 
 1. verrou `flock -n` (fd 9) + CSRF portail ; refus si `Grove.exe` étranger
    actif ; arrêt du seul `unif` s'il traîne.
-2. porte d'entrée : relecture SMB du partage — possession `c36ba73b…`
-   exigée avant la première manche (sinon : restauration manuelle d'abord,
-   aucune mesure).
-3. déploiement de la DLL de la manche (`put` SMB sur `gta-unif/ps3base_uwp.dll`)
-   + md5 relu sur le partage ; ≠ attendu ⇒ abort, restauration §3.
+2. porte d'entrée : relecture **en flux** du partage
+   (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale) — possession
+   `c36ba73b…` exigée avant la première manche (sinon : restauration
+   manuelle d'abord, aucune mesure).
+3. déploiement de la DLL de la manche par lien signé + pipe
+   (`curl -fsL <lien> | smbclient … -c "put /dev/stdin ps3base_uwp.dll"`)
+   + md5 relu en flux sur le partage ; ≠ attendu ⇒ abort, restauration §3.
 4. `fps_overlay=3`, `vpad.txt` `ly-@0.20:62` — chaque fichier déposé **et
    relu** avant lancement. **Aucune** sentinelle de sonde (`probe_gpu`,
    `ledger`, `critpath`) : DLL prod, mesures par les compteurs toujours
@@ -116,22 +134,20 @@ comparer que les paires de la même séance.
 ## 3. Sauvegarde / restauration `c36ba73b` (obligatoire, même en échec)
 
 ```sh
-AUTH=/tmp/opencode/xbox-proof/smb.auth   # celui du put ; jamais l'autre
-REF=/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll
+AUTH=/root/.xbox-smb   # smbclient -A en direct ; aucun fichier créé
+REF=/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll
 for i in 1 2 3; do
   timeout 240 smbclient -A "$AUTH" //192.168.100.100/xbox-dev -D gta-unif \
     -c "put $REF ps3base_uwp.dll" || true
   sleep 2
-  timeout 240 smbclient -A "$AUTH" //192.168.100.100/xbox-dev -D gta-unif \
-    -c "get ps3base_uwp.dll /tmp/opencode/xbox-proof/bindlayout/restore-readback.dll" || true
-  md5sum /tmp/opencode/xbox-proof/bindlayout/restore-readback.dll
-  stat -c '%s' /tmp/opencode/xbox-proof/bindlayout/restore-readback.dll
-  # ATTENDU : c36ba73beeb2ce327c031a3249c4a6ff / 69076418 -> preuve acquise, break
-  [ "$(md5sum /tmp/opencode/xbox-proof/bindlayout/restore-readback.dll | cut -d' ' -f1)" = \
-    "c36ba73beeb2ce327c031a3249c4a6ff" ] && break
+  # md5 relu PAR FLUX (aucune copie locale, aucun fichier déposé)
+  GOT=$(timeout 240 smbclient -A "$AUTH" //192.168.100.100/xbox-dev -D gta-unif \
+      -Tc - ps3base_uwp.dll 2>/dev/null | tar -xOf - 2>/dev/null | md5sum | cut -d' ' -f1)
+  echo "md5 relu = $GOT"
+  # ATTENDU : c36ba73beeb2ce327c031a3249c4a6ff (69 076 418 o) -> preuve acquise, break
+  [ "$GOT" = "c36ba73beeb2ce327c031a3249c4a6ff" ] && break
   echo "restauration non conforme (essai $i/3)"; sleep 3
 done
-rm -f /tmp/opencode/xbox-proof/bindlayout/restore-readback.dll
 ```
 
 - **Preuve** : md5 relu `c36ba73b…` + 69 076 418 o sur le partage, après
@@ -151,7 +167,7 @@ lines=[l for l in open(sys.argv[1],encoding='utf-8',errors='replace') if 'vpad f
 t=float(re.search(r'^\S+\s+([0-9.]+)',lines[-1]).group(1))
 print(f"t_inj={t:.6f} start={t+5.20:.2f} end={t+62.20:.2f}")
 PY
-python3 /tmp/opencode/xbox-metrics.py "$LOG" --start <t_inj+5.20> --end <t_inj+62.20> \
+python3 /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py "$LOG" --start <t_inj+5.20> --end <t_inj+62.20> \
   --json --out <run-dir>/metrics.json
 # réf. connue : --start 112.83 --end 169.83 -> avg 26.37 fps, 1440 flips, 54.608 s eff.
 ```
@@ -226,7 +242,9 @@ même fenêtre d'extraction.
 3. Suppression des sentinelles déposées (`fps_overlay`, `vpad.txt` et
    toute sentinelle ajoutée en session), relecture du partage.
 4. Verrou rendu (`free …`), session close avec md5 relu, captures et
-   logs archivés sous `/tmp/opencode/xbox-proof/bindlayout/<run>/`.
+   logs archivés sous `/root/Dev/ps3/xbox-proof/bindlayout/<run>/`
+   (artefacts durables ; aucun fichier > 50 Mo dans `/tmp`, temporaires
+   purgés au trap).
 
 En cas d'échec de restauration après 3 essais : **arrêt complet**, alarme
 superviseur, aucune autre manche avant réparation du partage.

@@ -9,6 +9,22 @@ n'est fait avant l'accord explicite du superviseur et le verrou libre.
 Modèle : `probe-session.sh` (session sonde critpath/ledger du 12/12,
 restaurations prouvées) et `XBOX-CHUNK150-PROTOCOL.md` (mêmes constantes).
 
+### Provenance (vérifiée en lecture seule le 12/12)
+
+| objet | valeur vérifiée |
+|---|---|
+| `c36ba73b` | = `76ae9448` (« base qui marche ») ; ancêtre de `perf/base76` (`0db9c388`) |
+| `uwp_entry.cpp` | **identique** entre `perf/base76` et `c36ba73b` : `git diff` vide, md5 `93107cdba377ecd6b763b7c62d872120` des deux côtés (`runtime/src/platform/uwp_entry.cpp`) |
+| conséquence | le build de la DLL sonde, bâti sur la branche `perf/mirror-phases`, est identique à la référence **hors** le patch compteurs/sentinelles de §2 — le seul écart imputable reste ce patch |
+
+### Règle de transfert — plus aucun dépôt intermédiaire sur noext
+
+- bac → bac : liens signés + `sandbox_fetch` (jamais de dépôt dans `/tmp`)
+- bac → VM Windows : lien + `curl.exe` sur la VM
+- bac → partage Xbox : `curl -fsL <lien> | smbclient -A /root/.xbox-smb //192.168.100.100/xbox-dev -D gta-unif -c "put /dev/stdin ps3base_uwp.dll"`, puis md5 relu par `smbclient -Tc - | tar -xOf - | md5sum` (aucune copie locale)
+- aucun fichier > 50 Mo dans `/tmp` ; artefacts dans `/root/Dev/ps3/artifacts`
+- modèle de référence : `/root/Dev/ps3/xbox-proof/scripts/xbox-bindlayout-transfer.sh`
+
 ## 1. Constantes (reprises telles quelles)
 
 | objet | valeur |
@@ -17,8 +33,8 @@ restaurations prouvées) et `XBOX-CHUNK150-PROTOCOL.md` (mêmes constantes).
 | portail | `https://192.168.100.6:11443` (CSRF cookie + en-tête) |
 | paquet | `local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe`, AUMID `local.privategrove.unif_6w2t429x7kbpe!App` |
 | partage | `//192.168.100.100/xbox-dev`, dossier `gta-unif`, DLL `ps3base_uwp.dll` |
-| auth SMB | fichier `/root/.xbox-smb` (`utilisateur:motdepasse`, jamais affiché) ; le script en dérive un fichier temporaire `smbclient -A` (600), supprimé au trap |
-| référence | `/tmp/opencode/xbox-proof/ref-c36ba73b.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, 69 076 418 o |
+| auth SMB | fichier `/root/.xbox-smb` passé directement à `smbclient -A` (jamais affiché) ; aucun fichier temporaire créé |
+| référence | `/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, 69 076 418 o |
 | base mirror | `perf/mirror-phases` @ `5f862751` (« chain 100% draw() ») sur `0db9c388` |
 | nav / marche | `loop… cross@` jusqu'à `draws > 1 000 000` ET `flips > 2 000` ; marche `ly-@0.20:62`, 60 s (`t0/t30/t60`) |
 | budget | 1 200 s bout en bout, garde 240 s pour la restauration |
@@ -93,23 +109,31 @@ neutre) :
 
 ```sh
 cd /root/Dev/ps3/moteur/ps3base2/.agents/worktrees/perf-final
-bash scripts/xbox-chunk150-session.sh <chemin-vers-ps3base_uwp-probe-mirror.dll> mirror-a
-# sortie : /tmp/opencode/xbox-proof/mirror-session-mirror-a/
-#   session.log  prev-ps3base_uwp.dll  prev-md5.txt  share-md5.txt
+# lien signé (bac de build Harbor, sandbox_fetch / sandbox_repo_serve) :
+bash scripts/xbox-chunk150-session.sh <lien-signe-ps3base_uwp-probe-mirror.dll> mirror-a <md5-sonde> [taille]
+# (ou DLL locale durable sous /root/Dev/ps3/artifacts : md5/taille calculés)
+# sortie : /root/Dev/ps3/xbox-proof/mirror-session-mirror-a/
+#   session.log  prev-md5.txt  share-md5.txt
 #   ps3base.log  critpath.bin  mirrorphases.csv  callperf.csv  t0.png t30.png t60.png
 ```
 
 Le script enchaîne, dans l'ordre :
 
-1. pré-contrôles sans contact : md5 de la référence (`c36ba73b…` exigé),
-   refus si la DLL passée **est** la référence ; présence
-   `smbclient`/`curl`/`python3` ; auth SMB temporaire ;
+1. pré-contrôles sans contact : md5/taille de la référence durable
+   (`c36ba73b…` exigés), refus si la candidate **est** la référence ;
+   md5 attendu de la sonde (calculé sur la DLL locale, ou fourni avec le
+   lien signé) ; présence `smbclient`/`curl`/`python3` ; auth SMB directe
+   (`/root/.xbox-smb`, aucun fichier créé) ;
 2. verrou `flock -n` (fd 9) sur `console.lock` + CSRF portail ; refus si
    un `Grove.exe` étranger tourne ; arrêt du seul `unif` s'il traîne ;
-3. porte d'entrée : relecture SMB du partage, possession `c36ba73b…`
-   exigée (sinon : restauration manuelle d'abord, aucune mesure) ;
-4. déploiement de la DLL sonde (`put` SMB) + md5 relu sur le partage
-   (`share-md5.txt`) ; aucune tolérance : md5/taille ≠ attendus ⇒ abort ;
+3. porte d'entrée : relecture **en flux** du partage
+   (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale),
+   possession `c36ba73b…` exigée (sinon : restauration manuelle d'abord,
+   aucune mesure) ;
+4. déploiement de la DLL sonde par lien signé + pipe
+   (`curl -fsL <lien> | smbclient … -c "put /dev/stdin ps3base_uwp.dll"`) +
+   md5 relu en flux (`share-md5.txt`) ; aucune tolérance : md5 ≠ attendu
+   ⇒ abort + restauration ;
 5. `fps_overlay=3`, sentinelles `ledger` et `call_counters` (vides),
    `vpad.txt` `ly-@0.20:62` — chaque fichier déposé **et relu** avant
    lancement ;

@@ -3,8 +3,25 @@
 **Statut : protocole prêt, non exécuté.** Ce document et
 `scripts/xbox-chunk150-session.sh` sont préparés sans contact avec la console
 ni le SMB. La session réelle exige l'accord explicite du superviseur et le
-verrou console libre. Modèle : `/tmp/opencode/xbox-proof/probe-session.sh`
-(session sonde du 12/12, restaurations prouvées).
+verrou console libre. Modèle : `xbox-chunk150-session.sh` lui-même et
+`/root/Dev/ps3/xbox-proof/scripts/xbox-bindlayout-transfer.sh` (session sonde
+du 12/12, restaurations prouvées).
+
+### Provenance (vérifiée en lecture seule le 12/12)
+
+| objet | valeur vérifiée |
+|---|---|
+| `c36ba73b` | = `76ae9448` (« base qui marche ») ; ancêtre de `perf/base76` (`0db9c388`) |
+| `uwp_entry.cpp` | **identique** entre `perf/base76` et `c36ba73b` : `git diff` vide, md5 `93107cdba377ecd6b763b7c62d872120` des deux côtés (`runtime/src/platform/uwp_entry.cpp`) |
+| conséquence | le build de la DLL candidate, bâti sur `perf/base76`, est identique à la référence **hors** le bloc sentinelle `chunk150` de §2 — le seul écart imputable au chunk reste ce bloc |
+
+### Règle de transfert — plus aucun dépôt intermédiaire sur noext
+
+- bac → bac : liens signés + `sandbox_fetch` (jamais de dépôt dans `/tmp`)
+- bac → VM Windows : lien + `curl.exe` sur la VM
+- bac → partage Xbox : `curl -fsL <lien> | smbclient -A /root/.xbox-smb //192.168.100.100/xbox-dev -D gta-unif -c "put /dev/stdin ps3base_uwp.dll"`, puis md5 relu par `smbclient -Tc - | tar -xOf - | md5sum` (aucune copie locale)
+- aucun fichier > 50 Mo dans `/tmp` ; artefacts dans `/root/Dev/ps3/artifacts`
+- modèle de référence : `/root/Dev/ps3/xbox-proof/scripts/xbox-bindlayout-transfer.sh`
 
 Question : le chunk 150, meilleur sur rejeu D3D12 (−7 à −8 % `stage_draw`,
 recalcul `CHUNK-VERIFY.md` `03984f89` ; `CHUNK-D3D12.md` corrigé en ce sens),
@@ -18,8 +35,8 @@ tient-il sur Xbox réelle (D3D12 nu, même DLL de référence) ?
 | portail | `https://192.168.100.6:11443` (CSRF cookie + en-tête) |
 | paquet | `local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe`, AUMID `local.privategrove.unif_6w2t429x7kbpe!App` |
 | partage | `//192.168.100.100/xbox-dev`, dossier `gta-unif`, DLL `ps3base_uwp.dll` |
-| auth SMB | fichier `/root/.xbox-smb` (`utilisateur:motdepasse`, jamais affiché) ; le script en dérive un fichier temporaire `smbclient -A` (600), supprimé au trap |
-| référence | `/tmp/opencode/xbox-proof/ref-c36ba73b.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, 69 076 418 o |
+| auth SMB | fichier `/root/.xbox-smb` passé directement à `smbclient -A` (jamais affiché) ; aucun fichier temporaire créé |
+| référence | `/root/Dev/ps3/artifacts/xbox/c36ba73b-ref.dll`, md5 `c36ba73beeb2ce327c031a3249c4a6ff`, 69 076 418 o |
 | nav / marche | `loop… cross@` jusqu'à `draws > 1 000 000` ET `flips > 2 000` ; marche `ly-@0.20:62`, 60 s (`t0/t30/t60`) |
 | budget | 1 200 s bout en bout, garde 240 s pour la restauration |
 
@@ -94,23 +111,30 @@ La DLL produite doit différer de `c36ba73b` uniquement par ce bloc
 
 ```sh
 cd /root/Dev/ps3/moteur/ps3base2/.agents/worktrees/perf-final
-bash scripts/xbox-chunk150-session.sh <chemin-vers-ps3base_uwp-chunk150.dll> chunk150-a
-# sortie : /tmp/opencode/xbox-proof/chunk150-session-chunk150-a/
-#   session.log  prev-ps3base_uwp.dll  prev-md5.txt  share-md5.txt
+# lien signé (bac de build Harbor, sandbox_fetch / sandbox_repo_serve) :
+bash scripts/xbox-chunk150-session.sh <lien-signe-chunk150.dll> chunk150-a <md5-chunk150> [taille]
+# (ou DLL locale durable sous /root/Dev/ps3/artifacts : md5/taille calculés)
+# sortie : /root/Dev/ps3/xbox-proof/chunk150-session-chunk150-a/
+#   session.log  prev-md5.txt  share-md5.txt
 #   ps3base.log  frameprof.csv  critpath.bin (si produit)  t0.png t30.png t60.png
 ```
 
 Le script enchaîne, dans l'ordre :
 
-1. pré-contrôles sans contact : lecture des deux DLL locales, md5 de la
-   référence (`c36ba73b…` exigé), refus si la DLL passée **est** la
-   référence ; présence `smbclient`/`curl`/`python3` ; auth SMB temporaire.
+1. pré-contrôles sans contact : md5/taille de la référence durable
+   (`c36ba73b…` exigés), refus si la candidate **est** la référence ;
+   md5 attendu de la candidate (calculé sur la DLL locale, ou fourni avec
+   le lien signé) ; présence `smbclient`/`curl`/`python3` ; auth SMB directe
+   (`/root/.xbox-smb`, aucun fichier créé).
 2. verrou `flock -n` (fd 9) sur `console.lock` + CSRF portail ; refus si un
    `Grove.exe` étranger tourne ; arrêt du seul `unif` s'il traîne.
-3. porte d'entrée : relecture SMB du partage, possession `c36ba73b…`
-   exigée (sinon : restauration manuelle d'abord, aucune mesure).
-4. déploiement de la DLL chunk150 (`put` SMB) + md5 relu sur le partage
-   (`share-md5.txt`) ; aucune tolérance : md5/taille ≠ attendus ⇒ abort.
+3. porte d'entrée : relecture **en flux** du partage
+   (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale), possession
+   `c36ba73b…` exigée (sinon : restauration manuelle d'abord, aucune mesure).
+4. déploiement de la DLL chunk150 par lien signé + pipe
+   (`curl -fsL <lien> | smbclient … -c "put /dev/stdin ps3base_uwp.dll"`) +
+   md5 relu en flux (`share-md5.txt`) ; aucune tolérance : md5 ≠ attendu
+   ⇒ abort + restauration.
 5. `fps_overlay=3`, sentinelle `chunk150` (vide), sentinelle `ledger`
    (vide, optionnelle), `vpad.txt` `ly-@0.20:62` — chaque fichier déposé
    **et relu** avant lancement.
