@@ -43,9 +43,11 @@ int replay_capture(const char* path);
 /* Backend stage counters, in microseconds (sums since start). Layout:
  *   [0] draw total  [1] pre-target  [2] bind_for  [3] uniforms
  *   [4] units       [5] upload      [6] cache key  [7] set
- *   [8] present     [9] draws
+ *   [8] present     [9] draws       [10] bg create us
+ *   [11] bg entries total  [12] bg entry draws  [13] layouts created
+ *   [14] layout entries created
  * Used by the replay to report a per-stage breakdown. */
-void replay_counters(uint64_t out[10]);
+void replay_counters(uint64_t out[15]);
 
 }  // namespace wgpu
 }  // namespace gpu
