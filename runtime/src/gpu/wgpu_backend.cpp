@@ -46,15 +46,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <deque>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <vector>
 #include <chrono>
-#include <cstddef>
 #include <cstring>
-#include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
@@ -1137,12 +1139,6 @@ void end_pass() {
 std::vector<Device::PipeKey> g_pipeplan;
 bool g_pipeplan_dirty = false;
 
-/* The shader directory is created by shader_compiler.cpp (glslang) and by the
- * Vulkan pipeline-cache saver, never by this backend before now: on a first
- * run or a clean LocalState, `shader_cache/` may not exist when the first
- * pipeline is created, and the old `fopen(".../wgpu-pipeplan.tmp", "wb")`
- * returned null with no log -- the plan stayed at 0 keys forever and nobody
- * could tell why. Create it here, and LOG the failure. */
 void pipeplan_ensure_dir() {
     static bool done = false;
     if (done) return;
@@ -1264,18 +1260,6 @@ void pipeplan_save() {
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 
-/* Persistent SPIR-V words by PROGRAM hash (the PipeKey half), so the
- * pre-creation pass can create modules and pipelines at device init WITHOUT
- * any draw -- which is the whole point: the spikes are the first-use creations
- * on the RSX thread (median 139-144 ms, max ~700 ms; 59/61 shader dumps within
- * +-1.5 s of a >=100 ms draw). The shader_compiler cache is keyed by GLSL
- * source, not by program hash, so it cannot be looked up from a PipeKey alone;
- * these words are the in-draw `spirv_wgpu` vectors, persisted once per program.
- *
- * File format: "PPW1", u32 count, then per entry: char stage ('V'/'F'),
- * u64 program hash, u32 word count, u32 words. Recorded at first use inside
- * pipeline_for (bounded to the draws already existing), never rewritten.
- * Failure to open/write is LOGGED, never silent. */
 bool precreate_enabled() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_PRECREATE");
@@ -1368,6 +1352,140 @@ bool precreate_append_words(char stage, uint64_t hash, const uint32_t* words, si
     if (!ok) LOG_WARN("wgpu", "precreate: words append failed for %016llx", (unsigned long long)hash);
     return ok;
 }
+
+/* ASYNCPIPE (V9): wgpuDeviceCreateRenderPipelineAsync existe en wgpu-native
+ * v29 (webgpu.h:6313, symbole exporte) ; l'attente passe par
+ * wgpuInstanceProcessEvents, seul mecanisme qui fonctionne ici
+ * (wgpuInstanceWaitAny panique, mesure dans poll_until ci-dessus).
+ * Un pipeline manquant est lance en async ; en attendant, le draw courant
+ * retombe sur le dernier pipeline compatible (memes formats, topologie,
+ * entrees vertex) ou est saute comme avant. Kill-switch :
+ * PS3BASE_ASYNC_PIPE=0 restaure la creation synchrone. La recolte se fait
+ * en tete de pipeline_for, sur le thread RSX, donc aucun etat partage
+ * hors du callback (qui ne touche que son entree, celee).
+ *
+ * Revision bornée (asyncpipe-posix) : la file est borne a
+ * kAsyncPipeMax, chaque entree est allouee une fois (unique_ptr) pour
+ * que le pointeur userdata reste stable jusqu'au callback -- un
+ * erase sur deque<AsyncPipe> deplace les objets et invaliderait les
+ * pointeurs des creations encore en attente. File pleine -> repli
+ * synchrone immediat (jamais de blocage RSX a attendre une place, ni
+ * de draw force a sauter alors qu'une creation sync le servirait).
+ * Compteurs publies par la ligne periodique "asyncpipe: created_async=N
+ * created_sync=N queue=N" : created_async = creations async recoltees
+ * avec succes, created_sync = replis synchrones (file pleine ou
+ * kill-switch), queue = creations async en attente a l'instant du log.
+ * Note honnete : wgpu-native peut executer la creation dans l'appel
+ * meme ou au prochain ProcessEvents, sur le thread appelant (voir
+ * VARIANT-ASYNCPIPE-POSIX.md) ; le gain mesure est "139 ms pages sur
+ * une autre file d'attente", pas une preuve de thread worker dedie. */
+struct AsyncPipe {
+    Device::PipeKey key{};
+    std::atomic<bool> done{false};
+    std::atomic<bool> ok{false};
+    WGPURenderPipeline pipe = nullptr;
+    std::chrono::steady_clock::time_point t0{};
+};
+static constexpr size_t kAsyncPipeMax = 16;
+static bool async_pipe_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_ASYNC_PIPE");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+static std::deque<std::unique_ptr<AsyncPipe>> g_async_pipes;
+static std::atomic<uint64_t> g_asyncpipe_created_async{0};
+static std::atomic<uint64_t> g_asyncpipe_created_sync{0};
+/* PRECREATE-WALK: pendant les passes de chargement (init, aucun draw en
+ * vol), pipeline_for cree en synchrone meme si PS3BASE_ASYNC_PIPE est
+ * actif : sinon les 105 cles listees partiraient en file async (borne
+ * 16), resteraient absentes de g.pipelines et compteraient "missed"
+ * alors qu'elles sont lancees. Le filet async reste le chemin des draws
+ * a la demande (cles non listees, sans mots, ou au-dela du budget) ;
+ * les creations de la passe de chargement ne comptent ni async ni sync
+ * (elles sont comptees par created= de precreate-walk). */
+static thread_local bool g_precreate_load_sync = false;
+bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
+static void on_pipe_async(WGPUCreatePipelineAsyncStatus st, WGPURenderPipeline p,
+                          WGPUStringView, void* u1, void*) {
+    auto* a = static_cast<AsyncPipe*>(u1);
+    if (!a) return;
+    a->pipe = p;
+    a->ok.store(st == WGPUCreatePipelineAsyncStatus_Success && p != nullptr,
+                std::memory_order_release);
+    a->done.store(true, std::memory_order_release);
+}
+static void asyncpipe_log_counters() {
+    static std::atomic<uint64_t> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) < 500)
+        LOG_INFO("wgpu", "asyncpipe: created_async=%llu created_sync=%llu queue=%zu",
+                 (unsigned long long)g_asyncpipe_created_async.load(std::memory_order_relaxed),
+                 (unsigned long long)g_asyncpipe_created_sync.load(std::memory_order_relaxed),
+                 g_async_pipes.size());
+}
+static void async_pipes_harvest() {
+    if (g_async_pipes.empty()) return;
+    wgpuInstanceProcessEvents(g.instance);
+    for (size_t i = 0; i < g_async_pipes.size();) {
+        AsyncPipe& a = *g_async_pipes[i];
+        if (!a.done.load(std::memory_order_acquire)) { ++i; continue; }
+        const double ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - a.t0).count();
+        WGPURenderPipeline p = a.pipe;
+        Device::PipeKey k = a.key;
+        const bool ok = a.ok.load(std::memory_order_acquire);
+        /* Erase avant tout acces au cache : les autres entrees sont des
+         * unique_ptr, leurs adresses ne bougent pas. */
+        g_async_pipes.erase(g_async_pipes.begin() + i);
+        if (ok && p) {
+            g.pipelines[k] = p;
+            g_pipe_created.fetch_add(1, std::memory_order_relaxed);
+            gpu::overlay::stats::pipeline_created();
+            pipeplan_add(k);
+            precreate_planned(k.vs, k.fs);
+            s.pipelines++;
+            g_asyncpipe_created_async.fetch_add(1, std::memory_order_relaxed);
+            if (ms > slow_create_ms()) {
+                static std::atomic<uint32_t> n{0};
+                if (n.fetch_add(1, std::memory_order_relaxed) < 16)
+                    LOG_WARN("wgpu", "ASYNCPIPE done vp %016llx fp %016llx %.1f ms (off RSX)",
+                             (unsigned long long)k.vs, (unsigned long long)k.fs, ms);
+            }
+        } else {
+            s.skipped++;
+            static uint32_t n{0};
+            if (n++ < 5) LOG_WARN("wgpu", "ASYNCPIPE failed vp %016llx fp %016llx",
+                                  (unsigned long long)k.vs, (unsigned long long)k.fs);
+        }
+    }
+    asyncpipe_log_counters();
+}
+/* A l'arret : ne pas laisser un callback ecrire dans une entree liberee
+ * apres le clear du cache. Les creations encore en attente sont
+ * recoltees/releasees ici, une fois, avant que shutdown() ne libere
+ * les pipelines caches. */
+static void async_pipes_drain_at_shutdown() {
+    if (g_async_pipes.empty()) return;
+    wgpuInstanceProcessEvents(g.instance);
+    for (auto& up : g_async_pipes) {
+        if (up && up->pipe) wgpuRenderPipelineRelease(up->pipe);
+    }
+    g_async_pipes.clear();
+}
+/* Dernier pipeline deja cree, utilisable pour ce draw en attendant l'async :
+ * memes formats de cible, meme topologie, memes entrees vertex. Le reste
+ * (blend, profondeur, cull...) peut differer : c'est le repli vise -- un
+ * draw un peu faux vaut mieux qu'un draw saute, et il ne change pas
+ * l'ordre des draws. Null -> le draw est saute comme en synchrone. */
+static WGPURenderPipeline async_fallback(const Device::PipeKey& want) {
+    if (!g.pipe_memo) return nullptr;
+    const Device::PipeKey& m = g.pipe_memo_key;
+    if (m.color_format != want.color_format || m.depth_format != want.depth_format ||
+        m.topology != want.topology || m.inputs != want.inputs)
+        return nullptr;
+    return g.pipe_memo;
+}
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 /* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
  * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
@@ -1441,6 +1559,225 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     return made != 0;
 }
 
+/* PRECREATE-WALK embedded extended list (generated, do not hand-edit).
+ *
+ * Source: PIPELINE-TIMING (94ff3931) corpus = 9 Xbox journals under
+ * xbox-proof/sessions/** (timeline + flipdecouple-B excluded):
+ * final-bind (vp,fp) pairs seen in the walk window (t >= last 'vpad file: ly-')
+ * in >=8/9 files (33 pairs), union SLOWCREATE (vp,fp) pairs seen in >=8/9
+ * files (14 pairs, boot-capped at 16/file) -> 40 listed pairs.
+ * The walk 'shader dumped' hashes (6 in 9/9 files, 1 in 7/9) are FNV-1a over
+ * the SPIR-V WORDS (module_from_spirv), not program hashes: they cannot key a
+ * PipeKey. The 4 walk pairs with no local state record (1123da4b/f2884791,
+ * 9063f7fe/c95ffdfa, 97b8c6b8/88f36af8, 9e362530/c95ffdfa) stay on-demand/async.
+ * Full states: for each listed pair, every distinct full PipeKey recorded in
+ * the local pipeplan (perf-units-mirror2 shader_cache/wgpu-pipeplan.bin,
+ * md5 7efa4e22eeb3bfd642b0de6849a26bc2, 156 records, field-dedup -> 156 keys),
+ * i.e. 105 complete keys over 36/40 listed pairs (81 local pairs total).
+ * Field order = Device::PipeKey (wgpu_backend.cpp): vs,fs (+14 u32 state,
+ * depth_bias i32, depth_bias_slope f32, cw, inputs). Tail padding excluded
+ * (canonical keys; the precreate field-equality fix is applied too).
+ * Covers: GTA BLES02219 walk states replayable from persisted SPIR-V words.
+ * Does NOT cover: states never persisted locally, new programs/words, a
+ * first-ever run (no words file -> all listed keys count as missed and
+ * fall to the async/sync net), other titles, format variants beyond the
+ * recorded pass (color 27 / depth 47 in every recorded key). Regenerate
+ * by re-running the extraction documented in
+ * docs/perf/VARIANT-PRECREATE-WALK.md; never edit by hand. */
+static const Device::PipeKey kPrecreateWalkList[] = {
+    {0xa3eca6425d1d8345ull, 0x2b5e76a250d9a35aull, 27, 47, 2, 1, 0, 2, 1, 1, 2, 1, 1, 15, 0, 0, 2, 0, 0.0, 0, 1},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 1, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 4, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 9},
+    {0x1123da4b4ae7dbe3ull, 0x0f2884791d39b17bull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 1, 8, 1, 1, 8, 1, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 1, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0x1123da4b4ae7dbe3ull, 0x0f2884791d39b17bull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0xef4b650b501ed828ull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 131},
+    {0x1803b8cd596e55ebull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 4, 0, 0.0, 0, 131},
+    {0x76c7dd068b4123cfull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 265},
+    {0x56fa4bc1c5c5b72dull, 0x54e77ed360e47c38ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 9},
+    {0x9e3625306bd4c35cull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 1, 4, 1, 1, 4, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 2, 2, 1, 2, 2, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 2, 1, 1, 2, 1, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0x9e3625306bd4c35cull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xf332493a5b4f45d7ull, 0x54e77ed360e47c38ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 25},
+    {0x9e3625306bd4c35cull, 0x0c95ffdfa4252423ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xf374af5296efeb91ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xf8d2408716ee91ffull, 0x70ce681246e59ec5ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 391},
+    {0x9e3625306bd4c35cull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x7ad5bdc17d179152ull, 0xe2b074e37e5040f3ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 391},
+    {0xc4de2e7c3dd37c3eull, 0xe615d30d9e0a676bull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0x42a3764e6f475c6cull, 0xdb1a7a3f9b76e2b9ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 0, 0, 4, 0, 0.0, 0, 257},
+    {0x42a3764e6f475c6cull, 0x9db5d20f92f6796cull, 27, 47, 2, 1, 0, 2, 2, 1, 2, 2, 1, 15, 0, 0, 4, 0, 0.0, 0, 257},
+    {0x1803b8cd596e55ebull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 131},
+    {0xef4b650b501ed828ull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 4, 0, 0.0, 0, 131},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 2, 1, 1, 2, 1, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0xef4b650b501ed828ull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 0, 4, 0, 0.0, 0, 131},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 2, 2, 1, 2, 2, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0x9e3625306bd4c35cull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 0, 2, 2, 1, 2, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xe1ac759ac890b422ull, 27, 47, 2, 3, 0, 2, 2, 1, 2, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xe1ac759ac890b422ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xff068cb90a5d7c2cull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0x0c95ffdfa4252423ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xf357d0d1d5098cf8ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xf357d0d1d5098cf8ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xe1ac759ac890b422ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xcffbefc0c96f9ae1ull, 0x109629190efbc52eull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xf374af5296efeb91ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xcffbefc0c96f9ae1ull, 0xd3fc8c26ea160726ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xcffbefc0c96f9ae1ull, 0x109629190efbc52eull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 3, 1, 2, 2, 1, 2, 2, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 8, 0, 0.0, 0, 9},
+    {0x25c3203e54f90703ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x25c3203e54f90703ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x25c3203e54f90703ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x25c3203e54f90703ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x147eb74f419684edull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 8, 1, 1, 8, 1, 1, 15, 1, 0, 4, 0, 0.0, 0, 1},
+    {0x9063f7fec5b89564ull, 0xf374af5296efeb91ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9063f7fec5b89564ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9e3625306bd4c35cull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x147eb74f419684edull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 1},
+    {0xc0a032737754e2ccull, 0x54e77ed360e47c38ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 5},
+    {0xcffbefc0c96f9ae1ull, 0xce6c610683c0e1a7ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9063f7fec5b89564ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0xcffbefc0c96f9ae1ull, 0xce6c610683c0e1a7ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xc4de2e7c3dd37c3eull, 0xe615d30d9e0a676bull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0x42a3764e6f475c6cull, 0x9db5d20f92f6796cull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 0, 0, 4, 0, 0.0, 0, 257},
+    {0x3f296d4c9428962eull, 0xf374af5296efeb91ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 265},
+    {0x7ad5bdc17d179152ull, 0xe2b074e37e5040f3ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 391},
+    {0x9063f7fec5b89564ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x80ccf56046907ef0ull, 0x47c01c48f0a8ed8full, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0xcffbefc0c96f9ae1ull, 0x109629190efbc52eull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xcffbefc0c96f9ae1ull, 0x5ef98151620da82aull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xff068cb90a5d7c2cull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x25c3203e54f90703ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0xf8d2408716ee91ffull, 0x70ce681246e59ec5ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 391},
+    {0x80ccf56046907ef0ull, 0x3391a2482c68eecbull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9063f7fec5b89564ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x80ccf56046907ef0ull, 0x4fa4e8d5e845f2dbull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9e3625306bd4c35cull, 0xf357d0d1d5098cf8ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 281},
+    {0xcccafd2c2c6654cbull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 265},
+    {0xcccafd2c2c6654cbull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 265},
+    {0x25c3203e54f90703ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xe1ac759ac890b422ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 4, 0, 0.0, 0, 281},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 5, 2, 1, 5, 2, 1, 15, 1, 0, 4, 0, 0.0, 0, 265},
+    {0x9e3625306bd4c35cull, 0xf374af5296efeb91ull, 27, 47, 2, 3, 1, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9e3625306bd4c35cull, 0xe1ac759ac890b422ull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9063f7fec5b89564ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9e3625306bd4c35cull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+    {0x9063f7fec5b89564ull, 0xf374af5296efeb91ull, 27, 47, 2, 3, 1, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9063f7fec5b89564ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0xc0a032737754e2ccull, 0x54e77ed360e47c38ull, 27, 47, 2, 3, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 5},
+    {0x9063f7fec5b89564ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0xc0a032737754e2ccull, 0x54e77ed360e47c38ull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 5},
+    {0x9063f7fec5b89564ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 3, 0, 5, 6, 1, 5, 6, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0x9063f7fec5b89564ull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0xc0a032737754e2ccull, 0x54e77ed360e47c38ull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 5},
+    {0xf8d2408716ee91ffull, 0x70ce681246e59ec5ull, 27, 47, 2, 3, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 391},
+    {0x9063f7fec5b89564ull, 0xff068cb90a5d7c2cull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 261},
+    {0xc4de2e7c3dd37c3eull, 0xd962a5a2efcab5cdull, 27, 47, 2, 1, 1, 5, 2, 1, 5, 2, 1, 15, 1, 0, 8, 0, 0.0, 0, 9},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 5, 2, 1, 5, 2, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 2, 1, 1, 9, 2, 1, 9, 2, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0x1123da4b4ae7dbe3ull, 0x88f36af86d95d527ull, 27, 47, 1, 1, 1, 5, 6, 1, 5, 6, 1, 15, 1, 0, 8, 0, 0.0, 0, 265},
+    {0x9e3625306bd4c35cull, 0x5d631af8cd4cb5f2ull, 27, 47, 2, 1, 0, 5, 2, 1, 5, 2, 1, 15, 1, 1, 4, 0, 0.0, 0, 281},
+};
+
+/* PRECREATE-WALK counters, published as one line
+ *   "precreate-walk: listed=N created=N missed=N async=N sync=N"
+ * listed  = embedded keys examined at load (105, before any filter);
+ * created = listed keys whose pipeline exists after the load pass;
+ * missed  = listed keys left on-demand (no saved SPIR-V words, words
+ *           mismatch, or budget-deferred);
+ * async   = pipelines harvested from the async queue (filet, see
+ *           VARIANT-ASYNCPIPE-POSIX.md, same counters as g_asyncpipe_*);
+ * sync    = synchronous creations on the RSX draw path.
+ * Semantics: listed = created + missed at the end of the load pass;
+ * async+sync count every non-precreated creation the rest of the run. */
+static std::atomic<uint64_t> g_walk_listed{0};
+static std::atomic<uint64_t> g_walk_created{0};
+static std::atomic<uint64_t> g_walk_missed{0};
+static void precreate_walk_log_counters() {
+    LOG_INFO("wgpu", "precreate-walk: listed=%llu created=%llu missed=%llu async=%llu sync=%llu",
+             (unsigned long long)g_walk_listed.load(std::memory_order_relaxed),
+             (unsigned long long)g_walk_created.load(std::memory_order_relaxed),
+             (unsigned long long)g_walk_missed.load(std::memory_order_relaxed),
+             (unsigned long long)g_asyncpipe_created_async.load(std::memory_order_relaxed),
+             (unsigned long long)g_asyncpipe_created_sync.load(std::memory_order_relaxed));
+}
+void precreate_walk_at_load() {
+    if (!g.ready || !g.device || !g.pipe_layout) return;
+    if (!precreate_enabled()) { LOG_INFO("wgpu", "precreate-walk: disabled by PS3BASE_PRECREATE=0"); return; }
+    if (std::getenv("PS3BASE_WGPU_TRIVIAL_FS") || std::getenv("PS3BASE_WGPU_WGSL_VS")) {
+        LOG_INFO("wgpu", "precreate-walk: disabled (TRIVIAL_FS/WGSL_VS probe swaps modules)");
+        return;
+    }
+    pipeplan_load();
+    precreate_load_words();
+    const size_t n_listed = sizeof(kPrecreateWalkList) / sizeof(kPrecreateWalkList[0]);
+    g_walk_listed.store(n_listed, std::memory_order_relaxed);
+    static const double budget_ms = [] {
+        const char* e = std::getenv("PS3BASE_PRECREATE_WALK_BUDGET_MS");
+        return e ? std::atof(e) : 20000.0;
+    }();
+    const auto t0 = std::chrono::steady_clock::now();
+    static thread_local bool warming = false;
+    if (warming) return;
+    warming = true;
+    g_precreate_load_sync = true;
+    const uint64_t before_async = g_asyncpipe_created_async.load(std::memory_order_relaxed);
+    uint64_t made = 0, missed = 0;
+    for (size_t i = 0; i < n_listed; ++i) {
+        const Device::PipeKey p = kPrecreateWalkList[i];
+        if (g.pipelines.count(p)) { made++; continue; }
+        auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
+        if (vw == g_vs_words.end() || fw == g_fs_words.end() ||
+            vw->second.empty() || fw->second.empty()) { missed++; continue; }
+        if (made && std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count() >= budget_ms) {
+            missed++;
+            continue;
+        }
+        DrawInputs x{};
+        x.vp_hash = p.vs; x.fp_hash = p.fs;
+        x.vs_spirv = vw->second.data(); x.vs_words = vw->second.size();
+        x.fs_spirv = fw->second.data(); x.fs_words = fw->second.size();
+        x.color_format = p.color_format; x.depth_format = p.depth_format;
+        x.topology = p.topology; x.cull = p.cull; x.front_face_cw = p.cw != 0;
+        x.blend_enable = p.blend_enable;
+        x.sfactor = p.sfactor; x.dfactor = p.dfactor; x.equation = p.equation;
+        x.sfactor_alpha = p.sfactor_alpha; x.dfactor_alpha = p.dfactor_alpha;
+        x.equation_alpha = p.equation_alpha;
+        x.write_mask = p.write_mask;
+        x.depth_test = p.depth_test != 0; x.depth_write = p.depth_write != 0;
+        x.depth_compare = p.depth_compare;
+        x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
+        x.vertex_inputs = p.inputs;
+        const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
+        pipeline_for(x);
+        if (g_pipe_created.load(std::memory_order_relaxed) > before || g.pipelines.count(p)) made++;
+        else missed++;
+    }
+    g_precreate_load_sync = false;
+    warming = false;
+    (void)before_async;
+    g_walk_created.store(made, std::memory_order_relaxed);
+    g_walk_missed.store(missed, std::memory_order_relaxed);
+    /* The load pass is synchronous by construction (g_precreate_load_sync
+     * forces the sync path in pipeline_for): its creations are "created",
+     * never async/sync. The async net serves only on-demand draws. */
+    precreate_walk_log_counters();
+}
+
 /* Pre-creation pass at load: every plan key that is COMPLETE (both programs'
  * SPIR-V words known, from the words file or already seen) is created here,
  * BEFORE the first draw asks for it. A key is complete exactly when the plan
@@ -1481,6 +1818,7 @@ void precreate_at_load() {
         return e ? std::atof(e) : 2000.0;
     }();
     const auto t0 = std::chrono::steady_clock::now();
+    g_precreate_load_sync = true;
     size_t complete = 0, skipped_no_words = 0, deferred_budget = 0;
     uint64_t made = 0;
     for (const Device::PipeKey& p : plan) {
@@ -1515,6 +1853,7 @@ void precreate_at_load() {
         if (g_pipe_created.load(std::memory_order_relaxed) > before) { complete++; made++; }
         else if (g.pipelines.count(p)) complete++;
     }
+    g_precreate_load_sync = false;
     LOG_INFO("wgpu", "precreate: %llu pipelines created at load, %zu complete keys, %zu "
                      "skipped (no saved SPIR-V words; on demand), %zu deferred by budget "
                      "(%.0f ms; on demand)",
@@ -1524,8 +1863,7 @@ void precreate_at_load() {
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     /* Cache the SPIR-V words the first time this program is seen: the planned
      * pairs are created later from here, when pipeline_for is no longer in the
-     * call. First use also APPENDS the words to the persistent file (once per
-     * program per file lifetime), so the next run can pre-create at load. */
+     * call. */
     if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash)) {
         g_vs_words[in.vp_hash].assign(in.vs_spirv, in.vs_spirv + in.vs_words);
         if (precreate_enabled())
@@ -1536,6 +1874,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         if (precreate_enabled())
             precreate_append_words('F', in.fp_hash, in.fs_spirv, in.fs_words);
     }
+    if (async_pipe_on()) async_pipes_harvest();
 
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
@@ -1578,6 +1917,12 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the pipeline, or the draw is rejected.
      */
     k.inputs = in.vertex_inputs;
+    /* ASYNCPIPE: deja lance et pas encore recolte -> repli ou skip, sans
+     * relancer une deuxieme creation pour la meme cle. */
+    if (async_pipe_on()) {
+        for (const auto& up : g_async_pipes)
+            if (up && up->key == k) return async_fallback(k);
+    }
     if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 */
     auto it = g.pipelines.find(k);
     if (it != g.pipelines.end()) {
@@ -1915,6 +2260,32 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         std::getenv("PS3BASE_PROBE_GPU") && pipe_n.fetch_add(1, std::memory_order_relaxed) < 24;
     if (pipe_loud) { std::fprintf(stderr, "PROBE render_pipeline begin\n"); std::fflush(stderr); }
     const auto tp = std::chrono::steady_clock::now();
+    /* ASYNCPIPE: creation asynchrone, le descriptor est copie par wgpu.
+     * Le thread RSX ne bloque plus ; le pipeline entre au cache a la
+     * recolte (async_pipes_harvest). En attendant, repli compatible
+     * ou skip -- jamais un second lancement pour la meme cle.
+     * File pleine (kAsyncPipeMax en attente) -> repli synchrone
+     * immediat ci-dessous : on paie la creation sur ce draw plutot que
+     * de la laisser sans pipeline, et created_sync le compte. */
+    if (!g_precreate_load_sync && async_pipe_on() && g_async_pipes.size() < kAsyncPipeMax) {
+        auto up = std::make_unique<AsyncPipe>();
+        AsyncPipe* a = up.get();
+        a->key = k;
+        a->t0 = tp;
+        g_async_pipes.push_back(std::move(up));
+        WGPUCreateRenderPipelineAsyncCallbackInfo ci = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+        ci.mode = WGPUCallbackMode_AllowProcessEvents;
+        ci.callback = &on_pipe_async;
+        ci.userdata1 = a;
+        wgpuDeviceCreateRenderPipelineAsync(g.device, &rp, ci);
+        static std::atomic<uint32_t> nlaunch{0};
+        if (nlaunch.fetch_add(1, std::memory_order_relaxed) < 16)
+            LOG_INFO("wgpu", "ASYNCPIPE launched vp %016llx fp %016llx",
+                     (unsigned long long)k.vs, (unsigned long long)k.fs);
+        asyncpipe_log_counters();
+        return async_fallback(k);
+    }
+    if (!g_precreate_load_sync) g_asyncpipe_created_sync.fetch_add(1, std::memory_order_relaxed);  /* sync path (queue full or ASYNC_PIPE=0) */
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
     const double pipe_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
@@ -3500,15 +3871,12 @@ bool init(uint32_t width, uint32_t height) {
 
     g.ready = true;
     start_watchdog();
-    /* Pre-create every complete planned pipeline now, before the first draw:
-     * the device and pipe_layout exist, the plan and the saved SPIR-V words
-     * are on disk. Each key's state comes from the plan itself (formats,
-     * blend, depth, inputs), so no pass needs to be bound and nothing is
-     * guessed. Runs on the init caller (main.cpp:288 before guest code, or
-     * rsx_renderer.cpp:1695 at the renderer's init, before its first draw),
-     * never concurrently with a draw and never on a backend thread of its own.
-     * Bounded by PS3BASE_PRECREATE_BUDGET_MS (default 2000 ms); the rest stays
-     * on-demand. PS3BASE_PRECREATE=0 disables it; pipeline_for stays the path. */
+    /* PRECREATE-WALK: pre-create the embedded extended walk list now (device
+     * and pipe_layout exist, no draw in flight), then the planned keys. Both
+     * passes are bounded and fall back to the async/sync net in pipeline_for;
+     * see the counters line "precreate-walk: listed=N created=N missed=N
+     * async=N sync=N". Kill-switch: PS3BASE_PRECREATE=0. */
+    precreate_walk_at_load();
     precreate_at_load();
     /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
      * full-screen triangle. If the target becomes non-black, the pipeline and
@@ -5295,6 +5663,12 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
+    /* PRECREATE-WALK: publish the counters at the frame boundary so a walk
+     * session shows async/sync growth without a device call. Throttled to
+     * every 900 ticks (same cadence as pipecache_disk_tick); the load-pass
+     * line above carries listed/created/missed. */
+    static uint64_t walk_ticks = 0;
+    if (++walk_ticks % 900 == 0) precreate_walk_log_counters();
 }
 
 void present_frame() {
@@ -5990,6 +6364,7 @@ void shutdown() {
     g.depth_view = nullptr;
     g_targets.clear();
     g_target_index.clear();  /* 0.8.202.0 */
+    async_pipes_drain_at_shutdown();  /* ASYNCPIPE: aucun callback apres le clear */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
     g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
