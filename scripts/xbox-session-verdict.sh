@@ -16,8 +16,9 @@
 #      --json/--markdown par manche (résidu ≤5 ms, frames manquantes = refus) ;
 #   b) frames_report.py <dir>/frames.bin --json/--markdown par manche
 #      (histogramme ≤33,4 / 33,4–50 / ≥50 ms, draw p50/p99/max) ;
-#   c) xbox_ab_crosscheck.py --paired REF/log CAND/log --out crosscheck.json
-#      (fps pondéré, % 1/2/3 vb, erreurs) ;
+#   c) xbox_ab_crosscheck.py --paired REF/log CAND/log --match-draws $XV_MATCH_DRAWS
+#      (défaut 10 % ; sous-fenêtres 5 s appariées sur draws/flip, verdict et
+#      seuils fps sur les paires retenues ; 0 paire = invalide bloquant) ;
 #   d) croisements en Python embarqué : médianes flip_wait/overlap/
 #      serialisation (CSV), SLOWCREATE/shader dumped comptés dans la fenêtre
 #      de marche (dernière injection ly-, +at+5 s .. +at+for s), série
@@ -25,7 +26,8 @@
 #
 # VERDICT
 #   invalide : build-id identiques, résidu >5 ms, frames manquantes, --check KO,
-#              CSV illisible, log absent d'un côté, fps indéterminable.
+#              CSV illisible, log absent d'un côté, fps indéterminable,
+#              aucune paire appariée draws/flip ≤ XV_MATCH_DRAWS (défaut 10 %).
 #   rejete   : DEVICE LOST/erreurs en fenêtre, fps dégradé (≤-2 %), régression
 #              3 vb (>+10 pts), shader_dumped/SLOWCREATE en marche,
 #              pipelines(created) non plat en marche, aucun progrès ≥50 ms.
@@ -137,9 +139,10 @@ run_side ref "$REF" ref
 run_side cand "$CAND" cand
 
 CC_RC=2
+MATCH_DRAWS="${XV_MATCH_DRAWS:-10}"
 if [ -s "$REF/ps3base.log" ] && [ -s "$CAND/ps3base.log" ]; then
     python3 "$CC_TOOL" --paired "$REF/ps3base.log" "$CAND/ps3base.log" \
-        --bootstrap "$BOOT_N" \
+        --bootstrap "$BOOT_N" --match-draws "$MATCH_DRAWS" \
         --out "$OUTDIR/crosscheck.json" --json \
         >"$OUTDIR/crosscheck.stdout.json" 2>"$OUTDIR/crosscheck.err"
     CC_RC=$?
@@ -340,6 +343,13 @@ elif not bid_r or not bid_c:
 fps_r = ((cc.get("a") or {}).get("fps") or {}).get("weighted")
 fps_c = ((cc.get("b") or {}).get("fps") or {}).get("weighted")
 fps_pct = ((cc.get("delta") or {}).get("fps_weighted_pct"))
+_m = cc.get("match_draws") or {}
+if _m.get("enabled"):
+    fps_r, fps_c, fps_pct = _m.get("fps_a"), _m.get("fps_b"), _m.get("fps_pct")
+if _m.get("enabled") and (_m.get("pairs_n") or 0) == 0:
+    INVALID.append("aucune paire appariee draws/flip <= %s %% — invalide "
+                   "(%s x %s sous-fenetres)"
+                   % (_m.get("pct"), _m.get("a_chunks_n"), _m.get("chunk_s")))
 pct3_r = ((cc.get("a") or {}).get("vblanks") or {}).get("pct_3vb")
 pct3_c = ((cc.get("b") or {}).get("vblanks") or {}).get("pct_3vb")
 if rc["cc"] not in (0,) and fps_r is None and fps_c is None:
@@ -427,7 +437,18 @@ out = {
              "build_id": bid_c, "log": cand["log"]},
     "crosscheck": {"fps_ref": fps_r, "fps_cand": fps_c, "fps_pct": fps_pct,
                    "pct_3vb_ref": pct3_r, "pct_3vb_cand": pct3_c,
-                   "verdict_crosscheck": cc.get("verdict_crosscheck")},
+                   "verdict_crosscheck": cc.get("verdict_crosscheck"),
+                   "verdict_raw": cc.get("verdict_raw"),
+                   "match_draws": {"enabled": bool(_m.get("enabled")),
+                                    "pct": _m.get("pct"), "chunk_s": _m.get("chunk_s"),
+                                    "pairs_n": _m.get("pairs_n"),
+                                    "a_chunks_n": _m.get("a_chunks_n"),
+                                    "b_chunks_n": _m.get("b_chunks_n"),
+                                    "coverage_pct": _m.get("coverage_pct"),
+                                    "fps_a": _m.get("fps_a"), "fps_b": _m.get("fps_b"),
+                                    "fps_pct": _m.get("fps_pct"),
+                                    "verdict_matched": _m.get("verdict_matched"),
+                                    "pairs": _m.get("pairs")}},
     "tools": {"frametimeline_report": ft_tool, "frames_report": fr_tool,
               "xbox_ab_crosscheck": cc_tool},
     "rc": rc,
@@ -473,8 +494,13 @@ lines += ["", "## Histogrammes (images)", "",
                                         fmt(cand["medians"]["overlap_median_ms"]),
                                         fmt(cand["medians"]["serialisation_median_ms"])),
           "", "## Crosscheck log (fps / vblanks)", "",
-          "- fps ref=%s cand=%s delta=%s %%" % (fmt(fps_r, 3), fmt(fps_c, 3),
-                                                fmt(fps_pct, 2)),
+          "- fps ref=%s cand=%s delta=%s %% (apparié draws/flip <= %s %%, %s paires, "
+          "couverture %s %% / %s %%)"
+          % (fmt(fps_r, 3), fmt(fps_c, 3), fmt(fps_pct, 2),
+             _m.get("pct") if _m.get("pct") is not None else "n/a",
+             _m.get("pairs_n") if _m.get("pairs_n") is not None else "n/a",
+             fmt((_m.get("coverage_pct") or {}).get("a"), 1),
+             fmt((_m.get("coverage_pct") or {}).get("b"), 1)),
           "- %% 3 vb ref=%s cand=%s" % (fmt(pct3_r, 1), fmt(pct3_c, 1)),
           "- build-id ref=%s cand=%s" % (bid_r or "n/a", bid_c or "n/a"),
           "", "## Croisements log (fenetre de marche)", ""]

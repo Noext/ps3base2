@@ -23,6 +23,27 @@ drawprof2 avec leurs poids), 1000 itérations (`--bootstrap N`), IC
 percentile 2,5–97,5 de `stat(B) − stat(A)` ; fps recalculé par compteur sur
 la même durée effective.
 
+## Appariement draws/flip (`--match-draws PCT`, défaut 10)
+
+Les fenêtres brutes A/B peuvent différer en charge (`draws/flip`) — ex.
+V10 : ratio 0,880 (−12 %), rejeté comme incomparable — ce qui rend le
+gain fps ambigu. Par défaut, la fenêtre effective est découpée en
+sous-fenêtres pleines de 5 s (`--match-chunk-s`), flips/draws par
+interpolation linéaire des compteurs cumulatifs (drawprof2, sinon
+`counters:`), et les sous-fenêtres sont appariées par couplage biparti
+maximum (Kuhn) sous contrainte `|draws/flip B − A| ≤ PCT % · draws/flip A`
+(préférence à l voisin temporel). Le verdict, les deltas fps et la
+couverture sont ceux des **paires retenues** (`verdict_matched`,
+`match_draws` en JSON ; brut conservé en `verdict_raw`/`*_raw`). Aucune
+paire ⇒ verdict `invalide` bloquant. `--match-draws 0` désactive.
+
+Vérifié (lecture seule, aucun run) : V10/precreate-session — brut
++4,17 % (adopte) → apparié **−0,36 % (neutre)**, 10/11 paires,
+couverture 87,7 % des deux côtés ; session-precreate1711b — 8 paires,
+71–72 %, −14,5 % apparié (brut −15,6 %) ; bindlayout-session — 11 paires,
+96,5 %, −0,49 % apparié (brut −4,35 %) ; synthétiques — +10,00 % apparié
+sur charge identique, `invalide` sur charge ×3 sans paire.
+
 ## Limites
 
 - Les flips agrégés (~60 trames/ligne sur les logs Xbox) donnent des
@@ -71,9 +92,12 @@ la même durée effective.
 ```sh
 cd <worktree perf-final>
 python3 tools/xbox_ab_crosscheck.py --paired A/ps3base.log B/ps3base.log \
-    --markdown --out crosscheck.json
+    --match-draws 10 --markdown --out crosscheck.json
 python3 tools/xbox_ab_crosscheck.py B/ps3base.log --json   # log unique
 ```
+
+`scripts/xbox-session-verdict.sh` passe `--match-draws ${XV_MATCH_DRAWS:-10}`
+par défaut et fait remonter l'invalidité (0 paire) dans son verdict.
 
 Comparer `verdict_crosscheck` à `verdict.json` de `xbox-metrics.py` :
 accord ⇒ verdict robuste ; désaccord ⇒ relire les écarts ci-dessus

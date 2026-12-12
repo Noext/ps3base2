@@ -28,9 +28,19 @@ Method (independent choices, all documented in docs/perf/XBOX-CROSSCHECK.md):
   takes an unweighted median over emitted lines.
 * slowframes: counted *as emitted* (no cross-source de-duplication).
 * Errors: DEVICE LOST, crash/assert/segfault markers, in-window only.
+* Matched sub-windows (``--match-draws PCT``, default 10): the effective
+  walk window is cut into full sub-windows (``--match-chunk-s``, default
+  5 s); per chunk, flips/draws come from linear interpolation of the
+  cumulative counters (drawprof2, else ``counters:`` draws).  A/B chunks
+  are paired by maximum bipartite matching on
+  ``|draws/flip(B) - draws/flip(A)| <= PCT % * draws/flip(A)`` (adjacency
+  ordered by temporal proximity).  Headline verdict, deltas and coverage
+  are then computed on the retained pairs only (raw-window numbers are
+  kept as ``*_raw``); zero retained pairs => verdict ``invalide``
+  (blocking).  ``--match-draws 0`` disables matching.
 
-Deliberate non-choices: no 5 s sub-windows, no buffer filtering, no
-freeze-ignore thresholds beyond the window, no dedupe.  Known consequence:
+Deliberate non-choices: no buffer filtering, no freeze-ignore
+thresholds beyond the window, no dedupe.  Known consequence:
 on aggregate-counter logs (``rsx: flip`` every ~60 frames) the interval
 p50/p95 are block averages, not per-frame intervals -- see the doc.
 
@@ -42,6 +52,7 @@ resampling flips/drawprof2 lines + re-deriving the counter rate for fps.
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as _dt
 import json
 import math
@@ -503,6 +514,178 @@ def bootstrap(a: dict, b: dict, stat: str, n_iter: int = 1000, seed: int = 20261
     return [round(quantile(s, 0.025), 4), round(quantile(s, 0.975), 4)], round(pb - pa, 4)
 
 
+def _interp(series, t):
+    """Linear interpolation of a cumulative (t, value) series at t."""
+    if not series:
+        return None
+    if t <= series[0][0]:
+        return float(series[0][1])
+    if t >= series[-1][0]:
+        return float(series[-1][1])
+    i = bisect.bisect_right([s[0] for s in series], t) - 1
+    t0, c0 = series[i]
+    t1, c1 = series[i + 1]
+    if t1 <= t0:
+        return float(c0)
+    return float(c0) + (float(c1) - float(c0)) * (t - t0) / (t1 - t0)
+
+
+def _chunks(lg: Log, start, end, chunk_s):
+    """Full sub-windows of chunk_s inside [start, end] with interpolated
+    flips/draws.  Returns (chunks, total_draws, total_flips, source) where
+    draws come from drawprof2 cumulative counters, falling back to the
+    ``counters: draws`` series."""
+    if start is None or end is None or chunk_s <= 0:
+        return [], 0.0, 0.0, "none"
+    flips = [(t, c) for t, c, *_ in lg.flips]
+    draws_series = [(t, cum) for t, _, _, cum in lg.drawprof2]
+    dsrc = "drawprof2"
+    if len(draws_series) < 2:
+        draws_series = [(t, d) for t, d, _ in lg.counters]
+        dsrc = "counters"
+    if len(flips) < 2 or len(draws_series) < 2:
+        return [], 0.0, 0.0, dsrc
+    total_d = _interp(draws_series, end) - _interp(draws_series, start)
+    total_f = _interp(flips, end) - _interp(flips, start)
+    n = int((end - start) / chunk_s)
+    out = []
+    for i in range(n):
+        t0, t1 = start + i * chunk_s, start + (i + 1) * chunk_s
+        df = _interp(flips, t1) - _interp(flips, t0)
+        dd = _interp(draws_series, t1) - _interp(draws_series, t0)
+        out.append(dict(index=i, t0=round(t0, 6), t1=round(t1, 6),
+                        duration_s=chunk_s, flips=round(df, 3),
+                        draws=round(dd, 3),
+                        fps=round(df / chunk_s, 4) if df > 0 else None,
+                        draws_per_flip=round(dd / df, 4) if df > 0 else None))
+    return out, round(total_d, 3), round(total_f, 3), dsrc
+
+
+def _max_matching(adj, n_b):
+    """Kuhn augmenting-path maximum bipartite matching.
+
+    adj[i] = list of B indices compatible with A chunk i (preference
+    order matters only for which maximal matching is found)."""
+    match_b = [-1] * n_b
+
+    def try_k(u, seen):
+        for v in adj[u]:
+            if seen[v]:
+                continue
+            seen[v] = True
+            if match_b[v] < 0 or try_k(match_b[v], seen):
+                match_b[v] = u
+                return True
+        return False
+
+    for u in range(len(adj)):
+        try_k(u, [False] * n_b)
+    pairs = [(u, v) for v, u in enumerate(match_b) if u >= 0]
+    return sorted(pairs)
+
+
+def match_draws(a: dict, b: dict, pct_draws, chunk_s=5.0, lg_a=None, lg_b=None):
+    """Pair A/B sub-windows whose draws/flip differ by <= pct (%), keeping
+    maximal coverage; aggregate fps weighted by sub-window duration.
+
+    Returns (matched_block_or_None, fps_a, fps_b) with fps_* None when no
+    pair survives.  ``a``/``b`` are analyse() dicts; ``lg_a``/``lg_b`` are
+    the full scanned Logs (preferred: interpolation across chunk edges
+    straddling flip lines), falling back to the windowed _raw series."""
+    if not pct_draws or pct_draws <= 0:
+        return None, None, None
+    def series_of(lg, res):
+        if lg is not None:
+            return lg
+        raw = res.get("_raw") or {}
+        fake = Log("")
+        fake.flips = list(raw.get("flips") or [])
+        fake.drawprof2 = list(raw.get("drawprof2") or [])
+        fake.counters = list(raw.get("counters") or [])
+        return fake
+    wa, wb = a["window"], b["window"]
+    ca, ta, fa, sa = _chunks(series_of(lg_a, a), wa["start_s"], wa["end_s"], chunk_s)
+    cb, tb, fb, sb = _chunks(series_of(lg_b, b), wb["start_s"], wb["end_s"], chunk_s)
+    adj = []
+    for x in ca:
+        row = []
+        if x["draws_per_flip"]:
+            for j, y in enumerate(cb):
+                if not y["draws_per_flip"]:
+                    continue
+                if abs(y["draws_per_flip"] - x["draws_per_flip"]) \
+                        <= pct_draws / 100.0 * x["draws_per_flip"]:
+                    row.append(j)
+            row.sort(key=lambda j: (abs(cb[j]["index"] - x["index"]),
+                                    abs(cb[j]["draws_per_flip"]
+                                        - x["draws_per_flip"])))
+        adj.append(row)
+    pairs = _max_matching(adj, len(cb)) if ca and cb else []
+    tot_a_dur = sum(ca[i]["duration_s"] for i, _ in pairs)
+    tot_b_dur = sum(cb[j]["duration_s"] for _, j in pairs)
+    cov_a = (100.0 * tot_a_dur / wa["duration_s"]) if wa["duration_s"] else None
+    cov_b = (100.0 * tot_b_dur / wb["duration_s"]) if wb["duration_s"] else None
+    block = {
+        "enabled": True, "pct": pct_draws, "chunk_s": chunk_s,
+        "draws_source": "%s/%s" % (sa, sb),
+        "a_chunks_n": len(ca), "b_chunks_n": len(cb),
+        "pairs_n": len(pairs),
+        "pairs": [{"a_index": i, "b_index": j,
+                   "a_t0_s": ca[i]["t0"], "a_t1_s": ca[i]["t1"],
+                   "b_t0_s": cb[j]["t0"], "b_t1_s": cb[j]["t1"],
+                   "a_draws_per_flip": ca[i]["draws_per_flip"],
+                   "b_draws_per_flip": cb[j]["draws_per_flip"],
+                   "draws_per_flip_delta_pct": round(
+                       100.0 * (cb[j]["draws_per_flip"] - ca[i]["draws_per_flip"])
+                       / ca[i]["draws_per_flip"], 3)
+                   if ca[i]["draws_per_flip"] and cb[j]["draws_per_flip"] else None,
+                   "a_fps": ca[i]["fps"], "b_fps": cb[j]["fps"]}
+                  for i, j in pairs],
+        "coverage_pct": {
+            "a": round(cov_a, 3) if cov_a is not None else None,
+            "b": round(cov_b, 3) if cov_b is not None else None,
+            "a_retained_s": round(tot_a_dur, 3),
+            "b_retained_s": round(tot_b_dur, 3),
+            "a_total_s": wa["duration_s"], "b_total_s": wb["duration_s"],
+        },
+        "a_chunks": ca, "b_chunks": cb,
+        "total": {
+            "a_draws": ta, "a_flips": fa,
+            "a_draws_per_flip": round(ta / fa, 4) if fa else None,
+            "b_draws": tb, "b_flips": fb,
+            "b_draws_per_flip": round(tb / fb, 4) if fb else None,
+        },
+    }
+    if not pairs:
+        block.update({"fps_a": None, "fps_b": None, "fps_pct": None,
+                      "verdict_matched": "invalide"})
+        return block, None, None
+    fa_p = sum(ca[i]["flips"] for i, _ in pairs)
+    fb_p = sum(cb[j]["flips"] for _, j in pairs)
+    fps_a = fa_p / tot_a_dur if tot_a_dur else None
+    fps_b = fb_p / tot_b_dur if tot_b_dur else None
+    fps_pct_v = pct(fps_a, fps_b)
+    if fps_pct_v is not None and fps_pct_v >= 2.0:
+        vm = "adopte"
+    elif fps_pct_v is not None and fps_pct_v <= -2.0:
+        vm = "rejete"
+    elif fps_pct_v is not None:
+        vm = "neutre"
+    else:
+        vm = "indetermine"
+    block.update({
+        "fps_a": round(fps_a, 4) if fps_a is not None else None,
+        "fps_b": round(fps_b, 4) if fps_b is not None else None,
+        "fps_pct": fps_pct_v, "verdict_matched": vm,
+        "mean_pct_fps": round(sum(100.0 * (cb[j]["fps"] - ca[i]["fps"])
+                                   / ca[i]["fps"]
+                                   for i, j in pairs
+                                   if ca[i]["fps"] and cb[j]["fps"] is not None)
+                              / len(pairs), 3) if pairs else None,
+    })
+    return block, block["fps_a"], block["fps_b"]
+
+
 def delta(a, b):
     if a is None or b is None:
         return None
@@ -515,7 +698,9 @@ def pct(a, b):
     return round(100.0 * (float(b) - float(a)) / float(a), 3)
 
 
-def compare(a: dict, b: dict, boot_n: int = 1000) -> dict:
+def compare(a: dict, b: dict, boot_n: int = 1000,
+            match_pct: float = 10.0, match_chunk_s: float = 5.0,
+            lg_a=None, lg_b=None) -> dict:
     warnings = []
     bid_a, bid_b = a.get("build_id"), b.get("build_id")
     if bid_a and bid_b and bid_a == bid_b:
@@ -529,13 +714,13 @@ def compare(a: dict, b: dict, boot_n: int = 1000) -> dict:
     da, db = a["window"]["duration_s"], b["window"]["duration_s"]
     if da and db and min(da, db) > 0:
         if abs(da - db) / min(da, db) > 0.20:
-            warnings.append("durees effectives divergentes >20 % (A=%.2f s, B=%.2f s)" % (da, db))
+            warnings.append("durees effectives divergentes >20 %% (A=%.2f s, B=%.2f s)" % (da, db))
     ca, cb = a["draws_counter"]["delta"], b["draws_counter"]["delta"]
     fa, fb = a["fps"]["flips_delta"], b["fps"]["flips_delta"]
     if ca and cb and fa and fb:
         ratio = (cb / fb) / (ca / fa)
         if abs(ratio - 1.0) > 0.10:
-            warnings.append("draws/flip divergent >10 % (ratio %.3f) — monde/trajet differents ?" % ratio)
+            warnings.append("draws/flip divergent >10 %% (ratio %.3f) — monde/trajet differents ?" % ratio)
     errs = a["errors"]["n"] + b["errors"]["n"]
     if errs:
         warnings.append("%d ligne(s) d'erreur/crash detectee(s) dans la fenetre" % errs)
@@ -555,14 +740,47 @@ def compare(a: dict, b: dict, boot_n: int = 1000) -> dict:
             b["fps"]["weighted"] if stat == "fps_weighted" else b["drawprof2"]["mirror_us"]["p50_w"]),
             "ci95": ci}
 
+    # Matched sub-windows (--match-draws): headline verdict/deltas are the
+    # paired ones; raw-window numbers are kept only as *_raw context.
+    matched, fps_a_m, fps_b_m = match_draws(a, b, match_pct, match_chunk_s, lg_a, lg_b)
+    matched_invalid = bool(matched and matched.get("pairs_n") == 0)
+    if matched_invalid:
+        warnings.append("aucune paire de sous-fenetres a draws/flip <= %s %% "
+                        "— verdict invalide (fenetres brutes non comparables)" % match_pct)
+    raw_verdict = None
+    if d_fps_w_pct is not None and d_fps_w_pct >= 2.0:
+        raw_verdict = "adopte"
+    elif d_fps_w_pct is not None and d_fps_w_pct <= -2.0:
+        raw_verdict = "rejete"
+    elif d_fps_w_pct is not None:
+        raw_verdict = "neutre"
+    if matched and matched.get("pairs_n"):
+        d_fps_w = delta(fps_a_m, fps_b_m)
+        d_fps_w_pct = pct(fps_a_m, fps_b_m)
+    elif matched_invalid:
+        d_fps_w, d_fps_w_pct = None, None
+
     # Cross-check verdict: same thresholds as the protocol (fps >= +2 % or
     # mirror drop) but applied to the *independent* weighted statistics.
+    # With matching enabled the fps above is the matched-pairs one.
     verdict = "indetermine"
     reasons = []
     if errs:
         verdict, reasons = "rejete", ["crash/erreur detecte (%d)" % errs]
     elif bid_a and bid_b and bid_a == bid_b:
         verdict, reasons = "invalide", ["build-ids identiques (%s)" % bid_a]
+    elif matched_invalid:
+        verdict, reasons = "invalide", [
+            "aucune paire appariee draws/flip <= %s %% (%d x %s s) — invalide"
+            % (match_pct, (matched or {}).get("a_chunks_n", 0), match_chunk_s)]
+    elif matched and matched.get("pairs_n"):
+        vm = matched.get("verdict_matched")
+        verdict = vm if vm in ("adopte", "rejete", "neutre") else "indetermine"
+        reasons = ["fps apparie A=%.3f B=%.3f (%+.2f %%, %d paires, "
+                   "couverture A=%.1f %% B=%.1f %%)"
+                   % (fps_a_m, fps_b_m, d_fps_w_pct, matched["pairs_n"],
+                      matched["coverage_pct"]["a"] or 0.0,
+                      matched["coverage_pct"]["b"] or 0.0)]
     elif d_fps_w_pct is not None and d_fps_w_pct >= 2.0:
         verdict, reasons = "adopte", ["fps pondere %+0.2f %% (>= +2 %%)" % d_fps_w_pct]
     elif d_fps_w_pct is not None and d_fps_w_pct <= -2.0:
@@ -575,14 +793,19 @@ def compare(a: dict, b: dict, boot_n: int = 1000) -> dict:
     return {
         "tool": "xbox_ab_crosscheck.py (analyseur independant, 2e methode)",
         "verdict_crosscheck": verdict,
+        "verdict_raw": raw_verdict,
+        "verdict_matched": (matched or {}).get("verdict_matched"),
         "reasons": reasons,
-        "comparable": not any("divergent" in w for w in warnings),
+        "comparable": (not matched_invalid) and not any("divergent" in w for w in warnings),
         "warnings": warnings,
+        "match_draws": matched,
         "delta": {
             "fps_weighted": d_fps_w, "fps_weighted_pct": d_fps_w_pct,
             "fps_median_interval": d_fps_med,
             "mirror_p50_w_us": d_mirror, "before_p50_w_us": d_before,
             "vblanks_per_flip_weighted": d_vb,
+            "fps_weighted_raw": delta(a["fps"]["weighted"], b["fps"]["weighted"]),
+            "fps_weighted_raw_pct": pct(a["fps"]["weighted"], b["fps"]["weighted"]),
         },
         "bootstrap95": boot,
         "a": {k: a[k] for k in ("build_id", "window", "fps", "flip_intervals_ms", "vblanks", "drawprof2", "ledger", "slowframes", "errors")},
@@ -645,6 +868,36 @@ def markdown(comp: dict, a_log: str, b_log: str) -> str:
         for w in comp["warnings"]:
             lines.append("- %s" % w)
         lines.append("")
+    m = comp.get("match_draws") or {}
+    if m.get("enabled"):
+        lines.append("### Sous-fenêtres appariées (draws/flip <= %s %%)" % m.get("pct"))
+        lines.append("")
+        lines.append("| | A | B |")
+        lines.append("|---|---:|---:|")
+        lines.append("| paires retenues | %s / %s sous-fenêtres | %s / %s sous-fenêtres |"
+                     % (m.get("pairs_n"), m.get("a_chunks_n"),
+                        m.get("pairs_n"), m.get("b_chunks_n")))
+        cov = m.get("coverage_pct") or {}
+        lines.append("| couverture | %.1f %% (%.1f/%.1f s) | %.1f %% (%.1f/%.1f s) |"
+                     % (cov.get("a") or 0.0, cov.get("a_retained_s") or 0.0,
+                        cov.get("a_total_s") or 0.0, cov.get("b") or 0.0,
+                        cov.get("b_retained_s") or 0.0, cov.get("b_total_s") or 0.0))
+        lines.append("| fps apparié (pondéré) | %s | %s |"
+                     % (fmt(m.get("fps_a"), 3), fmt(m.get("fps_b"), 3)))
+        lines.append("| verdict apparié | **%s** (brut : %s) | |"
+                     % (m.get("verdict_matched") or comp["verdict_crosscheck"],
+                        comp.get("verdict_raw") or "—"))
+        lines.append("")
+        if m.get("pairs"):
+            lines.append("| paire (A#→B#) | draws/flip A | draws/flip B | Δ % | fps A | fps B |")
+            lines.append("|---|---:|---:|---:|---:|---:|")
+            for p in m["pairs"]:
+                lines.append("| #%s→#%s | %s | %s | %s | %s | %s |"
+                             % (p["a_index"], p["b_index"],
+                                fmt(p["a_draws_per_flip"], 1), fmt(p["b_draws_per_flip"], 1),
+                                fmt(p["draws_per_flip_delta_pct"], 2),
+                                fmt(p["a_fps"], 2), fmt(p["b_fps"], 2)))
+            lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -684,12 +937,19 @@ def main(argv=None) -> int:
     ap.add_argument("--markdown", "--md", action="store_true", help="Markdown seul")
     ap.add_argument("--out", metavar="FICHIER", help="écrit aussi le JSON dans ce fichier")
     ap.add_argument("--bootstrap", type=int, default=1000, metavar="N", help="itérations bootstrap (défaut 1000)")
+    ap.add_argument("--match-draws", type=float, default=10.0, metavar="PCT",
+                    help="appariement sous-fenêtres draws/flip <= PCT %% (défaut 10 ; 0 = désactivé)")
+    ap.add_argument("--match-chunk-s", type=float, default=5.0, metavar="S",
+                    help="taille des sous-fenêtres en s (défaut 5)")
     args = ap.parse_args(argv)
 
     if args.paired:
         a_log, b_log = args.paired
-        ra, rb = analyse(scan(a_log)), analyse(scan(b_log))
-        comp = compare(ra, rb, boot_n=args.bootstrap)
+        lg_a, lg_b = scan(a_log), scan(b_log)
+        ra, rb = analyse(lg_a), analyse(lg_b)
+        comp = compare(ra, rb, boot_n=args.bootstrap,
+                       match_pct=args.match_draws, match_chunk_s=args.match_chunk_s,
+                       lg_a=lg_a, lg_b=lg_b)
         for res in (ra, rb):
             res.pop("_raw", None)
         comp["a_log"], comp["b_log"] = a_log, b_log
