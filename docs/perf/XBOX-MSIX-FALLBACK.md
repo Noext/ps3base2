@@ -1,0 +1,9 @@
+# Xbox — repli MSIX si SMB read-only
+
+**Paquet.** `local.privategrove.unif_0.1.0.0_x64__6w2t429x7kbpe`, Publisher `CN=PrivateGrove` (portail GET 200, 12/12). Manifeste loose sur `\\192.168.100.100\xbox-dev\gta-unif` (1270 o, lu en SMB) : `Grove.exe` 295424, `wgpu_native.dll` 6415872, `libstdc++-6.dll` 26390974, `libgcc_s_seh-1.dll` 954773, `libwinpthread-1.dll` 325114, `probe_mingw.dll` 217118, `Assets/icon.png` 555 ; loose ≈98 Mo. DLL B : `587b4646ac44bceacf97ffc9d9621b49`, 63689728 o (`artifacts/xbox/ps3base_uwp-bindlayout-clean-1435.dll`). LocalState actuel : 2387 Mio.
+
+**Procédure (prouvée, README Xbox §5.106/5.108).** Dans le bac `gta-xbox-win` : stage = copie du loose sans `ps3base_uwp-new.dll`, DLL B dedans, `Version 0.1.0.0→0.1.0.1` (ligne Identity seule), `makemsix pack` (venv pymsix) + `osslsigncode sign -certs gta.cer -key gta.key -h sha256`, contrôle `verify -CAfile gta.cer` et md5 après unzip. Portail : `GET …/packages` (cookie CSRF), `POST /api/app/packagemanager/certificate` (`file=@gta.cer`), `POST /api/app/packagemanager/package?package=<f>.msix` (`--http1.1 -H Expect:`, CSRF cookie+header), poll `GET /api/app/packagemanager/state`. Pas d'`/install` : l'endpoint réel est `package`.
+
+**Risques.** Même identité, version supérieure, même signataire = mise à jour, LocalState conservé ; désinstallation = perte des 2,4 Gio (§5.105). Rollback `c36ba73b…` : repackage en `0.1.0.2`, jamais de downgrade. MSIX ≈90 Mo, téléversement <1 min.
+
+**Verdict : GO conditionnel.** Gating : récupérer `gta.cer/gta.key` (absents ici ; défauts `/workspace` du bac ; signataire de `/root/refpkg/grove-0.3.2.0-signed.msix` = `CN=PrivateGrove`). Préparer B et rollback avant tout POST, app fermée. Sans ce certificat : NO-GO (nouveau certificat ⇒ désinstallation ⇒ wipe). Estimation : 20-30 min.
