@@ -44,10 +44,10 @@ void register_for_report(uint32_t id, const std::shared_ptr<EventQueue>& q) {
     g_report[id] = q;
 }
 
-int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e) {
+int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e, bool count_refused) {
     std::lock_guard lk(q->m);
     if (q->destroyed) return CELL_ESRCH;
-    if (q->events.size() >= q->size) { q->refused++; return CELL_EBUSY; }
+    if (q->events.size() >= q->size) { if (count_refused) q->refused++; return CELL_EBUSY; }
     q->events.push_back(e);
     q->delivered++;
     q->cv.notify_all();

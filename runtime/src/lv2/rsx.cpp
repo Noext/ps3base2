@@ -138,7 +138,14 @@ void send_event(uint64_t bits) {
     if (!(bits >> 32) && !(handlers & bits)) return;
     auto q = get<EventQueue>(g_rsx.queue_id);
     if (!q) return;
-    for (int i = 0; i < 100 && push_event(q, {(uint64_t(1) << 32) | g_rsx.port_id, 0, bits, 0}) == CELL_EBUSY; i++) host::sleep_ms(1);
+    const Event ev{(uint64_t(1) << 32) | g_rsx.port_id, 0, bits, 0};
+    for (int i = 0; i < 100; i++) {
+        /* Count a refusal only on the last attempt: the retries below are one
+         * event, and counting each EBUSY would report 100 lost events for a
+         * delivery that succeeded on the hundredth try. */
+        if (push_event(q, ev, i == 99) != CELL_EBUSY) break;
+        host::sleep_ms(1);
+    }
 }
 
 

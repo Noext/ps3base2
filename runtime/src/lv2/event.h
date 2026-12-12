@@ -60,7 +60,7 @@ inline int32_t event_tryreceive_check(int32_t size, uint32_t arr, uint32_t numbe
     return 0;
 }
 
-int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e);
+int64_t push_event(const std::shared_ptr<EventQueue>& q, const Event& e, bool count_refused = true);
 std::shared_ptr<EventQueue> queue_by_key(uint64_t key);
 
 /* Create an event queue under a global key, as sys_event_queue_create does

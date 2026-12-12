@@ -243,6 +243,7 @@ void status_dump() {
     stacks::dump();
     lv2::lwmutex_probe_report("status dump");
     lv2::syscall_error_report("status dump");
+    lv2::queue_counts_report("status dump");
     hle::unresolved_import_report("status dump");
     std::lock_guard lk(g_lock);
     for (auto& [id, t] : g_threads) {
