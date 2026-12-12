@@ -102,3 +102,27 @@ remplace. Discriminant : `PS3BASE_VTXCACHE=0`.
 Une session console unique avec `critpath` + `ledger` reste la seule mesure
 manquante (SPU et détail par appel) ; elle ne change pas le rendu et restaure
 `c36ba73b` (md5 `c36ba73bee…`, 69 076 418 o).
+
+### Sonde critpath (session unique)
+
+Une session console avec la DLL sonde (sonde `critpath` armée) donne les
+attentes PPU et les jobs SPU sur la même fenêtre de marche que le renderer.
+Tableau à compléter après la session — aucun chiffre n'y est inscrit avant
+mesure.
+
+| mesure | valeur |
+|---|---|
+| PPU — attente RenderQueue (ms/trame, % de la trame) | <<PPU>> |
+| PPU — usleep/flip (ms/trame, %) | <<PPU>> |
+| SPU — jobs busy (ms/trame, % / SPU-équivalents) | <<SPU>> |
+| Renderer — `draw()` (ms) / mirror (µs/draw) | <<FRAME>> |
+| Frame (ms/trame, fps) | <<FRAME>> |
+
+La part SPU peut dépasser 100 % : plusieurs SPU tournent en parallèle, le
+parseur l'exprime en SPU-équivalents.
+
+**Procédure.** Déployer la DLL sonde ; déposer la sentinelle
+`LocalState\critpath_on` pour armer l'enregistrement ; 60 s de marche ;
+récupérer `critpath.bin` ; parser avec `tools/critpath_parse.py` (branche
+`perf/critpath`) ; restaurer la DLL de référence `c36ba73b` et relire son
+md5 sur le partage avant de conclure.
