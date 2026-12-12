@@ -113,9 +113,18 @@ Session mesurée le 12/12 (13:10–13:13), DLL `probe-critpath-ledger` (md5
 `ly-@0.20:62`, 0 crash ; `c36ba73b` restaurée et md5 relu
 (`c36ba73bee…`, 69 076 418 o) après la session.
 
+**Ce que contient réellement `critpath.bin` (18 281 260 o) :** 373 225
+événements, uniquement **EV_SYSCALL (369 129)** et **EV_FLIP (4 096)** — **aucun
+EV_WAIT ni EV_JOB** : l'instrumentation des attentes bloquantes et des jobs SPU
+n'est pas émise dans ce build. Les attentes PPU sont donc lues via les
+`usleep` (EV_SYSCALL) du thread `RenderQueue`, et le SPU n'est pas couvert. Le
+parseur `critpath_parse.py` associe les flips au mauvais thread (`main_thread`
+au lieu de `RSX FIFO`) : les intervalles de trame ont été recalculés depuis les
+EV_FLIP du thread RSX ; le correctif du parseur reste à faire.
+
 | mesure | valeur mesurée |
 |---|---|
-| PPU — attente RenderQueue | **0 `EV_WAIT` de profondeur 0 enregistré** ; blocage réel mesuré dans `critpath.bin` (fenêtre de marche 62 s) : thread `RenderQueue` en `usleep` `lr 0x57268` **71,6 % du temps (34,73 ms/trame)**, 52 983 appels, moy. 838 µs ; estimation par échantillonnage du log (757 appels ×500×130 µs ≈ 49 s/62 s, 79 % ; sur 57 s : 82 %) surestime parce qu'elle suppose 130 µs/appel au lieu de ~838 µs réels |
+| PPU — attente RenderQueue | **0 `EV_WAIT` dans le fichier (instrumentation wait absente)** ; attente mesurée dans `critpath.bin` (fenêtre de marche 62 s) : thread `RenderQueue` en `usleep` `lr 0x57268` **71,6 % du temps (34,73 ms/trame)**, 52 983 appels, moy. 838 µs ; estimation par échantillonnage du log (757 appels ×500×130 µs ≈ 49 s/62 s, 79 % ; sur 57 s : 82 %) surestime parce qu'elle suppose 130 µs/appel au lieu de ~838 µs réels |
 | PPU — usleep/flip | thread `RenderQueue` : usleep `lr 0x57268` **34,73 ms/trame (71,6 %)** ; flip : médiane **46,52 ms**, paliers 2 vb 359 / 3 vb 790 / ≥4 vb 129 (1 278 intervalles) sur la fenêtre de marche |
 | SPU — jobs busy | **0 EV_JOB enregistré** : le travail SPU n'est pas instrumenté par critpath (HLE/natif), non mesurable ; non critique (RSX occupé 80 %) |
 | Renderer — `draw()` / mirror | **31,2 ms** / **19,9 µs/draw** avec la sonde (référence 23,5 ms / 16–17 µs ; overhead timers ≈+15 %) |

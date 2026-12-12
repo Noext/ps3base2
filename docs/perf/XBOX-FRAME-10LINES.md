@@ -4,7 +4,7 @@
 4. Vblanks : 2,3/flip, 92 % des trames à 2 ; falaise 2→3 à draw ≈ 26,5 ms.
 5. Cible 60 fps : draw ≤ 10,3 ms (−12,4 ms réf, −15,1 ms base76) ; 30 fps : draw < 26,5 ms.
 6. `base76` : 22,5 fps, 44,4 ms/trame, 68 % à 3 vblanks ; coût/draw identique (22,2 vs 22,7 µs), draws/flip +12 % (moyenne).
-7. Sonde critpath : PPU 34,7 ms/trame (71,6 %, 0 EV_WAIT), SPU 0 EV_JOB (non instrumenté), frame sonde 48,5 ms/20,6 fps (overhead).
+7. Sonde critpath : PPU 34,7 ms/trame (71,6 % du thread RenderQueue ; fichier sans EV_WAIT/EV_JOB), SPU 0 EV_JOB (non instrumenté), frame sonde 48,5 ms/20,6 fps (overhead).
 8. Chemin critique : thread RSX, étape mirror 16–17 µs/draw ; ventilation ledger : bind_for 5 µs (uniform 2,15 + units 3,10) + tail/bind 6 µs, pipeline/index ≈ 0.
 9. Prochaine cible : le mirror (bind_for + tail), pas le submit/present ; puis le `before` (+3 µs, attribution `vtxcache` probable mais non prouvée).
 10. `c36ba73b` sur `gta-unif` : 69 076 418 o, md5 `c36ba73bee…` relu après session ; verrou rendu, 0 Grove.
