@@ -19,9 +19,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -77,6 +80,17 @@ struct RsxState {
     std::atomic<uint32_t> waiting_addr{0};
     std::atomic<uint32_t> waiting_value{0};
     std::atomic<int64_t> pending_flip{-1};
+    /* PS3BASE_FLIP_DECOUPLE (defaut: actif, PS3BASE_FLIP_DECOUPLE=0 coupe):
+     * file des flips dont l'achevement (flip_done) est differe au thread
+     * completer. Profondeur bornee a 2: au-dela le FIFO attend comme avant
+     * (backpressure, jamais de completion inline hors ordre). Voir
+     * docs/perf/XBOX-FLIP-DECOUPLE.md. */
+    std::mutex flipq_m;
+    std::condition_variable flipq_cv;
+    std::deque<std::pair<uint32_t, int64_t>> flipq; /* (buffer, deadline steady ns) */
+    std::atomic<uint64_t> decouple_waits{0};
+    std::atomic<uint64_t> decouple_backpressure{0};
+    std::atomic<int64_t> decouple_wait_ns{0};
 };
 
 RsxState g_rsx;
@@ -250,7 +264,55 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
                          (unsigned long long)no.load());
         }
         if (hooks::fps_unlock_active()) {
+            /* Decouplage (PS3BASE_FLIP_DECOUPLE=0 coupe): grille next_flip sous
+             * flipq_m, attente sleep_until deplacee au completer. Le FIFO pose
+             * (buffer, deadline) dans la file bornee a 2 et retourne; le
+             * completer dort jusqu'a la deadline puis appelle flip_done dans
+             * le meme ordre. File pleine: backpressure (le FIFO attend la
+             * place, comme avant) -- jamais de completion inline hors ordre,
+             * jamais de buffer reutilise avant sa fence (presenter kFrames=2
+             * et l'ordre FIFO sequentiel restent les seules fences).
+             * Mode verrouille (GOWA_FPS_UNLOCK=0): branche pending_flip
+             * inchangee ci-dessous. */
+            static const bool decouple_on = [] {
+                const char* e = std::getenv("PS3BASE_FLIP_DECOUPLE");
+                return !(e && std::string(e) == "0");
+            }();
             static int64_t next_flip = 0;
+            const int64_t enqueued_at = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (decouple_on) {
+                double target = hooks::fps_unlock_target();
+                int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
+                int64_t deadline;
+                {
+                    std::unique_lock lk(g_rsx.flipq_m);
+                    g_rsx.flipq_cv.wait(lk, [] { return g_rsx.flipq.size() < 2; });
+                    int64_t now = enqueued_at;
+                    if (next_flip && now < next_flip) now = next_flip;
+                    next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
+                    deadline = (next_flip > now) ? next_flip : now + period;
+                    /* File vide et deadline deja passee: achevement immediat
+                     * par le completer (file de 1), jamais inline ici. */
+                    g_rsx.flipq.emplace_back(buffer, deadline);
+                    if (deadline > enqueued_at) {
+                        g_rsx.decouple_waits.fetch_add(1, std::memory_order_relaxed);
+                        g_rsx.decouple_wait_ns.fetch_add(deadline - enqueued_at, std::memory_order_relaxed);
+                    }
+                    if (g_rsx.flipq.size() >= 2) g_rsx.decouple_backpressure.fetch_add(1, std::memory_order_relaxed);
+                }
+                g_rsx.flipq_cv.notify_one();
+                static std::atomic<uint64_t> dn{0};
+                const uint64_t k = dn.fetch_add(1, std::memory_order_relaxed) + 1;
+                if ((k % 300) == 0) {
+                    const uint64_t w = g_rsx.decouple_waits.load(std::memory_order_relaxed);
+                    const int64_t tot = g_rsx.decouple_wait_ns.load(std::memory_order_relaxed);
+                    LOG_INFO("flipdecouple", "flips %llu deplaces %llu attente moyenne %.3f ms backpressure %llu",
+                             (unsigned long long)k, (unsigned long long)w,
+                             w ? double(tot) / double(w) / 1e6 : 0.0,
+                             (unsigned long long)g_rsx.decouple_backpressure.load(std::memory_order_relaxed));
+                }
+                return CELL_OK;
+            }
             double target = hooks::fps_unlock_target();
             int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
             int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -490,6 +552,32 @@ struct LineReader {
         return __builtin_bswap32(v);
     }
 };
+
+/* Completer des flips decouples: dort jusqu'a la deadline de la grille
+ * refresh puis appelle flip_done, dans l'ordre FIFO. Ne touche ni au rendu
+ * ni a presenter (fences kFrames du presenter inchangees): seul le sleep
+ * de la grille quitte le thread FIFO. Demarre avec les threads RSX
+ * (sys_rsx_context_allocate), arrete quand running retombe. */
+void flip_completer_thread() {
+    host::set_thread_name("RSX FlipDone");
+    placement::apply("flipdone");
+    while (g_rsx.running) {
+        std::pair<uint32_t, int64_t> job;
+        {
+            std::unique_lock lk(g_rsx.flipq_m);
+            g_rsx.flipq_cv.wait(lk, [] { return !g_rsx.flipq.empty() || !g_rsx.running.load(); });
+            if (g_rsx.flipq.empty()) break;
+            job = g_rsx.flipq.front();
+        }
+        if (job.second > 0) host::sleep_until_ns(job.second);
+        flip_done(job.first);
+        {
+            std::lock_guard lk(g_rsx.flipq_m);
+            g_rsx.flipq.pop_front();
+        }
+        g_rsx.flipq_cv.notify_all();
+    }
+}
 
 void fifo_thread() {
     host::set_thread_name("RSX FIFO");
@@ -1065,6 +1153,7 @@ LV2_SYSCALL(670, sys_rsx_context_allocate) {
          * vblank_thread needs no GPU: it increments a counter and sleeps. Starting
          * it restores the clock the guest is waiting on. */
         std::thread(vblank_thread).detach();
+        std::thread(flip_completer_thread).detach();
         /* The FIFO thread is what the guest actually waits on: it advances the
          * RSX-context field the title polls. It was skipped because it asks for a
          * 32 MB stack, which aborts in the browser.
@@ -1087,6 +1176,7 @@ LV2_SYSCALL(670, sys_rsx_context_allocate) {
         });
         t.detach();
         std::thread(vblank_thread).detach();
+        std::thread(flip_completer_thread).detach();
 #else
         /* A dedicated stack for the FIFO thread: the vertex decompiler builds
          * multi-megabyte GLSL strings, and the default 8 MiB was not enough --
@@ -1103,6 +1193,7 @@ LV2_SYSCALL(670, sys_rsx_context_allocate) {
         });
         t.detach();
         std::thread(vblank_thread).detach();
+        std::thread(flip_completer_thread).detach();
 #endif
     }
     LOG_INFO("rsx", "context at 0x%08x (driver 0x%08x reports 0x%08x queue 0x%x)", area, g_rsx.driver_info, g_rsx.reports, g_rsx.queue_id);
