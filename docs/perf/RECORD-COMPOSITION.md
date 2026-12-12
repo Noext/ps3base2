@@ -1,6 +1,6 @@
 # Record — composition (16,5 ms/image)
 
-Analyse statique des logs `precreate-session/A|B`. Aucun run.
+Analyse statique. Aucun run.
 
 ## 1. Définition
 
@@ -27,12 +27,12 @@ comparables. Mirror 16 µs/draw (B) × ~1 100 ≈ le total.
 
 ## 3. Leviers
 
-Testés, sans gain : polls (artefact) ; chunk 800 (record ↓, 3 vb
-57 %) ; écritures uniform (≤0,5 µs/draw) ; réuse contenu (≤0,3) ;
-bind group dynamique (0,52→10,1 ms/draw, réfuté). Non testés :
-mémos VB/IB/BG (`statememo`, ≤0,4 µs/draw) ; saut de passes
-(`clearless`, 0,3–0,5 ms/image) ; moins de draws (~16 µs/draw) ;
-court-circuit `guard_sampled` (0–3,6 µs/draw).
+Testés, sans gain : polls ; chunk 800 (record ↓, 3 vb 57 %) ;
+écritures uniform (≤0,5 µs/draw) ; réuse contenu (≤0,3) ; bind group
+dynamique (0,52→10,1 ms/draw, réfuté). Non testés : mémos VB/IB/BG
+(`statememo`, ≤0,4 µs/draw) ; saut de passes (`clearless`,
+0,3–0,5 ms/image) ; moins de draws (~16 µs/draw) ; court-circuit
+`guard_sampled` (0–3,6 µs/draw).
 
 ## 4. Variante recommandée
 
