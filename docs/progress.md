@@ -1612,8 +1612,10 @@ premier run remplit `shader_cache/wgpu-pipeplan.bin` (les clés de ce run ; 96
 après la première exécution mesurée, 112 après la seconde — 175 est le nombre de
 créations depuis l'entrée en niveau 3, pas la taille du plan), le second
 les pré-crée au moment où chaque paire apparaît. La mesure en console doit donc
-être : run 1 (plan vide, référence), run 2 (plan plein) et comparer les lignes
-`SLOWCREATE pipeline` et le champ `PIPE` du panneau.
+être : run 1 (plan vide, référence), run 2 (plan plein), et comparer les lignes
+`SLOWCREATE pipeline` et leur durée. **Pas le champ `PIPE` du panneau** : c'est
+`créations de la trame` / `créations depuis l'entrée en L3` (`overlay.cpp:553`),
+pas une progression sur le plan (voir la correction plus bas).
 
 ### Les deux vérifications, rejouées après le plan et la pré-création
 
@@ -1662,10 +1664,16 @@ Comparé au run de référence (`3abc867e`, même scène, même panneau) :
 | modules de shader | 73 | 59 |
 | `MAX` dans la fenêtre d'une seconde | 300 ms | **69 ms** |
 
-Le plan est donc lu, les paires sont pré-créées par grappes de 8, et le nombre de
-pipelines créés baisse de 39 % sur la même séquence — la fragmentation `-0.0f`
-plus la pré-creation. Aucune régression visible : même scène, même HUD, même
-panneau, aucun écran noir, aucune image figée.
+> **Attribution corrigée plus bas.** La baisse 175 → 107 est la canonisation
+> `-0.0f` : `87c793b2` est un build de `50eeb8da`, qui précède `e89fc517`.
+> Pré-créer ne peut pas réduire le nombre de clés **distinctes**, et les 16 pics
+> de premier usage subsistent — voir « Ce que la mesure corrige ».
+
+Le plan est lu (96 clés), les paires sont pré-créées par grappes de 8 là où le
+plan les connaît, et la scène tourne. La pré-création paie les clés **suivantes**
+d'une paire déjà vue (~4,6 ms chacune contre ~150 ms pour la première). Aucune
+régression visible : même scène, même HUD, même panneau, aucun écran noir, aucune
+image figée.
 
 ### Le personnage est contrôlable : marche dans le monde prouvée
 
