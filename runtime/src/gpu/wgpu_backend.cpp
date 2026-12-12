@@ -6358,7 +6358,7 @@ void shutdown() {
     g.depth_view = nullptr;
     g_targets.clear();
     g_target_index.clear();  /* 0.8.202.0 */
-    for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
+    for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second.pipe);  /* perf/pipe: value is PipeEntry{key,pipe} */
     g.pipelines.clear();
     g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
     g.pipe_memo2 = nullptr;
