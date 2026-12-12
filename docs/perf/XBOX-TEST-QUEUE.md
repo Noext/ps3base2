@@ -26,7 +26,7 @@ restauration `c36ba73b` prouvée, verdict automatique.
 | V6 | chunk de submit 400 → 1600 | chunk1600 | **DLL prête** `chunk1600-1811` md5 `4e005b46…` | à tester |
 | V7 | threads de décodage 3 → 8 | texthreads | build | — |
 | V8 | priorité hôte PPU `ABOVE_NORMAL` | ppuprio | build | — |
-| V10 | cache de décodage vertex seul (`vtxcache`) | vtxcache2 | **DLL prête** `vtxcache2-1838` md5 `ddbe7eaf…` build-id `vtxcache2-1838` (branche `perf/vtxcache2`, pré-vol OK) | à tester |
+| V10 | cache de décodage vertex seul (`vtxcache`) | vtxcache2 | **DLL prête** `vtxcache2-1839` md5 `57268e84…` (64 439 808 o) build-id `vtxcache2-1839` (bac neuf, posix, pré-vol OK, imports = réf. `c36ba73b`) ; `vtxcache2-1838` (win32) **REJETÉE** | à tester |
 
 ## Protocole de session (≤10 min, autorisation permanente)
 
