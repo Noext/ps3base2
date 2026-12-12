@@ -1441,33 +1441,57 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
     return made != 0;
 }
 
-/* Pre-creation pass at load, run once after the device (and pipe_layout) exist
- * and BEFORE the first guest draw: every plan key that is COMPLETE (both
- * programs' SPIR-V words known, from the words file or already seen) is
- * created here, off the RSX thread's draw path. A key is complete exactly
- * when the plan carries everything a pipeline needs -- the PipeKey IS the
- * full state (both shader hashes, color/depth formats, topology, cull, front
- * face, blend blend/depth write/compare/bias/write-mask, vertex inputs) --
- * plus the two SPIR-V word vectors, which the on-disk words file supplies by
- * program hash. Anything the plan does not carry must stay on-demand:
- *   - a program whose words were never recorded (new/changed shader);
- *   - a key whose bound formats differ from what a pre-pass would guess
- *     (no pass is bound at init, so pipeline_for stamps the KEY's formats --
- *     exactly what a later draw in a matching pass will ask for).
- * Fallback on-demand is untouched: pipeline_for below is the same function,
- * called with the key's state. No rendering change: pre-creation only builds
- * the same pipelines earlier. Kill-switch: PS3BASE_PRECREATE=0. */
+/* Pre-creation pass at load: every plan key that is COMPLETE (both programs'
+ * SPIR-V words known, from the words file or already seen) is created here,
+ * BEFORE the first draw asks for it. A key is complete exactly when the plan
+ * carries everything a pipeline needs -- the PipeKey IS the full state (both
+ * shader hashes, color/depth formats, topology, cull, front face, blend
+ * blend/depth write/compare/bias/write-mask, vertex inputs) -- plus the two
+ * SPIR-V word vectors, which the on-disk words file supplies by program hash.
+ *
+ * THREAD: init() is called from main() before guest code (main.cpp:288), or
+ * from the RSX renderer's init (rsx_renderer.cpp:1695) when the Vulkan path
+ * brings the mirror up at its first draw. Either way this runs on the init
+ * caller, never concurrently with a draw, and never on a wgpu thread of the
+ * backend's own (wgpuDevicePoll is not documented thread-safe against the
+ * draw path). The earlier claim "the RSX thread has not drawn yet" was wrong
+ * for the rsx_renderer.cpp path; the invariant that holds is: no draw is in
+ * flight while this runs, because init precedes the first guest draw on both
+ * paths.
+ *
+ * BOUNDED (PRECREATE-REVIEW #2): the pass stops at PS3BASE_PRECREATE_BUDGET_MS
+ * (default 2000 ms) of wall clock spent creating pipelines, so a large plan
+ * cannot block init for minutes. Keys not reached, and keys without saved
+ * words, stay on-demand: pipeline_for below is the same function, called with
+ * the key's state; fallback untouched. No rendering change: pre-creation
+ * only builds the same pipelines earlier. Kill-switch: PS3BASE_PRECREATE=0. */
 void precreate_at_load() {
     if (!g.ready || !g.device || !g.pipe_layout) return;
     if (!precreate_enabled()) { LOG_INFO("wgpu", "precreate: disabled by PS3BASE_PRECREATE=0"); return; }
     pipeplan_load();
     precreate_load_words();
-    size_t complete = 0, skipped_no_words = 0;
+    /* Snapshot the plan BEFORE the loop (PRECREATE-REVIEW #1): pipeline_for
+     * may call pipeplan_add on a derived key (e.g. a corrupt format=0 key
+     * re-stamped by the bound pass), whose push_back can reallocate
+     * g_pipeplan and invalidate a reference held across the call -- UB. The
+     * snapshot is value-copied; `p` below lives in it, not in the vector. */
+    const std::vector<Device::PipeKey> plan = g_pipeplan;
+    static const double budget_ms = [] {
+        const char* e = std::getenv("PS3BASE_PRECREATE_BUDGET_MS");
+        return e ? std::atof(e) : 2000.0;
+    }();
+    const auto t0 = std::chrono::steady_clock::now();
+    size_t complete = 0, skipped_no_words = 0, deferred_budget = 0;
     uint64_t made = 0;
-    for (const Device::PipeKey& p : g_pipeplan) {
+    for (const Device::PipeKey& p : plan) {
         if (g.pipelines.count(p)) continue;
         auto vw = g_vs_words.find(p.vs), fw = g_fs_words.find(p.fs);
         if (vw == g_vs_words.end() || fw == g_fs_words.end()) { skipped_no_words++; continue; }
+        if (made && std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count() >= budget_ms) {
+            deferred_budget++;
+            continue;
+        }
         DrawInputs x{};
         /* No pass is bound at init: pipeline_for stamps the KEY's formats
          * (in.color_format) when g.bound_* are 0 -- exactly the formats a
@@ -1492,8 +1516,9 @@ void precreate_at_load() {
         else if (g.pipelines.count(p)) complete++;
     }
     LOG_INFO("wgpu", "precreate: %llu pipelines created at load, %zu complete keys, %zu "
-                     "skipped (no saved SPIR-V words; created on demand)",
-             (unsigned long long)made, complete, skipped_no_words);
+                     "skipped (no saved SPIR-V words; on demand), %zu deferred by budget "
+                     "(%.0f ms; on demand)",
+             (unsigned long long)made, complete, skipped_no_words, deferred_budget, budget_ms);
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
@@ -3477,13 +3502,13 @@ bool init(uint32_t width, uint32_t height) {
     start_watchdog();
     /* Pre-create every complete planned pipeline now, before the first draw:
      * the device and pipe_layout exist, the plan and the saved SPIR-V words
-     * are on disk, and the RSX thread has not drawn yet. Each key's state
-     * comes from the plan itself (formats, blend, depth, inputs), so no pass
-     * needs to be bound and nothing is guessed. Runs on the init caller, not
-     * a wgpu thread: a background thread would need its own device-poll discipline
-     * (wgpuDevicePoll is not documented thread-safe against the draw path), and
-     * the init caller is exactly the off-draw-path moment the spikes need.
-     * PS3BASE_PRECREATE=0 disables it; pipeline_for stays the on-demand path. */
+     * are on disk. Each key's state comes from the plan itself (formats,
+     * blend, depth, inputs), so no pass needs to be bound and nothing is
+     * guessed. Runs on the init caller (main.cpp:288 before guest code, or
+     * rsx_renderer.cpp:1695 at the renderer's init, before its first draw),
+     * never concurrently with a draw and never on a backend thread of its own.
+     * Bounded by PS3BASE_PRECREATE_BUDGET_MS (default 2000 ms); the rest stays
+     * on-demand. PS3BASE_PRECREATE=0 disables it; pipeline_for stays the path. */
     precreate_at_load();
     /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
      * full-screen triangle. If the target becomes non-black, the pipeline and

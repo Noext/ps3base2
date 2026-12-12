@@ -1,5 +1,11 @@
 #pragma once
 
+/* Provenance (PRECREATE-REVIEW #3): this header is required by the gpu files
+ * of base 76ae9448 (rsx_renderer.cpp:2 includes it) but absent from that base.
+ * It is taken unchanged from commit 1013d032 ("poll_wait.h from 32522220",
+ * the base76 dependency) so the branch builds; the base itself is NOT
+ * changed. Header only, no code of its own beyond the template below. */
+
 #include <chrono>
 #include <mutex>
 #include <thread>
