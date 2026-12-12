@@ -54,6 +54,7 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
@@ -1178,17 +1179,31 @@ std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
  * entrees vertex) ou est saute comme avant. Kill-switch :
  * PS3BASE_ASYNC_PIPE=0 restaure la creation synchrone. La recolte se fait
  * en tete de pipeline_for, sur le thread RSX, donc aucun etat partage
- * hors du callback (qui ne touche que son entree, celee). */
-/* volatile, pas atomic : le callback ecrit une fois, la recolte lit
- * apres ProcessEvents sur le meme thread ; atomic rendrait la structure
- * non deplacable et casserait l'insertion dans la deque. */
+ * hors du callback (qui ne touche que son entree, celee).
+ *
+ * Revision bornée (asyncpipe-posix) : la file est borne a
+ * kAsyncPipeMax, chaque entree est allouee une fois (unique_ptr) pour
+ * que le pointeur userdata reste stable jusqu'au callback -- un
+ * erase sur deque<AsyncPipe> deplace les objets et invaliderait les
+ * pointeurs des creations encore en attente. File pleine -> repli
+ * synchrone immediat (jamais de blocage RSX a attendre une place, ni
+ * de draw force a sauter alors qu'une creation sync le servirait).
+ * Compteurs publies par la ligne periodique "asyncpipe: created_async=N
+ * created_sync=N queue=N" : created_async = creations async recoltees
+ * avec succes, created_sync = replis synchrones (file pleine ou
+ * kill-switch), queue = creations async en attente a l'instant du log.
+ * Note honnete : wgpu-native peut executer la creation dans l'appel
+ * meme ou au prochain ProcessEvents, sur le thread appelant (voir
+ * VARIANT-ASYNCPIPE-POSIX.md) ; le gain mesure est "139 ms pages sur
+ * une autre file d'attente", pas une preuve de thread worker dedie. */
 struct AsyncPipe {
     Device::PipeKey key{};
-    volatile bool done = false;
-    volatile bool ok = false;
+    std::atomic<bool> done{false};
+    std::atomic<bool> ok{false};
     WGPURenderPipeline pipe = nullptr;
     std::chrono::steady_clock::time_point t0{};
 };
+static constexpr size_t kAsyncPipeMax = 16;
 static bool async_pipe_on() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_ASYNC_PIPE");
@@ -1196,28 +1211,40 @@ static bool async_pipe_on() {
     }();
     return on;
 }
-static std::deque<AsyncPipe> g_async_pipes;
+static std::deque<std::unique_ptr<AsyncPipe>> g_async_pipes;
+static std::atomic<uint64_t> g_asyncpipe_created_async{0};
+static std::atomic<uint64_t> g_asyncpipe_created_sync{0};
 bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash);
 static void on_pipe_async(WGPUCreatePipelineAsyncStatus st, WGPURenderPipeline p,
                           WGPUStringView, void* u1, void*) {
     auto* a = static_cast<AsyncPipe*>(u1);
+    if (!a) return;
     a->pipe = p;
-    a->ok = (st == WGPUCreatePipelineAsyncStatus_Success && p != nullptr);
-    a->done = true;
+    a->ok.store(st == WGPUCreatePipelineAsyncStatus_Success && p != nullptr,
+                std::memory_order_release);
+    a->done.store(true, std::memory_order_release);
+}
+static void asyncpipe_log_counters() {
+    static std::atomic<uint64_t> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) < 500)
+        LOG_INFO("wgpu", "asyncpipe: created_async=%llu created_sync=%llu queue=%zu",
+                 (unsigned long long)g_asyncpipe_created_async.load(std::memory_order_relaxed),
+                 (unsigned long long)g_asyncpipe_created_sync.load(std::memory_order_relaxed),
+                 g_async_pipes.size());
 }
 static void async_pipes_harvest() {
     if (g_async_pipes.empty()) return;
     wgpuInstanceProcessEvents(g.instance);
     for (size_t i = 0; i < g_async_pipes.size();) {
-        AsyncPipe& a = g_async_pipes[i];
-        if (!a.done) { ++i; continue; }
+        AsyncPipe& a = *g_async_pipes[i];
+        if (!a.done.load(std::memory_order_acquire)) { ++i; continue; }
         const double ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - a.t0).count();
         WGPURenderPipeline p = a.pipe;
         Device::PipeKey k = a.key;
-        const bool ok = a.ok;
-        /* Erase avant tout acces au cache : le slot ne doit pas survivre
-         * au callback, et l'index i reste valide pour le suivant. */
+        const bool ok = a.ok.load(std::memory_order_acquire);
+        /* Erase avant tout acces au cache : les autres entrees sont des
+         * unique_ptr, leurs adresses ne bougent pas. */
         g_async_pipes.erase(g_async_pipes.begin() + i);
         if (ok && p) {
             g.pipelines[k] = p;
@@ -1226,6 +1253,7 @@ static void async_pipes_harvest() {
             pipeplan_add(k);
             precreate_planned(k.vs, k.fs);
             s.pipelines++;
+            g_asyncpipe_created_async.fetch_add(1, std::memory_order_relaxed);
             if (ms > slow_create_ms()) {
                 static std::atomic<uint32_t> n{0};
                 if (n.fetch_add(1, std::memory_order_relaxed) < 16)
@@ -1239,6 +1267,19 @@ static void async_pipes_harvest() {
                                   (unsigned long long)k.vs, (unsigned long long)k.fs);
         }
     }
+    asyncpipe_log_counters();
+}
+/* A l'arret : ne pas laisser un callback ecrire dans une entree liberee
+ * apres le clear du cache. Les creations encore en attente sont
+ * recoltees/releasees ici, une fois, avant que shutdown() ne libere
+ * les pipelines caches. */
+static void async_pipes_drain_at_shutdown() {
+    if (g_async_pipes.empty()) return;
+    wgpuInstanceProcessEvents(g.instance);
+    for (auto& up : g_async_pipes) {
+        if (up && up->pipe) wgpuRenderPipelineRelease(up->pipe);
+    }
+    g_async_pipes.clear();
 }
 /* Dernier pipeline deja cree, utilisable pour ce draw en attendant l'async :
  * memes formats de cible, meme topologie, memes entrees vertex. Le reste
@@ -1380,8 +1421,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     /* ASYNCPIPE: deja lance et pas encore recolte -> repli ou skip, sans
      * relancer une deuxieme creation pour la meme cle. */
     if (async_pipe_on()) {
-        for (const AsyncPipe& a : g_async_pipes)
-            if (a.key == k) return async_fallback(k);
+        for (const auto& up : g_async_pipes)
+            if (up && up->key == k) return async_fallback(k);
     }
     if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 */
     auto it = g.pipelines.find(k);
@@ -1723,12 +1764,16 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     /* ASYNCPIPE: creation asynchrone, le descriptor est copie par wgpu.
      * Le thread RSX ne bloque plus ; le pipeline entre au cache a la
      * recolte (async_pipes_harvest). En attendant, repli compatible
-     * ou skip -- jamais un second lancement pour la meme cle. */
-    if (async_pipe_on()) {
-        g_async_pipes.push_back(AsyncPipe{});
-        AsyncPipe* a = &g_async_pipes.back();
+     * ou skip -- jamais un second lancement pour la meme cle.
+     * File pleine (kAsyncPipeMax en attente) -> repli synchrone
+     * immediat ci-dessous : on paie la creation sur ce draw plutot que
+     * de la laisser sans pipeline, et created_sync le compte. */
+    if (async_pipe_on() && g_async_pipes.size() < kAsyncPipeMax) {
+        auto up = std::make_unique<AsyncPipe>();
+        AsyncPipe* a = up.get();
         a->key = k;
         a->t0 = tp;
+        g_async_pipes.push_back(std::move(up));
         WGPUCreateRenderPipelineAsyncCallbackInfo ci = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
         ci.mode = WGPUCallbackMode_AllowProcessEvents;
         ci.callback = &on_pipe_async;
@@ -1738,8 +1783,10 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         if (nlaunch.fetch_add(1, std::memory_order_relaxed) < 16)
             LOG_INFO("wgpu", "ASYNCPIPE launched vp %016llx fp %016llx",
                      (unsigned long long)k.vs, (unsigned long long)k.fs);
+        asyncpipe_log_counters();
         return async_fallback(k);
     }
+    if (async_pipe_on()) g_asyncpipe_created_sync.fetch_add(1, std::memory_order_relaxed);
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
     const double pipe_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
@@ -5805,6 +5852,7 @@ void shutdown() {
     g.depth_view = nullptr;
     g_targets.clear();
     g_target_index.clear();  /* 0.8.202.0 */
+    async_pipes_drain_at_shutdown();  /* ASYNCPIPE: aucun callback apres le clear */
     for (auto& kv : g.pipelines) wgpuRenderPipelineRelease(kv.second);
     g.pipelines.clear();
     g.pipe_memo = nullptr;  /* 0.8.201.0: memo invalide avec le cache */
