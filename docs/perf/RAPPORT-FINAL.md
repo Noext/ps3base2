@@ -302,3 +302,9 @@ pourcentages de mouvement restent valides. Entre t30 et t60, CJ est bloqué
 contre une grille : la scène est quasi identique (9,77 %), ce n'est pas une
 panne de l'entrée stick mais la fin du trajet. Les deux variantes doivent donc
 être comparées sur **ce même trajet**, y compris son arrêt contre la grille.
+
+## Optimisations à garder (fusion ultérieure dans `unifie`, pas maintenant)
+
+- **Rendu par draw (RADV/Harbor)** : `perf/mirror` `c231b12e` (16,55→8,7 µs/draw), `perf/passes` `62d95df3` (30,4→5,3 ms ; dense 966→3,1 ms), `perf/bind` `f3a40233` (1,4–1,6→0,8–1,1 µs/draw), `perf/index` `2b5aed4e` (5,50→4,73 µs/draw), `perf/vtxcache` `b1bbb1ea` (0,95–1,9→0,15–0,28 µs/draw), `perf/memset` `b6428fa5` (~1,9 µs/draw), `perf/alloc` `6877273e` (12→0 alloc/draw), `perf/ubuild` `318a0988` (754→630 ns/draw), `perf/pipe` `10c907f1` (72→31 ns/lookup).
+- **Appels et textures** : `perf/vslots` `70365553` (8→1 `SetVertexBuffer`, 8,42→4,13 µs/draw, RADV), `perf/texupload` `7c4d5e50` (1 456→496 µs/texture, RTX 4060 local ; voie sûre RGBA8 dans combine-v3).
+- **Correction et instrumentation (toutes plateformes)** : `perf/pipekeyfix` `1d9befb6` (padding `PipeKey` : 4 148→68 pipelines/10 000 draws, D3D12+Linux), `perf/loadfix` `57268ca` (itérateur `g_pending_pass`, crash au chargement Linux), `perf/callcount` `7ddeb632` (CSV par trame), `perf/base76` `14cb550a`/`0db9c388` (combinaison : D3D12 2,0× p50 22→11 µs/draw, Linux 1,71× ; Xbox neutre à ce jour, cible du découpage).
