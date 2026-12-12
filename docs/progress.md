@@ -1662,3 +1662,32 @@ Le plan est donc lu, les paires sont pré-créées par grappes de 8, et le nombr
 pipelines créés baisse de 39 % sur la même séquence — la fragmentation `-0.0f`
 plus la pré-creation. Aucune régression visible : même scène, même HUD, même
 panneau, aucun écran noir, aucune image figée.
+
+### Le personnage est contrôlable : marche dans le monde prouvée
+
+La capture du correctif montrait l'intro (CJ au sol, les deux policiers), ce qui
+ne prouve pas un personnage contrôlable. Quatre `cross` de plus passent la
+cinématique, et deux entrées `vpad` le font marcher :
+
+```
+m2.png  (CJ debout, dos tourné, devant le muret)      md5 467916ecabc224e4642a9f50fe6a84d9
+  FPS 31 32MS  MIN 4 AVG 34 MAX 69 MS
+  PIPE 0/107 SHAD 0/59  DRAWN 864 TOT 1304596 SINCE L3
+  horloge 07:11  $350  minimap avec le marqueur CJ
+
+m3-moved.png (après up@0.2:4.0 puis up@0.2:3.0,left@1.0:3.0)
+                                                     md5 4706fad2a9ef47b222786763b4485a1a
+  FPS 29 34MS  MIN 34 AVG 35 MAX 53 MS
+  PIPE 0/107 SHAD 0/57  DRAWN 1052 TOT 2064400 SINCE L3
+  READ 1F 21KB  TEX 0N/448N  horloge 07:33
+```
+
+La preuve du contrôle n'est pas « ça a l'air d'aller » mais trois compteurs qui
+ne peuvent bouger que si le personnage avance : `DRAWN` 864 → 1052,
+`TOT` 1304596 → 2064400, `READ 0F → 1F 21KB` (lectures de texture de zones
+nouvelles), et l'horloge du jeu 07:11 → 07:33. La position par rapport au vélo et
+au muret a changé sur les deux images.
+
+`PIPE 0/107` sur les deux : le correctif tient pendant une marche réelle, pas
+seulement sur une cinématique. Arrêt par `DELETE taskmanager/process?pid=1952`,
+verrou rendu, `grove after stop: []`.
