@@ -2033,7 +2033,8 @@ bool SpuThread::stop_and_signal(uint32_t code) {
      * on the executing thread, with no shared state and no member added to
      * SpuThread: the layout of that struct is an ABI shared by several
      * translation units, and a field inserted in the middle corrupted it. */
-    LOG_INFO("spustop", "thread 0x%x code 0x%x pc 0x%05x", id, code, ctx.pc);
+    static const bool stop_trace = std::getenv("PS3BASE_SPU_STOP_TRACE") != nullptr;
+    if (stop_trace) LOG_INFO("spustop", "thread 0x%x code 0x%x pc 0x%05x", id, code, ctx.pc);
     g_last_stop_code = code;
     switch (code) {
     case 0x001: {
