@@ -447,11 +447,15 @@ int replay_capture(const char* path) {
     }
 
     /* Warm-up: one pass over the frames so pipelines, bind groups and textures
-     * exist before the measured repetitions (the game also runs warm). */
+     * exist before the measured repetitions (the game also runs warm).
+     * perf/mirror-phases: le warm-up froid est suspendu de la chaine 100 %
+     * (snapshot a sa fin, cf. mph_snapshot). */
+    gpu::wgpu::mph_suspend();
     for (auto& fr : rep.frames) {
         for (auto& d : fr) gpu::wgpu::draw(d.in);
         gpu::wgpu::present_frame();
     }
+    gpu::wgpu::mph_snapshot();  /* perf/mirror-phases: regime a partir des reps */
 
     uint32_t reps = 5;
     if (const char* s = std::getenv("PS3BASE_DRAW_REPLAY_REPS")) {
@@ -497,6 +501,7 @@ int replay_capture(const char* path) {
                          d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8));
     }
     if (csv) std::fclose(csv);
+    gpu::wgpu::mph_final();  /* perf/mirror-phases: aggregate */
     return 0;
 }
 

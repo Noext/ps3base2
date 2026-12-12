@@ -514,6 +514,105 @@ std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0},
  * voit jamais PS3BASE_LEDGER_PROBE. Lecture paresseuse (au premier draw). */
 static bool ledger_probe_cached() { static const bool on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr; return on; }
 #define ledger_probe_on ledger_probe_cached()
+/* perf/mirror-phases: agrege fenetre 3 s + total (ns par span, octets et
+ * appels par poste). thread_local : le draw tourne sur un thread RSX unique
+ * (le destructeur/les sites sont sur ce thread); les atomiques restent pour
+ * la lecture depuis present_frame/shutdown (meme thread en pratique, mais
+ * sans lock). Le flush de trame (present_frame/readback) n'est JAMAIS
+ * attribue a un draw : compteur separe t_mph_frame_flush_us. */
+enum MphSpan { MPH_PRE = 0, MPH_PIPE = 1, MPH_GUARD = 2, MPH_BEGIN = 3,
+               MPH_VERT = 4, MPH_INDEX = 5, MPH_UNITS = 6, MPH_BINGRP = 7,
+               MPH_DRAW = 8, MPH_TAIL = 9, MPH_N = 10 };
+struct MphAgg {
+    uint64_t ns[MPH_N] = {};
+    uint64_t draws = 0;
+    uint64_t pipe_lookups = 0, pipe_hits = 0, pipe_creates = 0, pipe_compares = 0;
+    uint64_t guard_ns = 0, begin_ns = 0, end_calls = 0, chunk_flush_ns = 0, chunk_flush_calls = 0;
+    uint64_t frame_flush_ns = 0, frame_flush_calls = 0;
+    uint64_t ring_uploads = 0, ring_reserves = 0, wbuf_calls = 0;
+    uint64_t set_vb = 0, set_ib = 0, set_bind = 0, draw_indexed = 0;
+    uint64_t bg_creates = 0, bg_hits = 0, bg_misses = 0, bg_skips = 0;
+    uint64_t uni_bytes = 0, uni_stage_bytes = 0, uni_wb_calls = 0;
+    uint64_t vert_bytes = 0, idx_bytes = 0, tex_bytes = 0, tex_wb_bytes = 0;
+    uint64_t tex_calls = 0, tex_miss = 0, tex_hit = 0, sampler_calls = 0;
+    uint64_t view_hits = 0, view_creates = 0, hash_cmp = 0, content_cmp = 0;
+    uint64_t sub_uni_ns = 0, sub_upload_ns = 0;
+    uint64_t set_pipe = 0;
+    int64_t residual_ns = 0;
+};
+inline MphAgg& mph_agg() { static thread_local MphAgg a; return a; }
+/* Sous-compteurs par draw (thread_local, lus par le destructeur Mph au
+ * retour du draw; jamais d'alloc). Le cumul thread_local est lu puis remis
+ * a zero par le destructeur -- les sites n'ont qu'a incrementer. */
+struct MphLoc {
+    uint64_t pipe_lookups = 0, pipe_hits = 0, pipe_creates = 0, pipe_compares = 0;
+    uint64_t ring_uploads = 0, ring_reserves = 0, wbuf_calls = 0;
+    uint64_t set_vb = 0, set_ib = 0, set_bind = 0, draw_indexed = 0;
+    uint64_t bg_creates = 0, bg_hits = 0, bg_misses = 0, bg_skips = 0;
+    uint64_t uni_bytes = 0, uni_stage_bytes = 0, uni_wb_calls = 0;
+    uint64_t vert_bytes = 0, idx_bytes = 0, tex_bytes = 0, tex_wb_bytes = 0;
+    uint64_t tex_calls = 0, tex_miss = 0, tex_hit = 0, sampler_calls = 0;
+    uint64_t view_hits = 0, view_creates = 0, hash_cmp = 0, content_cmp = 0;
+    uint64_t sub_uni_ns = 0, sub_upload_ns = 0;
+    uint64_t set_pipe = 0;
+};
+inline MphLoc& mph_loc() { static thread_local MphLoc l; return l; }
+/* Compteur APERITIF par span pour bind_for: ses sous-marques (uniform/
+ * upload) sont porteuses mais font partie de MPH_UNITS/MPH_BINGRP. */
+inline thread_local uint64_t mph_sub_uni_ns = 0, mph_sub_upload_ns = 0;
+/* Fin de la partie units de bind_for (le BgKey commence): possede dans
+ * bind_for, consommee par draw() pour fermer MPH_UNITS sans double horloge. */
+inline thread_local std::chrono::steady_clock::time_point mph_units_end{};
+/* perf/mirror-phases (perf/mirror-phases, base 0db9c388): chaine 100% du
+ * draw. UNE seule horloge steady_clock par draw, des marques aux frontieres
+ * REELLES, chaque span LINEAIRE et DISJOINT, somme = total par construction
+ * (residu = total - somme, imprime; residu 0 par construction, ecrans:
+ * tout instant entre deux marques appartient au span courant). Le destructeur
+ * boucle sur les returns precoces: aucun echec de pipeline/bind ne peut
+ * sortir du compte. Gated par PS3BASE_LEDGER_PROBE (meme env que les
+ * drawprof/t_bf_* existants): non pose, aucun steady_clock par draw (les
+ * appels de marque lisent une horloge deja lue ou epoch -- zero appel
+ * steady_clock::now() dans le mode non-instrumente).
+ *
+ * Spans (ordre d'execution, telescopique):
+ *   pre      entree -> t0 (avant pipeline_for: resize/probes/dispatch)
+ *   pipeline pipeline_for (lookup memo/table + PipeKey compares + creation)
+ *   guard    guard_sampled_before_draw (scans 16 unites, flush producteurs)
+ *   begin    begin_pass (ouvrir/basculer la passe, flush partageantes)
+ *   vert     SetPipeline + entrelacement/copies sommets + ring_upload +
+ *            SetVertexBuffer (begin_chunck=fin begin_pass)
+ *   index    ring_upload indices + SetIndexBuffer
+ *   units    bind_for::entree -> fin des paires (dont uniforms et upload)
+ *   bindgrp  BgKey build + bg_cache_find (hash+memcmp) + memo-hit compare +
+ *            SetBindGroup (hit) / CreateBindGroup + SetBindGroup (miss)
+ *   draw     wgpuRenderPassEncoderDrawIndexed seul (prepare_draw wgpu-hal:
+ *            le Set* ne paie que le dirty-flag, le cout est ICI -- D3D12-PER-CALL)
+ *   tail     DrawIndexed -> sortie (compteurs ledger, chunk flush, sondes)
+ * `units` inclut les uniforms; les sous-totaux uniform/upload (dans
+ * bind_for) restent DANS `units`, jamais doubles-comptes dans la somme.
+ * `chunkpost` (flush_all_live dans le bloc chunk de draw) est dans `tail`;
+ * le flush de trame (present_frame/readback) est compteur separe
+ * (t_mph_frame_flush_us) -- jamais attribue a un draw. */
+struct Mph {
+    std::chrono::steady_clock::time_point marks[MPH_N + 1];
+    bool on = false;
+    bool skip = false;  /* draw de warm-up: hors agrege (snapshot pose apres) */
+    int hi = 0;  /* plus haute marque posee (init: seule marks[0]) */
+    explicit Mph(std::chrono::steady_clock::time_point entry) : on(ledger_probe_on) {
+        marks[0] = entry;
+        for (int i = 1; i <= MPH_N; i++) marks[i] = entry;
+    }
+    /* Avance la frontiere courante: marks[s+1]=now. Appels sequentiels.
+     * Jointif par construction: la marque suivante demarre exactement ou la
+     * precedente s'arrete (meme horloge, aucun interstice). */
+    void mark(int span) { hi = span + 1; marks[hi] = on ? std::chrono::steady_clock::now() : marks[span]; }
+};
+/* perf/mirror-phases: le rejeu fait un warm-up froid (creations pipelines/
+ * textures) avant les reps mesurees. Les compteurs par draw sont lus dans
+ * tous les cas (pour ne rien perdre), mais le destructeur n'agrege que si
+ * mph_active est pose (appele par mph_snapshot() a la fin du warm-up, et par
+ * defaut arme des le premier appel en monde reel). */
+inline bool& mph_active_flag() { static bool on = true; return on; }
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
 std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
@@ -809,7 +908,7 @@ std::atomic<uint64_t> g_undef_window_bytes{0};
 inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.size;
-    if (total) { if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf, size_t(total)); }  /* 0.8.153.0 */
+    if (total) { if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); mph_loc().wbuf_calls++; wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf, size_t(total)); }  /* 0.8.153.0 */
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear();
     g_stageu.active = false;
@@ -1073,6 +1172,7 @@ void ring_note_submit() {
 /* Copy `size` bytes into this frame's ring and hand back the buffer and the
  * offset to bind. `data` may be null (only the space is reserved). */
 bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& offset, uint64_t reserve = 0) {
+    mph_loc().ring_uploads++;
     const uint64_t kAlign = 256;   /* uniform binding offsets must be 256-aligned */
     /* reserve lets a caller claim a WINDOW larger than the bytes it writes: a
      * dynamic-offset uniform binding declares a fixed size, so the ring must hold
@@ -1148,11 +1248,13 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             } else {
                 /* alloc echouee : ecriture directe, aucun octet perdu */
                 if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                mph_loc().wbuf_calls++;
                 wgpuQueueWriteBuffer(g.queue, buf, offset, data, size_t(size));
             }
         }
     }
     g.ring_used += aligned;
+    /* perf/mirror-phases: octets staging copies par ring_upload (compteur deja fait au point d'appel pour verts/index; les autres appelants completent ici via tex/uni non compte -- voir sites) */
     return true;
 }
 
@@ -1160,6 +1262,8 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
  * fois pour les 4 blocs uniforms regroupes, voir bind_for). Memes regles
  * d alignement et d allocation que ring_upload. */
 bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& offset) {
+    mph_loc().ring_reserves++;
+    mph_loc().uni_bytes += size;
     const uint64_t kAlign = 256;
     const uint64_t span = reserve > size ? reserve : size;
     const uint64_t aligned = (span + kAlign - 1) & ~(kAlign - 1);
@@ -1990,6 +2094,7 @@ void begin_pass() {
 }
 
 void end_pass() {
+    if (ledger_probe_on) mph_agg().end_calls++;  /* perf/mirror-phases: appels; temps dans begin/chunk/frame flush */
     /* Ferme la passe courante seulement; son encoder reste ouvert et sa
      * passe pourra etre rouvrete (loadOp) sans submit. flush_all_live()
      * est la frontiere de soumission. */
@@ -2399,6 +2504,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         auto mit = g.pipelines.find(mfold);
         return mit != g.pipelines.end() && mit->second.pipe == mp && mit->second.key == k;
     };
+    mph_loc().pipe_compares++;
     if (g.pipe_memo && g.pipe_memo_fold == folded && g.pipe_memo_key == k && memo_valid(g.pipe_memo_fold, g.pipe_memo))
         return g.pipe_memo;  /* 0.8.201.0 */
     if (g.pipe_memo2 && g.pipe_memo_fold2 == folded && g.pipe_memo_key2 == k && memo_valid(g.pipe_memo_fold2, g.pipe_memo2)) {
@@ -2408,7 +2514,9 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         return g.pipe_memo;
     }
     auto pit = g.pipelines.find(folded);
+    mph_loc().pipe_compares++;
     if (pit != g.pipelines.end() && pit->second.key == k) {
+        mph_loc().pipe_hits++;
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
          * never runs, so the previous probe placed after it never fired. Print
          * the cached pipeline actually returned for fp d962a5a2… */
@@ -2821,6 +2929,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         g.pipelines[folded] = Device::PipeEntry{k, p};
         g.pipe_memo_key2 = g.pipe_memo_key; g.pipe_memo2 = g.pipe_memo; g.pipe_memo_fold2 = g.pipe_memo_fold;  /* 0.8.201.0 */
         g.pipe_memo_key = k; g.pipe_memo = p; g.pipe_memo_fold = folded;  /* 0.8.201.0 */
+        mph_loc().pipe_creates++;
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         /* combine-v3 fix: seul le chemin draw compte comme on-demand ; les
          * creations du drain (g_pipe_warming) restent dans g_pipe_created
@@ -3753,9 +3862,11 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * draw that samples the chain is a silent wrong answer. */
     auto it = cache.find(key);
     if (it != cache.end()) {
+        mph_loc().tex_hit++; mph_loc().tex_bytes += src_bytes;
         it->second.last_frame = g_frame_no.load();
         return it->second.tex;
     }
+    mph_loc().tex_miss++; mph_loc().tex_bytes += src_bytes;
     /* Time spent decoding and uploading ONE texture. The loaded phase streams
      * textures continuously, and the CPU decodes every BC block by hand (the
      * Vulkan path uploads the compressed blocks and lets the GPU sample them).
@@ -4054,6 +4165,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     }
     t_tex_write_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tw0).count()), std::memory_order_relaxed);
     if (direct) n_tex_direct.fetch_add(1, std::memory_order_relaxed);
+    mph_loc().tex_wb_bytes += chain_bytes_conv;
     s.upload_bytes += chain_bytes_conv;
     s.textures++;
     /* Evict what this frame does not use, oldest first, before inserting. */
@@ -4740,6 +4852,7 @@ bool bind_for(const DrawInputs& in) {
             }
         }
     const auto bf_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.220.0 sonde ventilee gatee */
+    const auto mph_bf0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* perf/mirror-phases: debut sous-compteur uniformes (dans MPH_UNITS) */
     /* One bind group per draw. EVERY binding of the layout is filled: WebGPU
      * rejects a group that leaves a declared binding empty, which is what made
      * the first version invalid ("BindGroup with ... is invalid") and aborted the
@@ -4882,6 +4995,7 @@ bool bind_for(const DrawInputs& in) {
                          * declare (compteur g_undef_window_bytes). */
                         if (need > g_stageu.size) g_stageu.size = need;
                         std::memcpy(g_stageu.buf + rel, srcp, size);
+                        mph_loc().uni_stage_bytes += size;
                         un_staged = true;
                     } else {
                         /* alloc stage refusee: ecriture directe ci-dessous */
@@ -4890,6 +5004,7 @@ bool bind_for(const DrawInputs& in) {
                 }
                 if (!un_staged && srcp && size) {
                     if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
+                    mph_loc().wbuf_calls++; mph_loc().uni_wb_calls++;
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
                     if (uniform_probe_on()) n_un_stage_fallback.fetch_add(1, std::memory_order_relaxed);
                 }
@@ -4899,6 +5014,7 @@ bool bind_for(const DrawInputs& in) {
                 if (uniform_reuse_on() && srcp && size) {
                     UniCache& uc = g_uni_cache[bi];
                     uc.bytes.assign(srcp, srcp + size);
+                    mph_loc().content_cmp += size;  /* octets compares plus tard (memcmp reuse) */
                     uc.buf = b; uc.off = boff; uc.valid = true;
                     if (uniform_probe_on()) n_un_stage_bytes.fetch_add(size, std::memory_order_relaxed);
                 }
@@ -4914,7 +5030,7 @@ bool bind_for(const DrawInputs& in) {
             if (e.size > size) g_undef_window_bytes.fetch_add(1, std::memory_order_relaxed);  /* invariant (inatteignable) */
             be_push(e);
         }
-        if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
+        if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); mph_sub_uni_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(bf_tu - mph_bf0).count(); }  /* 0.8.220.0 */
         static WGPUTextureView const dummy2d = dummy_view(WGPUTextureViewDimension_2D);
         static WGPUTextureView const dummy1d = dummy_view(WGPUTextureViewDimension_1D);
         WGPUTextureView dummy = dummy2d;
@@ -5027,7 +5143,9 @@ bool bind_for(const DrawInputs& in) {
             if ((in.texture_mask & (1u << unit)) && in.texture[unit].pixels && !(dummy_units & (1u << unit))) {
                 if (unit < 16) { ust[unit] = 1; ufmt[unit] = in.texture[unit].vk_format; uw[unit] = in.texture[unit].width; uh[unit] = in.texture[unit].height; }
                 const auto bf_up0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
+                mph_loc().tex_calls++;
                 WGPUTexture uploaded = upload_texture(in.texture[unit], unit, dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D);
+                if (ledger_probe_on) mph_sub_upload_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - bf_up0).count();  /* perf/mirror-phases: sous-compteur upload (dans MPH_UNITS) */
                 if (ledger_probe_on) t_bf_upload_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_up0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
                 n_bf_upload_calls.fetch_add(1, std::memory_order_relaxed);  /* 0.8.133.0 */
                 if (!uploaded) {
@@ -5079,9 +5197,10 @@ bool bind_for(const DrawInputs& in) {
                     {
                         const auto vk = std::make_tuple(t, int(dim), vd.mipLevelCount);
                         auto vit2 = g_views.find(vk);
-                        if (vit2 != g_views.end()) view = vit2->second;
+                        if (vit2 != g_views.end()) { view = vit2->second; mph_loc().view_hits++; }
                         else {
                             view = wgpuTextureCreateView(t, &vd);
+                            mph_loc().view_creates++;
                             if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
                         }
                     }
@@ -5112,7 +5231,7 @@ bool bind_for(const DrawInputs& in) {
             /* PS3BASE_WGPU_DUMMY_SAMPLER=1 restores the old one-sampler-for-every-
              * unit behaviour WITHOUT touching the mip chain, so the two halves of
              * this fix can be attributed separately instead of as one number. */
-            WGPUSampler unit_sampler = (sampled && !force_dummy_sampler) ? sampler_for(in.texture[unit].sampler, unit) : dsampler;
+            WGPUSampler unit_sampler = (sampled && !force_dummy_sampler) ? (mph_loc().sampler_calls++, sampler_for(in.texture[unit].sampler, unit)) : dsampler;
             if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
             be_push(se);
@@ -5233,6 +5352,7 @@ bool bind_for(const DrawInputs& in) {
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
+        if (ledger_probe_on) mph_units_end = std::chrono::steady_clock::now();  /* perf/mirror-phases: frontiere units/bindgrp */
         if (be_overflow) return false;  /* 0.8.302.0: jamais de cle tronquee ni de groupe invalide */
         BgKey bkey{};
         if (bgc && be_n <= 44) {
@@ -5252,7 +5372,9 @@ bool bind_for(const DrawInputs& in) {
             for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
+            mph_loc().hash_cmp++;
             BgCacheEntry* cit = bg_cache_find(bkey);
+            if (cit) mph_loc().bg_hits++; else mph_loc().bg_misses++;
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
             n_bf_hits.fetch_add(cit ? 1 : 0, std::memory_order_relaxed);
             n_bf_miss.fetch_add(cit ? 0 : 1, std::memory_order_relaxed);
@@ -5264,6 +5386,7 @@ bool bind_for(const DrawInputs& in) {
                     std::memcmp(g_last_dyn, dyn, 4 * sizeof(uint32_t)) == 0) {
                     g_bg_memo_hits.fetch_add(1, std::memory_order_relaxed);
                     g_set_skipped.fetch_add(1, std::memory_order_relaxed);
+                    mph_loc().bg_skips++;
                     if (call_perf_on) {
                         c_set_bind_hit.fetch_add(1, std::memory_order_relaxed);
                         c_set_bind_skip.fetch_add(1, std::memory_order_relaxed);
@@ -5272,6 +5395,7 @@ bool bind_for(const DrawInputs& in) {
                 }
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
+                mph_loc().set_bind++;
                 if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn);  /* 0.8.220.0 */
                 if (call_perf_on) {
                     c_set_bind.fetch_add(1, std::memory_order_relaxed);
@@ -5382,6 +5506,7 @@ bool bind_for(const DrawInputs& in) {
         }
         const auto bg_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); if (call_any_on) c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+        mph_loc().bg_creates++;
         if (call_perf_on) c_set_bind_miss.fetch_add(1, std::memory_order_relaxed);  /* creation = miss */
         if (ledger_probe_on) t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
@@ -5402,6 +5527,7 @@ bool bind_for(const DrawInputs& in) {
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
+        mph_loc().set_bind++;
         wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
         if (call_perf_on) c_set_bind.fetch_add(1, std::memory_order_relaxed);
         if (ledger_probe_on) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
@@ -5591,6 +5717,80 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 void draw(const DrawInputs& in) {
     CallPerfDrawGuard _cp_draw;   /* perf/callcount: delta autour de ce draw */
+    /* perf/mirror-phases: marque 0 = entree reelle du draw. Hors sonde,
+     * mph_entry est epoch et mark() ne lit jamais l'horloge (cf. Mph). */
+    const auto mph_entry = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    Mph mph(mph_entry);
+    mph.skip = !mph_active_flag();
+    struct MphFinalize {
+        Mph* m;
+        ~MphFinalize() {
+            if (!m->on) return;
+            /* Destructeur: cloture sur TOUS les chemins (returns precoces
+             * inclus). Les marques restantes sont posees a maintenant --
+             * les spans non traverses valent 0; jointif par construction:
+             * marks[i+1] designe le meme instant que la fin du span i, donc
+             * residu = total - somme = 0 sauf inversion d'horloge(clamp 0). */
+            const auto now = std::chrono::steady_clock::now();
+            for (int i = m->hi + 1; i <= MPH_N; i++) m->marks[i] = now;
+            int64_t tot = 0, sum = 0;
+            for (int s = 0; s < MPH_N; s++) {
+                int64_t d = std::chrono::duration_cast<std::chrono::nanoseconds>(m->marks[s + 1] - m->marks[s]).count();
+                if (d < 0) d = 0;
+                sum += d;
+            }
+            tot = std::chrono::duration_cast<std::chrono::nanoseconds>(m->marks[MPH_N] - m->marks[0]).count();
+            /* Warm-up froid: on vide les compteurs locaux sans agreger, pour
+             * ne pas polluer le regime (creations) ni perdre les octets. */
+            if (m->skip || !mph_active_flag()) {
+                mph_loc() = MphLoc{};
+                mph_sub_uni_ns = 0; mph_sub_upload_ns = 0;
+                mph_units_end = std::chrono::steady_clock::time_point{};
+                return;
+            }
+            mph_agg().residual_ns += tot - sum;
+            /* residu mesure (total - somme): 0 par construction quand les
+             * marques sont jointives; non nul = trou reel (clock step). */
+            mph_agg().draws++;
+            for (int s = 0; s < MPH_N; s++) {
+                int64_t d = std::chrono::duration_cast<std::chrono::nanoseconds>(m->marks[s + 1] - m->marks[s]).count();
+                if (d < 0) d = 0;
+                mph_agg().ns[s] += (uint64_t)d;
+            }
+            MphLoc& l = mph_loc();
+            MphAgg& a = mph_agg();
+            a.pipe_lookups += l.pipe_lookups; a.pipe_hits += l.pipe_hits;
+            a.pipe_creates += l.pipe_creates; a.pipe_compares += l.pipe_compares;
+            a.ring_uploads += l.ring_uploads; a.ring_reserves += l.ring_reserves;
+            a.wbuf_calls += l.wbuf_calls;
+            a.set_vb += l.set_vb; a.set_ib += l.set_ib; a.set_bind += l.set_bind;
+            a.draw_indexed += l.draw_indexed;
+            a.bg_creates += l.bg_creates; a.bg_hits += l.bg_hits;
+            a.bg_misses += l.bg_misses; a.bg_skips += l.bg_skips;
+            a.uni_bytes += l.uni_bytes; a.uni_stage_bytes += l.uni_stage_bytes;
+            a.uni_wb_calls += l.uni_wb_calls;
+            a.vert_bytes += l.vert_bytes; a.idx_bytes += l.idx_bytes;
+            a.tex_bytes += l.tex_bytes; a.tex_wb_bytes += l.tex_wb_bytes;
+            a.tex_calls += l.tex_calls; a.tex_miss += l.tex_miss; a.tex_hit += l.tex_hit;
+            a.sampler_calls += l.sampler_calls;
+            a.view_hits += l.view_hits; a.view_creates += l.view_creates;
+            a.hash_cmp += l.hash_cmp; a.content_cmp += l.content_cmp;
+            a.sub_uni_ns += mph_sub_uni_ns; a.sub_upload_ns += mph_sub_upload_ns;
+            a.set_pipe += l.set_pipe;
+            mph_sub_uni_ns = 0; mph_sub_upload_ns = 0;
+            l = MphLoc{};
+            /* Fenetre 3 s */
+            static auto win_t0 = std::chrono::steady_clock::now();
+            static uint64_t win_draws = 0;
+            win_draws++;
+            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - win_t0).count() >= 3000) {
+                extern void mph_flush_window(const char*);
+                mph_flush_window("window");
+                win_t0 = now; win_draws = 0;
+            }
+            (void)tot; (void)sum;  /* residu deja cumule ci-dessus, imprime par mph_flush_window */
+        }
+    } mph_fin{&mph};
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
@@ -5770,8 +5970,11 @@ void draw(const DrawInputs& in) {
      * stops emitting while every other host call still looks healthy -- measured
      * exactly like that on the console (last submit at 97.9 s, process alive and
      * silent for 20 s, then "Parent device is lost"). Observation must never wait. */
+    mph.mark(MPH_PRE);
     const auto t0 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
+    mph_loc().pipe_lookups++;
     WGPURenderPipeline p = pipeline_for(in);
+    mph.mark(MPH_PIPE);
     /* COMPOSITE MODULE PROBE (log only). Guards the two ways the trivial
      * magenta fragment shader (vec4f(1,0,1,1), PS3BASE_WGPU_TRIVIAL_FS) could
      * be bound for fp d962a5a2…: env set at startup, or a creation failure
@@ -5917,7 +6120,9 @@ void draw(const DrawInputs& in) {
     }
     const auto t1 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     guard_sampled_before_draw(in);   /* perf/passes: producteur soumis avant echantillonnage */
+    mph.mark(MPH_GUARD);
     begin_pass();
+    mph.mark(MPH_BEGIN);
     if (!g.pass) return;
     if (pass_trace_on() && in.blend_enable && !in.depth_write && in.index_count > 6 &&
         in.depth_compare != 8u && g_passtrace_n.fetch_add(1, std::memory_order_relaxed) < 400) {
@@ -5930,6 +6135,7 @@ void draw(const DrawInputs& in) {
                  (long long)(int64_t(s.draws) - int64_t(lc)));
     }
     if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
+        mph_loc().set_pipe++;
         wgpuRenderPassEncoderSetPipeline(g.pass, p);
         g_cur_pipeline = p;
         if (call_perf_on) c_set_pipe.fetch_add(1, std::memory_order_relaxed);
@@ -5997,6 +6203,7 @@ void draw(const DrawInputs& in) {
         WGPUBuffer vb = nullptr;
         uint64_t voff = 0;
         if (!ring_upload(total, nullptr, vb, voff)) return;
+        mph_loc().vert_bytes += total;
         /* Ecriture dans le tampon CPU de staging contigu (meme mecanisme que
          * ring_upload(data): rel = offset - base du ring). Le ring vient
          * d avancer de `aligned` octets; on ecrit total octets a voff. */
@@ -6028,6 +6235,7 @@ void draw(const DrawInputs& in) {
                     kk2++;
                 }
                 if (call_any_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                mph_loc().wbuf_calls++; mph_loc().vert_bytes += total;
                 wgpuQueueWriteBuffer(g.queue, vb, voff, tmp.data(), size_t(total));
             } else {
                 if (rel + total > g_stageu.size) g_stageu.size = size_t(rel + total);
@@ -6055,6 +6263,7 @@ void draw(const DrawInputs& in) {
                 std::fprintf(stderr, "wgpu:   setvb[%u] slot 0 buf %p size %llu (VSLOTS entrelace n=%u)\n",
                              kk, (void*)vb, (unsigned long long)total, n);
         }
+        mph_loc().set_vb++;
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, 0, vb, voff, total);
         if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
@@ -6094,6 +6303,7 @@ void draw(const DrawInputs& in) {
         WGPUBuffer vb = nullptr;
         uint64_t voff = 0;
         if (!ring_upload(src ? bytes : 16, src ? src : zero_vertex, vb, voff)) return;
+        if (src) mph_loc().vert_bytes += bytes; else mph_loc().vert_bytes += 16;
         if (mirror_probes_on) {
             /* Side B: the index actually passed to wgpu, the buffer and its size. */
             static std::atomic<uint32_t> ns{0};
@@ -6107,16 +6317,20 @@ void draw(const DrawInputs& in) {
                              k, bind_slot, (void*)vb, (unsigned long long)(src ? bytes : 16), i,
                              bind_slot == i ? "" : "  <-- DENSE");
         }
+        mph_loc().set_vb++;
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
         if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         if (src) s.upload_bytes += bytes;
     }
+    mph.mark(MPH_VERT);
     const auto t2 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     {
         WGPUBuffer ib = nullptr;
         uint64_t ioff = 0;
         if (!ring_upload(uint64_t(in.index_count) * 4, in.indices, ib, ioff)) return;
+        mph_loc().idx_bytes += uint64_t(in.index_count) * 4;
+        mph_loc().set_ib++;
         wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(in.index_count) * 4);
         if (call_perf_on) c_set_ib.fetch_add(1, std::memory_order_relaxed);
     }
@@ -6131,6 +6345,7 @@ void draw(const DrawInputs& in) {
         std::chrono::steady_clock::time_point tlast = std::chrono::steady_clock::now();
     };
     static DrawProfTailState prof;
+    mph.mark(MPH_INDEX);
     const auto t3 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     if (ledger_probe_on) lg_pre_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t0 - lg_entry).count()), std::memory_order_relaxed);
     if (ledger_probe_on) lg_prof_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t3 - t0).count()), std::memory_order_relaxed);
@@ -6167,6 +6382,12 @@ void draw(const DrawInputs& in) {
         StageTimer _sb(&t_bind_for_us);
         if (!bind_for(in)) return;
     }
+    /* perf/mirror-phases: units se termine ou bind_for commence le BgKey
+     * (mph_units_end), pas au retour (le reste est bindgrp). */ 
+    mph.marks[MPH_UNITS + 1] = (mph_units_end != std::chrono::steady_clock::time_point{})
+        ? mph_units_end
+        : (mph.on ? std::chrono::steady_clock::now() : mph.marks[MPH_UNITS]);
+    mph_units_end = std::chrono::steady_clock::time_point{};
     const auto t_bind_end = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 sonde tail gatee */
     if (ledger_probe_on) prof.ttail_bind += ms_tail(t3, t_bind_end);  /* 0.8.132.0: probe + bind_for */
     /* Viewport, scissor and blend constant are DYNAMIC in the Vulkan path
@@ -6204,7 +6425,11 @@ void draw(const DrawInputs& in) {
 
     const auto t4 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
     if (ledger_probe_on) prof.ttail_blend += ms_tail(t_bind_end, t4);  /* 0.8.132.0: viewport comment + blend constant */
+    mph.mark(MPH_BINGRP);  /* bindgrp se termine ici (blend constant inclus, ~0) */
+    /* perf/mirror-phases: temps DANS DrawIndexed seul (prepare_draw hal). */
+    mph_loc().draw_indexed++;
     wgpuRenderPassEncoderDrawIndexed(g.pass, in.index_count, 1, 0, in.base_vertex, 0);
+    mph.mark(MPH_DRAW);
     if (call_perf_on) c_draw_indexed.fetch_add(1, std::memory_order_relaxed);
     if (ledger_probe_on) {
         static double td = 0;
@@ -6303,7 +6528,9 @@ void draw(const DrawInputs& in) {
                 }
                 since = 0;
                 { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
-                flush_all_live();   /* perf/passes: tous les encoders vivants, ordre d'ouverture */
+                { const auto mph_c0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                  flush_all_live();   /* perf/passes: tous les encoders vivants, ordre d'ouverture */
+                  if (ledger_probe_on) { mph_agg().chunk_flush_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mph_c0).count(); mph_agg().chunk_flush_calls++; } }
             }
         }
     }
@@ -6510,7 +6737,9 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     /* The pass MUST be closed before the encoder is finished: an encoder with
      * an unfinished render pass is discarded as a whole, which is what made the
      * capture black while the draw counter kept climbing. */
-    flush_all_live();   /* perf/passes: soumet toutes les passes vivantes avant la copie */
+    { const auto mph_r0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      flush_all_live();   /* perf/passes: soumet toutes les passes vivantes avant la copie */
+      if (ledger_probe_on) { mph_agg().frame_flush_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mph_r0).count(); mph_agg().frame_flush_calls++; } }
     /* Encoder dedie a la copie (l'ancien g.encoder global n'existe plus
      * hors passe vivante): present_frame() a deja soumis la trame, la
      * texture cible garde l'image, une copie neuve suffit. Sans aucun
@@ -6642,7 +6871,9 @@ void present_frame() {
     }
     const auto tp0 = std::chrono::steady_clock::now();
     LOG_INFO("wgpu", "submit(frame): enter");
-    flush_all_live();   /* perf/passes: encoders vivants soumis dans l'ordre d'ouverture */
+    { const auto mph_f0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      flush_all_live();   /* perf/passes: encoders vivants soumis dans l'ordre d'ouverture */
+      if (ledger_probe_on) { mph_agg().frame_flush_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mph_f0).count(); mph_agg().frame_flush_calls++; } }
     LOG_INFO("wgpu", "submit(frame): exit");
     /* combine-v3 fix: drain borne du plan pipe -- UNE pipeline par present,
      * hors chemin draw (comme precreate_drain_one de la base, presenter.cpp).
@@ -7274,6 +7505,7 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 }
 
 void shutdown() {
+    mph_final();  /* perf/mirror-phases: ligne aggregate (residu inclus) */
     if (!g.ready) return;
     report_at_exit();
     live_close_all_discard();   /* perf/passes: ferme les passes vivantes sans soumettre */
@@ -7327,6 +7559,210 @@ Stats stats() {
     out.first_error = s.first_error;
     return out;
 }
+
+
+/* perf/mirror-phases: export CSV + log de la chaine 100 %. Appelee depuis le
+ * destructeur Mph (fenetre 3 s) et incond. a la sortie (shutdown / fin de
+ * rejeu via mph_final). Une ligne fenetre/3 s + une ligne aggregate finale.
+ * Le residu imprime est total - somme(spans) cumule: 0 par construction;
+ * tout ecart non nul = trou reel (pas de temps) note tel quel.
+ * Path CSV: PS3BASE_MIRRORPHASES_CSV sinon "mirrorphases.csv" (cwd du run). */
+namespace {
+void mph_write_row(FILE* f, const char* kind, const MphAgg& a, double draws,
+                   uint64_t dn) {
+    if (!f || !dn) return;
+    const double dr = draws ? draws : 1.0;
+    double tot_us = 0;
+    for (int s = 0; s < MPH_N; s++) tot_us += double(a.ns[s]) / 1000.0;
+    std::fprintf(f,
+        "%s,draws=%llu,total_us_draw=%.3f,residual_ns=%lld,"
+        "pre_us=%.3f,pipeline_us=%.3f,guard_us=%.3f,begin_us=%.3f,vert_us=%.3f,"
+        "index_us=%.3f,units_us=%.3f,bindgrp_us=%.3f,draw_us=%.3f,tail_us=%.3f,"
+        "sub_uni_us=%.3f,sub_upload_us=%.3f,"
+        "verts_bytes_draw=%.1f,index_bytes_draw=%.1f,uni_bytes_draw=%.1f,"
+        "uni_stage_bytes_draw=%.1f,tex_bytes_draw=%.1f,tex_wb_bytes_draw=%.1f,"
+        "ring_uploads_draw=%.3f,ring_reserves_draw=%.3f,wbuf_draw=%.3f,"
+        "uni_wb_draw=%.3f,set_vb_draw=%.3f,set_ib_draw=%.3f,set_bind_draw=%.3f,"
+        "set_pipe_draw=%.3f,drawindexed_draw=%.3f,"
+        "pipe_lookups_draw=%.3f,pipe_hits_draw=%.3f,pipe_creates_draw=%.3f,"
+        "pipe_compares_draw=%.3f,"
+        "bg_creates_draw=%.3f,bg_hits_draw=%.3f,bg_misses_draw=%.3f,bg_skips_draw=%.3f,"
+        "tex_calls_draw=%.3f,tex_hit_draw=%.3f,tex_miss_draw=%.3f,"
+        "sampler_calls_draw=%.3f,view_hits_draw=%.3f,view_creates_draw=%.3f,"
+        "hash_cmp_draw=%.3f,content_cmp_bytes_draw=%.1f,"
+        "chunk_flush_us_draw=%.3f,chunk_flush_calls_draw=%.3f,"
+        "frame_flush_us=%.3f,frame_flush_calls=%llu,end_calls=%llu\n",
+        kind, (unsigned long long)dn, tot_us / dr, (long long)a.residual_ns,
+        double(a.ns[MPH_PRE]) / 1000.0 / dr, double(a.ns[MPH_PIPE]) / 1000.0 / dr,
+        double(a.ns[MPH_GUARD]) / 1000.0 / dr, double(a.ns[MPH_BEGIN]) / 1000.0 / dr,
+        double(a.ns[MPH_VERT]) / 1000.0 / dr, double(a.ns[MPH_INDEX]) / 1000.0 / dr,
+        double(a.ns[MPH_UNITS]) / 1000.0 / dr, double(a.ns[MPH_BINGRP]) / 1000.0 / dr,
+        double(a.ns[MPH_DRAW]) / 1000.0 / dr, double(a.ns[MPH_TAIL]) / 1000.0 / dr,
+        double(a.sub_uni_ns) / 1000.0 / dr, double(a.sub_upload_ns) / 1000.0 / dr,
+        double(a.vert_bytes) / dr, double(a.idx_bytes) / dr,
+        double(a.uni_bytes) / dr, double(a.uni_stage_bytes) / dr,
+        double(a.tex_bytes) / dr, double(a.tex_wb_bytes) / dr,
+        double(a.ring_uploads) / dr, double(a.ring_reserves) / dr,
+        double(a.wbuf_calls) / dr, double(a.uni_wb_calls) / dr,
+        double(a.set_vb) / dr, double(a.set_ib) / dr, double(a.set_bind) / dr,
+        double(a.set_pipe) / dr, double(a.draw_indexed) / dr,
+        double(a.pipe_lookups) / dr, double(a.pipe_hits) / dr,
+        double(a.pipe_creates) / dr, double(a.pipe_compares) / dr,
+        double(a.bg_creates) / dr, double(a.bg_hits) / dr,
+        double(a.bg_misses) / dr, double(a.bg_skips) / dr,
+        double(a.tex_calls) / dr, double(a.tex_hit) / dr, double(a.tex_miss) / dr,
+        double(a.sampler_calls) / dr, double(a.view_hits) / dr,
+        double(a.view_creates) / dr, double(a.hash_cmp) / dr,
+        double(a.content_cmp) / dr,
+        double(a.chunk_flush_ns) / 1000.0 / dr, double(a.chunk_flush_calls) / dr,
+        double(a.frame_flush_ns) / 1000.0, (unsigned long long)a.frame_flush_calls,
+        (unsigned long long)a.end_calls);
+    std::fflush(f);
+}
+/* Fenetre precedente (delta) pour les lignes "window": on garde une copie du
+ * cumul a la derniere fenetre et on ecrit le delta par draw de fenetre. */
+MphAgg g_mph_win_prev{};
+bool g_mph_win_seen = false;
+void mph_flush_impl(const char* kind) {
+    MphAgg& a = mph_agg();
+    if (!a.draws) return;
+    const bool agg = kind && std::strcmp(kind, "aggregate") == 0;
+    FILE* f = nullptr;
+    bool own_f = false;
+    if (const char* p = std::getenv("PS3BASE_MIRRORPHASES_CSV")) {
+        if (*p) { f = std::fopen(p, agg ? "a" : "a"); own_f = f != nullptr; }
+    }
+    if (!f) { f = std::fopen("mirrorphases.csv", "a"); own_f = f != nullptr; }
+    if (agg) {
+        /* Regime: delta depuis le snapshot warm-up (sinon cumul brut). */
+        MphAgg d = a;
+        if (g_mph_win_seen) {
+            for (int s2 = 0; s2 < MPH_N; s2++) d.ns[s2] = a.ns[s2] - g_mph_win_prev.ns[s2];
+            d.draws = a.draws - g_mph_win_prev.draws;
+            d.pipe_lookups = a.pipe_lookups - g_mph_win_prev.pipe_lookups;
+            d.pipe_hits = a.pipe_hits - g_mph_win_prev.pipe_hits;
+            d.pipe_creates = a.pipe_creates - g_mph_win_prev.pipe_creates;
+            d.pipe_compares = a.pipe_compares - g_mph_win_prev.pipe_compares;
+            d.chunk_flush_ns = a.chunk_flush_ns - g_mph_win_prev.chunk_flush_ns;
+            d.chunk_flush_calls = a.chunk_flush_calls - g_mph_win_prev.chunk_flush_calls;
+            d.frame_flush_ns = a.frame_flush_ns - g_mph_win_prev.frame_flush_ns;
+            d.frame_flush_calls = a.frame_flush_calls - g_mph_win_prev.frame_flush_calls;
+            d.end_calls = a.end_calls - g_mph_win_prev.end_calls;
+            d.ring_uploads = a.ring_uploads - g_mph_win_prev.ring_uploads;
+            d.ring_reserves = a.ring_reserves - g_mph_win_prev.ring_reserves;
+            d.wbuf_calls = a.wbuf_calls - g_mph_win_prev.wbuf_calls;
+            d.set_vb = a.set_vb - g_mph_win_prev.set_vb;
+            d.set_ib = a.set_ib - g_mph_win_prev.set_ib;
+            d.set_bind = a.set_bind - g_mph_win_prev.set_bind;
+            d.set_pipe = a.set_pipe - g_mph_win_prev.set_pipe;
+            d.draw_indexed = a.draw_indexed - g_mph_win_prev.draw_indexed;
+            d.bg_creates = a.bg_creates - g_mph_win_prev.bg_creates;
+            d.bg_hits = a.bg_hits - g_mph_win_prev.bg_hits;
+            d.bg_misses = a.bg_misses - g_mph_win_prev.bg_misses;
+            d.bg_skips = a.bg_skips - g_mph_win_prev.bg_skips;
+            d.uni_bytes = a.uni_bytes - g_mph_win_prev.uni_bytes;
+            d.uni_stage_bytes = a.uni_stage_bytes - g_mph_win_prev.uni_stage_bytes;
+            d.uni_wb_calls = a.uni_wb_calls - g_mph_win_prev.uni_wb_calls;
+            d.vert_bytes = a.vert_bytes - g_mph_win_prev.vert_bytes;
+            d.idx_bytes = a.idx_bytes - g_mph_win_prev.idx_bytes;
+            d.tex_bytes = a.tex_bytes - g_mph_win_prev.tex_bytes;
+            d.tex_wb_bytes = a.tex_wb_bytes - g_mph_win_prev.tex_wb_bytes;
+            d.tex_calls = a.tex_calls - g_mph_win_prev.tex_calls;
+            d.tex_miss = a.tex_miss - g_mph_win_prev.tex_miss;
+            d.tex_hit = a.tex_hit - g_mph_win_prev.tex_hit;
+            d.sampler_calls = a.sampler_calls - g_mph_win_prev.sampler_calls;
+            d.view_hits = a.view_hits - g_mph_win_prev.view_hits;
+            d.view_creates = a.view_creates - g_mph_win_prev.view_creates;
+            d.hash_cmp = a.hash_cmp - g_mph_win_prev.hash_cmp;
+            d.content_cmp = a.content_cmp - g_mph_win_prev.content_cmp;
+            d.sub_uni_ns = a.sub_uni_ns - g_mph_win_prev.sub_uni_ns;
+            d.sub_upload_ns = a.sub_upload_ns - g_mph_win_prev.sub_upload_ns;
+            d.residual_ns = a.residual_ns - g_mph_win_prev.residual_ns;
+        }
+        if (f) mph_write_row(f, "aggregate", d, double(d.draws), d.draws);
+        if (!g_mph_win_seen) { g_mph_win_prev = a; g_mph_win_seen = true; }
+    } else {
+        MphAgg d;
+        for (int s2 = 0; s2 < MPH_N; s2++) d.ns[s2] = a.ns[s2] - g_mph_win_prev.ns[s2];
+        d.draws = a.draws - g_mph_win_prev.draws;
+        d.pipe_lookups = a.pipe_lookups - g_mph_win_prev.pipe_lookups;
+        d.pipe_hits = a.pipe_hits - g_mph_win_prev.pipe_hits;
+        d.pipe_creates = a.pipe_creates - g_mph_win_prev.pipe_creates;
+        d.pipe_compares = a.pipe_compares - g_mph_win_prev.pipe_compares;
+        d.chunk_flush_ns = a.chunk_flush_ns - g_mph_win_prev.chunk_flush_ns;
+        d.chunk_flush_calls = a.chunk_flush_calls - g_mph_win_prev.chunk_flush_calls;
+        d.frame_flush_ns = a.frame_flush_ns - g_mph_win_prev.frame_flush_ns;
+        d.frame_flush_calls = a.frame_flush_calls - g_mph_win_prev.frame_flush_calls;
+        d.end_calls = a.end_calls - g_mph_win_prev.end_calls;
+        d.ring_uploads = a.ring_uploads - g_mph_win_prev.ring_uploads;
+        d.ring_reserves = a.ring_reserves - g_mph_win_prev.ring_reserves;
+        d.wbuf_calls = a.wbuf_calls - g_mph_win_prev.wbuf_calls;
+        d.set_vb = a.set_vb - g_mph_win_prev.set_vb;
+        d.set_ib = a.set_ib - g_mph_win_prev.set_ib;
+        d.set_bind = a.set_bind - g_mph_win_prev.set_bind;
+        d.set_pipe = a.set_pipe - g_mph_win_prev.set_pipe;
+        d.draw_indexed = a.draw_indexed - g_mph_win_prev.draw_indexed;
+        d.bg_creates = a.bg_creates - g_mph_win_prev.bg_creates;
+        d.bg_hits = a.bg_hits - g_mph_win_prev.bg_hits;
+        d.bg_misses = a.bg_misses - g_mph_win_prev.bg_misses;
+        d.bg_skips = a.bg_skips - g_mph_win_prev.bg_skips;
+        d.uni_bytes = a.uni_bytes - g_mph_win_prev.uni_bytes;
+        d.uni_stage_bytes = a.uni_stage_bytes - g_mph_win_prev.uni_stage_bytes;
+        d.uni_wb_calls = a.uni_wb_calls - g_mph_win_prev.uni_wb_calls;
+        d.vert_bytes = a.vert_bytes - g_mph_win_prev.vert_bytes;
+        d.idx_bytes = a.idx_bytes - g_mph_win_prev.idx_bytes;
+        d.tex_bytes = a.tex_bytes - g_mph_win_prev.tex_bytes;
+        d.tex_wb_bytes = a.tex_wb_bytes - g_mph_win_prev.tex_wb_bytes;
+        d.tex_calls = a.tex_calls - g_mph_win_prev.tex_calls;
+        d.tex_miss = a.tex_miss - g_mph_win_prev.tex_miss;
+        d.tex_hit = a.tex_hit - g_mph_win_prev.tex_hit;
+        d.sampler_calls = a.sampler_calls - g_mph_win_prev.sampler_calls;
+        d.view_hits = a.view_hits - g_mph_win_prev.view_hits;
+        d.view_creates = a.view_creates - g_mph_win_prev.view_creates;
+        d.hash_cmp = a.hash_cmp - g_mph_win_prev.hash_cmp;
+        d.content_cmp = a.content_cmp - g_mph_win_prev.content_cmp;
+        d.sub_uni_ns = a.sub_uni_ns - g_mph_win_prev.sub_uni_ns;
+        d.sub_upload_ns = a.sub_upload_ns - g_mph_win_prev.sub_upload_ns;
+        d.residual_ns = a.residual_ns - g_mph_win_prev.residual_ns;
+        if (f) mph_write_row(f, "window", d, double(d.draws), d.draws);
+        g_mph_win_prev = a; g_mph_win_seen = true;
+    }
+    if (own_f && f) std::fclose(f);
+    /* Ligne log (toujours, meme sans CSV): preuve dans le log du run. */
+    double tot_us = 0;
+    for (int s2 = 0; s2 < MPH_N; s2++) tot_us += double(a.ns[s2]) / 1000.0;
+    const double dr = a.draws ? double(a.draws) : 1.0;
+    std::fprintf(stderr,
+        "mirrorphases %s draws=%llu total=%.2f residual_ns=%lld us/draw: pre %.2f pipeline %.2f guard %.2f begin %.2f vert %.2f index %.2f units %.2f bindgrp %.2f draw %.2f tail %.2f | sub uni %.2f upload %.2f | bytes/draw uni %.0f vert %.0f idx %.0f tex %.0f | calls/draw ringup %.2f ringres %.2f wbuf %.2f setvb %.2f setib %.2f setbind %.2f drawidx %.2f pipe %.2f/%.2f bgcreate %.3f bghit %.2f\n",
+        agg ? "aggregate" : kind ? kind : "window",
+        (unsigned long long)a.draws, tot_us / dr, (long long)a.residual_ns,
+        double(a.ns[MPH_PRE]) / 1000.0 / dr, double(a.ns[MPH_PIPE]) / 1000.0 / dr,
+        double(a.ns[MPH_GUARD]) / 1000.0 / dr, double(a.ns[MPH_BEGIN]) / 1000.0 / dr,
+        double(a.ns[MPH_VERT]) / 1000.0 / dr, double(a.ns[MPH_INDEX]) / 1000.0 / dr,
+        double(a.ns[MPH_UNITS]) / 1000.0 / dr, double(a.ns[MPH_BINGRP]) / 1000.0 / dr,
+        double(a.ns[MPH_DRAW]) / 1000.0 / dr, double(a.ns[MPH_TAIL]) / 1000.0 / dr,
+        double(a.sub_uni_ns) / 1000.0 / dr, double(a.sub_upload_ns) / 1000.0 / dr,
+        double(a.uni_bytes) / dr, double(a.vert_bytes) / dr, double(a.idx_bytes) / dr,
+        double(a.tex_bytes) / dr,
+        double(a.ring_uploads) / dr, double(a.ring_reserves) / dr,
+        double(a.wbuf_calls) / dr, double(a.set_vb) / dr, double(a.set_ib) / dr,
+        double(a.set_bind) / dr, double(a.draw_indexed) / dr,
+        double(a.pipe_lookups) / dr, double(a.pipe_hits) / dr,
+        double(a.bg_creates) / dr, double(a.bg_hits) / dr);
+}
+}  // namespace
+
+void mph_flush_window(const char* kind) { mph_flush_impl(kind); }
+/* Fin du warm-up froid du rejeu: les draws suivants sont le regime. Pose le
+ * snapshot de fenetre (base des deltas) et arme l'agregation. Sans appel
+ * (monde reel), mph_active_flag() vaut vrai des le depart. */
+void mph_snapshot() {
+    g_mph_win_prev = mph_agg();
+    g_mph_win_seen = true;
+    mph_active_flag() = true;
+}
+void mph_suspend() { mph_active_flag() = false; }
+void mph_final() { if (ledger_probe_on) mph_flush_impl("aggregate"); mph_suspend(); }
 
 /* perf-draws: per-stage sums for the capture replay. Same counters the console
  * ledger already prints, exposed so the replay can report a delta per

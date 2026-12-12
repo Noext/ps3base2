@@ -290,6 +290,9 @@ void capture_frame_for_host();
 bool latest_frame(std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
 
 void shutdown();
+void mph_final();  /* perf/mirror-phases: export aggregate mirrorphases.csv */
+void mph_snapshot();  /* perf/mirror-phases: fin du warm-up froid (rejeu) */
+void mph_suspend();  /* perf/mirror-phases: arret apres flush final */
 
 /* Vulkan -> WebGPU value conversion for the handful of values the mirror
  * passes across. Each takes the Vulkan enum the renderer already computed, so the
