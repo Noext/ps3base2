@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace lv2 {
 
@@ -72,11 +73,22 @@ bool wait_for(std::unique_lock<std::mutex>& lk, std::condition_variable& cv, uin
      * creator-side rule keys on (refs/rpcs3 .../sys_ppu_thread.cpp:608-622). */
     if (pred()) return true;
     guest::open_start_gate(guest::current());
-    if (!timeout_us) {
-        cv.wait(lk, pred);
-        return true;
+    /* NOT std::condition_variable::wait. Measured on the console: under this
+     * MinGW the wait does not release the mutex while it waits, so
+     * sys_event_flag_wait held the flag's own mutex and the thread that had to
+     * call sys_event_flag_set blocked on it -- main_thread 'blocked in 85' and
+     * TrophyUnlockThread 'blocked in 87' at the same instant, forever, from
+     * 9.7 s. Polling with the lock released cannot deadlock, and 1 ms is well
+     * inside what a guest syscall tolerates. */
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::microseconds(static_cast<uint64_t>(timeout_us / ppu::time_scale()) + 1);
+    for (;;) {
+        if (pred()) return true;
+        if (timeout_us && std::chrono::steady_clock::now() >= deadline) return pred();
+        lk.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        lk.lock();
     }
-    return cv.wait_for(lk, std::chrono::microseconds(static_cast<uint64_t>(timeout_us / ppu::time_scale()) + 1), pred);
 }
 
 uint64_t system_time_us();
