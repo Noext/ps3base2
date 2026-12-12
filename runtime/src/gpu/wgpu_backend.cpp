@@ -143,6 +143,20 @@ std::atomic<uint64_t> c_set_bind{0}, c_set_bind_hit{0}, c_set_bind_miss{0}, c_se
 std::atomic<uint64_t> c_set_pipe{0}, c_set_pipe_hit{0};
 std::atomic<uint64_t> c_set_vb{0}, c_set_ib{0}, c_begin_pass{0}, c_end_pass{0};
 std::atomic<uint64_t> c_clear{0}, c_draw_indexed{0}, c_draw_calls{0};
+/* perf/callelim: kill-switch PS3BASE_CALL_ELIM (1 par defaut, 0 = comportement
+ * base76 exact: tous les memos sont ignores et les appels sont toujours emis).
+ * Compteurs d'appels EVITES par l'elision (pipeline, blend, bindgroup [hit et
+ * miss], vertex buffer, index buffer), imprimes en fin de run dans callperf.
+ * L'elision VB/IB est un memo par passe vivante, invalide aux memes endroits
+ * que le memo bindgroup (begin_pass fraiche, live_flush/close_all, end_pass,
+ * clear_bind_cache, release_frame_buffers) : un etat n'est saute que s'il est
+ * encore lie dans CETTE passe. */
+static const bool call_elim_on = [] {
+    const char* e = std::getenv("PS3BASE_CALL_ELIM");
+    return !(e && e[0] == '0');
+}();
+std::atomic<uint64_t> c_elim_pipe{0}, c_elim_blend{0}, c_elim_bhit{0}, c_elim_bmiss{0},
+                      c_elim_vb{0}, c_elim_ib{0};
 static const bool call_perf_on = std::getenv("PS3BASE_CALL_PERF") != nullptr;
 /* Les compteurs 0.8.151 existent deja et alimentent le CSV: ils doivent
  * tourner sous PERF comme sous COUNTERS, sans second site d'increment. */
@@ -150,10 +164,15 @@ static const bool call_any_on = call_counters_on || call_perf_on;
 
 namespace {
 
+/* perf/callelim: forward declaration of the VB/IB memo invalidator (defined
+ * near live_save_state below, in this same anonymous namespace, so that
+ * clear_bind_cache/release_frame_buffers above can call it). */
+void callelim_invalidate_current();
+
 /* Instantane des compteurs qui composent une ligne de CSV. */
 struct CallPerfSnap {
     uint64_t set_bind, create_bind, set_vb, set_ib, set_pipe, begin_pass, end_pass,
-             draw_indexed, submit, poll, clear, wtex, wbuf;
+             draw_indexed, submit, poll, clear, wtex, wbuf, elim;
 };
 
 inline CallPerfSnap call_perf_snap() {
@@ -171,6 +190,9 @@ inline CallPerfSnap call_perf_snap() {
     s.clear        = c_clear.load(std::memory_order_relaxed);
     s.wtex         = c_wtex.load(std::memory_order_relaxed);
     s.wbuf         = c_wbuf.load(std::memory_order_relaxed);
+    s.elim = c_elim_pipe.load(std::memory_order_relaxed) + c_elim_blend.load(std::memory_order_relaxed) +
+             c_elim_bhit.load(std::memory_order_relaxed) + c_elim_bmiss.load(std::memory_order_relaxed) +
+             c_elim_vb.load(std::memory_order_relaxed) + c_elim_ib.load(std::memory_order_relaxed);
     return s;
 }
 inline CallPerfSnap call_perf_delta(const CallPerfSnap& a, const CallPerfSnap& b) {
@@ -188,13 +210,14 @@ inline CallPerfSnap call_perf_delta(const CallPerfSnap& a, const CallPerfSnap& b
     d.clear        = b.clear - a.clear;
     d.wtex         = b.wtex - a.wtex;
     d.wbuf         = b.wbuf - a.wbuf;
+    d.elim         = b.elim - a.elim;
     return d;
 }
 inline void call_perf_mul_add(CallPerfSnap& a, const CallPerfSnap& d) {
     a.set_bind += d.set_bind; a.create_bind += d.create_bind; a.set_vb += d.set_vb;
     a.set_ib += d.set_ib; a.set_pipe += d.set_pipe; a.begin_pass += d.begin_pass;
     a.end_pass += d.end_pass; a.draw_indexed += d.draw_indexed; a.submit += d.submit;
-    a.poll += d.poll; a.clear += d.clear; a.wtex += d.wtex; a.wbuf += d.wbuf;
+    a.poll += d.poll; a.clear += d.clear; a.wtex += d.wtex; a.wbuf += d.wbuf; a.elim += d.elim;
 }
 inline void call_perf_max(std::atomic<uint64_t>& m, uint64_t v) {
     uint64_t c = m.load(std::memory_order_relaxed);
@@ -258,6 +281,20 @@ void call_perf_report() {
         (unsigned long long)g_cp_pd_vb_sum.load(std::memory_order_relaxed),
         (unsigned long long)g_cp_pd_vb_max.load(std::memory_order_relaxed),
         (unsigned long long)g_cp_pd_drawidx_sum.load(std::memory_order_relaxed));
+    std::fprintf(stderr,
+        "callperf: callelim elim=%s | evites/draw: pipe %llu blend %llu bind_hit %llu bind_miss %llu vb %llu ib %llu "
+        "(pipeline %llu + blend + bind + vb + ib = %llu sur %llu draws)\n",
+        call_elim_on ? "ON" : "OFF", (unsigned long long)c_elim_pipe.load(std::memory_order_relaxed),
+        (unsigned long long)c_elim_blend.load(std::memory_order_relaxed),
+        (unsigned long long)c_elim_bhit.load(std::memory_order_relaxed),
+        (unsigned long long)c_elim_bmiss.load(std::memory_order_relaxed),
+        (unsigned long long)c_elim_vb.load(std::memory_order_relaxed),
+        (unsigned long long)c_elim_ib.load(std::memory_order_relaxed),
+        (unsigned long long)c_set_pipe_hit.load(std::memory_order_relaxed) + c_elim_pipe.load(std::memory_order_relaxed),
+        (unsigned long long)(c_elim_pipe.load(std::memory_order_relaxed) + c_elim_blend.load(std::memory_order_relaxed) +
+                              c_elim_bhit.load(std::memory_order_relaxed) + c_elim_bmiss.load(std::memory_order_relaxed) +
+                              c_elim_vb.load(std::memory_order_relaxed) + c_elim_ib.load(std::memory_order_relaxed)),
+        (unsigned long long)draws);
     /* Coherence: la somme des lignes doit egaler les compteurs globaux au
      * dernier bord de trame. L'ecart eventuel (calls apres le dernier
      * present, ou avant le premier) est nomme, pas masque. */
@@ -478,11 +515,21 @@ WGPURenderPassEncoder g_last_pass = nullptr;
 BgKey g_last_bkey;
 bool g_last_bg_valid = false;
 uint32_t g_last_dyn[4] = {0, 0, 0, 0};
+/* perf/callelim: memos VB (par slot) / IB de la passe courante, declares ici
+ * (pres du memo bindgroup) pour etre invalides par clear_bind_cache et
+ * release_frame_buffers; live_save/restore_state les copie dans LivePass. */
+struct VbMemo { WGPUBuffer buf = nullptr; uint64_t off = 0, size = 0; bool valid = false; };
+struct IbMemo { WGPUBuffer buf = nullptr; uint64_t off = 0, size = 0; bool valid = false; };
+static VbMemo g_cur_vb[16];
+static IbMemo g_cur_ib;
+/* callelim_invalidate_current() est declaree plus haut, dans le namespace
+ * anonyme des compteurs, et definie pres de live_save_state: meme entite. */
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
 void clear_bind_cache(const char* why) {
     g_last_bg_valid = false;  /* combine-v1: le groupe memoise vient d etre libere */
+    callelim_invalidate_current();  /* perf/callelim: memes invalidations que le memo bindgroup */
     if (g_bg_cache_map.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache_map.size();
@@ -1233,6 +1280,7 @@ void release_frame_buffers() {
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
     if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
+    callelim_invalidate_current();  /* perf/callelim: trame suivante = offsets recommences, rien n'est suppose encore lie */
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
     bind_cache_evict();
@@ -1445,6 +1493,17 @@ struct LivePass {
     WGPURenderPipeline cur_pipeline = nullptr;
     bool blend_valid = false;
     float blend[4] = {0, 0, 0, 0};
+    /* perf/callelim: memos VB (par slot, 16) / IB lies dans CETTE passe.
+     * Sauves/restaures avec pipeline/blend a chaque bascule: un etat lie dans
+     * une autre passe vivante n'est jamais suppose lie ici. valid=etat exact
+     * (buffer, offset, size) deja emis par passe et pas encore invalide. */
+    WGPUBuffer vb_buf[16] = {};
+    uint64_t vb_off[16] = {};
+    uint64_t vb_size[16] = {};
+    bool vb_valid[16] = {};
+    WGPUBuffer ib_buf = nullptr;
+    uint64_t ib_off = 0, ib_size = 0;
+    bool ib_valid = false;
     /* combine-v3/audit perf/passes: numeros de sequence du compteur global
      * de draws, poses a chaque begin_pass. Un encoder soumis execute tous
      * ses draws avant ceux des encoders soumis apres : avant d'ecrire dans
@@ -1490,17 +1549,48 @@ static void live_sync_mirror() {
     if (g_live_cur) { g.pass = g_live_cur->pass; g.encoder = g_live_cur->encoder; }
     else { g.pass = nullptr; g.encoder = nullptr; }
 }
+/* perf/callelim: invalide les memos VB/IB de la passe courante (les memos
+ * pipeline/blend/bind sont invalides aux memes endroits par le code existant).
+ * Declare pres du memo bindgroup plus haut; corps ici (il touche g_live_cur). */
+void callelim_invalidate_current() {
+    for (int i = 0; i < 16; i++) g_cur_vb[i].valid = false;
+    g_cur_ib.valid = false;
+    if (g_live_cur) {
+        for (int i = 0; i < 16; i++) g_live_cur->vb_valid[i] = false;
+        g_live_cur->ib_valid = false;
+    }
+}
 static void live_save_state() {
     if (!g_live_cur) return;
     g_live_cur->cur_pipeline = g_cur_pipeline;
     g_live_cur->blend_valid = g_cur_blend_valid;
     for (int i = 0; i < 4; i++) g_live_cur->blend[i] = g_cur_blend[i];
+    for (int i = 0; i < 16; i++) {
+        g_live_cur->vb_buf[i] = g_cur_vb[i].buf;
+        g_live_cur->vb_off[i] = g_cur_vb[i].off;
+        g_live_cur->vb_size[i] = g_cur_vb[i].size;
+        g_live_cur->vb_valid[i] = g_cur_vb[i].valid;
+    }
+    g_live_cur->ib_buf = g_cur_ib.buf;
+    g_live_cur->ib_off = g_cur_ib.off;
+    g_live_cur->ib_size = g_cur_ib.size;
+    g_live_cur->ib_valid = g_cur_ib.valid;
 }
 static void live_restore_state() {
     if (!g_live_cur) return;
     g_cur_pipeline = g_live_cur->cur_pipeline;
     g_cur_blend_valid = g_live_cur->blend_valid;
     for (int i = 0; i < 4; i++) g_cur_blend[i] = g_live_cur->blend[i];
+    for (int i = 0; i < 16; i++) {
+        g_cur_vb[i].buf = g_live_cur->vb_buf[i];
+        g_cur_vb[i].off = g_live_cur->vb_off[i];
+        g_cur_vb[i].size = g_live_cur->vb_size[i];
+        g_cur_vb[i].valid = g_live_cur->vb_valid[i];
+    }
+    g_cur_ib.buf = g_live_cur->ib_buf;
+    g_cur_ib.off = g_live_cur->ib_off;
+    g_cur_ib.size = g_live_cur->ib_size;
+    g_cur_ib.valid = g_live_cur->ib_valid;
 }
 static void live_close_pass(LivePass& lp) {
     if (lp.pass) {
@@ -1597,6 +1687,7 @@ static void live_flush_pass(const PassKey& pk) {
         wgpuCommandBufferRelease(cb);
     }
     if (was_cur) {
+        callelim_invalidate_current();  /* perf/callelim: VB/IB de la passe soumise */
         g_live_cur = nullptr; g_live_cur_valid = false;
         g_cur_pipeline = nullptr; g_cur_blend_valid = false;
         g_last_bg_valid = false;  /* combine-v1: passe courante soumise */
@@ -1656,6 +1747,7 @@ static void live_close_all_discard() {
         if (kv.second.encoder) { wgpuCommandEncoderRelease(kv.second.encoder); kv.second.encoder = nullptr; }
     }
     g_live_order.clear();
+    callelim_invalidate_current();  /* perf/callelim: toutes les passes fermees */
     g_live_cur = nullptr; g_live_cur_valid = false;
     g_cur_pipeline = nullptr; g_cur_blend_valid = false;
     g_last_bg_valid = false;  /* combine-v1: toutes les passes fermees */
@@ -1973,6 +2065,7 @@ void begin_pass() {
                  pc.color ? "Clear" : "Load", pc.depth ? "Clear" : "Load");
     }
     lp.cur_pipeline = nullptr; lp.blend_valid = false;
+    callelim_invalidate_current();  /* perf/callelim: passe fraiche, VB/IB non lies */
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
     /* combine-v1 (perf/passes + perf/bind): ouverture d'une passe fraiche =
@@ -1996,6 +2089,7 @@ void end_pass() {
     if (g_live_cur && g_live_cur->pass) {
         live_save_state();
         live_close_pass(*g_live_cur);
+        callelim_invalidate_current();  /* perf/callelim: passe fermee, VB/IB non lies */
         g_cur_pipeline = nullptr;
         g_cur_blend_valid = false;
     }
@@ -5260,7 +5354,7 @@ bool bind_for(const DrawInputs& in) {
                 cit->last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* perf/bind: skip a redundant SetBindGroup only when the same
                  * exact key AND dyn offsets are already bound on this pass. */
-                if (g_last_bg_valid && g_last_pass == g.pass && g_last_bkey == bkey &&
+                if (call_elim_on && g_last_bg_valid && g_last_pass == g.pass && g_last_bkey == bkey &&
                     std::memcmp(g_last_dyn, dyn, 4 * sizeof(uint32_t)) == 0) {
                     g_bg_memo_hits.fetch_add(1, std::memory_order_relaxed);
                     g_set_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -5268,6 +5362,7 @@ bool bind_for(const DrawInputs& in) {
                         c_set_bind_hit.fetch_add(1, std::memory_order_relaxed);
                         c_set_bind_skip.fetch_add(1, std::memory_order_relaxed);
                     }
+                    if (call_any_on) c_elim_bhit.fetch_add(1, std::memory_order_relaxed);
                     return true;
                 }
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
@@ -5401,10 +5496,23 @@ bool bind_for(const DrawInputs& in) {
          * et sans wrap ci-dessus, pas un aller-retour device par tirage. */
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
-        const auto set_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
-        if (call_perf_on) c_set_bind.fetch_add(1, std::memory_order_relaxed);
-        if (ledger_probe_on) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
+        /* perf/callelim: miss mais etat EXACT (cle + dyn) deja lie dans cette
+         * passe sur un groupe equivalent (meme cle BgKey = memes texture views/
+         * samplers + tailles uniforms + ring): on saute le Set. Le groupe frais
+         * reste cree et cache par le code existant (inchange), et le memo est
+         * repose ci-dessous comme avant. */
+        if (call_elim_on && bgc && g_last_bg_valid && g_last_pass == g.pass && g_last_bkey == bkey &&
+            std::memcmp(g_last_dyn, dyn, 4 * sizeof(uint32_t)) == 0) {
+            if (call_any_on) c_elim_bmiss.fetch_add(1, std::memory_order_relaxed);
+            if (call_perf_on)
+                c_set_bind_skip.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            const auto set_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.301.0 perf/mirror */
+            wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn : nullptr);
+            if (call_perf_on) c_set_bind.fetch_add(1, std::memory_order_relaxed);
+            if (ledger_probe_on) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
+        }
+        /* (t_bg_set_us: horloge gardee sur l'emission reelle ci-dessus) */
         /* perf/bind: le groupe fraichement cree est desormais lie dans cette
          * passe avec ces dyn (voir le fast path sur hit). */
         if (bgc) { g_last_pass = g.pass; g_last_bkey = bkey; g_last_bg_valid = true; std::memcpy(g_last_dyn, dyn, 4 * sizeof(uint32_t)); }
@@ -5929,11 +6037,14 @@ void draw(const DrawInputs& in) {
                  (unsigned long long)lc, unsigned(g_last_depth_clear_tgt.load(std::memory_order_relaxed)),
                  (long long)(int64_t(s.draws) - int64_t(lc)));
     }
-    if (g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
+    if (!call_elim_on || g_cur_pipeline != p) {      /* 0.8.262.0: pas de SetPipeline redondant */
         wgpuRenderPassEncoderSetPipeline(g.pass, p);
         g_cur_pipeline = p;
         if (call_perf_on) c_set_pipe.fetch_add(1, std::memory_order_relaxed);
-    } else if (call_perf_on) c_set_pipe_hit.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        if (call_perf_on) c_set_pipe_hit.fetch_add(1, std::memory_order_relaxed);
+        if (call_any_on) c_elim_pipe.fetch_add(1, std::memory_order_relaxed);
+    }
 
     /* EVERY slot the pipeline declares is bound, with a stand-in when the draw
      * carries no data for it.
@@ -6055,8 +6166,15 @@ void draw(const DrawInputs& in) {
                 std::fprintf(stderr, "wgpu:   setvb[%u] slot 0 buf %p size %llu (VSLOTS entrelace n=%u)\n",
                              kk, (void*)vb, (unsigned long long)total, n);
         }
-        wgpuRenderPassEncoderSetVertexBuffer(g.pass, 0, vb, voff, total);
-        if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
+        /* perf/callelim: memo VB slot 0 (etat exact deja lie dans cette passe). */
+        if (call_elim_on && g_cur_vb[0].valid && g_cur_vb[0].buf == vb &&
+            g_cur_vb[0].off == voff && g_cur_vb[0].size == total) {
+            if (call_any_on) c_elim_vb.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            wgpuRenderPassEncoderSetVertexBuffer(g.pass, 0, vb, voff, total);
+            if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
+            g_cur_vb[0].buf = vb; g_cur_vb[0].off = voff; g_cur_vb[0].size = total; g_cur_vb[0].valid = true;
+        }
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         g_vslots_draws.fetch_add(1, std::memory_order_relaxed);
         g_vslots_saved.fetch_add(uint64_t(n - 1), std::memory_order_relaxed);
@@ -6107,8 +6225,19 @@ void draw(const DrawInputs& in) {
                              k, bind_slot, (void*)vb, (unsigned long long)(src ? bytes : 16), i,
                              bind_slot == i ? "" : "  <-- DENSE");
         }
-        wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
-        if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
+        /* perf/callelim: memo VB par slot lie dans cette passe. */
+        {
+            const uint64_t sz = src ? bytes : 16;
+            if (call_elim_on && g_cur_vb[bind_slot].valid && g_cur_vb[bind_slot].buf == vb &&
+                g_cur_vb[bind_slot].off == voff && g_cur_vb[bind_slot].size == sz) {
+                if (call_any_on) c_elim_vb.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, sz);
+                if (call_perf_on) c_set_vb.fetch_add(1, std::memory_order_relaxed);
+                g_cur_vb[bind_slot].buf = vb; g_cur_vb[bind_slot].off = voff;
+                g_cur_vb[bind_slot].size = sz; g_cur_vb[bind_slot].valid = true;
+            }
+        }
         g_svb_calls.fetch_add(1, std::memory_order_relaxed);
         if (src) s.upload_bytes += bytes;
     }
@@ -6117,8 +6246,18 @@ void draw(const DrawInputs& in) {
         WGPUBuffer ib = nullptr;
         uint64_t ioff = 0;
         if (!ring_upload(uint64_t(in.index_count) * 4, in.indices, ib, ioff)) return;
-        wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(in.index_count) * 4);
-        if (call_perf_on) c_set_ib.fetch_add(1, std::memory_order_relaxed);
+        /* perf/callelim: memo IB lie dans cette passe. */
+        {
+            const uint64_t isz = uint64_t(in.index_count) * 4;
+            if (call_elim_on && g_cur_ib.valid && g_cur_ib.buf == ib &&
+                g_cur_ib.off == ioff && g_cur_ib.size == isz) {
+                if (call_any_on) c_elim_ib.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, isz);
+                if (call_perf_on) c_set_ib.fetch_add(1, std::memory_order_relaxed);
+                g_cur_ib.buf = ib; g_cur_ib.off = ioff; g_cur_ib.size = isz; g_cur_ib.valid = true;
+            }
+        }
     }
     /* Segment boundaries AFTER the index upload. The earlier accounting closed at t3,
      * before the per-draw probe, bind_for and DrawIndexed; those stages were therefore
@@ -6192,14 +6331,14 @@ void draw(const DrawInputs& in) {
          * and the difference is recorded instead of being papered over. */
         const float b0 = in.blend_constant[0], b1 = in.blend_constant[1];
         const float b2 = in.blend_constant[2], b3 = in.blend_constant[3];
-        if (!g_cur_blend_valid || g_cur_blend[0] != b0 || g_cur_blend[1] != b1 ||
+        if (!call_elim_on || !g_cur_blend_valid || g_cur_blend[0] != b0 || g_cur_blend[1] != b1 ||
             g_cur_blend[2] != b2 || g_cur_blend[3] != b3) {
             WGPUColor bc = {b0, b1, b2, b3};
             wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
             g_cur_blend[0] = b0; g_cur_blend[1] = b1;
             g_cur_blend[2] = b2; g_cur_blend[3] = b3;
             g_cur_blend_valid = true;
-        }
+        } else if (call_any_on) c_elim_blend.fetch_add(1, std::memory_order_relaxed);
     }
 
     const auto t4 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.216.0 */
@@ -6474,6 +6613,7 @@ void clear(uint32_t mask, const float color[4], float depth, uint32_t,
         auto pit = g_live_passes.find(pk);
         if (pit != g_live_passes.end() && pit->second.pass) live_close_pass(pit->second);
         g_last_bg_valid = false;  /* combine-v1: clear ferme/reprogramme la passe */
+        callelim_invalidate_current();  /* perf/callelim: clear = meme invalidation que le memo bindgroup */
         queue_pass_clear(pk, mask, color, depth);
         /* perf/passes 62d95df3 Moyen 3 (officiel) : si une AUTRE passe
          * vivante partage la texture (couleur ou depth), le clear differe
