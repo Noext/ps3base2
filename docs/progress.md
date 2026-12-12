@@ -2019,3 +2019,5 @@ tails tous `00000000` ; run2 (plan charge, 64 cles) : toujours 68, p50
 minute). 0 erreur des deux cotes. Le compteur `pipelines created total
 /on-demand` (`report_at_exit`, commit 4cb53c6c) distingue drain vs draw.
 Objectif <= ~250/10 000 atteint avec marge (68).
+
+- BINDLAYOUT-SOAK (bac Harbor, RX 6600) : blclean 840 s titre bloqué (boîte PSN), RSS 342,4 Mo stable, 0 crash/0 erreur wgpu — monde NON atteint ; base76 monde OK 15,5 fps, 27 Validation. Voir docs/perf/BINDLAYOUT-SOAK.md.
