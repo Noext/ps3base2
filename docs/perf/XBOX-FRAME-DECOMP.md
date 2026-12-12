@@ -96,15 +96,15 @@ déposer un fichier vide `LocalState\ledger` pour que `uwp_entry` pose
 `draw_indexed`, `bind cost` et les 5 tranches `drawprof` — c'est fait dans la
 session sonde (avec la sonde `critpath`), puis `c36ba73b` est restaurée.
 
-**Régression `before mirror` de `base76`.** Elle est attribuée au cache vertex
-(`vtxcache`) : hit = 2 `unordered_map::find` + `std::list` erase/push
-(malloc/free) + memcpy, 3 781 hits/trame, **+1,5–2,3 µs/draw**, alors que le
-mirror est inchangé (14–19 µs/draw, méd. 16, contre 16–18, méd. 17 en référence). Le cache coûte plus que le décodage SSE qu'il
-remplace. Discriminant : `PS3BASE_VTXCACHE=0`.
-
-Une session console unique avec `critpath` + `ledger` reste la seule mesure
-manquante (SPU et détail par appel) ; elle ne change pas le rendu et restaure
-`c36ba73b` (md5 `c36ba73bee…`, 69 076 418 o).
+**Régression `before mirror` de `base76`.** Les phases internes du renderer
+donnent `vertices` 1,80 → 3,95 ms/trame (**+1,5–2,3 µs/draw**) et le hit
+`vtxcache` paie 2 `unordered_map::find` + `std::list` erase/push + memcpy
+(3 781 hits/trame), alors que le mirror est inchangé (14–19 µs/draw, méd. 16,
+contre 16–18, méd. 17 en référence). Le test discriminant sous Linux
+(`PS3BASE_VTXCACHE=0` vs actif) est **non concluant** : valeurs absolues
+70–94 µs (pacing et charge différents, 561 vs 753 échantillons), il ne ramène
+pas `before` à 6 µs. L'attribution reste donc probable mais **non prouvée** ;
+elle ne change pas le chemin critique (le mirror).
 
 ### Sonde critpath (session unique)
 
@@ -135,7 +135,7 @@ n'est pas critique. Le chemin critique reste le **thread RSX, étape mirror**
 (16–17 µs/draw en référence, 19,9 µs/draw avec la sonde, 44 % de la trame de
 référence). Cohérence : la frame sonde (48,48 ms) suit
 `ceil((31,2+6,3)/16,68)×16,68` = 50,0 ms (palier 3 vblanks dominant : 790/1 278
-intervalles), contre 38,3 ms en référence (draw 23,5 ms, palier 2 vblanks) —
+intervalles), contre 37,9 ms en référence (draw 23,5 ms, palier 2 vblanks) —
 l'écart vient du surcoût d'instrumentation, pas d'un déplacement du chemin
 critique.
 
