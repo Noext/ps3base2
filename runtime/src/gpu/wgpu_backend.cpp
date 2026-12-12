@@ -416,8 +416,10 @@ struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
  * suite de uint64_t construite sur la pile, sans allocation. */
 struct BgKey {
     /* 0.8.303.0 combine-v3/audit perf/mirror e732ac37: 45 + 4 tailles
-     * uniformes (binding a taille exacte, voir bind_for). */
-    uint64_t v[49] = {};
+     * uniformes (binding a taille exacte, voir bind_for). combine-v4
+     * (bindlayout): + masque de layout (1) + 4 bindings (binding a taille
+     * exacte, lus depuis les entrees reparees) = 53. */
+    uint64_t v[53] = {};
     uint32_t n = 0;
     bool operator<(const BgKey& o) const {
         if (n != o.n) return n < o.n;
@@ -5453,22 +5455,66 @@ bool bind_for(const DrawInputs& in) {
         g.bg_entries_total += be_n;
         g.bg_entries_draws++;
         if (be_overflow) return false;  /* 0.8.302.0: jamais de cle tronquee ni de groupe invalide */
+        /* combine-v4 (correctif du WIP bindlayout, crash mesure "binding 2
+         * bound with size 16 where the shader expects 32") : les entrees
+         * nulles sont reparees AVANT la construction de la cle de cache.
+         * Avant, la cle lisait les pointeurs bruts des entrees non reparees
+         * (0 -> cle 0), alors que le groupe cree juste apres portait les
+         * remplacements dummy. Avec les paires omises, les positions des
+         * entrees dans be_buf divergent entre dessins de tailles uniformes
+         * differentes, et la cle (pos + tailles indexees) peut coller a tort :
+         * un hit resservait un groupe dont un binding uniforme declarait la
+         * mauvaise taille. La cle porte desormais les pointeurs APRES
+         * reparation et les bindings EXACTS (binding -> size) lus depuis les
+         * entrees reparees, plus le masque de layout. */
+        {
+            uint32_t repaired = 0;
+            for (uint32_t bei = 0; bei < be_n; bei++) { WGPUBindGroupEntry& e = be_buf[bei];
+                if (e.binding >= 64) {
+                    if (!e.sampler) { e.sampler = dsampler; repaired++; }
+                } else if (!e.buffer && !e.textureView) {
+                    e.textureView = dummy2d;
+                    repaired++;
+                }
+            }
+            if (repaired) {
+                static std::atomic<uint32_t> nr{0};
+                const uint32_t nn = nr.fetch_add(1);
+                if (nn < 5) LOG_WARN("wgpu", "bind group: %u null entries repaired with dummies", repaired);
+            }
+            bool bad = !dsampler;
+            for (uint32_t bei = 0; bei < be_n; bei++) { const WGPUBindGroupEntry& e = be_buf[bei];
+                if (!e.textureView && !e.sampler && !e.buffer) bad = true;
+            }
+            if (bad) {
+                static std::atomic<uint32_t> nb{0};
+                if (nb.fetch_add(1) < 5) LOG_WARN("wgpu", "bind group with a null entry; draw skipped");
+                return false;
+            }
+        }
         BgKey bkey{};
-        if (bgc && be_n <= 44) {
+        if (bgc && be_n <= 46) {
             /* combine-v1: mirror's exact fixed-array key (no 2^-64 collision
              * risk) + bind's redundant-set elision. The memo stores the exact
              * BgKey, not a hash, so a hit can only skip a truly identical set.
              * be_overflow already returned above; the be_n guard is the
              * audit's belt-and-braces against a truncated key. */
-            bkey.n = be_n < 44 ? be_n : 44;
+            bkey.n = be_n < 46 ? be_n : 46;
             for (uint32_t bei = 0; bei < bkey.n; bei++) { const WGPUBindGroupEntry& e = be_buf[bei];
                 bkey.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
                                              : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
             }
-            /* 0.8.303.0: tailles des 4 blocs uniformes dans la cle (binding a
-             * taille exacte). Sans elles, un groupe cache declare une taille
-             * qui n est pas celle du draw courant. */
-            for (uint32_t bi = 0; bi < 4; bi++) bkey.v[bkey.n++] = uint64_t(usz[bi]);
+            /* 0.8.303.0: tailles des blocs uniformes dans la cle -- ici lues
+             * depuis les ENTREES REPAREES (binding -> size), pas depuis usz[]
+             * indexe par bi : aucune homonymie possible entre dessins qui
+             * omettent des paires. Sans elles, un groupe cache declare une
+             * taille qui n est pas celle du draw courant. */
+            for (uint32_t bi = 0; bi < 4; bi++) {
+                uint64_t sz = uint64_t(usz[bi]) | (uint64_t(1) << 40);
+                for (uint32_t bei = 0; bei < be_n; bei++)
+                    if (be_buf[bei].binding == bi) { sz = uint64_t(be_buf[bei].size) | (uint64_t(1) << 40); break; }
+                bkey.v[bkey.n++] = sz;
+            }
             bkey.v[bkey.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
             /* perf/bindlayout: le masque de layout dans la cle -- meme jeu de
              * vues, deux layouts distincts = deux groupes. */
@@ -5519,25 +5565,11 @@ bool bind_for(const DrawInputs& in) {
          * bind group descriptor", conv.rs) and the panic aborts the process. A
          * null view or sampler is the usual cause, so check before asking: a draw
          * that cannot be bound is skipped, not fatal. */
+        /* Le bloc de reparation des entrees nulles a ete deplace AVANT la
+         * construction de la cle de cache (voir plus haut) : la cle porte les
+         * pointeurs reparees et les tailles exactes, et le groupe cree ici
+         * porte exactement ce que la cle a vu. */
         {
-            /* null entries repaired, not skipped: skipping meant EVERY game draw
-             * was dropped (the console painted nothing while the self-test, which
-             * uses no bind group, covered the whole target). Bindings >= 64 are
-             * samplers in this layout, the rest are textures. */
-            uint32_t repaired = 0;
-            for (uint32_t bei = 0; bei < be_n; bei++) { WGPUBindGroupEntry& e = be_buf[bei];
-                if (e.binding >= 64) {
-                    if (!e.sampler) { e.sampler = dsampler; repaired++; }
-                } else if (!e.textureView) {
-                    e.textureView = dummy2d;
-                    repaired++;
-                }
-            }
-            if (repaired) {
-                static std::atomic<uint32_t> nr{0};
-                const uint32_t nn = nr.fetch_add(1);
-                if (nn < 5) LOG_WARN("wgpu", "bind group: %u null entries repaired with dummies", repaired);
-            }
             bool bad = !dsampler;
             for (uint32_t bei = 0; bei < be_n; bei++) { const WGPUBindGroupEntry& e = be_buf[bei];
                 if (!e.textureView && !e.sampler && !e.buffer) bad = true;
