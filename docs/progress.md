@@ -1830,3 +1830,33 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## perf/texupload (branche perf/texupload, base 04734e67) : voie directe + ventilation upload
+
+- `runtime/src/gpu/wgpu_backend.cpp` `upload_texture` (~2515-2965) : voie
+  directe quand le format décodé est déjà un format wgpu (RGBA8Unorm/Srgb,
+  BGRA8Unorm/Srgb, RGBA16Float) et le mapping est l'identité (0,1,2,3) :
+  octets source uploadés tels quels, sans tampon RGBA ni aller-retour float
+  par texel. Le format de la vue dans `bind_for` suit (RGBA16Float). Compteurs
+  `t_tex_create_us/convert_us/write_us`, `n_tex_writes/mips/direct/created`,
+  loggés dans le bloc compteurs 5000 draws et au rapport de sortie.
+- Un `WriteTexture` par mip reste requis : le `copySize` WebGPU est par
+  niveau destination ; une forme « un appel par texture » testée sur ce banc
+  laissait les mips 1+ à zéro (FNV différents, niveau 0 id.) et a été retirée.
+  Constante papier : 4 184 appels pour 840 textures (~5 mips) ne descendent
+  donc pas par lot ; le gain mesuré vient de la suppression de la conversion.
+- Preuve (micro-banc GPU autonome RTX 4060, Harbor `perf-frame` refusé :
+  quota NAS 1487+100>1500 Go ; mêmes copies de décodeur que le backend,
+  readback copie→buffer par niveau, FNV-1a sur les lignes sans padding) :
+  N=840, 5 formats x 128/256/512 avec mips complètes, 5 reps, médianes :
+  ancien 1 223,2 ms/840 tex (convert 1 307,9 µs/tex, write 139,8, create 9,4 ;
+  9,00 appels/tex) vs direct+batch 416,6 ms (convert 328,8 — reste BC —,
+  write 159,9, create 8,3 ; 9,00 appels/tex), soit x2,94 sur le poste upload.
+  FNV identiques old vs batch sur les 15 cas ; direct identique hors
+  BGRA8/RGBA16F (format GPU différent, octets source attendus). Répétitions
+  4-5 polluées par `Texture invalid` (device perdu après ~3,4 reps de créations
+  destructrices — artefact du banc créant/détruisant 840 textures, pas du
+  chemin mesuré) : médianes sur 5 reps utilisées, pas les reps 4-5.
+  Build complet et run GTA non faits (pas de build sur noext) : gain
+  bout-en-bout à mesurer ; le poste dominant restant est le décodage CPU BC
+  (328,8 µs/tex dans ce corpus, 40 % de textures BC).

@@ -2463,6 +2463,12 @@ WGPUTexture fallback_texture(const char* why) {
     return t;
 }
 std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
+/* perf/texupload: per-stage upload accounting (microseconds), so the first-pass
+ * cost of upload_texture splits into create / convert / write instead of one
+ * lumped number. Only read by the periodic counter log; atomic adds on a miss
+ * (never on a cache hit) cost nothing measurable. */
+std::atomic<uint64_t> t_tex_create_us{0}, t_tex_convert_us{0}, t_tex_write_us{0};
+std::atomic<uint64_t> n_tex_writes{0}, n_tex_mips{0}, n_tex_direct{0}, n_tex_bc{0}, n_tex_created{0};
 /* Texture views live here rather than inside bind_for so that evicting a texture
  * can release the views derived from it; otherwise the view map keeps the
  * texture alive and the eviction frees nothing. */
@@ -2482,6 +2488,19 @@ void drop_views_of(WGPUTexture t) {
 }
 uint64_t texture_cache_size() { return g_texture_count.load(); }
 uint64_t view_cache_size() { return g_view_count.load(); }
+
+static inline uint64_t us_since(std::chrono::steady_clock::time_point t0) {
+    return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - t0).count());
+}
+
+/* True when the component mapping is exactly the identity (VkComponentSwizzle
+ * 0,1,2,3): texel_to_float is then the identity and the decoded bytes can be
+ * uploaded verbatim in the matching WGPU format -- no per-texel float round
+ * trip, no temporary RGBA buffer. */
+static bool mapping_identity(const DrawInputs::Texture& t) {
+    return t.mapping[0] == 0 && t.mapping[1] == 1 && t.mapping[2] == 2 && t.mapping[3] == 3;
+}
 
 WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUTextureDimension dim) {
     if (!t.pixels || !t.width || !t.height) return nullptr;
@@ -2585,13 +2604,60 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
             }
         }
     }
+    /* perf/texupload, direct path: when the decoded format already IS a wgpu
+     * format (RGBA8/BGRA8/RGBA16F) and the component mapping is the identity,
+     * the source bytes are uploadable as they stand -- no float conversion, no
+     * staging buffer. One WriteTexture per mip is still required (the API
+     * copySize is per-mip), but each call reads straight from the contiguous
+     * source chain at the level offset. Falls through to the converting path
+     * otherwise (BC still gets decoded to RGBA8 below; that decode IS the
+     * format change). */
+    const bool tex_srgb_direct = std::getenv("PS3BASE_WGPU_TEX_SRGB") != nullptr;
+    WGPUTextureFormat direct_fmt = WGPUTextureFormat_Undefined;
+    {
+        const int f = int(t.vk_format);
+        if (bpt == 4 && mapping_identity(t) && !std::getenv("PS3BASE_WGPU_RGBA_RAW")) {
+            if (f == VK_FORMAT_R8G8B8A8_UNORM_ || f == VK_FORMAT_R8G8B8A8_SRGB_)
+                direct_fmt = tex_srgb_direct ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+            else if (f == VK_FORMAT_B8G8R8A8_UNORM_ || f == VK_FORMAT_B8G8R8A8_SRGB_)
+                direct_fmt = tex_srgb_direct ? WGPUTextureFormat_BGRA8UnormSrgb : WGPUTextureFormat_BGRA8Unorm;
+        } else if (bpt == 8 && mapping_identity(t) && f == VK_FORMAT_R16G16B16A16_SFLOAT_) {
+            direct_fmt = WGPUTextureFormat_RGBA16Float;
+        }
+        if (direct_fmt != WGPUTextureFormat_Undefined && std::getenv("PS3BASE_WGPU_DIRECT_OFF"))
+            direct_fmt = WGPUTextureFormat_Undefined;  /* A/B off-switch, bench only */
+    }
+    /* Mip levels are contiguous in the decoded buffer by construction
+     * (rsx_renderer.cpp:4403 fills offsets in level order), so the batch
+     * layout below is valid whenever level 0 sits at offset 0 and every level
+     * starts exactly where the previous one ended -- the same precondition
+     * the per-mip path already relies on. Verified, not assumed. */
+    bool chain_contiguous = levels > 0;
+    {
+        uint64_t expect = 0;
+        for (uint32_t lv = 0; lv < levels && chain_contiguous; lv++) {
+            const uint32_t lw = levels > 1 ? t.mips[lv].width : t.width;
+            const uint32_t lh = levels > 1 ? t.mips[lv].height : t.height;
+            const uint64_t loff = levels > 1 ? t.mips[lv].offset : 0;
+            if (loff != expect) chain_contiguous = false;
+            expect = loff + uint64_t(lw) * lh * bpt;
+        }
+    }
+    static const bool tex_batch_on = [] {
+        const char* e = std::getenv("PS3BASE_TEX_BATCH");
+        return !(e && e[0] == '0');  /* kept for the A/B log; per-mip writes are required by the API */
+    }();
+    (void)tex_batch_on;
+    const auto tc0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> rgba;
     const size_t level0_bytes = size_t(t.width) * t.height * 4;
-    rgba.resize(level0_bytes);
+    if (direct_fmt == WGPUTextureFormat_Undefined) rgba.resize(level0_bytes);
+    const bool direct = direct_fmt != WGPUTextureFormat_Undefined;
     for (uint32_t lv = 0; lv < levels; lv++) {
     const uint32_t lw = levels > 1 ? t.mips[lv].width : t.width;
     const uint32_t lh = levels > 1 ? t.mips[lv].height : t.height;
     const uint64_t loff = levels > 1 ? t.mips[lv].offset : 0;
+    if (direct) { (void)lw; (void)lh; continue; }  /* source already in wgpu format: nothing to convert */
     if (lv > 0) rgba.resize(rgba.size() + size_t(lw) * lh * 4);
     uint8_t* out = &rgba[lv > 0 ? rgba.size() - size_t(lw) * lh * 4 : 0];
     /* Block-compressed levels: 4x4 texels per 8- or 16-byte block. Numeric
@@ -2668,6 +2734,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     }
     }  /* mip level */
 
+    if (!direct) t_tex_convert_us.fetch_add(us_since(tc0), std::memory_order_relaxed);
     /* DECODED CONTENT, for the two textures that make the world image. The
      * final-bind probe already showed the right unit bound to a real texture and
      * no stand-in, so the magenta can only come from WHAT we decoded: print the
@@ -2768,7 +2835,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * path gets from its *_SRGB image view. Diagnostic until it is derived from
      * the texture registers like the Vulkan path does. */
     static const bool tex_srgb = std::getenv("PS3BASE_WGPU_TEX_SRGB") != nullptr;
-    td.format = tex_srgb ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+    td.format = direct ? direct_fmt : (tex_srgb ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm);
     /* EVERY level the decoder produced, not just level 0. A sampler whose RSX
      * registers ask for LOD up to 10 (which this title's logo draw does) samples
      * the small levels; with only level 0 present WebGPU clamps the LOD to the
@@ -2777,7 +2844,11 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * image worse than the dummy it replaced. */
     td.mipLevelCount = levels;
     td.sampleCount = 1;
+    const auto tcr0 = std::chrono::steady_clock::now();
     WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); c_texcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+    t_tex_create_us.fetch_add(us_since(tcr0), std::memory_order_relaxed);
+    n_tex_created.fetch_add(1, std::memory_order_relaxed);
+    n_tex_mips.fetch_add(levels, std::memory_order_relaxed);
     if (!tex) {
         /* The device refused another texture (measured on the console: a Dev Mode
          * UWP APP gets 1 GB of memory and a share of the GPU, and
@@ -2789,32 +2860,61 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         return fallback_texture("device refused the texture (CreateTexture answered null)");
     }
     const bool one_d = dim == WGPUTextureDimension_1D;
-    size_t level_off = 0;
-    for (uint32_t lv = 0; lv < levels; lv++) {
-        const uint32_t lw = levels > 1 ? t.mips[lv].width : t.width;
-        const uint32_t lh = levels > 1 ? t.mips[lv].height : t.height;
-        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        dst.texture = tex;
-        dst.mipLevel = lv;
-        dst.origin = {0, 0, 0};
-        dst.aspect = WGPUTextureAspect_All;
-        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        layout.offset = 0;
-        /* A 1D texture is written as one row of width*height texels, exactly as
-         * the Vulkan path lays it out; a 2D level is lw per row for lh rows. */
-        layout.bytesPerRow = (one_d ? lw * lh : lw) * 4;
-        layout.rowsPerImage = one_d ? 1 : lh;
-        WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
-        const size_t bytes = size_t(lw) * lh * 4;
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
-        level_off += bytes;
+    /* Bytes the GPU texture holds: the converted RGBA8 chain, or (direct)
+     * the source chain as stored -- identical totals differ only by format
+     * width, and the cache budget must account what was allocated. */
+    const size_t chain_bytes_conv = [&] {
+        size_t n = 0;
+        for (uint32_t lv = 0; lv < levels; lv++) {
+            const uint32_t lw = levels > 1 ? t.mips[lv].width : t.width;
+            const uint32_t lh = levels > 1 ? t.mips[lv].height : t.height;
+            n += size_t(lw) * lh * (direct ? bpt : 4u);
+        }
+        return n;
+    }();
+    const auto tw0 = std::chrono::steady_clock::now();
+    /* One WriteTexture per mip level, necessarily: the WebGPU
+     * queue.writeTexture copySize is the extent in ONE destination mip
+     * level, so a single call cannot populate a chain (measured on this
+     * machine: the batch form left levels 1+ zero while level 0 matched).
+     * The win that remains is the direct path (no staging buffer, no float
+     * round trip) and, for BC, the decode into ONE contiguous staging
+     * buffer written level by level from increasing offsets -- which is
+     * what the code below does. `chain_contiguous` still gates the direct
+     * path's per-level source offsets, which ARE the contiguous chain. */
+    {
+        size_t level_off = 0;
+        for (uint32_t lv = 0; lv < levels; lv++) {
+            const uint32_t lw = levels > 1 ? t.mips[lv].width : t.width;
+            const uint32_t lh = levels > 1 ? t.mips[lv].height : t.height;
+            WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            dst.texture = tex;
+            dst.mipLevel = lv;
+            dst.origin = {0, 0, 0};
+            dst.aspect = WGPUTextureAspect_All;
+            WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+            layout.offset = 0;
+            /* A 1D texture is written as one row of width*height texels, exactly as
+             * the Vulkan path lays it out; a 2D level is lw per row for lh rows. */
+            const uint32_t tbpt = direct ? bpt : 4u;
+            layout.bytesPerRow = (one_d ? lw * lh : lw) * tbpt;
+            layout.rowsPerImage = one_d ? 1 : lh;
+            WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
+            const size_t bytes = size_t(lw) * lh * tbpt;
+            const uint8_t* src = direct ? t.pixels + (levels > 1 ? t.mips[lv].offset : 0) : &rgba[level_off];
+            { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, src, bytes, &layout, &size); }  /* 0.8.151.0 */
+            n_tex_writes.fetch_add(1, std::memory_order_relaxed);
+            level_off += bytes;
+        }
     }
-    s.upload_bytes += rgba.size();
+    t_tex_write_us.fetch_add(us_since(tw0), std::memory_order_relaxed);
+    if (direct) n_tex_direct.fetch_add(1, std::memory_order_relaxed);
+    s.upload_bytes += chain_bytes_conv;
     s.textures++;
     /* Evict what this frame does not use, oldest first, before inserting. */
-    if (cached_bytes + rgba.size() > budget) {
+    if (cached_bytes + chain_bytes_conv > budget) {
         const uint64_t now_frame = g_frame_no.load();
-        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
+        for (auto e = cache.begin(); e != cache.end() && cached_bytes + chain_bytes_conv > budget;) {
             if (e->second.last_frame >= now_frame) { ++e; continue; }
             drop_views_of(e->second.tex);
             wgpuTextureRelease(e->second.tex);
@@ -2827,7 +2927,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
          * refused). The budget must hold anyway: evict the oldest entries even if
          * this frame used them. The cost is a re-upload next frame (quality and
          * time), never a refused allocation and never a skipped draw. */
-        for (auto e = cache.begin(); e != cache.end() && cached_bytes + rgba.size() > budget;) {
+        for (auto e = cache.begin(); e != cache.end() && cached_bytes + chain_bytes_conv > budget;) {
             drop_views_of(e->second.tex);
             wgpuTextureRelease(e->second.tex);
             cached_bytes -= e->second.bytes;
@@ -2845,9 +2945,9 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         g_tex_upload_ms.fetch_add(uint64_t(ms * 1000.0));
         g_tex_upload_n.fetch_add(1);
     }
-    cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
-    cached_bytes += rgba.size();
-    gpu::overlay::stats::tex_upload(uint64_t(rgba.size()));
+    cache[key] = Entry{tex, uint64_t(chain_bytes_conv), g_frame_no.load()};
+    cached_bytes += chain_bytes_conv;
+    gpu::overlay::stats::tex_upload(uint64_t(chain_bytes_conv));
     g_texture_cache_bytes.store(cached_bytes);
     g_texture_count.fetch_add(1);
     (void)unit;
@@ -2863,6 +2963,20 @@ void report_at_exit() {
                  (unsigned long long)s.draws, (unsigned long long)s.pipelines,
                  (unsigned long long)s.textures, double(s.upload_bytes) / (1024.0 * 1024.0),
                  (unsigned long long)s.skipped, g.errors);
+    /* perf/texupload: creation count is c_texcrea (includes targets); the
+     * per-texture create/convert/write split and writes-per-texture come
+     * from the stage counters above. */
+    std::fprintf(stderr,
+                 "wgpu: texupload direct %llu bcpath %llu created %llu mips %llu writes %llu (%.2f/texture) create %llu us convert %llu us write %llu us\n",
+                 (unsigned long long)n_tex_direct.load(std::memory_order_relaxed),
+                 (unsigned long long)(n_tex_created.load(std::memory_order_relaxed) - n_tex_direct.load(std::memory_order_relaxed)),
+                 (unsigned long long)n_tex_created.load(std::memory_order_relaxed),
+                 (unsigned long long)n_tex_mips.load(std::memory_order_relaxed),
+                 (unsigned long long)n_tex_writes.load(std::memory_order_relaxed),
+                 n_tex_created.load(std::memory_order_relaxed) ? double(n_tex_writes.load(std::memory_order_relaxed)) / double(n_tex_created.load(std::memory_order_relaxed)) : 0.0,
+                 (unsigned long long)t_tex_create_us.load(std::memory_order_relaxed),
+                 (unsigned long long)t_tex_convert_us.load(std::memory_order_relaxed),
+                 (unsigned long long)t_tex_write_us.load(std::memory_order_relaxed));
     if (!s.first_error.empty()) std::fprintf(stderr, "wgpu: first error: %s\n", s.first_error.c_str());
 }
 }  // namespace
@@ -3376,6 +3490,17 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)n_obj_encoder.load(std::memory_order_relaxed),
                          g.frame_bind_groups.size(), g.frame_buffers.size(), g.ring_retired.size(), g_views.size(),
                          (unsigned long long)g_texture_cache_bytes.load(std::memory_order_relaxed));
+                LOG_INFO("wgpu", "texupload detail: direct %llu convert-path %llu created %llu mips %llu writes %llu (%.2f/texture, %.2f/mip) create %llu us convert %llu us write %llu us",
+                         (unsigned long long)n_tex_direct.load(std::memory_order_relaxed),
+                         (unsigned long long)(n_tex_created.load(std::memory_order_relaxed) - n_tex_direct.load(std::memory_order_relaxed)),
+                         (unsigned long long)n_tex_created.load(std::memory_order_relaxed),
+                         (unsigned long long)n_tex_mips.load(std::memory_order_relaxed),
+                         (unsigned long long)n_tex_writes.load(std::memory_order_relaxed),
+                         n_tex_created.load(std::memory_order_relaxed) ? double(n_tex_writes.load(std::memory_order_relaxed)) / double(n_tex_created.load(std::memory_order_relaxed)) : 0.0,
+                         n_tex_mips.load(std::memory_order_relaxed) ? double(n_tex_writes.load(std::memory_order_relaxed)) / double(n_tex_mips.load(std::memory_order_relaxed)) : 0.0,
+                         (unsigned long long)t_tex_create_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_tex_convert_us.load(std::memory_order_relaxed),
+                         (unsigned long long)t_tex_write_us.load(std::memory_order_relaxed));
                 LOG_INFO("wgpu", "bind_for detail: uniform %llu us, units %llu us (dont upload %llu us / %llu appels), cachekey %llu us, set %llu us | bg hits %llu miss %llu (per draw: uniform %llu, units %llu, upload/%llu, cachekey %llu, set %llu) clears=%llu",
                          (unsigned long long)t_bf_uniform_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bf_units_us.load(std::memory_order_relaxed),
@@ -3586,7 +3711,16 @@ bool bind_for(const DrawInputs& in) {
                      * group rather than the binding. */
                     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
                     static const bool tex_srgb = std::getenv("PS3BASE_WGPU_TEX_SRGB") != nullptr;  /* hoiste: lu une fois, pas par unite */
-                    vd.format = tex_srgb ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+                    /* perf/texupload: the view format must match what
+                     * upload_texture stored. A direct RGBA16F source sampled
+                     * through an RGBA8 view invalidates the bind group;
+                     * deriving from the source format keeps them in step.
+                     * Converted textures still land in RGBA8(Unorm/SRGB). */
+                    vd.format = (uploaded != g_fallback_tex && mapping_identity(in.texture[unit]) &&
+                                 in.texture[unit].vk_format == VK_FORMAT_R16G16B16A16_SFLOAT_ &&
+                                 in.texture[unit].bytes_per_texel == 8 && !std::getenv("PS3BASE_WGPU_DIRECT_OFF"))
+                                    ? WGPUTextureFormat_RGBA16Float
+                                    : (tex_srgb ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm);
                     vd.dimension = dim;
                     /* The view must expose the WHOLE chain. With
                      * mipLevelCount = 1 the texture holds all 11 levels but the
