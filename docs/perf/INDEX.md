@@ -26,6 +26,7 @@ Navigation des documents perf (worktree `perf-final`, branche
 | `HARNAIS-AB.md` | Harnais A/B rejeu réel (tourniquet, IC95, rejeu rep 0). | livré (outillage) |
 | `JOURNAL-SUPERVISEUR.md` | Journal des pistes perf-draws (verdicts par branche). | historique |
 | `profil-rejeu.md` | Ventilation rejeu réel Linux (`bind_for` 29,4 µs, cache OFF→ON). | livré (d'époque ; voir `RAPPORT-FINAL.md` §1) |
+| `BINDLAYOUT-CLEAN.md` | bindlayout propre `6613a56c` : DLL B (md5, pré-vol) + preuve monde Linux A/B appariée, caveat D3D12 contaminée. | livré |
 | `evidence/` | Preuves brutes Xbox/réjeu (logs, CSV, captures, manifestes). | livré (données) |
 
 Corrections appliquées (sans réécriture des faits mesurés) : `CHUNKPOST.md`
