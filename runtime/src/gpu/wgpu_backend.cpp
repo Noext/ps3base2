@@ -90,6 +90,10 @@ std::atomic<uint64_t> n_obj_bindgroup{0}, n_obj_buffer{0}, n_obj_sampler{0}, n_o
  * wgpu devient un appel D3D12 paravirtualise; compter AVANT de
  * regrouper). Incrementes aux sites d emission reels seulement. */
 std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcrea{0}, c_bufcrea{0}, c_samplercrea{0}, c_submit{0}, c_poll{0}, c_enccrea{0}, c_passcrea{0};
+/* perf/framebudget-wtex: octets passes a wgpuQueueWriteTexture (tous sites,
+ * meme orgue que c_wtex) et textures evincees du cache borne de upload_texture.
+ * Mesure seule, lus en delta par FrameBudgetPresentGuard (wbytes/evict). */
+std::atomic<uint64_t> c_wtex_bytes{0}, c_tex_evicted{0};
 /* 0.8.213.0: drapeau des compteurs d appels (0.8.151). Non pose en
  * production UWP: les increments chauds (wbuf a chaque stage flush,
  * poll/submit par chunk) sont sautes; les polls et submits reels
@@ -1923,7 +1927,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     layout.bytesPerRow = 4;
     layout.rowsPerImage = 1;
     WGPUExtent3D size = {1, 1, 1};
-    { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 */
+    { c_wtex.fetch_add(1, std::memory_order_relaxed); c_wtex_bytes.fetch_add(4, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 + framebudget-wtex octets */
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = WGPUTextureFormat_RGBA8Unorm;
     vd.dimension = dim;
@@ -2458,7 +2462,7 @@ WGPUTexture fallback_texture(const char* why) {
         lay.bytesPerRow = 4;
         lay.rowsPerImage = 1;
         WGPUExtent3D sz = {1, 1, 1};
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 */
+        { c_wtex.fetch_add(1, std::memory_order_relaxed); c_wtex_bytes.fetch_add(4, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 + framebudget-wtex octets */
     }
     return t;
 }
@@ -2806,7 +2810,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         layout.rowsPerImage = one_d ? 1 : lh;
         WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
         const size_t bytes = size_t(lw) * lh * 4;
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
+        { c_wtex.fetch_add(1, std::memory_order_relaxed); c_wtex_bytes.fetch_add(bytes, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 + framebudget-wtex octets */
         level_off += bytes;
     }
     s.upload_bytes += rgba.size();
@@ -2820,6 +2824,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
             wgpuTextureRelease(e->second.tex);
             cached_bytes -= e->second.bytes;
             g_texture_count.fetch_sub(1);
+            c_tex_evicted.fetch_add(1, std::memory_order_relaxed);  /* framebudget-wtex: eviction texture */
             e = cache.erase(e);
         }
         /* Still over budget means ONE FRAME's working set does not fit -- the case
@@ -2832,6 +2837,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
             wgpuTextureRelease(e->second.tex);
             cached_bytes -= e->second.bytes;
             g_texture_count.fetch_sub(1);
+            c_tex_evicted.fetch_add(1, std::memory_order_relaxed);  /* framebudget-wtex: eviction texture */
             e = cache.erase(e);
         }
         static std::atomic<int> warned{0};
@@ -4140,6 +4146,21 @@ struct FrameBudgetPresentGuard {
     static uint64_t* sum_wait_over() { static uint64_t* p = new uint64_t(0); return p; }
     static uint64_t* sum_total_over() { static uint64_t* p = new uint64_t(0); return p; }
     static uint64_t* win_n() { static uint64_t* p = new uint64_t(0); return p; }
+    /* perf/framebudget-wtex: cumuls fenetre des uploads texture (sommes sur
+     * les frames en depassement >26,5 ms pour la correlation, et totaux
+     * fenetre pour le resume) + dernieres valeurs lues (bornes des deltas). */
+    static uint64_t* last_wtex() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* last_wbytes() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* last_texcrea() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* last_evict() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* win_wtex() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* win_wbytes() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* win_texcrea() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* win_evict() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over_wtex() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over_wbytes() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over_texcrea() { static uint64_t* p = new uint64_t(0); return p; }
+    static uint64_t* over_evict() { static uint64_t* p = new uint64_t(0); return p; }
     std::chrono::steady_clock::time_point t0_;
     uint64_t submit_us_ = 0;
     bool on_;
@@ -4150,7 +4171,12 @@ struct FrameBudgetPresentGuard {
     ~FrameBudgetPresentGuard() {
         if (!on_) return;
         const auto now = std::chrono::steady_clock::now();
-        if (!*init()) { *init() = true; *last() = now; *last_vb() = lv2::rsx_vblank_seq(); return; }
+        if (!*init()) { *init() = true; *last() = now; *last_vb() = lv2::rsx_vblank_seq();
+            *last_wtex() = c_wtex.load(std::memory_order_relaxed);
+            *last_wbytes() = c_wtex_bytes.load(std::memory_order_relaxed);
+            *last_texcrea() = c_texcrea.load(std::memory_order_relaxed);
+            *last_evict() = c_tex_evicted.load(std::memory_order_relaxed);
+            return; }
         const uint64_t total_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now - *last()).count());
         const uint64_t draw_us = *FrameBudgetDrawGuard::sum_us();
         const uint64_t submit_us = submit_us_;
@@ -4162,15 +4188,31 @@ struct FrameBudgetPresentGuard {
         const uint64_t f = (*seq())++;
         const uint64_t vb_now = lv2::rsx_vblank_seq();
         const uint64_t vb = vb_now >= *last_vb() ? vb_now - *last_vb() : 0;
-        LOG_INFO("wgpu", "framebudget: f=%llu draws=%llu draw_ms=%.3f top1_ms=%.3f top5_ms=%.3f submit_ms=%.3f wait_ms=%.3f vb=%llu total_ms=%.3f",
+        /* perf/framebudget-wtex: deltas par frame des compteurs d'upload
+         * texture existants (c_wtex/c_texcrea) + octets/evictions neufs.
+         * Meme intervalle present->present que total_ms: correlation
+         * immediate wtex/wbytes <-> total_ms sur la meme ligne. */
+        const uint64_t wtex_now = c_wtex.load(std::memory_order_relaxed);
+        const uint64_t wbytes_now = c_wtex_bytes.load(std::memory_order_relaxed);
+        const uint64_t texcrea_now = c_texcrea.load(std::memory_order_relaxed);
+        const uint64_t evict_now = c_tex_evicted.load(std::memory_order_relaxed);
+        const uint64_t wtex = wtex_now >= *last_wtex() ? wtex_now - *last_wtex() : 0;
+        const uint64_t wbytes = wbytes_now >= *last_wbytes() ? wbytes_now - *last_wbytes() : 0;
+        const uint64_t texcrea = texcrea_now >= *last_texcrea() ? texcrea_now - *last_texcrea() : 0;
+        const uint64_t evict = evict_now >= *last_evict() ? evict_now - *last_evict() : 0;
+        LOG_INFO("wgpu", "framebudget: f=%llu draws=%llu draw_ms=%.3f top1_ms=%.3f top5_ms=%.3f submit_ms=%.3f wait_ms=%.3f vb=%llu total_ms=%.3f wtex=%llu wbytes=%llu texcrea=%llu evict=%llu",
                  (unsigned long long)f, (unsigned long long)draws,
                  double(draw_us) / 1000.0, double(top1_us) / 1000.0, double(top5_us) / 1000.0,
                  double(submit_us) / 1000.0, double(wait_us) / 1000.0,
-                 (unsigned long long)vb, double(total_us) / 1000.0);
+                 (unsigned long long)vb, double(total_us) / 1000.0,
+                 (unsigned long long)wtex, (unsigned long long)wbytes,
+                 (unsigned long long)texcrea, (unsigned long long)evict);
+        *win_wtex() += wtex; *win_wbytes() += wbytes; *win_texcrea() += texcrea; *win_evict() += evict;
         /* Seuils en us exacts : >26,5 / >33,4 / >50 ms sur total (pas d'arrondi). */
         if (total_us > 26500) {
             (*over265())++;
             *sum_draw_over() += draw_us; *sum_wait_over() += wait_us; *sum_total_over() += total_us;
+            *over_wtex() += wtex; *over_wbytes() += wbytes; *over_texcrea() += texcrea; *over_evict() += evict;
         }
         if (total_us > 33400) (*over334())++;
         if (total_us > 50000) (*over50())++;
@@ -4179,13 +4221,21 @@ struct FrameBudgetPresentGuard {
             const uint64_t n_over = *over265();
             const double pct_draw = (n_over && *sum_total_over()) ? 100.0 * double(*sum_draw_over()) / double(*sum_total_over()) : 0.0;
             const double pct_wait = (n_over && *sum_total_over()) ? 100.0 * double(*sum_wait_over()) / double(*sum_total_over()) : 0.0;
-            LOG_INFO("wgpu", "framebudget-win: frames=60 over265=%llu over334=%llu over50=%llu over265_part draw=%.1f%% wait=%.1f%% submit=%.1f%% (moyennes sur les frames >26,5 ms)",
+            LOG_INFO("wgpu", "framebudget-win: frames=60 over265=%llu over334=%llu over50=%llu over265_part draw=%.1f%% wait=%.1f%% submit=%.1f%% (moyennes sur les frames >26,5 ms) wtex=%llu wbytes=%llu texcrea=%llu evict=%llu over_wtex=%llu over_wbytes=%llu over_texcrea=%llu over_evict=%llu",
                      (unsigned long long)n_over, (unsigned long long)*over334(), (unsigned long long)*over50(),
-                     pct_draw, pct_wait, 100.0 - pct_draw - pct_wait);
+                     pct_draw, pct_wait, 100.0 - pct_draw - pct_wait,
+                     (unsigned long long)*win_wtex(), (unsigned long long)*win_wbytes(),
+                     (unsigned long long)*win_texcrea(), (unsigned long long)*win_evict(),
+                     (unsigned long long)*over_wtex(), (unsigned long long)*over_wbytes(),
+                     (unsigned long long)*over_texcrea(), (unsigned long long)*over_evict());
             *over265() = 0; *over334() = 0; *over50() = 0;
             *sum_draw_over() = 0; *sum_wait_over() = 0; *sum_total_over() = 0; *win_n() = 0;
+            *win_wtex() = 0; *win_wbytes() = 0; *win_texcrea() = 0; *win_evict() = 0;
+            *over_wtex() = 0; *over_wbytes() = 0; *over_texcrea() = 0; *over_evict() = 0;
         }
         *last() = now; *last_vb() = vb_now;
+        *last_wtex() = wtex_now; *last_wbytes() = wbytes_now;
+        *last_texcrea() = texcrea_now; *last_evict() = evict_now;
         *FrameBudgetDrawGuard::sum_us() = 0; *FrameBudgetDrawGuard::cnt() = 0; *FrameBudgetDrawGuard::top1() = 0;
         for (int i = 0; i < 5; ++i) FrameBudgetDrawGuard::top5buf()[i] = 0;
     }
@@ -5393,7 +5443,7 @@ void present_frame() {
                 WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
                 lay.bytesPerRow = 240 * 4; lay.rowsPerImage = 80;
                 WGPUExtent3D sz2 = {240, 80, 1};
-                { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2); }  /* 0.8.151.0 */
+                { c_wtex.fetch_add(1, std::memory_order_relaxed); c_wtex_bytes.fetch_add(sizeof img, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dt, img, sizeof img, &lay, &sz2); }  /* 0.8.151.0 + framebudget-wtex octets */
                 WGPURenderPassColorAttachment ca2 = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
                 ca2.view = wgpuTextureCreateView(st.texture, nullptr);
                 ca2.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
