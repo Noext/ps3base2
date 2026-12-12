@@ -360,6 +360,53 @@ int main(int argc, char** argv) {
         auto pb = clk::now();
         std::printf("BENCH: lot %d presente en %.2f us (%.2f ms)\n", it, us_between(pa, pb), us_between(pa, pb) / 1000.0);
     }
+    /* 0.8.302.0 (audit): test UAF du memo du cache bind-group. Deux draws de
+     * MÊME cle (memo chaud), puis une eviction de texture qui vide le cache
+     * bind-group (drop_views_of -> clear_bind_cache), puis le même draw :
+     * avant correctif, le memo pointait dans un noeud libere et SetBindGroup
+     * recevait un WGPUBindGroup relache (validation error / panic). Apres :
+     * memo invalide par generation, le draw recree son groupe proprement.
+     * Le budget minuscule force l eviction a la premiere nouvelle texture. */
+    {
+        setenv("PS3BASE_WGPU_TEX_BUDGET_MB", "0", 1);
+        Lot u;
+        u.draws.reserve(4);
+        for (uint32_t i = 0; i < 4; ++i) {
+            for (int k = 0; k < 3; ++k) u.verts.emplace_back();
+            u.idx.emplace_back();
+            for (int k = 0; k < 4; ++k) u.uni.emplace_back();
+            u.draws.push_back(make_draw(777, 42, false, u, kVsSpv, sizeof(kVsSpv)/4,
+                                        kFsSpv, sizeof(kFsSpv)/4, texA.data(), texA.size(), texB.data(), texB.size()));
+        }
+        const auto before = stats();
+        /* 2 draws identiques : le second doit toucher le memo (hit). */
+        draw(u.draws[0]);
+        draw(u.draws[1]);
+        /* Nouvelle texture jamais vue : miss upload -> eviction -> clear. */
+        std::vector<uint8_t> texC(128 * 128 * 4, 0x5A);
+        Lot w;
+        w.draws.reserve(1);
+        for (int k = 0; k < 3; ++k) w.verts.emplace_back();
+        w.idx.emplace_back();
+        for (int k = 0; k < 4; ++k) w.uni.emplace_back();
+        DrawInputs dw = make_draw(778, 43, false, w, kVsSpv, sizeof(kVsSpv)/4,
+                                  kFsSpv, sizeof(kFsSpv)/4, texC.data(), texC.size(), texC.data(), texC.size());
+        dw.texture[0].pixels = texC.data();
+        dw.texture[0].width = 128; dw.texture[0].height = 128; dw.texture[0].bytes = texC.size();
+        dw.texture[0].content_hash = 0xE71C70ull;
+        w.draws.push_back(dw);
+        draw(w.draws[0]);
+        /* Meme draw qu avant le clear : sans correctif, UAF ici. */
+        draw(u.draws[2]);
+        draw(u.draws[3]);
+        present_frame();
+        const auto after = stats();
+        const bool ok = after.first_error.empty() && after.skipped == before.skipped;
+        std::printf("BENCH: audit-uaf %s (draws %llu->%llu skipped %llu->%llu err='%s')\n",
+                    ok ? "OK" : "ECHEC", (unsigned long long)before.draws, (unsigned long long)after.draws,
+                    (unsigned long long)before.skipped, (unsigned long long)after.skipped, after.first_error.c_str());
+        if (!ok) { std::printf("BENCH: FIN (audit-uaf en echec)\n"); std::fflush(stdout); return 2; }
+    }
     pct(per_draw, "wgpu::draw (backend)");
     const Stats stf = stats();
     std::printf("BENCH: stats draws=%llu pipelines=%llu textures=%llu upload=%.1f MiB skipped=%llu err=%s\n",
