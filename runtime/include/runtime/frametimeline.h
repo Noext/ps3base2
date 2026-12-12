@@ -1,0 +1,50 @@
+#pragma once
+
+#include <cstdint>
+
+/* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
+ * the four FIFO-silence wait accumulators, armed only by the
+ * LocalState\sessionframes sentinel (uwp_entry.cpp sets GOWA_FRAMETIMELINE=1
+ * and a session dir). One clock for every stamp: steady_clock ns. Segments
+ * are summed per image and printed next to the flip-to-flip gap, so the
+ * residual proves (or refutes) that the measured waits cover the gap.
+ * Measurement only: no hook changes what is rendered, queued or waited on.
+ * While unarmed every entry point is one predictable branch on a static
+ * const bool -- the same shape execute() already uses for its stats. */
+namespace frametimeline {
+
+bool enabled(); /* armed AND session began */
+bool armed();   /* GOWA_FRAMETIMELINE only; true before session::begin() */
+int64_t now_ns();
+
+/* FIFO thread: one packet about to be dispatched, put = the guest value the
+ * walker just read. prod/put first/last stamps come from here; put has no
+ * writer hook (the guest advances it in its own memory), so its stamps are
+ * poll observations, an upper bound on when the guest moved it. */
+void packet_consumed(uint32_t put);
+/* FIFO thread: the walker found get==put. Opens the put_wait stretch. */
+void fifo_starved();
+void draw_begin();
+void draw_end();
+/* FIFO thread, before gpu::rsx::present(): the guest's flip request. */
+void flip_requested(uint32_t buffer);
+/* wgpu thread (= FIFO thread in the UWP/D3D12 build), around the final
+ * wgpuQueueSubmit of present_frame. submit_us is its timed duration. */
+void submit_begin();
+void submit_end(int64_t us);
+/* FIFO thread, after wgpu::present_frame() returned. */
+void present_done();
+/* Wait accumulators (microseconds), measured at the waited-on points even
+ * when the measured wait is ~0, so the distribution is real. */
+void add_sema_wait_us(int64_t us);
+void add_sync_wait_us(int64_t us);
+void add_stageu_us(int64_t us);
+void add_live_flush_us(int64_t us);
+/* VBlank thread (flip_done also runs in the fps-unlock path, FIFO thread):
+ * the flip is complete. The row closes only at the NEXT vblank tick, so
+ * vblank_after is a real tick and not a prediction. */
+void flip_done(uint32_t buffer);
+/* VBlank thread, one tick. */
+void vblank_tick();
+
+}  // namespace frametimeline
