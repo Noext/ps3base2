@@ -512,6 +512,14 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
         SetEnvironmentVariableW(L"PS3BASE_WGPU_BACKEND", L"d3d12");
         _putenv_s("PS3BASE_WGPU_BACKEND", "d3d12");
     }
+    /* timeres: 1 ms process timer resolution + wake-error probe in
+     * hostsleep.cpp. Default ON; PS3BASE_TIMER_RES=0 (operator-set above)
+     * is respected and restores the historical path. Only the default is
+     * laid down here, never an override. */
+    if (!GetEnvironmentVariableW(L"PS3BASE_TIMER_RES", nullptr, 0)) {
+        SetEnvironmentVariableW(L"PS3BASE_TIMER_RES", L"1");
+        _putenv_s("PS3BASE_TIMER_RES", "1");
+    }
     // Frame dump: reads guest memory directly, so it works headless. One frame
     // every 400 flips is about one every 10 s at 40 fps.
     if (!GetEnvironmentVariableW(L"PS3BASE_DUMP_FRAMES", nullptr, 0)) {
