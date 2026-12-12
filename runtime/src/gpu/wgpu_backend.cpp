@@ -107,7 +107,57 @@ std::map<std::string, BgCacheEntry> g_bg_cache;
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
+/* ---- Memo de bind par unite (variante perf/texmemo2, base 76ae9448 = c36ba73b).
+ * bind_for reconstruit par draw et par unite : upload_texture (std::map +
+ * cle), recherche de vue dans g_views (std::map), sampler_for. Sur Xbox le
+ * bind coute 3,19 us/draw, 61 % du before (textures+ubo = 3,8 ms/image).
+ * Ce memo garde par unite la derniere (vue, sampler) et la sert sans
+ * re-lookup si la cle complete est identique : pixels, content_hash (hache
+ * source du renderer, recalcule a chaque decode : un contenu re-ecrit
+ * change la cle), vk_format, width/height, bytes, bytes_per_texel,
+ * mip_count, mapping[4], offset/main de surface (unite adossee a une
+ * surface), registres sampler (address/control0/filter/levels/shadow) et
+ * la passe courante. Generation globale invalidee par : clear du cache de
+ * bind groups, eviction de texture (drop_views_of), make_targets et
+ * shutdown. Seuls les succes reels sont memorises (ni dummy, ni fallback,
+ * ni upload refuse) : un echec retente au draw suivant comme en base.
+ * Kill-switch PS3BASE_TEX_MEMO=0 : historique exact. */
+std::atomic<uint64_t> g_texmemo_gen{1};
+std::atomic<uint64_t> g_texmemo_saved{0}, g_texmemo_emit{0};
+inline bool texmemo_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_TEX_MEMO");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+inline void texmemo_invalidate() {
+    if (texmemo_enabled()) g_texmemo_gen.fetch_add(1, std::memory_order_relaxed);
+}
+struct TexUnitMemo {
+    bool valid = false;
+    uint64_t gen = 0;
+    uint64_t pass_id = 0;
+    const void* pixels = nullptr;
+    uint64_t content_hash = 0;
+    uint32_t vk_format = 0, width = 0, height = 0;
+    uint64_t bytes = 0;
+    uint32_t bytes_per_texel = 0, mip_count = 0;
+    int mapping[4] = {0, 0, 0, 0};
+    uint32_t tex_offset = 0;
+    bool tex_main = false;
+    uint32_t samp_address = 0, samp_control0 = 0, samp_filter = 0, samp_levels = 0;
+    bool samp_shadow = false;
+    bool sampled = false;
+    bool from_target = false;
+    uint32_t ust = 0;
+    WGPUTextureView view = nullptr;
+    WGPUSampler sampler = nullptr;
+};
+TexUnitMemo g_texmemo[16];
+uint64_t g_texmemo_pass_counter = 0;  /* incremente a chaque begin_pass reel */
 void clear_bind_cache(const char* why) {
+    texmemo_invalidate();  /* texmemo: les groupes caches (et leurs vues) sont releases ci-dessous */
     if (g_bg_cache.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
@@ -690,7 +740,7 @@ void bind_cache_evict() {
         g_bg_cache.erase(o.second);
         evicted++;
     }
-    if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
+    if (evicted) { g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed); texmemo_invalidate(); }  /* texmemo: groupes evictes vers retiring */
 }
 
 void release_frame_buffers() {
@@ -929,6 +979,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
      * by size alone was a fidelity defect (two guest surfaces of one size
      * aliased, 0.8.69.0 sonde); keying by surface keeps the saving. */
     auto tit = g_targets.find(key);
+    texmemo_invalidate();  /* texmemo: changement de surface cible = compteur de passe et contenu surface changent */
     if (tit != g_targets.end()) {
         end_pass();   /* closes the pass on the previous target; encoder stays open */
         g.color = tit->second.color;
@@ -1023,6 +1074,7 @@ void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
         t_rsz_clear_us.fetch_add(clear_total_us, std::memory_order_relaxed);
     }
     /* Remember the target so the next change back to this size is free. */
+    texmemo_invalidate();  /* texmemo: nouvelle surface creee, vues memoisees potentiellement perimees */
     g_targets[key] = CBTTarget{g.color, g.depth, g.color_view, g.depth_view};
     g_target_index[std::make_pair(key.offset, key.main)] = g_targets.find(key);  /* 0.8.202.0 */
     g_cur_target_key = &g_targets.find(key)->first;
@@ -1072,6 +1124,7 @@ void begin_pass() {
     }
     g_cur_pipeline = nullptr;      /* 0.8.262.0: nouvelle passe, rien n'est lie */
     g_cur_blend_valid = false;
+    if (texmemo_enabled()) g_texmemo_pass_counter++;  /* texmemo: les entrees par unite ne valent que dans la passe qui les a liees */
     static uint64_t passes = 0;
     passes++;
     if (passes <= 6) std::fprintf(stderr, "wgpu: begin pass %llu (encoder %d)\n", (unsigned long long)passes, g.encoder != nullptr);
@@ -2468,6 +2521,7 @@ std::atomic<uint64_t> g_tex_upload_ms{0}, g_tex_upload_n{0};
  * texture alive and the eviction frees nothing. */
 std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
 void drop_views_of(WGPUTexture t) {
+    texmemo_invalidate();  /* texmemo: vue evictee releasee ci-dessous, le memo ne doit plus la servir */
     /* Cached bind groups reference this texture's views, so they must go with it. */
     if (bg_cache_enabled()) clear_bind_cache("a texture was evicted");
     /* The first key element is the texture, so only the range for t can match.
@@ -3391,6 +3445,9 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)(t_bf_cachekey_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)(t_bf_set_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)g_bg_clear_count.load(std::memory_order_relaxed));  /* 0.8.159.0 */
+                LOG_INFO("wgpu", "texmemo: saved %llu emitted %llu (cumul)",
+                         (unsigned long long)g_texmemo_saved.load(std::memory_order_relaxed),
+                         (unsigned long long)g_texmemo_emit.load(std::memory_order_relaxed));
                 LOG_INFO("wgpu", "bind cost: create %llu us, set %llu us, poll %llu us, scope %llu us (per draw: create %llu, set %llu, scope %llu)",
                          (unsigned long long)t_bg_create_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_bg_set_us.load(std::memory_order_relaxed),
@@ -3536,6 +3593,55 @@ bool bind_for(const DrawInputs& in) {
                 }
                 return m;
             }();
+            /* TEXMEMO: hit si la derniere evaluation de l'unite, dans la passe
+             * courante et sans invalidation globale, a la meme cle complete
+             * (pixels + content_hash + format + taille + mapping + surface +
+             * sampler). Sur hit on reemet la paire vue/sampler memorisee sans
+             * aucun lookup. Cle limitee au chemin sample (mask+pixels hors
+             * dummy-units) ; les chemins target/dummy/emission ci-dessous sont
+             * inchanges quand le memo est desactive ou rate. */
+            const bool memo_try = texmemo_enabled() && unit < 16 && !(dummy_units & (1u << unit));
+            TexUnitMemo* mm = (memo_try && (in.texture_mask & (1u << unit)) && in.texture[unit].pixels) ? &g_texmemo[unit] : nullptr;
+            if (mm && mm->valid && mm->gen == g_texmemo_gen.load(std::memory_order_relaxed) &&
+                mm->pass_id == g_texmemo_pass_counter &&
+                mm->pixels == in.texture[unit].pixels &&
+                mm->content_hash == in.texture[unit].content_hash &&
+                mm->vk_format == uint32_t(in.texture[unit].vk_format) &&
+                mm->width == in.texture[unit].width && mm->height == in.texture[unit].height &&
+                mm->bytes == in.texture[unit].bytes &&
+                mm->bytes_per_texel == in.texture[unit].bytes_per_texel &&
+                mm->mip_count == in.texture[unit].mip_count &&
+                mm->mapping[0] == in.texture[unit].mapping[0] && mm->mapping[1] == in.texture[unit].mapping[1] &&
+                mm->mapping[2] == in.texture[unit].mapping[2] && mm->mapping[3] == in.texture[unit].mapping[3] &&
+                mm->tex_offset == in.texture_offset[unit] && mm->tex_main == in.texture_main[unit] &&
+                mm->samp_address == in.texture[unit].sampler.address &&
+                mm->samp_control0 == in.texture[unit].sampler.control0 &&
+                mm->samp_filter == in.texture[unit].sampler.filter &&
+                mm->samp_levels == in.texture[unit].sampler.levels &&
+                mm->samp_shadow == in.texture[unit].sampler.shadow &&
+                mm->sampled == (((in.texture_mask & (1u << unit)) && in.texture[unit].pixels) != 0) &&
+                mm->view && mm->sampler) {
+                g_texmemo_saved.fetch_add(1, std::memory_order_relaxed);
+                if (unit < 16) {
+                    ust[unit] = uint8_t(mm->ust);
+                    ufmt[unit] = in.texture[unit].vk_format;
+                    uw[unit] = in.texture[unit].width;
+                    uh[unit] = in.texture[unit].height;
+                }
+                WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
+                te.binding = binding;
+                te.textureView = mm->view;
+                be.push_back(te);
+                WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
+                se.binding = binding + 64;
+                se.sampler = mm->sampler;
+                be.push_back(se);
+                return;
+            }
+            if (memo_try && unit < 16 && (in.texture_mask & (1u << unit)) && in.texture[unit].pixels) g_texmemo_emit.fetch_add(1, std::memory_order_relaxed);
+            WGPUTextureView memo_view = nullptr;
+            uint8_t memo_ust = 0;
+            bool memo_ok = false;
             /* TARGET-BACKED UNIT: the sampler points at a render target the
              * mirror already drew. Bind that GPU texture (copying it out of
              * the live pass first when it is the current target), never the
@@ -3550,6 +3656,31 @@ bool bind_for(const DrawInputs& in) {
                         LOG_INFO("wgpu", "mirror unit %u from surface target 0x%x main %d directly", unit, toff, tmain ? 1 : 0);
                         view = tview;
                         ust[unit] = 2;
+                        if (mm) {  /* texmemo: surface adossee, sampler dummy comme en base */
+                            mm->valid = true;
+                            mm->gen = g_texmemo_gen.load(std::memory_order_relaxed);
+                            mm->pass_id = g_texmemo_pass_counter;
+                            mm->pixels = in.texture[unit].pixels;
+                            mm->content_hash = in.texture[unit].content_hash;
+                            mm->vk_format = uint32_t(in.texture[unit].vk_format);
+                            mm->width = in.texture[unit].width; mm->height = in.texture[unit].height;
+                            mm->bytes = in.texture[unit].bytes;
+                            mm->bytes_per_texel = in.texture[unit].bytes_per_texel;
+                            mm->mip_count = in.texture[unit].mip_count;
+                            for (int mi = 0; mi < 4; mi++) mm->mapping[mi] = in.texture[unit].mapping[mi];
+                            mm->tex_offset = in.texture_offset[unit];
+                            mm->tex_main = in.texture_main[unit];
+                            mm->samp_address = in.texture[unit].sampler.address;
+                            mm->samp_control0 = in.texture[unit].sampler.control0;
+                            mm->samp_filter = in.texture[unit].sampler.filter;
+                            mm->samp_levels = in.texture[unit].sampler.levels;
+                            mm->samp_shadow = in.texture[unit].sampler.shadow;
+                            mm->sampled = (((in.texture_mask & (1u << unit)) && in.texture[unit].pixels) != 0);
+                            mm->from_target = true;
+                            mm->ust = 2;
+                            mm->view = tview;
+                            mm->sampler = dsampler;
+                        }
                         WGPUBindGroupEntry te2 = WGPU_BIND_GROUP_ENTRY_INIT;
                         te2.binding = binding;
                         te2.textureView = view;
@@ -3616,6 +3747,7 @@ bool bind_for(const DrawInputs& in) {
                     }
                     if (!view) view = dummy_view(dim);
                     else if (unit < 16) ust[unit] = (uploaded == g_fallback_tex) ? 4 : 2;
+                    if (unit < 16 && ust[unit] == 2 && view) { memo_view = view; memo_ust = ust[unit]; memo_ok = true; }  /* texmemo: seuls les succes reels (ni dummy, ni fallback) sont memorises */
                 }
             }
             {
@@ -3641,6 +3773,31 @@ bool bind_for(const DrawInputs& in) {
             if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
             be.push_back(se);
+            if (mm && memo_ok && unit_sampler && memo_view) {  /* texmemo: memorise la paire liee (vue deja capturee, sampler juste lie) */
+                mm->valid = true;
+                mm->gen = g_texmemo_gen.load(std::memory_order_relaxed);
+                mm->pass_id = g_texmemo_pass_counter;
+                mm->pixels = in.texture[unit].pixels;
+                mm->content_hash = in.texture[unit].content_hash;
+                mm->vk_format = uint32_t(in.texture[unit].vk_format);
+                mm->width = in.texture[unit].width; mm->height = in.texture[unit].height;
+                mm->bytes = in.texture[unit].bytes;
+                mm->bytes_per_texel = in.texture[unit].bytes_per_texel;
+                mm->mip_count = in.texture[unit].mip_count;
+                for (int mi = 0; mi < 4; mi++) mm->mapping[mi] = in.texture[unit].mapping[mi];
+                mm->tex_offset = in.texture_offset[unit];
+                mm->tex_main = in.texture_main[unit];
+                mm->samp_address = in.texture[unit].sampler.address;
+                mm->samp_control0 = in.texture[unit].sampler.control0;
+                mm->samp_filter = in.texture[unit].sampler.filter;
+                mm->samp_levels = in.texture[unit].sampler.levels;
+                mm->samp_shadow = in.texture[unit].sampler.shadow;
+                mm->sampled = sampled;
+                mm->from_target = false;
+                mm->ust = memo_ust;
+                mm->view = memo_view;
+                mm->sampler = unit_sampler;
+            }
             if (sampled) {
                 /* One line per distinct (unit, register set) so the derivation is
                  * auditable from the log rather than from the source alone. */
@@ -5670,6 +5827,7 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 
 void shutdown() {
     if (!g.ready) return;
+    texmemo_invalidate();  /* texmemo: tout est release en dessous */
     report_at_exit();
     end_pass();
     release_frame_buffers();
