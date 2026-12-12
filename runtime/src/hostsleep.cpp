@@ -42,9 +42,28 @@ void sleep_us(uint64_t us) {
         std::this_thread::yield();
         return;
     }
-    if (us < 100) {
+    /* Chemin court (proto perf/usleep-lowlat): sous le seuil, on tourne sur
+     * l'horloge au lieu d'armer le timer. La sémantique reste relative à
+     * l'appel; la deadline absolue par thread ci-dessous ne s'applique plus
+     * aux appels spins, ce qui est voulu: un poll de 130 us doit réveiller à
+     * 130 us, pas être absorbé par une deadline en retard. Au-delà du seuil,
+     * le timer reprend. PS3BASE_SLEEP_SPIN_US=0 désactive (A/B). */
+    static const uint64_t spin_us = [] {
+        const char* e = std::getenv("PS3BASE_SLEEP_SPIN_US");
+        return e ? (uint64_t)std::atoll(e) : (uint64_t)200;
+    }();
+    if (us < 100 || (spin_us > 0 && us <= spin_us)) {
         auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
-        while (std::chrono::steady_clock::now() < end) std::this_thread::yield();
+        int yields = 0;
+        while (std::chrono::steady_clock::now() < end) {
+            if (++yields < 8) {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+                __builtin_ia32_pause();
+#endif
+            } else {
+                std::this_thread::yield();
+            }
+        }
         return;
     }
 #ifdef _WIN32
