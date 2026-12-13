@@ -218,6 +218,12 @@ size_t bg_cache_size() { return ML_BGKEY ? g_bg_cache_map.size() : g_bg_cache.si
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
+/* drawbatch: forward declarations BEFORE clear_bind_cache. The batch holds
+ * bind groups captured from this cache; clearing must flush first. The
+ * canonical declaration sits next to bg_cache_enabled() below; these two
+ * (same signatures, gpu::wgpu proper) only make the earlier caller legal. */
+void drawbatch_flush(const char* why);
+bool drawbatch_enabled();
 void clear_bind_cache(const char* why) {
     /* stack-pdb/drawbatch: a pending batch holds bind groups captured from
      * this cache. Emit it before releasing them (BOTH cache branches), or
