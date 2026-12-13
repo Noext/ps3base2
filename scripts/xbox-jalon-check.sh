@@ -5,9 +5,9 @@
 # xbox-load-adjusted.py --reference-load 1000 --json (ajusté @1000) ;
 # candidat = bras B (référence A), jamais de Δ sans les deux bras.
 # Conditions par session : fenêtre exploitable, n ≥ 300/bras (brut et
-# apparié), % ≥3 vb apparié ≤ 5 % (repli ajusté @1000 si l'apparié est
-# inexploitable ; discordance apparié/ajusté = non rempli), ≥4 vb non
-# dégradé (IC95 Δ B−A : borne basse ≤ 0), sources comparables.
+# apparié), % ≥3 vb apparié ≤ seuil (défaut 20 % ; repli ajusté @1000 si
+# l'apparié est inexploitable ; discordance apparié/ajusté = non rempli),
+# ≥4 vb non dégradé (IC95 Δ B−A : borne basse ≤ 0), sources comparables.
 # Verdicts : JALON ATTEINT (les deux sessions remplies), À CONFIRMER
 # (une seule), NON ATTEINT (sessions valides, conditions non remplies),
 # INVALIDE (fenêtre KO, n < 300, sources ≠, mesure inexploitable).
@@ -17,14 +17,14 @@
 # séparées au sens de JALON-CRITERIA.md (hors de cet outil).
 #
 # Usage : xbox-jalon-check.sh SESSION1 SESSION2 [--json]
-#         [--reference-load 1000] [--match-draws 10]
+#         [--reference-load 1000] [--match-draws 10] [--seuil-pct-ge3 20]
 set -uo pipefail
 
 usage() {
     awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
 }
 
-JSON=0; REF=1000; MATCH=10; declare -a SESSIONS=()
+JSON=0; REF=1000; MATCH=10; SEUIL_ARG=20; declare -a SESSIONS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
@@ -33,6 +33,8 @@ while [ $# -gt 0 ]; do
         --reference-load=*) REF="${1#--reference-load=}" ;;
         --match-draws) MATCH="${2:?--match-draws attend un nombre}"; shift ;;
         --match-draws=*) MATCH="${1#--match-draws=}" ;;
+        --seuil-pct-ge3) SEUIL_ARG="${2:?--seuil-pct-ge3 attend un nombre}"; shift ;;
+        --seuil-pct-ge3=*) SEUIL_ARG="${1#--seuil-pct-ge3=}" ;;
         --*) echo "option inconnue: $1 (voir --help)" >&2; exit 2 ;;
         *) SESSIONS+=("$1") ;;
     esac
@@ -41,6 +43,7 @@ done
 [ "${#SESSIONS[@]}" -eq 2 ] || { echo "exactement deux sessions requises (voir --help)" >&2; exit 2; }
 case "$REF" in ''|*[!0-9.]*) echo "reference-load invalide: $REF" >&2; exit 2 ;; esac
 case "$MATCH" in ''|*[!0-9.]*) echo "match-draws invalide: $MATCH" >&2; exit 2 ;; esac
+case "$SEUIL_ARG" in ''|*[!0-9.]*) echo "seuil-pct-ge3 invalide: $SEUIL_ARG" >&2; exit 2 ;; esac
 for s in "${SESSIONS[@]}"; do
     [ -d "$s" ] || { echo "session absente: $s" >&2; exit 2; }
 done
@@ -79,14 +82,21 @@ timeout 600 "$PY" "$TOOL_W" "$S2" --json >"$TMPD/w2.json" 2>"$TMPD/w2.log"; RCW2
 timeout 600 "$PY" "$TOOL_V" "$S2" --match-draws "$MATCH" --json >"$TMPD/v2.json" 2>"$TMPD/v2.log"; RCV2=$?
 timeout 600 "$PY" "$TOOL_L" "$S2" --reference-load "$REF" --json >"$TMPD/l2.json" 2>"$TMPD/l2.log"; RCL2=$?
 
-"$PY" - "$S1" "$S2" "$TMPD" "$RCW1" "$RCV1" "$RCL1" "$RCW2" "$RCV2" "$RCL2" "$JSON" "$REF" "$MATCH" <<'PYEOF'
+"$PY" - "$S1" "$S2" "$TMPD" "$RCW1" "$RCV1" "$RCL1" "$RCW2" "$RCV2" "$RCL2" "$JSON" "$REF" "$MATCH" "$SEUIL_ARG" <<'PYEOF'
 import json
 import os
 import sys
 
 NA = "n/a"
-SEUIL = 5.0
 MIN_N = 300
+
+
+def _seuil(v):
+    try:
+        f = float(v)
+    except Exception:
+        return 20.0
+    return f if 0 <= f <= 100 else 20.0
 
 
 def lj(path):
@@ -146,7 +156,7 @@ def arm_present(bras, arm):
     return bool(d) and bool(d.get("n"))
 
 
-def eval_session(label, path, wj, vj, ldj, rcw, rcv, rcl):
+def eval_session(label, path, wj, vj, ldj, rcw, rcv, rcl, seuil=20.0):
     s = {"session": label, "path": path, "valide": True, "bonne": False,
          "raisons": [], "fenetre_ok": None, "candidat": None,
          "reference": None, "primaire": None, "discordance": False,
@@ -301,29 +311,29 @@ def eval_session(label, path, wj, vj, ldj, rcw, rcv, rcl):
     # les deux corrections quand elles se contredisent (cf. verdict-all).
     if m_ok and a_ok:
         mp, ap = s["pct_ge3"]["apparie"], s["pct_ge3"]["ajuste"]
-        if isnum(mp) and isnum(ap) and ((mp <= SEUIL) != (ap <= SEUIL)):
+        if isnum(mp) and isnum(ap) and ((mp <= seuil) != (ap <= seuil)):
             s["discordance"] = True
             s["raisons"].append(
                 "discordance apparié (%s) / ajusté (%s) sur le seuil %.0f %%"
-                % (f1(mp), f1(ap), SEUIL))
+                % (f1(mp), f1(ap), seuil))
 
     if s["valide"] and s["primaire"]:
-        if not isnum(p3) or p3 > SEUIL:
+        if not isnum(p3) or p3 > seuil:
             s["raisons"].append("%% ≥3 vb %s = %s > %.0f %%"
-                                % (s["primaire"], f1(p3), SEUIL))
+                                % (s["primaire"], f1(p3), seuil))
         if s["degrade_ge4"]:
             s["raisons"].append("≥4 vb dégradé : IC95 Δ = %s (borne basse > 0)"
                                 % fic(dic))
     s["bonne"] = bool(s["valide"] and s["primaire"] and isnum(p3)
-                      and p3 <= SEUIL and not s["discordance"]
+                      and p3 <= seuil and not s["discordance"]
                       and not s["degrade_ge4"])
     return s
 
 
-def render(sess, verdict, ref, match):
+def render(sess, verdict, ref, match, seuil):
     t = {"apparie": "apparié ±%s %%" % match, "ajuste": "ajusté @%s" % ref}
-    L = ["jalon (JALON-CRITERIA) : %% ≥3 vb ≤ 5 %% apparié ±%s %% (repli ajusté @%s),"
-         " n ≥ 300/bras," % (match, ref),
+    L = ["jalon (JALON-CRITERIA) : %% ≥3 vb ≤ %g %% apparié ±%s %% (repli ajusté @%s),"
+         " n ≥ 300/bras," % (seuil, match, ref),
          "fenêtre exploitable, ≥4 vb non dégradé (IC95 Δ B−A : borne basse ≤ 0),"
          " sources comparables ; deux sessions consécutives.",
          "DEVICE_LOST / pixel / restauration c36ba73b : attestations séparées"
@@ -376,6 +386,7 @@ def main():
             rcs.append(-1)
     as_json = a[9] == "1"
     ref, match = a[10], a[11]
+    seuil = _seuil(a[12] if len(a) > 12 else "20")
 
     def rd(pfx):
         return lj(os.path.join(tmpd, pfx + ".json"))
@@ -384,9 +395,9 @@ def main():
         return os.path.basename(os.path.normpath(p)) or dft
 
     sess = [eval_session(lab(s1p, "S1"), s1p, rd("w1"), rd("v1"), rd("l1"),
-                         rcs[0], rcs[1], rcs[2]),
+                         rcs[0], rcs[1], rcs[2], seuil),
             eval_session(lab(s2p, "S2"), s2p, rd("w2"), rd("v2"), rd("l2"),
-                         rcs[3], rcs[4], rcs[5])]
+                         rcs[3], rcs[4], rcs[5], seuil)]
 
     # sources du candidat identiques entre les deux sessions
     c1, c2 = sess[0].get("source"), sess[1].get("source")
@@ -421,17 +432,17 @@ def main():
         payload = {
             "tool": "xbox-jalon-check", "verdict": verdict,
             "code_retour": code,
-            "regle": "%% ≥3 vb ≤ 5 %% apparié ±%s %% (repli ajusté @%s), "
+            "regle": "%% ≥3 vb ≤ %g %% apparié ±%s %% (repli ajusté @%s), "
                      "n ≥ 300/bras, fenêtre exploitable, ≥4 vb non dégradé "
                      "(IC95 Δ B−A borne basse ≤ 0), sources comparables ; "
                      "deux sessions consécutives (JALON-CRITERIA)"
-                     % (match, ref),
+                     % (seuil, match, ref),
             "params": {"reference_load": ref_v, "match_draws": match_v,
-                       "seuil_pct_ge3": SEUIL, "min_n": MIN_N},
+                       "seuil_pct_ge3": seuil, "min_n": MIN_N},
             "sessions": sess}
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(render(sess, verdict, ref, match))
+        print(render(sess, verdict, ref, match, seuil))
     return code
 
 

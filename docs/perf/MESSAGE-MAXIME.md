@@ -2,4 +2,6 @@
 
 **Ce qui est clos:** coût par draw insuffisant pour le jalon (ratio gap/draw 0,46 ; 11,6 ms requis, ≈2 ms de gap valeurs mesurées, 0 ms compté sur la cadence tant que la session propre n'a pas tranché) ; pics isolés <1 pt ; présentation réfutée par les données (`presentq3` bloqué par la coquille) ; architecture ne comble pas l'écart.
 
-**Ce qu'on demande:** autoriser une session propre `mirror-lite` (16 min), lancer la manche `frustumcull` (10 min), seul levier restant sur le nombre de draws, et choisir entre retrait visuel (`smallcull`, ≈20 % d'objets pour ≈1,9 ms estimés) ou cible révisée (≥3 vb ≤20 %, à confirmer en session propre). Autorisez-vous ces sessions, et `smallcull` ou cible révisée?
+**Décision prise (13/12, matin):** cible officielle révisée — `% ≥3 vb ≤ 20 %` à charge appariée, sur 2 sessions valides, **sans aucun changement d'image**. Le « ≤5 % » est abandonné ; `smallcull` et tout retrait de draws sont **exclus** ; `frustumcull` est **reporté** (inutile pour cette cible).
+
+**Ce qu'on demande:** autoriser la session propre `mirror-lite` (16 min) pour verrouiller la cible révisée sur 2 sessions valides (image identique). Plus d'option « retrait visuel ».
