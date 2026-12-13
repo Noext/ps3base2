@@ -96,6 +96,60 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+/* perf/chunksmall (anti-spike, FINISHGATE-MECHANISM 775c5198) : taille de
+ * chunk reglable SANS rebuild. Bornes de soumission seules changees ; le cycle
+ * flush/end/Finish/Submit du chunk est inchange, aucun changement de rendu.
+ * Priorite : PS3BASE_CHUNK_DRAWS (neuf, pose par la sentinelle LocalState
+ * chunk_draws dans uwp_entry.cpp) > PS3BASE_WGPU_CHUNK_DRAWS (historique,
+ * force a 400 par l entree) > defaut 400 = historique. Valeurs testables
+ * attendues : 400 (base), 200, 100. Bornage [1, 100000] ; 0/invalide =
+ * historique (la variable historique gouverne, sinon 400). Lecture paresseuse
+ * au premier draw + relecture a chaque frontiere de chunk : un fleuve de
+ * draws ne paie qu UN getenv par chunk, et un changement de valeur en cours
+ * de run (sentinelle re-posee au boot suivant, ou env changee) est pris a la
+ * frontiere suivante. PS3BASE_CHUNK_SMALL=0 eteint la sonde chunksmall:
+ * (la borne reste lue : comportement garde, compteur eteint). */
+std::atomic<uint64_t> cs_chunk_cur{0};        /* borne courante effective */
+std::atomic<uint64_t> cs_submits_frame{0};     /* submits chunk + frame depuis la fenetre */
+std::atomic<uint64_t> cs_submit_us{0};         /* temps CPU wgpuQueueSubmit (chunk + frame) */
+std::atomic<uint64_t> cs_draw_us{0};           /* temps CPU draw() total fenetre */
+std::atomic<uint64_t> cs_flipwait_us{0};       /* attente flip fps-unlock fenetre */
+std::atomic<uint64_t> cs_present_us{0};        /* intervalles present->present fenetre */
+std::atomic<uint64_t> cs_frames{0};            /* presents de la fenetre */
+std::atomic<uint64_t> cs_draws_win{0};         /* draws de la fenetre */
+static bool chunksmall_on_cached() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_CHUNK_SMALL");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+static uint64_t chunksmall_bound() {
+    const char* e = std::getenv("PS3BASE_CHUNK_DRAWS");
+    if (!e || !*e) e = std::getenv("PS3BASE_WGPU_CHUNK_DRAWS");
+    uint64_t v = e ? std::strtoull(e, nullptr, 0) : 0;
+    if (!v || v > 100000) v = 400;
+    return v;
+}
+static void chunksmall_maybe_log() {
+    if (!chunksmall_on_cached()) return;
+    const uint64_t frames = cs_frames.load(std::memory_order_relaxed);
+    if (frames < 60) return;
+    const uint64_t submits = cs_submits_frame.exchange(0, std::memory_order_relaxed);
+    const uint64_t sub_us = cs_submit_us.exchange(0, std::memory_order_relaxed);
+    const uint64_t draw_us = cs_draw_us.exchange(0, std::memory_order_relaxed);
+    const uint64_t fw_us = cs_flipwait_us.exchange(0, std::memory_order_relaxed);
+    const uint64_t pres_us = cs_present_us.exchange(0, std::memory_order_relaxed);
+    const uint64_t draws = cs_draws_win.exchange(0, std::memory_order_relaxed);
+    cs_frames.store(0, std::memory_order_relaxed);
+    const double nf = double(frames ? frames : 1);
+    LOG_INFO("chunksmall", "chunksmall: chunk=%llu submits_frame=%.2f submit_ms=%.3f/frame draw_ms=%.3f/frame flip_wait_ms=%.3f/frame draws_frame=%.1f present_ms=%.3f/frame frames=%llu",
+             (unsigned long long)cs_chunk_cur.load(std::memory_order_relaxed),
+             double(submits) / nf, double(sub_us) / 1000.0 / nf,
+             double(draw_us) / 1000.0 / nf, double(fw_us) / 1000.0 / nf,
+             double(draws) / nf, double(pres_us) / 1000.0 / nf,
+             (unsigned long long)frames);
+}
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -4090,6 +4144,20 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 }  // namespace
 
 void draw(const DrawInputs& in) {
+    /* perf/chunksmall sonde : temps CPU draw() de la fenetre (2 lectures
+     * d horloge par draw, gatees PS3BASE_CHUNK_SMALL ; aucun effet GPU). */
+    struct CsDrawGuard {
+        bool on_;
+        std::chrono::steady_clock::time_point t0_;
+        explicit CsDrawGuard() : on_(chunksmall_on_cached()), t0_(on_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+        ~CsDrawGuard() {
+            if (!on_) return;
+            cs_draw_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0_).count()), std::memory_order_relaxed);
+            cs_draws_win.fetch_add(1, std::memory_order_relaxed);
+        }
+    };
+    CsDrawGuard _cs_guard;
+    (void)in;
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
@@ -4662,19 +4730,19 @@ void draw(const DrawInputs& in) {
      * buffers alive because the submitted list still references them.
      * No image is skipped: this only splits recording, never presentation. */
     {
-        static const uint64_t chunk = [] {
-            const char* e = std::getenv("PS3BASE_WGPU_CHUNK_DRAWS");
-            return e ? std::strtoull(e, nullptr, 0) : 0ull;
-        }();
-        if (chunk) {
+        /* perf/chunksmall : borne relue a chaque frontiere de chunk (cost :
+         * 1 getenv par chunk, ~2-10 par frame). Defaut 400 = historique.
+         * Le cycle flush/end/Finish/Submit ci-dessous est inchange. */
+        static const uint64_t chunk0 = chunksmall_bound();
+        if (chunk0) {
             static uint64_t since = 0;
-            /* Position dependence: wall time of each CHUNK of `chunk` draws. If the
-             * per-draw cost rises from the first chunk of a frame to the last,
-             * something in the recording is quadratic in the list length. */
+            static uint64_t chunk = chunk0;
             static auto chunk_begin = std::chrono::steady_clock::now();
-            static const uint64_t chunk_len = chunk;
             if (since == 0) chunk_begin = std::chrono::steady_clock::now();
             if (++since >= chunk) {
+                chunk = chunksmall_bound();
+                cs_chunk_cur.store(chunk, std::memory_order_relaxed);
+                const uint64_t chunk_len = chunk;
                 /* 0.8.204.0: le log de position coutait un steady_clock::now()
                  * + une duration<double> a CHAQUE chunk; il ne sert qu au
                  * diagnostic de position (jamais pose en prod). On ne paie
@@ -4696,7 +4764,12 @@ void draw(const DrawInputs& in) {
                     wgpuCommandEncoderRelease(g.encoder);
                     g.encoder = nullptr;
                     if (cb) {
+                        const auto cs_t0 = chunksmall_on_cached() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                         { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0/0.8.214.0 */
+                        if (chunksmall_on_cached()) {
+                            cs_submits_frame.fetch_add(1, std::memory_order_relaxed);
+                            cs_submit_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - cs_t0).count()), std::memory_order_relaxed);
+                        }
                         ring_note_submit();  /* 0.8.214.0 */
                         wgpuCommandBufferRelease(cb);
                     }
@@ -5000,6 +5073,27 @@ void pipeplan_tick() {
 }
 
 void present_frame() {
+    /* perf/chunksmall sonde : intervalle present->present et fenetre de 60
+     * presents (lignes chunksmall:). Le submit final est chronometre sur
+     * place ci-dessous (tp0->tp1 existant) : aucun appel GPU ajoute. */
+    struct CsPresentGuard {
+        bool on_;
+        std::chrono::steady_clock::time_point t0_;
+        static std::chrono::steady_clock::time_point* last() { static auto* p = new std::chrono::steady_clock::time_point; return p; }
+        static bool* init() { static bool* p = new bool(false); return p; }
+        explicit CsPresentGuard() : on_(chunksmall_on_cached()), t0_(on_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+        ~CsPresentGuard() {
+            if (!on_) return;
+            const auto now = std::chrono::steady_clock::now();
+            if (!*init()) { *init() = true; *last() = now; return; }
+            const uint64_t pres_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now - *last()).count());
+            *last() = now;
+            cs_present_us.fetch_add(pres_us, std::memory_order_relaxed);
+            cs_frames.fetch_add(1, std::memory_order_relaxed);
+            chunksmall_maybe_log();
+        }
+    };
+    CsPresentGuard _cs_present;
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
@@ -5042,7 +5136,12 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
+            const auto cs_t0f = chunksmall_on_cached() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            if (chunksmall_on_cached()) {
+                cs_submits_frame.fetch_add(1, std::memory_order_relaxed);
+                cs_submit_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - cs_t0f).count()), std::memory_order_relaxed);
+            }
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);

@@ -81,6 +81,20 @@ struct RsxState {
 
 RsxState g_rsx;
 
+/* perf/chunksmall sonde : duree d attente au flip (limiteur fps-unlock et,
+ * sinon, boucle pending_flip) cumulee par fenetre, lue par
+ * wgpu_backend.cpp (ligne chunksmall: flip_wait_ms). Mesure seule : aucune
+ * ligne d attente ni de flip n est alteree. Kill-switch PS3BASE_CHUNK_SMALL=0
+ * (meme lecture paresseuse que wgpu_backend.cpp). */
+namespace gpu { namespace wgpu { extern std::atomic<uint64_t> cs_flipwait_us; } }
+static bool chunksmall_rsx_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_CHUNK_SMALL");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+
 uint32_t io_to_ea(uint32_t io) {
     uint32_t page = g_rsx.io_table[(io >> 20) & 511];
     if (!page) return 0;
@@ -255,15 +269,23 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
             int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
             if (next_flip && now < next_flip) {
+                const int64_t fw_before = now;
                 host::sleep_until_ns(next_flip);
                 now = next_flip;
+                if (chunksmall_rsx_on())
+                    gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t((now - fw_before) / 1000), std::memory_order_relaxed);
             }
             next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
             flip_done(buffer);
             return CELL_OK;
         }
-        g_rsx.pending_flip = buffer;
-        while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
+        {
+            const auto fw_t0 = chunksmall_rsx_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            g_rsx.pending_flip = buffer;
+            while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
+            if (chunksmall_rsx_on())
+                gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw_t0).count()), std::memory_order_relaxed);
+        }
         return CELL_OK;
     }
     case 0x103: {

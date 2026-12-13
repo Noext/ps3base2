@@ -396,6 +396,51 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
     SetEnvironmentVariableW(L"PS3BASE_WGPU_CHUNK_DRAWS", L"400")  /* 0.8.183.0: chunk 400 apres async (etait 200) */  /* 0.8.178.0: chunk 200 apres read async (etait 100) */;
     _putenv_s("PS3BASE_WGPU_TEX_BUDGET_MB", "512");
     _putenv_s("PS3BASE_WGPU_CHUNK_DRAWS", "400");
+    /* perf/chunksmall : balayage 400 -> 200 -> 100 SANS rebuild par la
+     * sentinelle LocalState\chunk_draws (premier entier du fichier, borne
+     * [1,100000]). Absent ou illegible = historique 400 ci-dessus. La valeur
+     * est posee dans PS3BASE_CHUNK_DRAWS, prioritaire sur la variable
+     * historique dans wgpu_backend.cpp (relue a chaque frontiere de chunk).
+     * Seules les frontieres de soumission changent ; le cycle
+     * flush/end/Finish/Submit et le rendu sont inchanges. */
+    if (writable_dir) {
+        wchar_t cf[1024];
+        swprintf(cf, 1024, L"%ls\\chunk_draws", writable_dir);
+        void* h = CreateFileW(cf, 0x80000000 /* GENERIC_READ */, 3 /* share read|write */, nullptr,
+                              3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
+        if (h && h != (void*)-1) {
+            char txt[32] = {};
+            unsigned long got = 0;
+            const bool read_ok = ReadFile(h, txt, sizeof txt - 1, &got, nullptr) != 0;
+            CloseHandle(h);
+            unsigned long v = 0;
+            bool any_digit = false;
+            for (unsigned long i = 0; read_ok && i < got; ++i) {
+                if (txt[i] < '0' || txt[i] > '9') {
+                    if (any_digit) break;
+                    continue;
+                }
+                any_digit = true;
+                v = v * 10 + unsigned long(txt[i] - '0');
+                if (v > 1000000ul) v = 1000000ul;
+            }
+            if (any_digit && v >= 1 && v <= 100000) {
+                wchar_t wv[16];
+                swprintf(wv, 16, L"%lu", v);
+                SetEnvironmentVariableW(L"PS3BASE_CHUNK_DRAWS", wv);
+                char av[16];
+                snprintf(av, sizeof av, "%lu", v);
+                _putenv_s("PS3BASE_CHUNK_DRAWS", av);
+                char msg[96];
+                snprintf(msg, sizeof msg, "runtime: LocalState chunk_draws -> PS3BASE_CHUNK_DRAWS=%lu", v);
+                say(msg);
+            } else if (read_ok) {
+                say("runtime: LocalState\\chunk_draws unreadable/out of range, chunk stays 400");
+            } else {
+                say("runtime: LocalState\\chunk_draws exists but could not be read; chunk stays 400");
+            }
+        }
+    }
     SetEnvironmentVariableW(L"PS3BASE_WGPU_RING_MB", L"64");
     _putenv_s("PS3BASE_WGPU_RING_MB", "64");
     /* 0.8.276.0 SONDE OMBRES: liste des passes (cible, image depth, loadOp) et
