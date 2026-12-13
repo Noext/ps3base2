@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # STATUS-0530 — point du matin pour Maxime (13 déc., 05:30)
 
 ## 1. Où on en est
@@ -14,7 +15,7 @@ jamais en bruts.
 
 ## 3. Prouvé / fermé
 
-- `pipecache` : seul levier confirmé (max 581→180 ms, p99.9 172→139, Δgap −1,83 ms).
+- `pipecache` : seul levier confirmé (max 581→180 ms, p99.9 172→139, Δgap −1,83 ms) — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md.
 - `finishgate` rejeté en plein-fenêtre (+4,06 ms, spikes +81 %) ; `nopace`
   nuisible (+37,1 pts) ; `unifone` nul (exercé, Δ −0,027 ms) ; `counterbatch`
   neutre.

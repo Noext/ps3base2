@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # REPORT-NIGHT-20261213 — nuit du 12 au 13 décembre
 
 ## Chronologie
@@ -14,7 +15,7 @@ résiduel non attribué. Outillage produit : `xbox-mechanism`,
 ## Prouvé
 
 Pipecache : max 581→180 ms, p99.9 172→139 ms, Δgap −1,83 ms/image,
-IC95 [−3,19 ; −0,66]. Cache correct (survit entre boots) mais non
+IC95 [−3,19 ; −0,66] — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md. Cache correct (survit entre boots) mais non
 représentatif : 7 nouveaux états.
 
 ## Réfuté

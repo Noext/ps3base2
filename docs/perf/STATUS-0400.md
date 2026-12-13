@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # STATUS-0400 — point de situation perf (13 déc., 04:00)
 
 ## 1. Objectif
@@ -13,7 +14,7 @@ Le jalon n'est pas l'objectif.
 - Attente disculpée : grille exacte 0,24–0,42 ms ; `nopace` pire de +37 pts.
 - Uploads, GC/I/O et compilation de pipelines : causes secondaires des spikes.
 - `pipecache` : seul levier au mécanisme confirmé — max 581→180 ms,
-  p99.9 172→139 ms, Δgap −1,83 ms.
+  p99.9 172→139 ms, Δgap −1,83 ms — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md.
 
 ## 3. Portes fermées
 

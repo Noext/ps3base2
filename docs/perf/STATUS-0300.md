@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # Point de situation — 03:00
 
 **Objectif (Maxime, non reformulé)** : 30 fps sans spike — **≥3 vb ≈ 0 en marche** (aujourd'hui 56,0 %). **Jalon intermédiaire autorisé** : 0 image ≥4 vb (aujourd'hui 26,8 %), jamais objectif atteint. Reporting : chaque verdict donne `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n.
@@ -11,7 +12,7 @@
 
 ## Prouvé / rejeté / écarté / réfuté
 
-- **Prouvé** : `pipecache` (max 581→180, p99.9 172→139, Δgap −1,83 ms).
+- **Prouvé** : `pipecache` (max 581→180, p99.9 172→139, Δgap −1,83 ms) — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md.
 - **Rejeté** : `finishgate` (+4,06 ms, +81 % spikes) ;
   `pollless` (226 vs 48 spikes/min).
 - **Écarté** : `gridanchor` (grille déjà précise) ; `fifospin`

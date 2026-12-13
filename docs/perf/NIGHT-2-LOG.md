@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # NIGHT-2-LOG — nuit 04:00–07:00 (13 déc.), aucun run.
 
 ## Sessions
@@ -26,4 +27,4 @@ Shell tué 04:08 ; navigation bloquée 2× (drawbatch) ; crash drawbatch ; md5 c
 
 ## Leçons, état final
 
-Verdict : charge appariée/ajustée @1000, ABBA, fenêtre 20 s ≥300 img, compteur DLL vérifié. Prouvé : −6,2 ms cumulés (`pipecache` −1,83, `mirror-lite` −4,37) ; besoin 9–16 ms pour ≤5 % ≥3 vb. À suivre : `spikestack3`, `stageu-lite`, `frustumcull`.
+Verdict : charge appariée/ajustée @1000, ABBA, fenêtre 20 s ≥300 img, compteur DLL vérifié. Prouvé : −6,2 ms cumulés (`pipecache` −1,83, `mirror-lite` −4,37) — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md ; besoin 9–16 ms pour ≤5 % ≥3 vb. À suivre : `spikestack3`, `stageu-lite`, `frustumcull`.
