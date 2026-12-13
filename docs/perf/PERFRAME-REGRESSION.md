@@ -11,6 +11,6 @@ Poolé : `draws` seul a=16,0 ms, b=24,8 µs, R²=0,09 (DRAWS-MODEL `b2a17c81`) ;
 | B2 | 0,53 | `draw ≥27,6 ms` (0,52 ; 47 %/58 %) | 98/112/72/1137 |
 | Poolé | 0,71 | `draw ≥29,7 ms` (0,38 ; 36 %/41 %) | 146/259/209/3501 |
 
-Racine arbre `draw` 3/3 bras, seuils instables (27,6–33,7 ms) : signature de variable, effet de scène sur le seuil. AND poolées sans gain (F1 0,35/0,28). Diagnostic `resid ≥24,6 ms` F1=0,72 (83 %/63 %) : désigne le hors-`draw`, pas un levier.
+Racine `draw` 3/3 bras, seuils instables (27,6–33,7) : signature, effet de scène sur le seuil. AND sans gain (0,35/0,28). `resid ≥24,6` F1=0,72 : hors-`draw`, pas un levier.
 
 **Meilleure règle : `draw ≥29,7 ms`.** Levier : baisser `draw` sur les grosses images, puis session `framebudget` pour le résidu.
