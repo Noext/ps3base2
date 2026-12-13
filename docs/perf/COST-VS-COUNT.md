@@ -1,6 +1,6 @@
 # COST-VS-COUNT — coût/draw ou nombre ?
 
-Charge fixée (950–1050), fenêtre marche, vb estimé. `mirror-lite` : banc seul.
+Charge fixée (950–1050), vb estimé. `mirror-lite` : banc seul.
 
 | Manche | draws/img | draw ms | µs/draw | ≥3 vb |
 |---|---:|---:|---:|---:|
