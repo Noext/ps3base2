@@ -88,8 +88,12 @@
 # Options (variables d'environnement) :
 #   FAIR_VPAD_FILE= (vpad.txt figé ; défaut : WALK_SCHED inline)
 #   FAIR_SAVE_DIR= (sauvegarde à restaurer avant chaque manche ; vide = nav)
-#   FAIR_MAX_DPF=25 FAIR_MAX_WIN=10 FAIR_MAX_AA=2 (seuils %, protocole ;
-#                FAIR_MAX_DPF = seuil d'ALERTE draws/flip, jamais invalide)
+#   FAIR_MAX_DPF=25 FAIR_MAX_AA=2 (seuils %, protocole ; FAIR_MAX_DPF =
+#                seuil d'ALERTE draws/flip, jamais invalide)
+#   FAIR_MIN_WIN_IMAGES=300 : nombre minimal d'images (Δflip) exigé par
+#                manche DANS la fenêtre demandée [t_inj+5,20 ; t_inj+25,20]
+#                (équité sur la fenêtre demandée, pas sur le span observé :
+#                un écart de span n'invalide plus — WINDOW-EQUITY-FIX.md)
 #   FAIR_MATCH_DRAWS=0|PCT (appariement annexe crosscheck draws/flip,
 #                défaut 10 ; 0 = désactivé ; --match-draws prime)
 #   FAIR_ALLOW_SAME_ID=1 (désactivé par défaut) : MODE A/A même build-id
@@ -241,7 +245,13 @@ OUT="${OUT:-/root/Dev/ps3/xbox-proof/fair-session${TAG:+-$TAG}}"
 AGENT="gta-fair-ab${TAG:+:$TAG}"
 # ---- équité (protocole docs/perf/FAIR-SESSION-PROTOCOL.md) --------------------
 FAIR_MAX_DPF="${FAIR_MAX_DPF:-25}"   # ALERTE draws/flip entre bras (%) : contrôle affiché, jamais invalide
-FAIR_MAX_WIN="${FAIR_MAX_WIN:-10}"   # écart de fenêtre effective max (%)
+# (historique : FAIR_MAX_WIN écart de span observé — retiré, cf. WINDOW-EQUITY-FIX.md ;
+#  FAIR_MAX_WIN encore lu si posé, ignoré pour le rejet, journalisé en alerte)
+FAIR_MIN_WIN_IMAGES="${FAIR_MIN_WIN_IMAGES:-300}"  # images min. par manche dans la fenêtre demandée
+case "$FAIR_MIN_WIN_IMAGES" in ''|*[!0-9]*)
+    echo "FAIR_MIN_WIN_IMAGES invalide: '$FAIR_MIN_WIN_IMAGES' (entier > 0 attendu, défaut 300)" >&2; exit 2 ;;
+esac
+[ "$FAIR_MIN_WIN_IMAGES" -gt 0 ] || { echo "FAIR_MIN_WIN_IMAGES invalide: '$FAIR_MIN_WIN_IMAGES' (> 0 attendu)" >&2; exit 2; }
 FAIR_MAX_AA="${FAIR_MAX_AA:-2}"      # écart A1 vs A2 max (%) après --require-aa
 FAIR_VPAD_FILE="${FAIR_VPAD_FILE:-}" # vpad.txt figé local ; vide = WALK_SCHED
 FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
@@ -657,7 +667,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "  sortie : $OUT/{A1,B1,B2,A2}/ (/A,/B aussi en AB/BA, /A1,/B,/A2 en ABA) verdict compteurs : shader dumped / SLOWCREATE / pipelines (created) / histogramme <33,4|33,4-50|≥50 ms / max frame"
     [ "$WITNESS" = 1 ] && echo "  TEMOIN A/A : |Δfps| >= 2 % => biais d'ordre (tous les verdicts BA a refaire en ABA/ABBA); < 2 % => pas de biais mesurable"
     echo "  EQUITE : même départ (sauvegarde ${FAIR_SAVE_DIR:-navigation+vpad figé}), même fenêtre 20 s"
-    echo "           (t_inj+5,20→t_inj+25,20) ; alerte si draws/flip >${FAIR_MAX_DPF} % (contrôle, jamais invalide), rejet si fenêtre >${FAIR_MAX_WIN} %,"
+    echo "           (t_inj+5,20→t_inj+25,20) ; alerte si draws/flip >${FAIR_MAX_DPF} % (contrôle, jamais invalide), rejet si <${FAIR_MIN_WIN_IMAGES} images/manche dans la fenêtre demandée (span observé non rejetant, WINDOW-EQUITY-FIX.md),"
     echo "           DEVICE LOST/crash, A1 vs A2 >${FAIR_MAX_AA} % ; --require-aa = $([ "$REQUIRE_AA" = 1 ] && echo oui || echo non)"
     case "${FAIR_MATCH_DRAWS}" in
         0|0.0) echo "  MATCH-DRAWS: désactivé (FAIR_MATCH_DRAWS=${FAIR_MATCH_DRAWS}) — verdict fps = métriques brutes, aucun crosscheck" ;;
@@ -1281,6 +1291,7 @@ crash = sum(1 for l in lines if re.search(r"crash:\s*signal|segfault|abort\(\)|f
 with open(out, "w") as f:
     f.write(f"t_inj={inj[-1] if inj else '?'}\n")
     f.write(f"window_start={start}\nwindow_end={end}\n")
+    f.write(f"window_req_s={(end - start) if (start is not None and end is not None) else None}\n")
     f.write(f"window_span_s={win_span}\n")
     f.write(f"win_draws={win_draws} win_flips={win_flips} draws_source={src_draw}\n")
     f.write(f"draws_per_flip={per_frame_draws}\n")
@@ -1454,10 +1465,13 @@ if not recs:
     if recs: src = "log (game clear)"
 if not recs or src is None: sys.exit(1)
 if lys:
-    lys.sort(); lo = lys[-1][0] + lys[-1][1] + 5.0
+    # Fenêtre demandée [t_inj+5,20 ; t_inj+25,20] (même ancrage que
+    # regime-check) ; tardif = rel ≥15 s sur cette fenêtre 20 s
+    # (rel ≥20 s était vide par construction — WINDOW-EQUITY-FIX.md).
+    lys.sort(); lo = lys[-1][0] + 5.20; hi_req = lys[-1][0] + 25.20
 else:
-    lo = recs[0][0]
-vals = [d for t, d in recs if t >= lo + 20.0 and d > 0]
+    lo = recs[0][0]; hi_req = float("inf")
+vals = [d for t, d in recs if lo + 15.0 <= t <= hi_req and d > 0]
 if len(vals) < 30 and src == "frames.bin": sys.exit(1)
 if not vals: sys.exit(1)
 x = sum(vals) / len(vals); ec = (x - centre) / centre * 100.0
@@ -1467,7 +1481,7 @@ sys.exit(0 if 950.0 <= x <= 1200.0 else 2)
 PY
 ) && dpi_rc=0 || dpi_rc=$?
         if [ "$dpi_rc" = 1 ]; then
-            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <20 s) — ajustement impossible, manche %s à invalider\n' "$lab" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <15 s couverts) — ajustement impossible, manche %s à invalider\n' "$lab" | tee -a "$LOG"
             printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <20 s) — ajustement impossible, manche %s à invalider\n' "$lab" > "$rdir/charge-post-warn.txt"
             rc=2
         elif [ "$dpi_rc" = 2 ]; then
@@ -1819,22 +1833,18 @@ run_round() {
     say "totaux fin manche $label: draws=${D:-?} flips=${F:-?}"
     # preuve precreate de la manche (compteurs §4, fenêtres boot/menu/marche)
     # sonde frames-hist : artefacts PAR IMAGE depuis LocalState\session
-    # (GOWA_SESSION_DIR posé par la sentinelle sessionframes) — relus AVANT
-    # l'arrêt, avant l'extraction (qui choisit frames.bin sinon log-averaged
-    # INTERDIT comme preuve). La preuve « sessionframes armed » se lit dans
+    # (GOWA_SESSION_DIR posé par la sentinelle sessionframes). L'arrêt du
+    # Grove (plus bas) doit PRÉCÉDER la copie définitive : copiée avant
+    # l'arrêt, la sonde s'arrête avant la fin de la fenêtre demandée
+    # (counterbatch-0320 A : rel 16,3 s < 20 s — WINDOW-EQUITY-FIX.md).
+    # La preuve « sessionframes armed » se lit dans
     # LocalState\session\ps3base.log (LOG_INFO session::begin apres
     # mirror_to) ; le say() va dans gowa.log, jamais dans ce ps3base.log
-    # racine. Append (b) : les 3 fichiers sont requis — absent ⇒ refus.
+    # racine. Copie intermédiaire (avant arrêt) seulement pour vérifier
+    # l'armement ; la copie définitive des artefacts est APRÈS l'arrêt,
+    # avant l'extraction (qui choisit frames.bin sinon log-averaged
+    # INTERDIT comme preuve).
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
-        for _sf in frametimeline.csv frames.bin frametimeline-summary.txt; do
-            rm -f "$rdir/$_sf"
-            get_session_file "$_sf" "$rdir/$_sf" 180
-            if [ -s "$rdir/$_sf" ]; then
-                say "sonde manche $label : $_sf relu ($(stat -c %s "$rdir/$_sf") o, LocalState\\session)"
-            else
-                alarm "sonde manche $label : $_sf ABSENT (LocalState\\session) — histogramme par image introuvable"
-            fi
-        done
         rm -f "$rdir/ps3base-session.log"
         get_session_file ps3base.log "$rdir/ps3base-session.log" 180
         if [ -s "$rdir/ps3base-session.log" ] && grep -aq 'sessionframes armed' "$rdir/ps3base-session.log"; then
@@ -1845,6 +1855,40 @@ run_round() {
             # plus bas) plutôt que de conclure sur un histogramme lissé.
             die "sonde manche $label : 'sessionframes armed' ABSENT de LocalState\\session\\ps3base.log — sonde non armée, manche refusée"
         fi
+    fi
+    local probe present=0
+    for probe in frameprof.csv critpath.bin; do
+        rm -f "$rdir/$probe"
+        get_file "$probe" "$rdir/$probe" 180
+        if [ -s "$rdir/$probe" ]; then
+            say "ALARME manche $label: $probe présent ($(stat -c %s "$rdir/$probe") o) — DLL prod contaminée (sonde armée ?), manche à refaire"
+            present=1
+        fi
+    done
+    [ "$present" = 0 ] || die "manche $label contaminée (sonde active) — invalide, on restaure A"
+
+    # arrêt du seul paquet, plus aucun Grove, restauration A prouvée.
+    # L'arrêt PRÉCÈDE la copie définitive des artefacts sonde : copiée
+    # avant, frames.bin s'arrête avant la fin de la fenêtre demandée
+    # (WINDOW-EQUITY-FIX.md). L'extraction se fait ensuite sur la copie
+    # complète, avant la restauration de la référence.
+    pid=$(ours_pid)
+    [ -n "$pid" ] && { stop_ours "$pid" || die "arrêt du Grove manche $label non confirmé"; }
+    APP_PID=""
+    rows=$(grove_rows) || die "liste des processus illisible après arrêt manche $label"
+    [ -z "$rows" ] || die "Grove encore listé après arrêt manche $label: $rows"
+    say "aucun Grove.exe restant après manche $label"
+    LAUNCHED=0
+    if [ "$FRAMES_HIST_PROBE" = 1 ]; then
+        for _sf in frametimeline.csv frames.bin frametimeline-summary.txt; do
+            rm -f "$rdir/$_sf"
+            get_session_file "$_sf" "$rdir/$_sf" 180
+            if [ -s "$rdir/$_sf" ]; then
+                say "sonde manche $label : $_sf relu après arrêt ($(stat -c %s "$rdir/$_sf") o, LocalState\\session)"
+            else
+                alarm "sonde manche $label : $_sf ABSENT (LocalState\\session) — histogramme par image introuvable"
+            fi
+        done
     fi
     extract_precreate "$rdir"
     # preuve équité de la manche (draws/flip fenêtre, slowframes, crash)
@@ -1860,26 +1904,6 @@ run_round() {
     if [ "$FRAMES_HIST_PROBE" = 1 ] && { [ ! -s "$rdir/frames.bin" ] || grep -aq 'hist_source=log-averaged' "$rdir/precreate-extract.txt" 2>/dev/null; }; then
         die "histogramme log-averaged pour la manche $label — INTERDIT comme preuve (frames.bin par image absent), verdict refusé"
     fi
-
-    local probe present=0
-    for probe in frameprof.csv critpath.bin; do
-        rm -f "$rdir/$probe"
-        get_file "$probe" "$rdir/$probe" 180
-        if [ -s "$rdir/$probe" ]; then
-            say "ALARME manche $label: $probe présent ($(stat -c %s "$rdir/$probe") o) — DLL prod contaminée (sonde armée ?), manche à refaire"
-            present=1
-        fi
-    done
-    [ "$present" = 0 ] || die "manche $label contaminée (sonde active) — invalide, on restaure A"
-
-    # arrêt du seul paquet, plus aucun Grove, restauration A prouvée
-    pid=$(ours_pid)
-    [ -n "$pid" ] && { stop_ours "$pid" || die "arrêt du Grove manche $label non confirmé"; }
-    APP_PID=""
-    rows=$(grove_rows) || die "liste des processus illisible après arrêt manche $label"
-    [ -z "$rows" ] || die "Grove encore listé après arrêt manche $label: $rows"
-    say "aucun Grove.exe restant après manche $label"
-    LAUNCHED=0
     restore_ref || die "c36ba73b NON restaurée après manche $label — ne pas continuer"
     say "=== fin manche $label (restaurée et prouvée) ==="
 }
@@ -2132,16 +2156,19 @@ fi
 # ---- verdict équité (FAIR-SESSION-PROTOCOL.md) : invalide si non comparable ---
 # Avant tout verdict de levier : mêmes départs ne suffisent pas, il faut
 # mêmes charges. Rejet (code 4, verdict.json invalide) si l'un des bras a
-# DEVICE LOST/crash ou si la fenêtre effective diverge >FAIR_MAX_WIN %,
-# ou si A1 vs A2 (même bras, ordre ABBA/ABA) diffère >FAIR_MAX_AA % en
-# fenêtre. draws/flip est un CONTRÔLE affiché (alerte >FAIR_MAX_DPF %),
+# DEVICE LOST/crash, si une manche a <FAIR_MIN_WIN_IMAGES images dans la
+# fenêtre demandée [t_inj+5,20 ; t_inj+25,20] (comparaison sur la fenêtre
+# temporelle relative demandée, pas sur le span observé — un écart de span
+# n'invalide plus : WINDOW-EQUITY-FIX.md), ou si A1 vs A2 (même bras,
+# ordre ABBA/ABA) diffère >FAIR_MAX_AA % en draws/flip (contrôle).
+# draws/flip est un CONTRÔLE affiché (alerte >FAIR_MAX_DPF %),
 # JAMAIS un motif d'invalidité (décision superviseur).
 # En mode --aa le bruit (Δfps apparié + Δdraws/flip + Δslowframes) est écrit
 # dans aa-noise.json et devient le seuil de significativité des A/B suivants.
 say "verdict équité (inline ; voir $OUT/verdict.json)"
-if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MAX_WIN" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
+if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MIN_WIN_IMAGES" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
 import json, os, sys
-out, max_dpf, max_win, max_aa = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
+out, max_dpf, min_win_images, max_aa = sys.argv[1], float(sys.argv[2]), int(float(sys.argv[3])), float(sys.argv[4])
 a_src, a_md5, expect_a, a_ovr = sys.argv[5:9]
 def rd(p):
     try: return dict(l.split("=", 1) for l in open(p).read().splitlines() if "=" in l)
@@ -2175,12 +2202,45 @@ for lab, r in A + B:
 dpf_a, dpf_b = mean(A, "draws_per_flip"), mean(B, "draws_per_flip")
 win_a, win_b = mean(A, "window_span_s"), mean(B, "window_span_s")
 d_dpf = pct(dpf_a, dpf_b); d_win = pct(win_a, win_b)
+# Équité sur la fenêtre DEMANDÉE [t_inj+5,20 ; t_inj+25,20] : chaque manche
+# doit contenir ≥min_win_images images (win_flips aux flips extrêmes) dans
+# cette fenêtre. Un écart de span observé (premier/dernier flip dans la
+# fenêtre) n'invalide plus — c'est la couverture demandée qui compte
+# (WINDOW-EQUITY-FIX.md ; historique : écart de span >10 % rejetait tout).
+def win_images(r):
+    raw = r.get("win_draws", "")
+    m = None
+    try:
+        m = float([p for p in raw.split() if p.startswith("win_flips=")][0].split("=", 1)[1])
+    except Exception:
+        pass
+    if m is not None:
+        return int(m)
+    v = fv(r, "win_flips")
+    return int(v) if v is not None else None
+def req_span(r):
+    return fv(r, "window_req_s")
+winimg_a, winimg_b = mean(A, "win_flips"), mean(B, "win_flips")
+# lecture directe win_flips (extract écrit win_flips= dans win_draws=)
+def mean_win(rows):
+    vals = [win_images(r) for _, r in rows]; vals = [v for v in vals if v is not None]
+    return sum(vals) / len(vals) if vals else None
+winimg_a, winimg_b = mean_win(A), mean_win(B)
+req_a = req_span(A[0][1]) if A else None; req_b = req_span(B[0][1]) if B else None
 # draws/flip : CONTRÔLE affiché seulement (alerte, jamais invalide).
 alerts = []
 if d_dpf is None: alerts.append("draws/flip fenêtre incalculable (counters/drawprof2 absents ?) — contrôle n/a")
 elif d_dpf > max_dpf: alerts.append("ALERTE draws/flip A=%.1f B=%.1f écart %.1f %% > %.0f %% — scène peu comparable, verdict à relire" % (dpf_a, dpf_b, d_dpf, max_dpf))
-if d_win is None: reasons.append("fenêtre effective incalculable (flips absents ?)")
-elif d_win > max_win: reasons.append("fenêtre A=%.1f s B=%.1f s écart %.1f %% > %.0f %%" % (win_a, win_b, d_win, max_win))
+if winimg_a is None or winimg_b is None:
+    reasons.append("images fenêtre demandée incalculables (flips absents ?)")
+else:
+    for lab, rows in (("A", A), ("B", B)):
+        for d, r in rows:
+            wi = win_images(r)
+            if wi is None or wi < min_win_images:
+                reasons.append("%s images fenêtre demandée %s < %d (fenêtre [t_inj+5,20 ; t_inj+25,20])" % (d, wi, min_win_images))
+    if d_win is not None:
+        alerts.append("span observé A=%s s B=%s s (écart %.1f %% signalé, non rejetant : fenêtre demandée couverte)" % (("%.1f" % win_a) if win_a else "?", ("%.1f" % win_b) if win_b else "?", d_win))
 # A1 vs A2 : même bras encadrant ; >seuil = dérive de session, A/B non fiable.
 aa_draw = aa_win = None
 if len(A) >= 2:
@@ -2189,20 +2249,23 @@ if len(A) >= 2:
     if aa_draw is not None and aa_draw > max_aa:
         alerts.append("A1 vs A2 draws/flip écart %.1f %% > %.0f %% — contrôle (dérive de scène, jamais invalide)" % (aa_draw, max_aa))
     if aa_win is not None and aa_win > max_aa:
-        reasons.append("A1 vs A2 fenêtre écart %.1f %% > %.0f %%" % (aa_win, max_aa))
+        alerts.append("A1 vs A2 span observé écart %.1f %% > %.0f %% — signalé, non rejetant (fenêtre demandée : voir images)" % (aa_win, max_aa))
 res = {"verdict": "invalide" if reasons else "comparable", "reasons": reasons, "alerts": alerts,
        "bras_A": {"source": a_src, "md5": a_md5, "build_id_attendu": expect_a,
                   "override": a_ovr == "1"},
-       "seuils_pct": {"draws_per_flip_alerte": max_dpf, "fenetre": max_win, "aa": max_aa},
+       "seuils_pct": {"draws_per_flip_alerte": max_dpf, "fenetre_images_min": min_win_images, "aa": max_aa},
+       "A_window_req_s": req_a, "B_window_req_s": req_b,
        "A_draws_per_flip": dpf_a, "B_draws_per_flip": dpf_b, "delta_draws_per_flip_pct": d_dpf,
        "A_window_span_s": win_a, "B_window_span_s": win_b, "delta_window_pct": d_win,
+       "A_window_images": winimg_a, "B_window_images": winimg_b,
        "aa_delta_draws_per_flip_pct": aa_draw, "aa_delta_window_pct": aa_win,
        "A": dict(A), "B": dict(B)}
 json.dump(res, open(os.path.join(out, "fair-verdict.json"), "w"), indent=2, ensure_ascii=False)
 print("# Bras A (%s, %s, build-id attendu `%s`) — restauration toujours c36ba73b" % (a_src, a_md5, expect_a))
-print("# Verdict équité : **%s** (draws/flip[contrôle] A=%s B=%s écart %s %%, fenêtre A=%s s B=%s s)" % (
+print("# Verdict équité : **%s** (draws/flip[contrôle] A=%s B=%s écart %s %%, images fenêtre demandée A=%s B=%s, span observé A=%s s B=%s s)" % (
     res["verdict"], ("%.1f" % dpf_a) if dpf_a else "?", ("%.1f" % dpf_b) if dpf_b else "?",
     ("%.1f" % d_dpf) if d_dpf is not None else "?",
+    ("%.0f" % winimg_a) if winimg_a is not None else "?", ("%.0f" % winimg_b) if winimg_b is not None else "?",
     ("%.1f" % win_a) if win_a else "?", ("%.1f" % win_b) if win_b else "?"))
 for r in reasons: print("- %s" % r)
 for a in alerts: print("- ALERTE %s" % a)
