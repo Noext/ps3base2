@@ -21,8 +21,11 @@ distribution des vb, jamais le fps.
    captures/tearing) ; échec net ⇒ les trois tests de précision
    d'attente sont disculpés sans être courus. Seul cas où ils
    restent utiles : `nopace` prouvé mais inadoptable.
-3. `timeres-hist` (chemin gouvernant fps-unlock), puis
-   `fifospin-hist` (`pending_flip` seulement).
+3. `timeres-hist` (chemin gouvernant fps-unlock). `fifospin-hist`
+   **écarté** : inopérant par construction — la branche fps-unlock
+   (`sleep_until_ns(next_flip)`) sort avant le bloc spin `pending_flip` ;
+   71 fenêtres `spins=0 sleeps=0` en session 0214 (`FIFOSPIN-NOOP.md`).
+   Recâblage dans la branche fps-unlock seulement si `nopace` échoue.
 4. `fifoprio` : paquet absent, sonde hist à porter ; cousin de
    `fifospin`. Puis `presentmode-hist-0157` (swapchain) et
    `fifoprobe` (déscheduling du thread) si les précédents échouent.

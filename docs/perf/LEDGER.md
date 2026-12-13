@@ -13,7 +13,7 @@
 | `interleave` / `vtxoffload` | draw | rejeté (provisoire) | doublon : une seule mesure ; rejet provisoire 📋 | retest seulement si session 0 invalide les BA |
 | `lodcull` | draw | étude seule | gain estimé −10…−25 % draws ≈ −3…−8 ms ; requis −27…−35 % (médiane) 📐 | accord Maxime + captures t0/t30/t60 ; prototype figé, éteint par défaut |
 | `timeres` (-hist) | attente | en attente | — aucune session | livrer paquet hist NAS (relu 02:30 : absent) ; critère `wake_err_us` p95/max |
-| `fifospin` (-hist) | attente | en attente | — | livrer paquet + rejeu préflight ; `pending_flip` seulement |
+| `fifospin` (-hist) | attente | écarté — inopérant par construction | session 0214 : 71× `spins=0 sleeps=0` 📋 (branche fps-unlock sort avant le spin `pending_flip`, `3533c6b7` ; `FIFOSPIN-NOOP.md`) | clos en l'état ; recâbler dans la branche fps-unlock seulement si `nopace` échoue |
 | `fifoprobe` | attente | en attente | — | sonde à créer : déscheduling thread FIFO vs ≥4 vb |
 | `nopace` (-hist) | attente | en attente | — | livrer paquet NAS ; test de famille n°2 attente ; captures obligatoires |
 | `fifoprio` | attente | en attente | — | build + dépôt NAS + sonde hist à porter ; prédiction `prio=15 set=ok` et ≥4 vb ↓ |
