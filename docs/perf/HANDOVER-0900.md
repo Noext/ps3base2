@@ -17,7 +17,7 @@ Budget jalon : **11,6 ms de gap** @1000, **non atteint**. Seul acquis prouvé : 
 | `winlite-0651` | `41babff2` | ARMABLE ; pixel identique |
 | `drawbatch-fix-0525` | `03e08663` | ARMABLE ; JSON absent |
 | `slowdraw2-0649` | `f4913be6` | Sonde ; mesure seule |
-| `frames-hist-vb2` | — | **Si livré** ; aucun md5 relu |
+| `frames-hist-vb2-0838` | `bcd3b1ae` | ARMABLE (hist portable + `GVBS1` exact) ; bras A exact-vb, fiche `VARIANT-FRAMES-VB2.md` |
 
 Console tenue par **LEGO par cycles**. Veilleur `xbox-slot-once.sh` (`xbox-proof/scripts/`, automatisation toutes les 2 min) saisit le prochain créneau `gta ≥300 s` pour la manche ON seule `frustumcull-guards-0723`, candidate figée. Désarmement : toucher `xbox-proof/logs/.slot-once-<date>.done` (→ `SKIP déjà tenté`) ou arrêter l'automatisation ; `--force` = manuel seul. Journal : `xbox-proof/logs/slot-once.log` (`SKIP`/`lancement`, horodatés) ; `--dry-run` = décision sans tir. Fail-closed : md5 épinglés, session unique, candidat ARMABLE relu, un essai/jour, zéro retry.
 
