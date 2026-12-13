@@ -32,6 +32,7 @@
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
+#include "runtime/frametimeline.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -295,7 +296,16 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+/* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
+ * so every caller (chunk flush, frame-end flush, readback flush) is covered
+ * without touching each site. One branch when unarmed. */
 inline void stageu_flush() {
+    struct StageuTimer {
+        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+        ~StageuTimer() {
+            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
+        }
+    } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
@@ -5146,9 +5156,15 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
+            /* Per-image timeline (frametimeline::submit_begin/end) + framebudget
+             * (note_submit): both wrap the same wgpuQueueSubmit, one branch each
+             * when unarmed. Keep ring_note_submit() (candidate line). */
+            frametimeline::submit_begin();
             { const auto _fb_t0 = framebudget_on_cached() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+              const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
               if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb);
-              if (framebudget_on_cached()) _fbp.note_submit(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _fb_t0).count())); }  /* 0.8.151.0 + framebudget horloge submit */
+              frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
+              if (framebudget_on_cached()) _fbp.note_submit(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _fb_t0).count())); }  /* 0.8.151.0 + framebudget horloge submit + frametimeline submit_us */
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
