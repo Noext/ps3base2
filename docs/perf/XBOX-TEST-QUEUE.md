@@ -12,7 +12,7 @@ Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie local
 | `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résidus gatées OFF par défaut (`PS3BASE_RESID_PROBES=1` restaure l'historique), compteurs `residprobes:` | **PRÊTE** — 1 run de mesure |
 | `slowdraw2-0649` | `f4913be67bedb762d2f34d532757743d` | 63601152 | Top des draws lents par image (`slowdraw:` draw_us, rank, topo, vcount, upload) | **PRÊTE** — 1 run de mesure |
 
-`storefast2-2045` (md5 annoncé `9b932bae69d10feb3391f68b1db5f27c`) : **absent du NAS** au 13/12 18:03 (ni `.dll` ni `.json` dans `_candidates/gta`), introuvable localement (aucune copie ; build UWP clang-cl/MSVC Windows, non reproductible ici). **Non déposée, md5 non relu → ne peut pas être PRÊTE.** Dès qu'un `.dll` apparaît : `python3 scripts/xbox-nas-verify.py storefast2-2045`.
+`storefast2-2045` (md5 annoncé `9b932bae69d10feb3391f68b1db5f27c`) : **absent du NAS** au 13/12 18:03 (ni `.dll` ni `.json` dans `_candidates/gta`), introuvable localement (aucune copie ; build UWP clang-cl/MSVC Windows, non reproductible ici ; `grep 9b932bae` sur les dépôts/docs : aucune occurrence). **Non déposée, md5 non relu → ne peut pas être PRÊTE.** Dès qu'un `.dll` apparaît : `python3 scripts/xbox-nas-verify.py storefast2-2045`.
 
 ## EN COURS DE RUN — ne pas relancer
 
