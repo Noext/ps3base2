@@ -2,7 +2,9 @@
 
 > **RÈGLE DURE — un build-id = un run, `gta_walk` seulement, aucune boucle automatique, un seul run en file à la fois. Jamais deux DLL du même nom ; un build-id déjà consommé ne se relance pas. `gta_drive` est INTERDIT.**
 
-Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 17:55–18:45 CET sur `//192.168.100.100/xbox-dev/_candidates/gta` (137 DLL). Tailles recoupées au `ls` SMB. `xbox-nas-verify.py` le 13/12 18:00 sur `frustumcull-guards-0723`, `residprobes-0641`, `slowdraw2-0649` : **PRÊT**, exit 0 (`SF+ GOWA+ ARM+ cpt 3/3`). Le même outil sur `storefast2-2045` donne `NON-ARMABLE` (sentinelles de sonde absentes) : c'est un **levier**, comme `opt3-2100` — md5 et taille conformes, armement à vérifier sur pièce.
+Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 17:55–18:45 CET sur `//192.168.100.100/xbox-dev/_candidates/gta` (140 DLL au dernier `ls` à 18:42). Tailles recoupées au `ls` SMB. `xbox-nas-verify.py` le 13/12 18:00 sur `frustumcull-guards-0723`, `residprobes-0641`, `slowdraw2-0649` : **PRÊT**, exit 0 (`SF+ GOWA+ ARM+ cpt 3/3`). Le même outil sur `storefast2-2045` donne `NON-ARMABLE` (sentinelles de sonde absentes) : c'est un **levier**, comme `opt3-2100` — md5 et taille conformes, armement à vérifier sur pièce.
+
+**Déposés pendant le relevé, non évalués : `fncount-2130`, `opt3b-2200`, `ppuprof-1903`** (apparus au `ls` de 18:42, hors périmètre de cette file). md5 non relu, statut inconnu : **ne pas soumettre** avant `python3 scripts/xbox-nas-verify.py <id>` et décision explicite.
 
 ## PRÊTES — ≥2 exigées, md5 relus au 13/12 18:00–18:45
 
