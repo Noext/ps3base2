@@ -346,8 +346,8 @@ static void stall_emit(double gap_ms, double t_s) {
     }
 
     const char* by = g_rsx.unblocked_by.load(std::memory_order_relaxed);
-    LOG_WARN("stall",
-             "gap_ms=%.1f t=%.1f sample=%d rsx_silence_ms=%.1f rsx_wait=%s unblocked_by=%s unblocked_tid=%u "
+    LOG_WARN("probe",
+             "stall: gap_ms=%.1f t=%.1f sample=%d rsx_silence_ms=%.1f rsx_wait=%s unblocked_by=%s unblocked_tid=%u "
              "cpu=[%s] calls=[%s] threads=[%s]",
              gap_ms, t_s, sample ? 1 : 0, double(sil_us) / 1000.0,
              g_rsx.waiting_addr ? "sema_wait" : "fifo_empty", by ? by : "none",
