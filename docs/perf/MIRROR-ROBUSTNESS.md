@@ -24,6 +24,6 @@ possible**. Δdraw tient (`mirror` A 13,3–14,5 vs B 8,3–9,1 µs/draw).
 
 Queue : ≥4 poolé +0,3 (IC ∋ 0) — **neutre confirmé** ; max 156 < 177 ms.
 
-Devant Maxime : Δdraw **−4,4 ms [−5,2 ; −3,5]**, gap app. −1,95 ms ; ≥3
-−13,7 borné ≈ −6, réserve A2. Casse si session fraîche sans asymétrie
-A1/A2, vb exactes (±6 pts) ou B2 moins chargée. Rejouer avant livraison.
+Devant Maxime : Δdraw **−4,4 ms [−5,2 ; −3,5]** ; ≥3 −13,7 borné ≈ −6,
+réserve A2. Casse si session fraîche, vb exactes (±6 pts) ou B2 moins
+chargée. Rejouer avant livraison.
