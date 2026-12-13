@@ -2,24 +2,25 @@
 
 **Entrée.** Images appariées ≥50 ms, fenêtre `ly-` (|Δ`total_ms`| ≤5 ms, `draws` ±10 %) : vérifier `draw_ms+submit_ms+wait_ms == total_ms` (`top1_ms ⊆ draw_ms`, `top1≤top5≤draw`). Part de chaque poste dans l'excédent `total_ms−33,4 ms`. **Dominant** = ≥1,5× le suivant, ≥3 paires ; sinon mixte/aucun. Contrôle faussé ⇒ aucune branche.
 
+**Prémisse `STALL-TIMING` (`4224751e`, fenêtre `ly-`).** Les ≥4 vb ne sont **pas du travail** : 318/1 187 images (26,8 % ; B entier 359/4 173 = 8,6 % en vb 4–8), draw médian 24,3 ms = 3 vb (24,5 ms), submit 0,59 ≈ 0,62 ms, top1 12,1 ms des deux côtés, anti-corrélation lag1 −0,30 (runs ≤3, P(≥4|≥4)=0,05), aucune périodicité, aucun événement corrélé (`ρ(wait,·)≤0,22`). L'image est prête et attend le tick suivant : la branche `wait` cherche **pourquoi le tick est manqué**, pas « ce qui coûte ».
+
 ```text
 images ≥50 ms appariées, somme vérifiée
-├─ wait_ms dominant
-│  ├─ fifoprio (priorité thread FIFO) — session mécanisme, BA ≤480 s
+├─ wait_ms dominant → tick manqué (image prête, pas du travail) — ordre des discriminateurs
+│  ├─ 1. nopace-2342 (attente de grille supprimée) — BA ≤480 s — ⚠ captures obligatoires
+│  │    prouve : ≥4 vb disparaissent ⇒ la grille 59,94 Hz est la cause (tick visé raté)
+│  │    risque : présentation hors grille → à-coups/tearing, à juger sur captures+log nopace:
+│  │    disculpé si ≥4 vb persistent alors que waits=0 (la grille n'est pas le tick raté)
+│  ├─ 2. fifoprio (réveil du thread FIFO) — session mécanisme, BA ≤480 s — ⛔ paquet absent
 │  │    accuse : idle_sleeps élevé sur les ≥50 ms, wait corrélé
 │  │    succès : idle_sleeps↓ et wait_ms↓ · disculpé si idle_sleeps≈0/inchangé
-│  ├─ fifospin-2304 (spin borné, préflight rejoué) — BA ≤480 s
-│  │    accuse : sleeps résiduels · succès : idle_sleeps→0, spins↑, wait_ms↓
-│  │    disculpé si plus de sleeps mais wait inchangé (cause GPU/present)
-│  ├─ gridanchor-0011 (dérive de grille) — BA ≤480 s
-│  │    accuse : err_us p95/max≈wait_ms · succès : err_us↓ et wait_ms↓
-│  │    disculpé si err_us déjà petit/inchangé
-│  ├─ timeres-2345 (précision du réveil) — BA ≤480 s
-│  │    accuse : wake_err_us p95/max grand · succès : wake_err_us↓ et wait_ms↓
-│  │    disculpé si wake_err_us inchangé
-│  └─ presentmode-0012 (swapchain, captures t0/t30/t60) — BA ≤480 s
-│       accuse : present_wait_us≈wait_ms, got≠requested/images inattendues
-│       succès : present_wait_us↓, wait_ms↓ · disculpé si present_wait_us≈0
+│  ├─ 3. presentmode-0012 (swapchain, captures t0/t30/t60 obligatoires) — BA ≤480 s
+│  │    accuse : present_wait_us≈wait_ms ⇒ la swapchain fait rater le tick
+│  │    succès : present_wait_us↓, wait_ms↓ · disculpé si present_wait_us≈0/got≠requested expliqué
+│  │    (fifospin-2304 en réserve : spin borné, préflight rejoué ; disculpé si sleeps→0 sans wait↓)
+│  └─ 4. gridanchor-0011 / timeres-2345 (précision/dérive du réveil) — BA ≤480 s
+│       accuse : err_us p95/max≈wait_ms (gridanchor) / wake_err_us p95/max grand (timeres)
+│       succès : err_us↓ ou wake_err_us↓ et wait_ms↓ · disculpé si déjà petit/inchangé
 ├─ submit_ms dominant
 │  ├─ submitbatch2-2126 (soumission groupée, P2 pixel avant verdict) — BA ≤480 s
 │  │    accuse : submits/trame élevé, submit_span grand
@@ -51,6 +52,12 @@ B_MD5=<md5_JSON> B_SIZE=<dir> EXPECT_B_ID=<id> scripts/xbox-fair-ab-session.sh -
 
 Succès **mécanisme** = le compteur de la feuille bouge sur les images ≥50 ms dans le sens prédit, en une session (ni fps ni `spikes/min` seuls). Bras unique sonde pour `slowdraw`/`drawgroups`.
 
+**Seuils de bruit (`REFERENCE-BAND` `190e3368`, n=4 frames).** 1 paire : |Δmoy| ≤4,6 ms, |Δp99| ≤25,7 ms, |Δp99,9| ≤91 ms = bruit ; spikes hors ÷1,75/×1,75 (ABBA ÷1,49). **Le max n'est jamais un critère** — référence contemporaine obligatoire (A `frames-hist`, ABBA), sans elle la session est invalide.
+
+**Tour console (`TURN-RULES`).** Nouvelle session GTA seulement si autre équipe a rendu `free` depuis, ou console libre ≥5 min. Jamais d'override (`console-turn-override` supprimé), jamais de retry/boucle ni de rafle : verrou pris = arrêt propre (exit 2, tracé).
+
 **Fidélité (bloquant).** Aucune piste ne retire, saute ou fusionne un draw sans accord explicite de Maxime : `draws`/image, ordre et pixels inchangés (preuve P0/P1/P2 selon la classe). Tout gain par suppression est rejeté, pas un levier.
 
 **Aucun poste dominant.** Ne forcer aucune branche : la cause est hors des compteurs actuels. Ajouter la sonde supplémentaire ci-dessus, revérifier la jointure, puis seulement rouvrir l'arbre.
+
+**Reste inexpliqué.** Les 8,6 % de stalls à 4–8 vb en début de fenêtre (359/4 173 B, individuels 14,9–141,4 ms) et l'absence de cause événementielle : ni `SLOWCREATE`, ni `shader dumped`, ni uploads, ni `fs: open` ne prédisent le tick raté. Tant qu'elle n'est pas nommée, ne pas conclure la branche `wait` sur un seul discriminateur.

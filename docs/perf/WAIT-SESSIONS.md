@@ -1,11 +1,15 @@
 # WAIT-SESSIONS — sessions des leviers d'attente (préparation, aucun run)
 
-Prémisse `WAIT-VS-DRAW` (session 01:48) : les images à **≥4 vb (8,6 %)**
-sont de vraies stalls d'attente (43–118 ms) ; le draw explique les **3 vb
-(18 %)**. Cette fiche prépare les sessions des leviers d'attente prêts ou en
-build : **format mécanisme** (`WAIT-DECISION-TREE.md`) — une session BA
-(2 manches, ≈380–480 s, `BUDGET=480`), sans ABBA ni `--require-aa` ; le
-compteur du levier juge en une session, `fps`/`spikes/min` ne tranchent pas.
+Prémisse `STALL-TIMING` (`4224751e`) : les ≥4 vb (318/1 187, 26,8 % de la
+fenêtre `ly-` ; 359/4 173 = 8,6 % sur B entier) **ne sont pas du travail** —
+draw 24,3 ms et submit 0,59 ms identiques aux 3 vb (24,5 / 0,62 ms), top1
+12,1 ms des deux côtés, anti-corrélation lag1 −0,30, aucune périodicité,
+aucun événement corrélé. L'image est prête et attend le tick suivant : les
+sessions ci-dessous cherchent **pourquoi le tick est manqué**, pas « ce qui
+coûte » (`WAIT-VS-DRAW` reste : le draw explique les 3 vb, 18 %). Format
+**mécanisme** (`WAIT-DECISION-TREE.md`) — une session BA (2 manches,
+≈380–480 s, `BUDGET=480`), sans ABBA ni `--require-aa` ; le compteur du
+levier juge en une session, `fps`/`spikes/min` ne tranchent pas.
 `--dry-run` d'abord pour chaque commande (même commande + `--dry-run`).
 Remplacer `<id>`/`<tag>` ne sert à rien : les commandes ci-dessous sont
 exactes, md5 relus en flux le 13/12 (voir §Vérification NAS).
@@ -24,6 +28,7 @@ Méthode : `smbclient //192.168.100.100/xbox-dev` (`_candidates/gta`),
 | `presentmode` (coquille) | `Grove-presentmode-0012.exe` | 296 960 | `fa0ce0c4def14dcd971fc8a228b050e7` | **conforme** (JSON idem) |
 | `presentmode-hist-*` | — | — | — | **absent** (`ls *presentmode*` : seuls `presentmode-0012` + `Grove-presentmode-0012`) |
 | `fifoprio-*` | — | — | — | **absent** (`ls *fifoprio*` vide, `_candidates/gta` et racine du partage) |
+| `nopace-2342` | `nopace-2342.dll` (voir `VARIANT-NOPACE.md`, `perf/nopace` `ae114371`) | 68 606 719 | `b4da55494e15a3aba37e18b6c59e8c04` (flux bac = NAS = JSON, préflight gta OK) | **conforme, en réserve** (`ARTIFACTS-INDEX`) — discriminateur n°1 |
 
 Commits (JSON NAS) : `fifospin-2304`=`3533c6b7`, `timeres-2345`=`49ae9664`,
 `presentmode-0012`=`b2c2b742` sur `d785c146` ; base commune `76ae9448`
@@ -48,6 +53,13 @@ combiné scellé.
 
 ```sh
 cd /root/Dev/ps3/moteur/ps3base2   # scripts/xbox-fair-ab-session.sh (arbre de travail)
+
+# 0) nopace-2342 — supprime l'attente de la grille 59,94 Hz (present dès prêt).
+#    ⚠ captures obligatoires : hors grille ⇒ risque d'à-coups/tearing.
+#    Kill-switch PS3BASE_NOPACE=0 = historique exact. Juge : ≥4 vb disparaissent ?
+B_MD5=b4da55494e15a3aba37e18b6c59e8c04 B_SIZE=68606719 EXPECT_B_ID=nopace-2342 BUDGET=480 \
+  scripts/xbox-fair-ab-session.sh --order BA \
+  smb:_candidates/gta/nopace-2342.dll nopace-2342
 
 # 1) fifospin-2304 — attente active bornée au flip (<1 ms de l'échéance vblank).
 #    ⚠ préflight absent du JSON NAS : le rejouer (dll-preflight) AVANT lancement.
@@ -90,9 +102,10 @@ DLL déployée relu en flux par le script avant chaque manche (`B_MD5`/
 
 | Candidate | Commande (bloc ci-dessus) | Durée | Compteur qui juge | Valeur attendue si le levier marche | Invalidation |
 |---|---|---|---|---|---|
+| `nopace-2342` | bloc 0 (`B_MD5=b4da5549…`, BA) | 480 s (BA) | lignes `nopace: presents=N waits=0 grid_us p50/max` (600 prés.) + part ≥4 vb / buckets ≥50 ms vs référence ; captures obligatoires | `waits=0` et ≥4 vb disparaissent ⇒ **la grille est la cause** du tick manqué ; si ≥4 vb persistent malgré `waits=0`, grille disculpée | à-coups/tearing aux captures ⇒ invalide comme levier (même si ≥4 vb↓) ; compteur partiel (pas de ligne dédiée) : ne jamais estimé |
 | `fifospin-2304` | bloc 1 (`B_MD5=f3d51dbf…`, BA, sans `--probe`/sans `--presentmode`) | 480 s (BA) | `fifospin: spins=N sleeps=M` (fenêtres flips 60) + `wait_ms` (lignes `framebudget` si présentes, sinon `n/a` — jamais estimé) | `spins`↑ (attente active <1 ms effective), `sleeps` résiduels seuls loin de l'échéance ; `wait_ms`↓ sur les ≥50 ms | `spins`↑ mais `wait_ms`/buckets ≥50 ms inchangés ⇒ cause GPU/present, levier disculpé ; si `PS3BASE_FIFO_SPIN=0` reproduit l'historique, le spin est la seule variable |
 | `timeres-2345` | bloc 2 (`B_MD5=991bc91e…`, BA) | 480 s (BA) | `wake_err_us` **p95/max** (aussi p50, n/tick) — famille `timer` de `xbox-mechanism.py`, parsée automatiquement | p95/max ↓ vs référence ±3 ms (≈3000 µs) observée sur `76ae9448` ; 3-vb ↓ | p95/max inchangés (≈±3 ms) ou n=0/absent ⇒ levier disculpé |
-| `presentmode-0012` | bloc 3 (`B_MD5=fb2680f6…`, `--presentmode`, BA) | 480 s (BA, coquille incluse) | `presentmode: requested/got/images` + `present_wait_us` **p50/p95/max** (fenêtre 600) + `wait_ms` si présent | `present_wait_us` p95/max ↓, `wait_ms`↓ ; `got` conforme à `requested` | `present_wait_us`≈0 ⇒ disculpé ; `got`≠`requested` inexpliqué, tearing aux captures t0/t30/t60, ou coquille non restaurée (exit 3/GROVE-DIRTY) ⇒ session invalide |
+| `presentmode-0012` | bloc 3 (`B_MD5=fb2680f6…`, `--presentmode`, BA) | 480 s (BA, coquille incluse) | `presentmode: requested/got/images` + `present_wait_us` **p50/p95/max** (fenêtre 600) + `wait_ms` si présent | `present_wait_us`≈`wait_ms` ⇒ **la swapchain fait rater le tick** ; puis `present_wait_us` p95/max ↓, `wait_ms`↓, `got` conforme à `requested` | `present_wait_us`≈0 ⇒ disculpé ; `got`≠`requested` inexpliqué, tearing aux captures t0/t30/t60, ou coquille non restaurée (exit 3/GROVE-DIRTY) ⇒ session invalide |
 | `fifoprio-<id>` ⛔ absent | gabarit futur ci-dessus (md5 à sceller) | 480 s (BA) | priorité effective `fifoprio: prio=… set=… get=… off=…` + `fifoprio 5s: idle_sleeps … spin_hits … spin/sleep …` (résidu FIFO/`gap−draw`) | `prio=15` (TIME_CRITICAL) `set=ok get=15 off=0` ; `idle_sleeps/s`↓ sur les ≥50 ms, résidu ↓ | `set=FAIL`/`get=-1`, `idle_sleeps` inchangé, ou priorité posée sans effet sur `wait` ⇒ disculpé |
 
 Lecture des compteurs : `timeres` est parsée par `xbox-mechanism.py`
@@ -103,31 +116,36 @@ absence = `n/a`, jamais estimée. `wait_ms` n'existe que si des lignes
 DLL) : sinon le juge reste le compteur propre du levier + buckets
 `gap >50 ms` de `frames.bin`/repli log.
 
-## Ordre recommandé (par nombre d'images visées)
+## Ordre des discriminateurs (pourquoi le tick est manqué)
 
-Les quatre leviers se disputent **le même vivier** : les 8,6 % d'images
-≥4 vb (stalls d'attente 43–118 ms). Gains **non additifs** — une hypothèse
-confirmée retire des images aux autres. Ordre par directness sur ce vivier
-et readiness :
+Image prête, tick raté : chaque session lève **une** cause possible du
+raté. Gains **non additifs** — une cause confirmée retire des images aux
+autres. Ordre imposé :
 
-1. **`fifospin-2304`** (prêt, préflight à rejouer) — vise directement le
-   réveil tardif au flip, cause des trous 40–64 ms documentés ; `spins/
-   sleeps` tranche en une session BA. Kill-switch `PS3BASE_FIFO_SPIN=0`.
-2. **`timeres-2345`** (prêt, officielle) — même vivier par la précision du
-   réveil (±3 ms) ; effet borné à la résolution timer 1 ms, `wake_err_us`
-   p95/max en juge direct. Kill-switch `PS3BASE_TIMER_RES=0`.
-3. **`presentmode-0012`** (prêt, session plus lourde) — vivier par la file
-   de présentation ; ne passe qu'après disculpation spin/timer, car il
-   exige le swap de coquille et porte le risque tearing (Immediate).
-   Kill-switch `PS3BASE_PRESENT_MODE=0` (= historique SyncInterval 1/Fifo).
-4. **`fifoprio`** ⛔ (source `5c58350c`, **paquet absent**) — même vivier
-   par la priorité du thread FIFO ; à ordonnancer seulement après build
-   scellé + préflight + dépôt NAS relus en flux. Kill-switch
+1. **`nopace-2342`** (prêt, en réserve) — supprime l'attente de grille.
+   Si les ≥4 vb disparaissent, **la grille est la cause** ; s'ils
+   persistent (`waits=0`), la grille est disculpée. ⚠ Risque d'à-coups :
+   captures obligatoires, tearing = levier invalidé. Kill-switch
+   `PS3BASE_NOPACE=0` (= historique exact).
+2. **`fifoprio`** ⛔ (source `5c58350c`, **paquet absent**) — réveil du
+   thread FIFO (TIME_CRITICAL) : `idle_sleeps`↓ + `wait`↓ accuse un
+   réveil tardif/preempté. À ordonnancer seulement après build scellé +
+   préflight + dépôt NAS relus en flux. Kill-switch
    `PS3BASE_FIFO_PRIO=0` (sentinelle `LocalState\fifoprio_off`).
+3. **`presentmode-0012`** (prêt, session plus lourde) — swapchain :
+   `present_wait_us`≈`wait_ms` accuse la swapchain de faire rater le
+   tick. Exige le swap de coquille `gta-unif`, risque tearing (Immediate),
+   captures t0/t30/t60. Kill-switch `PS3BASE_PRESENT_MODE=0`.
+4. **`gridanchor-0011` / `timeres-2345`** (prêts) — précision/dérive du
+   réveil : `err_us` p95/max≈`wait_ms` (dérive de grille) ou
+   `wake_err_us` grand (résolution timer) accusent ; déjà petits ⇒
+   disculpés. `fifospin-2304` (prête, préflight à rejouer) en réserve :
+   `spins/sleeps` tranche le réveil actif, kill-switch
+   `PS3BASE_FIFO_SPIN=0` ; `timeres` kill-switch `PS3BASE_TIMER_RES=0`.
 
-Si 1+2 disculpent le réveil (compteurs bougés, `wait` inchangé), le vivier
-≥4 vb bascule vers present/GPU : `presentmode` (3) devient la session
-prioritaire, `fifoprio` (4) reste subordonné à sa livraison.
+Si 1 disculpe la grille et 2–3 restent négatifs (compteurs bougés, `wait`
+inchangé), le tick manqué n'est ni grille, ni réveil FIFO, ni swapchain :
+revisiter la prémisse avant tout nouveau levier.
 
 ## Absents / non lançables (ne pas ordonnancer)
 
@@ -144,6 +162,22 @@ prioritaire, `fifoprio` (4) reste subordonné à sa livraison.
 - **`fifospin-2304` : préflight absent du JSON NAS** — à rejouer
   (`dll-preflight`, profil gta) avant lancement ; md5/taille/commit du
   JSON, eux, sont présents et relus conformes ci-dessus.
+
+## Seuils, tour, reste inexpliqué
+
+**Bruit (`REFERENCE-BAND` `190e3368`, n=4).** 1 paire : |Δmoy| ≤4,6 ms,
+|Δp99| ≤25,7 ms, |Δp99,9| ≤91 ms = bruit ; spikes hors ÷1,75/×1,75 (ABBA
+÷1,49). **Le max n'est jamais un critère.** Référence contemporaine
+obligatoire (A `frames-hist`, ABBA) — sans elle, session invalide.
+
+**Tour (`TURN-RULES`).** Nouvelle session GTA seulement si autre équipe a
+rendu `free` depuis, ou console libre ≥5 min. Override supprimé, jamais
+de retry/boucle ni de rafle : verrou pris = arrêt propre.
+
+**Inexpliqué.** Les 8,6 % de stalls à 4–8 vb en début de fenêtre
+(359/4 173 B, 14,9–141,4 ms individuels) et l'absence de cause
+événementielle (`SLOWCREATE` 0, `shader dumped` sans lien, uploads/`fs`
+égaux des deux classes) : aucun compteur actuel ne prédit le tick raté.
 
 **Fidélité/garde-fous** : runtime seulement, jamais le rendu (mêmes flips,
 mêmes draws) ; `presentmode` touche la coquille `gta-unif` seule, jamais
