@@ -310,6 +310,9 @@ struct Stats {
     uint64_t textures = 0;
     uint64_t upload_bytes = 0;
     uint64_t skipped = 0;
+    /* stageu-lite : bindings uniformes declares plus grands que size copies.
+     * Doit rester a zero (invariant e732ac37). */
+    uint64_t undef_window_bytes = 0;
     std::string first_error;
 };
 Stats stats();

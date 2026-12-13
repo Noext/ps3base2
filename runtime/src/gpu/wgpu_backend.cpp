@@ -97,6 +97,29 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+/* stageu-lite (2026-12-13, depuis 5a750c03 + correctif e732ac37, lot _STAGEU seul):
+ * tampon StageU manuel (ptr/cap/size) sans le zero-fill de vector::resize sur les
+ * fenetres uniformes (~24 Ko/draw refuses en mode cache), reservation au span exact
+ * (ring_reserve(size, 0)) et binding uniforme declare a taille exacte size copies.
+ * Aucun autre lot mirror-lite n'est porte (_BGKEY/_BE/_PROBES/_DUMMY/_CLOCKS/_MISC
+ * absents : cache bind-group string/map, tableau be et sondes historiques inchanges).
+ * PS3BASE_STAGEU_LITE=0 = historique exact 76ae9448 (vector+resize, fenetre kWindow).
+ * Defaut ON, lu paresseusement au premier draw (l env UWP est pose apres le chargement).
+ * La cle du cache historique ne porte pas les tailles uniformes : en mode lite les
+ * 4 tailles sont ajoutees a la cle (e732ac37), sinon un hit reutiliserait un groupe
+ * dont le binding declare une autre taille que les octets copies de ce draw. */
+static bool sul_env_on(const char* name) {
+    const char* e = std::getenv(name);
+    return !(e && e[0] == '0');
+}
+static bool sul_lite_cached() { static const bool on = sul_env_on("PS3BASE_STAGEU_LITE"); return on; }
+#define SULI sul_lite_cached()
+/* stageulite compteurs : writes = octets copies par la voie lite (uniformes +
+ * vertex/index via ring_upload), bytes = octets verses par les flush lite,
+ * zero_fill_saved = (fenetre kWindow 8160 - size) cumule sur les 4 blocs par draw
+ * en mode cache, c'est-a-dire les octets que resize() zero-fillait a chaque draw. */
+std::atomic<uint64_t> sul_writes{0}, sul_bytes{0}, sul_zero_fill_saved{0};
+static void sul_emit_window();
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -289,13 +312,33 @@ Device g;
  * bind_for. Le tampon est reinitialise des que la trame change OU
  * que le ring change (base relative, offsets absolus recalcules). */
 struct StageU {
+    /* Historique 76ae9448 (SULI=0) : vector + resize (zero-fill des trous).
+     * Mode lite : mbuf/mcap/msize manuels, ensure() sans ecrire les trous. Les
+     * deux voies coexistent pour que le kill-switch soit un branchement. Seuls
+     * les octets copies par memcpy existent dans la voie lite ; le flush envoie
+     * msize octets depuis base, et aucun binding ne declare les trous (chaque
+     * binding uniforme couvre exactement les size octets copies de son bloc;
+     * les vertex/index sont lies a taille exacte par SetVertex/IndexBuffer). */
     std::vector<uint8_t> buf;
+    uint8_t* mbuf = nullptr;
+    size_t mcap = 0;
+    size_t msize = 0;
     WGPUBuffer ring = nullptr;
     uint64_t base = 0;
     uint64_t frame = ~0ull;
     bool active = false;
+    void ensure(size_t need) {
+        if (need <= mcap) return;
+        size_t ncap = mcap ? mcap : 65536;
+        while (ncap < need) ncap *= 2;
+        uint8_t* nb = static_cast<uint8_t*>(std::realloc(mbuf, ncap));
+        if (!nb) return;  /* echec d alloc : l appelant retombe sur WriteBuffer direct */
+        mbuf = nb; mcap = ncap;
+    }
+    void clear_lite() { msize = 0; }
 };
 static StageU g_stageu;
+std::atomic<uint64_t> g_undef_window_bytes{0};
 /* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
  * so every caller (chunk flush, frame-end flush, readback flush) is covered
  * without touching each site. One branch when unarmed. */
@@ -307,11 +350,43 @@ inline void stageu_flush() {
         }
     } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
-    const uint64_t total = g_stageu.buf.size();
-    if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+    if (!SULI) {
+        const uint64_t total = g_stageu.buf.size();
+        if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+        gpu::overlay::stats::buf_upload(total);
+        g_stageu.buf.clear();
+        g_stageu.active = false;
+        return;
+    }
+    const uint64_t total = g_stageu.msize;
+    if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.mbuf, size_t(total)); }
+    sul_bytes.fetch_add(total, std::memory_order_relaxed);
     gpu::overlay::stats::buf_upload(total);
-    g_stageu.buf.clear();
+    g_stageu.clear_lite();
     g_stageu.active = false;
+}
+/* Copie stageu double voie (5a750c03, lot _STAGEU). Retourne false si l alloc
+ * manuelle echoue (l appelant retombe sur WriteBuffer direct, octets jamais
+ * perdus). Mode historique : resize+memcpy (76ae9448) pixel identique. */
+inline bool stageu_write(uint64_t boff, uint64_t size, const uint8_t* srcp) {
+    if (!srcp || !size) return true;
+    if (!SULI) {
+        const uint64_t rel = boff - g_stageu.base;
+        if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
+        if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+        std::memcpy(g_stageu.buf.data() + rel, srcp, size_t(size));
+        return true;
+    }
+    const uint64_t rel = boff - g_stageu.base;
+    const size_t need = size_t(rel + size);
+    g_stageu.ensure(need);
+    if (g_stageu.mbuf && need <= g_stageu.mcap) {
+        if (need > g_stageu.msize) g_stageu.msize = need;
+        std::memcpy(g_stageu.mbuf + rel, srcp, size_t(size));
+        sul_writes.fetch_add(size, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -629,12 +704,11 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.buf.clear();
+            g_stageu.clear_lite();
         }
-        {
-            const uint64_t rel = g.ring_used - g_stageu.base;
-            if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
-            if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-            std::memcpy(g_stageu.buf.data() + rel, data, size_t(size));
+        if (!stageu_write(g.ring_used, size, static_cast<const uint8_t*>(data))) {
+            if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+            wgpuQueueWriteBuffer(g.queue, buf, offset, data, size_t(size));
         }
     }
     g.ring_used += aligned;
@@ -1857,6 +1931,23 @@ std::atomic<uint64_t> g_cur_vp{0}, g_cur_fp{0}, g_cur_frame{0};
  * them periodically is the only way to compare the console with Vulkan at the SAME
  * point of the same script instead of at the same wall-clock second. */
 std::atomic<uint64_t> g_draw_count{0};
+/* stageulite: ligne toutes les 5000 draws (fenetre sur g_draw_count, comme
+ * mirrorlite: de bdc566d7). Corps ici, apres g_draw_count. Kill-switch =0 :
+ * aucun emis (les atomiques restent a zero dans ce mode). */
+static uint64_t sul_last_draws = 0;
+static void sul_emit_window() {
+    if (!SULI) return;
+    const uint64_t now = g_draw_count.load(std::memory_order_relaxed);
+    const uint64_t delta = (now >= sul_last_draws) ? (now - sul_last_draws) : 0;
+    if (!delta || (delta % 5000) != 0) return;
+    sul_last_draws = now;
+    LOG_INFO("wgpu", "stageulite: writes=%llu bytes=%llu zero_fill_saved=%llu undef=%llu draws=%llu",
+             (unsigned long long)sul_writes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_bytes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_zero_fill_saved.load(std::memory_order_relaxed),
+             (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed),
+             (unsigned long long)now);
+}
 /* Where does a frame go? 0.3 images/s for ~1070 draws per frame says one stage
  * costs seconds; measuring the stages is the only way to name it instead of
  * blaming whichever code was touched last. Microseconds, summed. */
@@ -3441,8 +3532,10 @@ bool bind_for(const DrawInputs& in) {
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
         std::vector<uint32_t> dyn(4, 0);
+        uint32_t usz[4] = {0, 0, 0, 0};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+            usz[bi] = size;
             WGPUBuffer b = nullptr;
             uint64_t boff = 0;
             constexpr uint64_t kWindow = 8160;   /* accepted uniform binding size */
@@ -3482,7 +3575,10 @@ bool bind_for(const DrawInputs& in) {
                     continue;
                 }
             }
-            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            /* stageu-lite (e732ac37) : span exact, jamais la fenetre kWindow.
+             * SULI=0 : fenetre historique (bgc ? kWindow : 0). */
+            if (!ring_reserve(size, (bgc && !SULI) ? kWindow : 0, b, boff)) return false;
+            if (SULI && bgc && kWindow > size) sul_zero_fill_saved.fetch_add(kWindow - size, std::memory_order_relaxed);
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
@@ -3492,9 +3588,10 @@ bool bind_for(const DrawInputs& in) {
                     g_stageu.active = true;
                 }
                 if (srcp && size && b == g_stageu.ring) {
-                    const uint64_t rel = boff - g_stageu.base;
-                    if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-                    std::memcpy(g_stageu.buf.data() + rel, srcp, size);
+                    if (!stageu_write(boff, size, srcp)) {
+                        if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                        wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                    }
                 } else if (srcp && size) {
                     if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
@@ -3510,7 +3607,9 @@ bool bind_for(const DrawInputs& in) {
             e.binding = bi;
             e.buffer = b;
             e.offset = bgc ? 0 : boff;
-            e.size = bgc ? kWindow : size;
+            /* stageu-lite : taille exacte copiee (e732ac37). SULI=0 : fenetre. */
+            e.size = SULI ? uint64_t(size) : (bgc ? kWindow : size);
+            if (e.size > size) g_undef_window_bytes.fetch_add(1, std::memory_order_relaxed);
             be.push_back(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
@@ -3784,6 +3883,14 @@ bool bind_for(const DrawInputs& in) {
              * passent au SetBindGroup du hit (dyn.data()). Le ring reste
              * invalide par clear_bind_cache a chaque remplacement. */
             (void)dyn;
+            /* stageu-lite (e732ac37) : en mode lite les 4 tailles uniformes
+             * entrent dans la cle historique (string/map inchangees, pas de
+             * _BGKEY) : le binding declare la taille exacte copiee, donc deux
+             * draws de tailles differentes ne partagent plus un groupe. */
+            if (SULI) for (uint32_t bi = 0; bi < 4; bi++) {
+                const uint64_t uszv = uint64_t(usz[bi]);
+                bkey.append(reinterpret_cast<const char*>(&uszv), sizeof uszv);
+            }
             { const uint64_t ringptr = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
               bkey.append(reinterpret_cast<const char*>(&ringptr), sizeof ringptr); }
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
@@ -4110,6 +4217,7 @@ void draw(const DrawInputs& in) {
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
+    if (SULI) sul_emit_window();
     gpu::overlay::stats::draw();
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
     g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
@@ -5732,6 +5840,7 @@ Stats stats() {
     out.textures = s.textures;
     out.upload_bytes = s.upload_bytes;
     out.skipped = s.skipped;
+    out.undef_window_bytes = g_undef_window_bytes.load(std::memory_order_relaxed);
     out.first_error = s.first_error;
     return out;
 }
