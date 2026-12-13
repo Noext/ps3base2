@@ -32,6 +32,7 @@
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
+#include "runtime/frametimeline.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -52,7 +53,9 @@
 #include <vector>
 #include <chrono>
 #include <cstring>
+#include <climits>
 #include <map>
+#include <unordered_map>
 #include <set>
 
 #if defined(_WIN32) && !defined(PS3BASE_UWP)
@@ -63,6 +66,7 @@ void* native_window();
 }  // namespace gpu
 #endif
 #include <thread>
+#include <mutex>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -96,6 +100,64 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+
+/* mirror-lite-hist: kill-switches par allègement, lus paresseusement au
+ * premier draw (l env UWP est posé après le chargement, cf. ledger_probe_cached).
+ * PS3BASE_MIRROR_LITE=0 = historique exact (76ae9448). Chaque lot peut être
+ * coupé seul : _BGKEY (clé hachée+ memo), _BE (tableau fixe 44), _STAGEU
+ * (tampon sans zero-fill, bindings exacts), _PROBES (sondes gatées),
+ * _DUMMY (raccourci unités non lues + vues hoistées), _CLOCKS (horloges
+ * diag gatées ledger), _MISC (vhighest/const_fill/UniCache mort),
+ * _COUNTERS (ligne mirrorlite:). Défaut : tout allumé sauf unset. */
+static bool ml_env_on(const char* name) {
+    const char* e = std::getenv(name);
+    return !(e && e[0] == '0');
+}
+static bool ml_lite_cached() { static const bool on = ml_env_on("PS3BASE_MIRROR_LITE"); return on; }
+static bool ml_bgkey_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_BGKEY"); return on; }
+static bool ml_be_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_BE"); return on; }
+static bool ml_stageu_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_STAGEU"); return on; }
+static bool ml_probes_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_PROBES"); return on; }
+static bool ml_dummy_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_DUMMY"); return on; }
+static bool ml_clocks_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_CLOCKS"); return on; }
+static bool ml_misc_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_MISC"); return on; }
+static bool ml_counters_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_COUNTERS"); return on; }
+#define ML_LITE ml_lite_cached()
+#define ML_BGKEY ml_bgkey_cached()
+#define ML_BE ml_be_cached()
+#define ML_STAGEU ml_stageu_cached()
+#define ML_PROBES ml_probes_cached()
+#define ML_DUMMY ml_dummy_cached()
+#define ML_CLOCKS ml_clocks_cached()
+#define ML_MISC ml_misc_cached()
+#define ML_COUNTERS ml_counters_cached()
+/* mirrorlite compteurs : fenêtre 5000 draws, samples ring fixe (p50 sans
+ * allocation par draw au-delà du 63e), candidates = draws bind_for vus,
+ * hash_hits = hits memo/cache haché. */
+std::atomic<uint64_t> ml_candidates{0}, ml_hash_hits{0}, ml_hash_miss{0}, ml_memo_hits{0};
+std::atomic<uint64_t> ml_draw_us_sum{0};
+
+/* Sondes diag par draw : gatées derrière mirror_probes_on (défaut off).
+ * PS3BASE_WGPU_DRAW_PROBES=1 les réactive (diagnostic). Avec
+ * PS3BASE_MIRROR_LITE_PROBES=0, les sondes restent actives comme 76ae9448. */
+static bool draw_probes_on() { static const bool on = (std::getenv("PS3BASE_WGPU_DRAW_PROBES") != nullptr); return on; }
+static bool ml_probes_on_fn() { return draw_probes_on() || !ML_PROBES; }
+#define mirror_probes_on ml_probes_on_fn()
+static uint64_t ml_p50_of(uint64_t* a, uint32_t n) {
+    if (!n) return 0;
+    std::sort(a, a + n);
+    return a[n / 2];
+}
+static uint64_t ml_samples[64] = {0};
+static uint32_t ml_sample_n = 0;
+static uint32_t ml_sample_idx = 0;
+static uint64_t ml_last_draws = 0;
+static void ml_note_draw_us(uint64_t us) {
+    if (ml_sample_n < 64) ml_samples[ml_sample_n++] = us;
+    else { ml_samples[ml_sample_idx] = us; ml_sample_idx = (ml_sample_idx + 1) & 63; }
+    ml_draw_us_sum.fetch_add(us, std::memory_order_relaxed);
+}
+static void ml_emit_window();  /* corps defini apres g_draw_count (~2060) */
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -103,11 +165,69 @@ static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nul
  * targets that SetBindGroup cost in wgpu-hal dx12; this cache is where the reuse
  * would come back from once it is fixed. */
 struct BgCacheEntry { WGPUBindGroup bg = nullptr; uint64_t last_tick = 0; };
+/* mirror-lite lot BGKEY (5a750c03+c231b12e+e732ac37) : clé tableau fixe
+ * (pointeurs + 4 tailles uniformes + ring = 49) + cache haché + memo
+ * horodaté par génération. Avec PS3BASE_MIRROR_LITE_BGKEY=0, l ancienne
+ * clé std::string + std::map est conservée telle quelle (76ae9448). */
+struct BgKey {
+    uint64_t v[49] = {};
+    uint32_t n = 0;
+    bool operator<(const BgKey& o) const {
+        if (n != o.n) return n < o.n;
+        return std::memcmp(v, o.v, sizeof(uint64_t) * n) < 0;
+    }
+    bool operator==(const BgKey& o) const { return n == o.n && std::memcmp(v, o.v, sizeof(uint64_t) * n) == 0; }
+};
+struct BgKeyHash {
+    size_t operator()(const BgKey& k) const noexcept {
+        uint64_t h = 1469598103934665603ull ^ (uint64_t(k.n) * 1099511628211ull);
+        for (uint32_t i = 0; i < k.n; i++) { h ^= k.v[i] + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); }
+        return size_t(h);
+    }
+};
 std::map<std::string, BgCacheEntry> g_bg_cache;
+std::unordered_map<BgKey, BgCacheEntry, BgKeyHash> g_bg_cache_map;
+uint64_t g_bg_cache_gen = 0;
+BgKey g_bg_last_key;
+BgCacheEntry* g_bg_last_ent = nullptr;
+uint64_t g_bg_last_gen = ~0ull;
+void bg_memo_invalidate() {
+    g_bg_cache_gen++;
+    g_bg_last_ent = nullptr;
+    g_bg_last_key = BgKey{};
+    g_bg_last_gen = ~0ull;
+}
+BgCacheEntry* bg_cache_find(const BgKey& key) {
+    if (g_bg_last_ent && g_bg_last_gen == g_bg_cache_gen && g_bg_last_key == key) {
+        if (ML_COUNTERS) { ml_hash_hits.fetch_add(1, std::memory_order_relaxed); ml_memo_hits.fetch_add(1, std::memory_order_relaxed); }
+        return g_bg_last_ent;
+    }
+    auto it = g_bg_cache_map.find(key);
+    if (it == g_bg_cache_map.end()) return nullptr;
+    g_bg_last_key = key; g_bg_last_ent = &it->second; g_bg_last_gen = g_bg_cache_gen;
+    if (ML_COUNTERS) ml_hash_hits.fetch_add(1, std::memory_order_relaxed);
+    return g_bg_last_ent;
+}
+void bg_cache_store(const BgKey& key, const BgCacheEntry& ent) {
+    if (bg_cache_find(key)) return;
+    g_bg_cache_map.emplace(key, ent);
+}
+size_t bg_cache_size() { return ML_BGKEY ? g_bg_cache_map.size() : g_bg_cache.size(); }
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
 void clear_bind_cache(const char* why) {
+    if (ML_BGKEY) {
+        if (g_bg_cache_map.empty()) return;
+        g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);
+        const size_t n = g_bg_cache_map.size();
+        for (auto& kv : g_bg_cache_map) { wgpuBindGroupRelease(kv.second.bg); n_obj_bindgroup.fetch_sub(1, std::memory_order_relaxed); }
+        g_bg_cache_map.clear();
+        bg_memo_invalidate();
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bind group cache cleared (%zu groups) because %s", n, why);
+        return;
+    }
     if (g_bg_cache.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
@@ -288,20 +408,75 @@ Device g;
  * bind_for. Le tampon est reinitialise des que la trame change OU
  * que le ring change (base relative, offsets absolus recalcules). */
 struct StageU {
+    /* mirror-lite lot STAGEU : tampon manuel (ptr/cap/size) sans zero-fill
+     * des fenetres (5a750c03). Avec PS3BASE_MIRROR_LITE_STAGEU=0, vector +
+     * resize() historique (76ae9448) : les deux champs coexistent pour que
+     * le kill-switch soit un branchement, pas une deuxieme copie du code. */
     std::vector<uint8_t> buf;
+    uint8_t* mbuf = nullptr;
+    size_t mcap = 0;
+    size_t msize = 0;
     WGPUBuffer ring = nullptr;
     uint64_t base = 0;
     uint64_t frame = ~0ull;
     bool active = false;
+    void ensure(size_t need) {
+        if (need <= mcap) return;
+        size_t ncap = mcap ? mcap : 65536;
+        while (ncap < need) ncap *= 2;
+        uint8_t* nb = static_cast<uint8_t*>(std::realloc(mbuf, ncap));
+        if (!nb) return;
+        mbuf = nb; mcap = ncap;
+    }
+    void clear_lite() { msize = 0; }
 };
 static StageU g_stageu;
+std::atomic<uint64_t> g_undef_window_bytes{0};
 inline void stageu_flush() {
+    /* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
+     * so every caller is covered. One branch when unarmed. */
+    struct StageuTimer {
+        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+        ~StageuTimer() {
+            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
+        }
+    } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
-    const uint64_t total = g_stageu.buf.size();
-    if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+    if (!ML_STAGEU) {
+        const uint64_t total = g_stageu.buf.size();
+        if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }
+        gpu::overlay::stats::buf_upload(total);
+        g_stageu.buf.clear();
+        g_stageu.active = false;
+        return;
+    }
+    const uint64_t total = g_stageu.msize;
+    if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.mbuf, size_t(total)); }
     gpu::overlay::stats::buf_upload(total);
-    g_stageu.buf.clear();
+    g_stageu.clear_lite();
     g_stageu.active = false;
+}
+inline bool stageu_write(uint64_t boff, uint64_t size, const uint8_t* srcp) {
+    /* Retourne false si l alloc manuelle echoue (l appelant retombe sur
+     * WriteBuffer direct, octets jamais perdus). Mode historique :
+     * resize+memcpy (76ae9448). */
+    if (!srcp || !size) return true;
+    if (!ML_STAGEU) {
+        const uint64_t rel = boff - g_stageu.base;
+        if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
+        if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+        std::memcpy(g_stageu.buf.data() + rel, srcp, size_t(size));
+        return true;
+    }
+    const uint64_t rel = boff - g_stageu.base;
+    const size_t need = size_t(rel + size);
+    g_stageu.ensure(need);
+    if (g_stageu.mbuf && need <= g_stageu.mcap) {
+        if (need > g_stageu.msize) g_stageu.msize = need;
+        std::memcpy(g_stageu.mbuf + rel, srcp, size_t(size));
+        return true;
+    }
+    return false;
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -619,12 +794,11 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
             g_stageu.active = true;
             g_stageu.buf.clear();
+            g_stageu.clear_lite();
         }
-        {
-            const uint64_t rel = g.ring_used - g_stageu.base;
-            if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
-            if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-            std::memcpy(g_stageu.buf.data() + rel, data, size_t(size));
+        if (!stageu_write(g.ring_used, size, static_cast<const uint8_t*>(data))) {
+            if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+            wgpuQueueWriteBuffer(g.queue, buf, offset, data, size_t(size));
         }
     }
     g.ring_used += aligned;
@@ -678,6 +852,25 @@ void bind_cache_evict() {
         if (v < 64) v = 64;
         return size_t(v);
     }();
+    if (ML_BGKEY) {
+        if (g_bg_cache_map.size() <= cap) return;
+        std::vector<BgKey> order;
+        order.reserve(g_bg_cache_map.size());
+        for (auto& kv : g_bg_cache_map) order.push_back(kv.first);
+        std::sort(order.begin(), order.end(), [&](const BgKey& a, const BgKey& b) { return g_bg_cache_map[a].last_tick < g_bg_cache_map[b].last_tick; });
+        size_t evicted = 0;
+        for (auto& k : order) {
+            if (g_bg_cache_map.size() <= cap) break;
+            auto it = g_bg_cache_map.find(k);
+            if (it == g_bg_cache_map.end()) continue;
+            if (it->second.bg) g.frame_bind_groups.push_back(it->second.bg);
+            g_bg_cache_map.erase(it);
+            bg_memo_invalidate();
+            evicted++;
+        }
+        if (evicted) g_bg_evicted_total.fetch_add(evicted, std::memory_order_relaxed);
+        return;
+    }
     if (g_bg_cache.size() <= cap) return;
     std::vector<std::pair<uint64_t, std::map<std::string, BgCacheEntry>::iterator>> order;
     order.reserve(g_bg_cache.size());
@@ -1249,7 +1442,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
         g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
 
-    { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
+    { static std::atomic<uint32_t> n{0}; if (mirror_probes_on && n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
      * struct, so padding bytes that were never written took part in every comparison.
      * A stack slot reusing different bytes then makes a key that is byte-different for
@@ -1296,7 +1489,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
          * never runs, so the previous probe placed after it never fired. Print
          * the cached pipeline actually returned for fp d962a5a2… */
-        if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
             static std::atomic<uint32_t> nc{0};
             const uint32_t occ = nc.fetch_add(1, std::memory_order_relaxed);
             if (occ >= 20 && occ < 24) {
@@ -1421,7 +1614,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             fs = module_from_spirv(in.fs_spirv, in.fs_words);
             { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
             if (!fs || g.errors != before) {
-                if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+                if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
                     LOG_INFO("wgpu", "composite module CREATE FAILED: fs %p errors %d -> %d first: %s",
                              (void*)fs, before, g.errors,
                              s.first_error.empty() ? g.first_error : s.first_error.c_str());
@@ -1449,7 +1642,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * magenta (measured in 0.8.40.0). This prints, at the moment the fragment
      * module is actually chosen for that program, whether the trivial shader
      * is the one bound and which module pointer was selected. */
-    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+    if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
         static std::atomic<uint32_t> nmod{0};
         const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 20 && occ < 24) {
@@ -1651,7 +1844,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         }
     }
     if (!p || g.errors != before) {
-        if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
             LOG_INFO("wgpu", "composite pipeline CREATE FAILED: p %p errors %d -> %d first: %s",
                      (void*)p, before, g.errors,
                      s.first_error.empty() ? g.first_error : s.first_error.c_str());
@@ -1847,6 +2040,28 @@ std::atomic<uint64_t> g_cur_vp{0}, g_cur_fp{0}, g_cur_frame{0};
  * them periodically is the only way to compare the console with Vulkan at the SAME
  * point of the same script instead of at the same wall-clock second. */
 std::atomic<uint64_t> g_draw_count{0};
+/* mirrorlite compteurs : fenetre 5000 draws, p50 sur ring de samples.
+ * Corps ici, apres g_draw_count, pour que le nom soit visible. */
+static void ml_emit_window() {
+    const uint64_t now = g_draw_count.load(std::memory_order_relaxed);
+    const uint64_t delta = (now >= ml_last_draws) ? (now - ml_last_draws) : 0;
+    if (!delta || (delta % 5000) != 0) return;
+    ml_last_draws = now;
+    uint64_t tmp[64];
+    for (uint32_t i = 0; i < ml_sample_n; i++) tmp[i] = ml_samples[i];
+    const uint64_t p50 = ml_p50_of(tmp, ml_sample_n);
+    const uint64_t cand = ml_candidates.load(std::memory_order_relaxed);
+    const uint64_t hh = ml_hash_hits.load(std::memory_order_relaxed);
+    const uint64_t hm = ml_hash_miss.load(std::memory_order_relaxed);
+    const uint64_t mh = ml_memo_hits.load(std::memory_order_relaxed);
+    const uint64_t dd = now ? now : 1;
+    LOG_INFO("wgpu", "mirrorlite: us_per_draw p50=%llu avg=%llu candidates=%llu hash_hits=%llu hash_miss=%llu hash_hit_pct=%llu memo_hits=%llu draws=%llu",
+             (unsigned long long)p50,
+             (unsigned long long)(ml_draw_us_sum.load(std::memory_order_relaxed) / dd),
+             (unsigned long long)cand, (unsigned long long)hh, (unsigned long long)hm,
+             (unsigned long long)((hh + hm) ? (hh * 100) / (hh + hm) : 0),
+             (unsigned long long)mh, (unsigned long long)now);
+}
 /* Where does a frame go? 0.3 images/s for ~1070 draws per frame says one stage
  * costs seconds; measuring the stages is the only way to name it instead of
  * blaming whichever code was touched last. Microseconds, summed. */
@@ -1869,8 +2084,8 @@ struct StageTimer {
     std::atomic<uint64_t>* acc; std::chrono::steady_clock::time_point t0;
     /* 0.8.219.0: horloge gatee par ledger_probe_on (declare plus haut). Non
      * pose: t0 epoch et destructeur sans effet -- aucun appel ny ajoute. */
-    explicit StageTimer(std::atomic<uint64_t>* a) : acc(a), t0(ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
-    ~StageTimer() { if (ledger_probe_on) acc->fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
+    explicit StageTimer(std::atomic<uint64_t>* a) : acc(a), t0(((ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{})) {}
+    ~StageTimer() { if (ledger_probe_on || ML_CLOCKS) acc->fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
 };
 
 WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
@@ -1878,21 +2093,65 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
      * world under Vulkan -- so the question is not "does the dummy exist" but "why
      * does the WORLD pass fall back to it on the console". Say which pass asks, for
      * which unit, so the two hosts can be compared line for line. */
+    if (!ML_DUMMY) {
+        /* Historique 76ae9448 : log dummy + map par dimension. */
+        {
+            static std::atomic<uint32_t> nd{0};
+            const uint64_t fr = g_cur_frame.load(std::memory_order_relaxed);
+            if (fr > 10 && nd.fetch_add(1, std::memory_order_relaxed) < 40) {
+                LOG_INFO("wgpu", "dummy view: unit %d dim %d (frame %llu, vp %llx fp %llx)", unit, int(dim),
+                         (unsigned long long)g_cur_frame.load(std::memory_order_relaxed),
+                         (unsigned long long)g_cur_vp.load(std::memory_order_relaxed),
+                         (unsigned long long)g_cur_fp.load(std::memory_order_relaxed));
+            }
+        }
+        static std::map<uint32_t, WGPUTextureView> cache;
+        auto it = cache.find(uint32_t(dim));
+        if (it != cache.end()) return it->second;
+        WGPUTextureView created = nullptr;
+        {
+            WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+            td.dimension = dim == WGPUTextureViewDimension_1D ? WGPUTextureDimension_1D : WGPUTextureDimension_2D;
+            td.size = {1, 1, 1};
+            td.format = WGPUTextureFormat_RGBA8Unorm;
+            td.mipLevelCount = 1;
+            td.sampleCount = 1;
+            WGPUTexture t = wgpuDeviceCreateTexture(g.device, &td);
+            if (!t) return nullptr;
+            const uint8_t magenta[4] = {255, 0, 255, 255};
+            WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            dst.texture = t;
+            dst.aspect = WGPUTextureAspect_All;
+            WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+            layout.bytesPerRow = 4;
+            layout.rowsPerImage = 1;
+            WGPUExtent3D sz = {1, 1, 1};
+            { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &sz); }
+            WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+            vd.format = WGPUTextureFormat_RGBA8Unorm;
+            vd.dimension = dim;
+            vd.mipLevelCount = 1;
+            vd.arrayLayerCount = 1;
+            created = wgpuTextureCreateView(t, &vd);
+        }
+        cache[uint32_t(dim)] = created;
+        return created;
+    }
+    /* mirror-lite lot DUMMY : O(1) par dimension, log seulement si sondes. */
     {
         static std::atomic<uint32_t> nd{0};
-        /* IN GAME ONLY (frame > 10): forty lines were entirely consumed by the startup
-         * pass at frame 0, which is exactly the pass that already works. */
         const uint64_t fr = g_cur_frame.load(std::memory_order_relaxed);
-        if (fr > 10 && nd.fetch_add(1, std::memory_order_relaxed) < 40) {
+        if (mirror_probes_on && fr > 10 && nd.fetch_add(1, std::memory_order_relaxed) < 40) {
             LOG_INFO("wgpu", "dummy view: unit %d dim %d (frame %llu, vp %llx fp %llx)", unit, int(dim),
-                     (unsigned long long)g_cur_frame.load(std::memory_order_relaxed),
+                     fr,
                      (unsigned long long)g_cur_vp.load(std::memory_order_relaxed),
                      (unsigned long long)g_cur_fp.load(std::memory_order_relaxed));
         }
     }
-    static std::map<uint32_t, WGPUTextureView> cache;
-    auto it = cache.find(uint32_t(dim));
-    if (it != cache.end()) return it->second;
+    static WGPUTextureView cache_2d = nullptr, cache_1d = nullptr;
+    WGPUTextureView& cached = (dim == WGPUTextureViewDimension_1D) ? cache_1d : cache_2d;
+    if (cached) return cached;
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
     td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     td.dimension = WGPUTextureDimension_2D;
@@ -1930,7 +2189,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     vd.mipLevelCount = 1;
     vd.arrayLayerCount = 1;
     WGPUTextureView view = wgpuTextureCreateView(t, &vd);
-    cache[uint32_t(dim)] = view;
+    cached = view;
     return view;
 }
 
@@ -2501,7 +2760,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         const uint64_t mb = e ? uint64_t(std::atoll(e)) : 1536ull;
         return mb * 1024ull * 1024ull;
     }();
-    g_texture_cache_bytes.store(cached_bytes);
+    if (mirror_probes_on) g_texture_cache_bytes.store(cached_bytes);
     const uint32_t bpt = t.bytes_per_texel ? t.bytes_per_texel : 4u;
     const size_t src_bytes = size_t(t.width) * t.height * bpt;
 
@@ -2516,7 +2775,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * happens -- a silent clamp would turn a crash into a colour error nobody
      * can attribute. */
     const size_t limit = t.bytes ? std::min<size_t>(src_bytes, size_t(t.bytes)) : src_bytes;
-    if (limit < src_bytes) {
+    if (limit < src_bytes && mirror_probes_on) {
         static std::atomic<int> nb{0};
         const int n = nb.fetch_add(1);
         if (n < 8) LOG_WARN("wgpu", "unit %u: format %d %ux%u declares %zu bytes but the decode wrote %llu; reads clamped", unit, t.vk_format, t.width, t.height, src_bytes, static_cast<unsigned long long>(t.bytes));
@@ -2848,7 +3107,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
     cached_bytes += rgba.size();
     gpu::overlay::stats::tex_upload(uint64_t(rgba.size()));
-    g_texture_cache_bytes.store(cached_bytes);
+    if (mirror_probes_on) g_texture_cache_bytes.store(cached_bytes);
     g_texture_count.fetch_add(1);
     (void)unit;
     return tex;
@@ -3337,6 +3596,7 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)(t_pre_t0_us.load(std::memory_order_relaxed) / nd),
                          (unsigned long long)t_resize_us.load(std::memory_order_relaxed),
                          (unsigned long long)n_resize.load(std::memory_order_relaxed));
+                if (ML_COUNTERS) ml_emit_window();
                 LOG_INFO("wgpu", "resize decomp: flush %llu us, release %llu us, create %llu us, clear %llu us, other %llu us (over %llu resizes)",
                          (unsigned long long)t_rsz_flush_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_rsz_release_us.load(std::memory_order_relaxed),
@@ -3413,15 +3673,39 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)t_rsz_clearsub_us.load(std::memory_order_relaxed));
             }
         }
-    const auto bf_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};  /* 0.8.220.0 sonde ventilee gatee */
+    const auto bf_t0 = ledger_probe_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (ML_COUNTERS) ml_candidates.fetch_add(1, std::memory_order_relaxed);
+    const bool ml_lite = ML_LITE;
     /* One bind group per draw. EVERY binding of the layout is filled: WebGPU
      * rejects a group that leaves a declared binding empty, which is what made
      * the first version invalid ("BindGroup with ... is invalid") and aborted the
      * process, leaving every capture black. Unused units get a 1x1 dummy rather
      * than being omitted. */
     {
+        WGPUBindGroupEntry be_buf[44];
+        uint32_t be_n = 0;
+        bool be_overflow = false;
+        auto be_push_lite = [&](const WGPUBindGroupEntry& e) {
+            if (be_n >= 44) {
+                if (!be_overflow) {
+                    be_overflow = true;
+                    static std::atomic<uint32_t> nbo{0};
+                    if (nbo.fetch_add(1, std::memory_order_relaxed) < 5)
+                        LOG_WARN("wgpu", "bind_for: plus de 44 entrees (%u), draw abandonne plutot qu buffer overflow", be_n);
+                }
+                return;
+            }
+            be_buf[be_n++] = e;
+        };
         std::vector<WGPUBindGroupEntry> be;
-        be.reserve(4 + 8 + 32);
+        if (!ML_BE) be.reserve(4 + 8 + 32);
+        auto be_push = [&](const WGPUBindGroupEntry& e) {
+            if (ML_BE) be_push_lite(e);
+            else be.push_back(e);
+        };
+        auto be_count = [&]() -> uint32_t { return ML_BE ? be_n : uint32_t(be.size()); };
+        auto be_at = [&](uint32_t i) -> WGPUBindGroupEntry& { return ML_BE ? be_buf[i] : be[i]; };
+
         static uint8_t zeros[8192] = {};
         /* 0.8.153.0: flush du tampon uniforms si trame/ring changes. */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
@@ -3430,9 +3714,14 @@ bool bind_for(const DrawInputs& in) {
          * l ancienne trame, deja soumise en chunks ou en fin de trame). */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
         const bool bgc = bg_cache_enabled();
-        std::vector<uint32_t> dyn(4, 0);
+        uint32_t dynarr[4] = {0, 0, 0, 0};
+        std::vector<uint32_t> dyn;
+        if (!ML_BE) dyn.assign(4, 0);
+        const uint32_t* dyn_ptr = ML_BE ? dynarr : dyn.data();
+        uint32_t usz[4] = {0, 0, 0, 0};
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+            usz[bi] = size;
             WGPUBuffer b = nullptr;
             uint64_t boff = 0;
             constexpr uint64_t kWindow = 8160;   /* accepted uniform binding size */
@@ -3440,7 +3729,7 @@ bool bind_for(const DrawInputs& in) {
          * only if fflags.w&1, and fflags.w comes from GOWA_FP_DEBUG in the
          * renderer. Print the actual words copied for binding 3 for fp
          * d962a5a2…, so a wrong slot/offset is attributed here, not guessed. */
-        if (bi == 3 && in.fp_hash == 0xd962a5a2efcab5cduLL) {
+        if (mirror_probes_on && bi == 3 && in.fp_hash == 0xd962a5a2efcab5cduLL) {
             static std::atomic<uint32_t> nu{0};
             const uint32_t occ = nu.fetch_add(1, std::memory_order_relaxed);
             if (occ >= 20 && occ < 24 && in.uniform[3] && in.uniform_size[3] >= 48) {
@@ -3453,7 +3742,10 @@ bool bind_for(const DrawInputs& in) {
              * stage des 0.8.134-140 laissait l ecran noir: chaque bloc
              * reserve est ecrit a son offset exact, comme ring_upload
              * d origine. Seul le cache de reutilisation change la donne). */
-            {
+            /* UniCache (0.8.141): reuse desactivee (0.8.142, if(false && ...)).
+             * mirror-lite lot MISC: avec PS3BASE_MIRROR_LITE_MISC=1 ce mort est
+             * saute (aucun effet: offsets/octets inchanges) ; sinon historique. */
+            if (!ML_MISC) {
                 UniCache& uc = g_uni_cache[bi];
                 if (g_uni_cache_frame != g_frame_no.load(std::memory_order_relaxed)) {
                     for (auto& c : g_uni_cache) { c.bytes.clear(); c.buf = nullptr; c.off = 0; c.valid = false; }
@@ -3465,14 +3757,17 @@ bool bind_for(const DrawInputs& in) {
                 const uint8_t* srcp0 = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (false && uc.valid && uc.buf && uc.bytes.size() == size && srcp0 && std::memcmp(uc.bytes.data(), srcp0, size) == 0) {  /* 0.8.142.0 TEST isolation noir */
                     b = uc.buf; boff = uc.off;
-                    dyn[bi] = uint32_t(boff);
+                    dynarr[bi] = uint32_t(boff);
+                    if (!ML_BE) dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
                     e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = bgc ? kWindow : size;
-                    be.push_back(e);
+                    be_push(e);
                     continue;
                 }
             }
-            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            /* mirror-lite lot STAGEU (e732ac37): binding a taille exacte size,
+             * jamais la fenetre kWindow. Avec _STAGEU=0, fenetre historique. */
+            if (!ring_reserve(size, (bgc && !ML_STAGEU) ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
@@ -3482,9 +3777,10 @@ bool bind_for(const DrawInputs& in) {
                     g_stageu.active = true;
                 }
                 if (srcp && size && b == g_stageu.ring) {
-                    const uint64_t rel = boff - g_stageu.base;
-                    if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-                    std::memcpy(g_stageu.buf.data() + rel, srcp, size);
+                    if (!stageu_write(boff, size, srcp)) {
+                        if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+                        wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                    }
                 } else if (srcp && size) {
                     if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
                     wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
@@ -3495,16 +3791,22 @@ bool bind_for(const DrawInputs& in) {
              * assigner les octets a chaque draw (jusqu a 8160 o par bloc)
              * ne servait a rien. Le tampon stage fait le travail. */
 
-            dyn[bi] = uint32_t(boff);
+            dynarr[bi] = uint32_t(boff);
+            if (!ML_BE) dyn[bi] = uint32_t(boff);
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
             e.buffer = b;
             e.offset = bgc ? 0 : boff;
-            e.size = bgc ? kWindow : size;
-            be.push_back(e);
+            /* mirror-lite lot STAGEU: taille exacte copiee (e732ac37). */
+            e.size = (ML_STAGEU ? uint64_t(size) : (bgc ? kWindow : size));
+            if (e.size > size) g_undef_window_bytes.fetch_add(1, std::memory_order_relaxed);
+            be_push(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
-        WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
+        static WGPUTextureView const dummy2d = dummy_view(WGPUTextureViewDimension_2D);
+        static WGPUTextureView const dummy1d = dummy_view(WGPUTextureViewDimension_1D);
+        WGPUTextureView dummy = dummy2d;
+        (void)dummy;
         WGPUSampler dsampler = dummy_sampler();
         /* FINAL-BIND STATE, per unit, for the world draws. The capture shows a
          * magenta world with a sharp HUD: the world draws sample the stand-in, so
@@ -3536,6 +3838,29 @@ bool bind_for(const DrawInputs& in) {
                 }
                 return m;
             }();
+            /* mirror-lite lot DUMMY (c231b12e): raccourci unite non lue. Exige
+             * texture_offset==0 (jamais la voie target-backed) + masque fp nul.
+             * Meme entree dummy que l historique, sans dummy_view() par unite. */
+            if (ML_DUMMY) {
+                /* Garde stricte d equivalence image : le raccourci ne vaut que
+                 * quand le chemin historique lierait le dummy + dsampler a
+                 * l identique (aucune texture reelle a uploader, aucune voie
+                 * target-backed). Sinon on laisse le chemin complet decider. */
+                const bool uploaded_here = (in.texture_mask & (1u << unit)) != 0 && in.texture[unit].pixels != nullptr;
+                const bool sampled_here = (((in.fp_texture_mask & (1u << unit)) != 0 && (in.texture_offset[unit] != 0 || in.texture[unit].pixels != nullptr)) || uploaded_here);
+                if (!sampled_here && in.texture_offset[unit] == 0 && !(dummy_units & (1u << unit))) {
+                    const WGPUTextureViewDimension dim0 = unit == 7 ? WGPUTextureViewDimension_1D : WGPUTextureViewDimension_2D;
+                    WGPUBindGroupEntry te0 = WGPU_BIND_GROUP_ENTRY_INIT;
+                    te0.binding = binding;
+                    te0.textureView = (dim0 == WGPUTextureViewDimension_1D) ? dummy1d : dummy2d;
+                    be_push(te0);
+                    WGPUBindGroupEntry se0 = WGPU_BIND_GROUP_ENTRY_INIT;
+                    se0.binding = binding + 64;
+                    se0.sampler = dsampler;
+                    be_push(se0);
+                    return;
+                }
+            }
             /* TARGET-BACKED UNIT: the sampler points at a render target the
              * mirror already drew. Bind that GPU texture (copying it out of
              * the live pass first when it is the current target), never the
@@ -3546,18 +3871,18 @@ bool bind_for(const DrawInputs& in) {
                 WGPUTextureView tview = target_view_for_unit(toff, tmain, in.texture[unit].vk_format);
                 static std::atomic<uint64_t> ntgt{0};
                 if (tview) {
-                    if (ntgt.fetch_add(1, std::memory_order_relaxed) < 8)
+                    if (mirror_probes_on && ntgt.fetch_add(1, std::memory_order_relaxed) < 8)
                         LOG_INFO("wgpu", "mirror unit %u from surface target 0x%x main %d directly", unit, toff, tmain ? 1 : 0);
                         view = tview;
                         ust[unit] = 2;
                         WGPUBindGroupEntry te2 = WGPU_BIND_GROUP_ENTRY_INIT;
                         te2.binding = binding;
                         te2.textureView = view;
-                        be.push_back(te2);
+                        be_push(te2);
                         WGPUBindGroupEntry se2 = WGPU_BIND_GROUP_ENTRY_INIT;
                         se2.binding = binding + 64;
                         se2.sampler = dsampler;
-                        be.push_back(se2);
+                        be_push(se2);
                         return;
                 }
             }
@@ -3609,7 +3934,7 @@ bool bind_for(const DrawInputs& in) {
                             if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
                         }
                     }
-                    {
+                    if (mirror_probes_on) {
                         static uint64_t nv = 0;
                         if (nv++ < 6) std::fprintf(stderr, "wgpu: unit %u texture %p view %p dim %d %ux%u\n",
                                              unit, (void*)t, (void*)view, int(dim), in.texture[unit].width, in.texture[unit].height);
@@ -3618,7 +3943,7 @@ bool bind_for(const DrawInputs& in) {
                     else if (unit < 16) ust[unit] = (uploaded == g_fallback_tex) ? 4 : 2;
                 }
             }
-            {
+            if (mirror_probes_on) {
                 static uint64_t nv2 = 0;
                 if (nv2++ < 8 && unit < 16) std::fprintf(stderr, "wgpu: pair binding %u unit %u -> view %p (mask 0x%x, pixels %p)\n",
                                          binding, unit, (void*)view, in.texture_mask, (const void*)in.texture[unit].pixels);
@@ -3626,7 +3951,7 @@ bool bind_for(const DrawInputs& in) {
             WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
             te.binding = binding;
             te.textureView = view;
-            be.push_back(te);
+            be_push(te);
             WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
             se.binding = binding + 64;
             /* The unit's OWN sampler, derived from its RSX registers; the dummy
@@ -3640,8 +3965,8 @@ bool bind_for(const DrawInputs& in) {
             WGPUSampler unit_sampler = (sampled && !force_dummy) ? sampler_for(in.texture[unit].sampler, unit) : dsampler;
             if (!unit_sampler) unit_sampler = dsampler;
             se.sampler = unit_sampler;
-            be.push_back(se);
-            if (sampled) {
+            be_push(se);
+            if (mirror_probes_on && sampled) {
                 /* One line per distinct (unit, register set) so the derivation is
                  * auditable from the log rather than from the source alone. */
                 static std::vector<uint64_t> seen;
@@ -3672,24 +3997,24 @@ bool bind_for(const DrawInputs& in) {
         for (uint32_t v = 0; v < 4; v++) {
             WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
             te.binding = 16 + v;
-            te.textureView = dummy_view(WGPUTextureViewDimension_2D);
-            be.push_back(te);
+            te.textureView = dummy2d;
+            be_push(te);
             WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
             se.binding = 16 + v + 64;
             se.sampler = dsampler;
-            be.push_back(se);
+            be_push(se);
         }
         for (uint32_t tu = 0; tu < 16; tu++) add_pair(32 + tu, tu);
         /* NDC BIND PROBE (log only). The NDC fullscreen quad samples unit 0
          * (fptex 0x1) with omask 0x34020. Print the FINAL view state for
          * unit 0 at this draw's bind, past the first occurrences. */
-        if (in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
+        if (mirror_probes_on && in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
             static std::atomic<uint64_t> nndb{0};
             static WGPUTextureView const dd2 = dummy_view(WGPUTextureViewDimension_2D);
             static WGPUTextureView const dd1 = dummy_view(WGPUTextureViewDimension_1D);
             const uint64_t occ = nndb.fetch_add(1, std::memory_order_relaxed);
             if (occ >= 5 && occ < 10) {
-                for (const auto& e : be) {
+                for (uint32_t bei = 0; bei < be_count(); bei++) { const WGPUBindGroupEntry& e = be_at(bei);
                     if (e.binding != 32) continue;
                     const char* st = !e.textureView ? "null" : (e.textureView == dd2 ? "D2" : (e.textureView == dd1 ? "D1" : "real"));
                     LOG_INFO("wgpu", "ndc bind occ %llu vp %llx fp %llx u0 %s texmask 0x%x shaderreads 0x%x ust0 %u fmt %u %ux%u",
@@ -3704,7 +4029,7 @@ bool bind_for(const DrawInputs& in) {
          * a component mapping that zeroes G (apply_mapping ZERO). Print the
          * mapping folded into this draw's texels for unit 0, plus the
          * sampled state the mirror was given. */
-        if (in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
+        if (mirror_probes_on && in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
             static std::atomic<uint64_t> ncm{0};
             const uint64_t occ = ncm.fetch_add(1, std::memory_order_relaxed);
             if (occ >= 5000 && occ < 5005) {
@@ -3721,7 +4046,7 @@ bool bind_for(const DrawInputs& in) {
          * decision. Here, at the end of bind_for, print for the fragment units
          * whether the FINAL view is the real texture view or the 1x1 magenta
          * dummy, gated by the draw's own occurrence counter past boot. */
-        {
+        if (mirror_probes_on) {
             static std::atomic<uint64_t> nfin2{0};
             static WGPUTextureView const d2 = dummy_view(WGPUTextureViewDimension_2D);
             static WGPUTextureView const d1 = dummy_view(WGPUTextureViewDimension_1D);
@@ -3729,7 +4054,7 @@ bool bind_for(const DrawInputs& in) {
             const bool want = occ >= 5000 && ((occ % 1000) == 0);
             if (want) {
                 std::string line;
-                for (const auto& e : be) {
+                for (uint32_t bei = 0; bei < be_count(); bei++) { const WGPUBindGroupEntry& e = be_at(bei);
                     if (e.binding < 32 || e.binding >= 48) continue;
                     const uint32_t u = e.binding - 32;
                     const char* st = !e.textureView ? "null" : (e.textureView == d2 ? "D2" : (e.textureView == d1 ? "D1" : "real"));
@@ -3745,7 +4070,7 @@ bool bind_for(const DrawInputs& in) {
                          in.texture_mask, in.fp_texture_mask, line.c_str());
             }
         }
-        {
+        if (mirror_probes_on) {
             static uint64_t reported = 0;
             if (reported++ < 4) {
                 uint32_t real = 0;
@@ -3757,9 +4082,35 @@ bool bind_for(const DrawInputs& in) {
         /* With the flag on, the group depends only on the texture/sampler set.
          * 0.8.114.0: hit sans poll (voir bg_cache_enabled). Le poll reste mesure
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
+        if (be_overflow) return false;  /* audit c231b12e: jamais de cle tronquee */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
-        std::string bkey;  /* 0.8.133.0 borne cachekey */
-        if (bgc) {
+        std::string bkey;  /* 0.8.133.0 borne cachekey (historique) */
+        BgKey bkey_lite;
+        bool bg_hit = false;
+        if (bgc && ML_BGKEY) {
+            const uint32_t en = be_count();
+            bkey_lite.n = en < 44 ? en : 44;
+            for (uint32_t bei = 0; bei < bkey_lite.n; bei++) { const WGPUBindGroupEntry& e = be_at(bei);
+                bkey_lite.v[bei] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
+                                                 : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
+            }
+            for (uint32_t bi = 0; bi < 4; bi++) bkey_lite.v[bkey_lite.n++] = uint64_t(usz[bi]);
+            bkey_lite.v[bkey_lite.n++] = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
+            const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
+            BgCacheEntry* cit = bg_cache_find(bkey_lite);
+            if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
+            n_bf_hits.fetch_add(cit ? 1 : 0, std::memory_order_relaxed);
+            n_bf_miss.fetch_add(cit ? 0 : 1, std::memory_order_relaxed);
+            if (ML_COUNTERS && !cit) ml_hash_miss.fetch_add(1, std::memory_order_relaxed);
+            if (cit) {
+                cit->last_tick = g_bg_tick.load(std::memory_order_relaxed);
+                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn_ptr); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->bg, 4, dyn_ptr);  /* 0.8.220.0 */
+                bg_hit = true;
+                return true;
+            }
+            (void)be_overflow;
+        }
+        if (bgc && !ML_BGKEY) {
             bkey.reserve(be.size() * sizeof(uint64_t));
             for (const WGPUBindGroupEntry& e : be) {
                 const uint64_t h = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
@@ -3791,8 +4142,11 @@ bool bind_for(const DrawInputs& in) {
         }
         WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         bg.layout = g.bind_layout;
-        bg.entryCount = be.size();
-        bg.entries = be.data();
+        {
+            const uint32_t en = be_count();
+            if (ML_BE) { bg.entryCount = en; bg.entries = be_buf; }
+            else { bg.entryCount = uint32_t(be.size()); bg.entries = be.data(); }
+        }
         /* Scoped so a rejection reports WHY instead of aborting on the next
          * setBindGroup. An invalid bind group is created successfully and only
          * fails when it is used, so the check has to be around creation. */
@@ -3810,11 +4164,11 @@ bool bind_for(const DrawInputs& in) {
              * uses no bind group, covered the whole target). Bindings >= 64 are
              * samplers in this layout, the rest are textures. */
             uint32_t repaired = 0;
-            for (WGPUBindGroupEntry& e : be) {
+            for (uint32_t bei = 0; bei < be_count(); bei++) { WGPUBindGroupEntry& e = be_at(bei);
                 if (e.binding >= 64) {
                     if (!e.sampler) { e.sampler = dsampler; repaired++; }
                 } else if (!e.textureView) {
-                    e.textureView = dummy_view(WGPUTextureViewDimension_2D);
+                    e.textureView = dummy2d;
                     repaired++;
                 }
             }
@@ -3824,7 +4178,7 @@ bool bind_for(const DrawInputs& in) {
                 if (nn < 5) LOG_WARN("wgpu", "bind group: %u null entries repaired with dummies", repaired);
             }
             bool bad = !dsampler;
-            for (const WGPUBindGroupEntry& e : be) {
+            for (uint32_t bei = 0; bei < be_count(); bei++) { const WGPUBindGroupEntry& e = be_at(bei);
                 if (!e.textureView && !e.sampler && !e.buffer) bad = true;
             }
             if (bad) {
@@ -3845,7 +4199,7 @@ bool bind_for(const DrawInputs& in) {
          * the world's colour-filter pass. The earlier probe logged dummy_view()
          * calls, which happen for every unit as the DEFAULT before the real one
          * replaces it -- it measured the preparation, not the decision. */
-        {
+        if (mirror_probes_on) {
             static std::atomic<uint32_t> nfin{0};
             static WGPUTextureView const d2 = dummy_view(WGPUTextureViewDimension_2D);
             const uint64_t fr = g_cur_frame.load(std::memory_order_relaxed);
@@ -3857,7 +4211,7 @@ bool bind_for(const DrawInputs& in) {
             const bool is_world = fr > 20 && in.texture_mask != 0 && in.index_count >= 3;
             if (is_world && nfin.fetch_add(1, std::memory_order_relaxed) < 10) {
                 uint32_t real = 0, dummies = 0;
-                for (const auto& e : be) {
+                for (uint32_t bei = 0; bei < be_count(); bei++) { const WGPUBindGroupEntry& e = be_at(bei);
                     if (e.binding < 32 || e.binding >= 48) continue;
                     if (e.textureView == d2) ++dummies;
                     else if (e.textureView) ++real;
@@ -3887,11 +4241,12 @@ bool bind_for(const DrawInputs& in) {
                 }
             }
         }
-        const auto bg_t0 = std::chrono::steady_clock::now();
+        const auto bg_t0 = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
-        t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
+        if (ledger_probe_on || ML_CLOCKS) t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
-            if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
+            if (bgc && ML_BGKEY) bg_cache_store(bkey_lite, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
+            else if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
             g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
@@ -3907,9 +4262,9 @@ bool bind_for(const DrawInputs& in) {
          * et sans wrap ci-dessus, pas un aller-retour device par tirage. */
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
-        const auto set_t0 = std::chrono::steady_clock::now();
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
-        t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
+        const auto set_t0 = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn_ptr : nullptr);
+        if (ledger_probe_on || ML_CLOCKS) t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
     }
     return true;
 }
@@ -4090,6 +4445,12 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 }  // namespace
 
 void draw(const DrawInputs& in) {
+    struct MlDrawTimer {
+        std::chrono::steady_clock::time_point t0;
+        bool on;
+        explicit MlDrawTimer() : t0(ML_COUNTERS ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}), on(ML_COUNTERS) {}
+        ~MlDrawTimer() { if (on) ml_note_draw_us(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count())); }
+    } _ml_dt;
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
@@ -4101,16 +4462,18 @@ void draw(const DrawInputs& in) {
     if (!g.ready || !g.color_view) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
     gpu::overlay::stats::draw();
-    g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
-    g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
-    g_cur_frame.store(g_frame_no.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    if (mirror_probes_on) {
+        g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
+        g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
+        g_cur_frame.store(g_frame_no.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
     /* What does a FULL-SCREEN COPY pass actually read? Measured context: the console
      * enters the world, the HUD draws, but the world is a uniform colour underneath
      * -- the classic signature of a full-screen pass sampling an empty or unresolved
      * source. This logs, for the first few such draws, the source size, format and a
      * signature of its bytes, so "empty source" and "wrong format" can be told apart
      * without guessing. Generic: any game that copies the frame will answer it. */
-    if (in.index_count == 6 && in.vertex_count == 4 && in.texture_mask) {
+    if (mirror_probes_on && in.index_count == 6 && in.vertex_count == 4 && in.texture_mask) {
         /* Only the LARGE ones: the first twelve were the logo/menu copies (640x480) and
          * said nothing about the world. The frame copy that matters samples 1280x960. */
         /* By VOLUME, not by width: the ring measured 4 915 200 bytes for this copy, and a
@@ -4151,7 +4514,7 @@ void draw(const DrawInputs& in) {
         }
     }
     static const bool ring_enabled = std::getenv("PS3BASE_WGPU_RING_DUMP") != nullptr;  /* 0.8.194.0: anneau watchdog seulement si demande */
-    if (ring_enabled) {
+    if (mirror_probes_on && ring_enabled) {
         DrawRec r;
         r.prim = in.topology;
         r.indices = in.index_count;
@@ -4178,7 +4541,7 @@ void draw(const DrawInputs& in) {
      * magenta dummy on EVERY unit, so if it covers the surface it hides every draw
      * before it -- the exact signature of the magenta world with a sharp HUD.
      * Count them per frame and name their shape, at the FINAL decision point. */
-    {
+    if (mirror_probes_on) {
         const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
         if (fr > 20 && in.texture_mask == 0) {
             static std::atomic<uint64_t> per_frame{0};
@@ -4226,7 +4589,7 @@ void draw(const DrawInputs& in) {
     const bool depth_changed = !g_cur_depth_key || *g_cur_depth_key < want_depth || want_depth < *g_cur_depth_key;
     const bool resizing = !no_resize && in.target_width && in.target_height &&
         (in.target_width != g.width || in.target_height != g.height || surface_changed || depth_changed);
-    const auto resize_begin = std::chrono::steady_clock::now();
+    const auto resize_begin = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : lg_entry;  /* mirror-lite lot CLOCKS: horloge diag gatee */
     const auto flush_begin = resize_begin;
     if (resizing && in.target_width && in.target_height) {
         static std::atomic<uint32_t> sw_log{0};
@@ -4236,9 +4599,9 @@ void draw(const DrawInputs& in) {
                      unsigned(in.color_format), unsigned(in.depth_format),
                      unsigned(in.target_width), unsigned(in.target_height));
         }
-        const auto make_begin = std::chrono::steady_clock::now();
+        const auto make_begin = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : lg_entry;
         make_targets(in.target_width, in.target_height, want_key, in.zeta_offset, in.zeta_main);
-        const auto make_end = std::chrono::steady_clock::now();
+        const auto make_end = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : lg_entry;
         if (!g.encoder) {
             g.encoder = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
             if (g.encoder) n_obj_encoder.fetch_add(1, std::memory_order_relaxed);
@@ -4246,7 +4609,7 @@ void draw(const DrawInputs& in) {
         t_rsz_flush_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(make_end - make_begin).count()), std::memory_order_relaxed);
     }
     {
-        const auto pre_t0_end = std::chrono::steady_clock::now();
+        const auto pre_t0_end = (ledger_probe_on || ML_CLOCKS) ? std::chrono::steady_clock::now() : resize_begin;
         auto us_between = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
             return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
         };
@@ -4273,7 +4636,7 @@ void draw(const DrawInputs& in) {
      * falling back to it. Counted HERE per draw (pipeline_for only runs on
      * cache misses, so a counter there never reaches a boot-skipping
      * threshold). Prints the pipeline actually used and the env reads. */
-    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+    if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
         static std::atomic<uint32_t> nmod{0};
         const uint32_t occ = nmod.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 20 && occ < 24) {
@@ -4299,7 +4662,7 @@ void draw(const DrawInputs& in) {
      * budget on menu quads (small, alpha 0/0.129). This reads the large
      * fullscreen composite draw in play: first 4 vertices of slots 0 and 3
      * as handed to the mirror, the declared inputs mask and the count. */
-    if (in.fp_hash == 0xd962a5a2efcab5cduLL) {
+    if (mirror_probes_on && in.fp_hash == 0xd962a5a2efcab5cduLL) {
         static std::atomic<uint64_t> ncv{0};
         const uint64_t occ = ncv.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 5000 && occ < 5009) {
@@ -4322,7 +4685,7 @@ void draw(const DrawInputs& in) {
      * small menu quads at its occurrence gate. For 4-vertex draws in play,
      * bound slot-0 positions: a fullscreen quad here is the candidate that
      * can repaint the whole target. Sampled on draw occurrence. */
-    if (in.vertex_count == 4 && in.index_count >= 6 && in.vertex[0]) {
+    if (mirror_probes_on && in.vertex_count == 4 && in.index_count >= 6 && in.vertex[0]) {
         static std::atomic<uint64_t> ngeo{0};
         const uint64_t occ = ngeo.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 5000 && (occ % 2000) == 0) {
@@ -4342,7 +4705,7 @@ void draw(const DrawInputs& in) {
      * sample(in_tex0) * in_col0. Read its slot 3 (colour route) and slot 8
      * (texcoord route) vertices in play, so a magenta input is attributed
      * to the multiplier or to the coordinates, not guessed. */
-    if (in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
+    if (mirror_probes_on && in.fp_hash == 0x88f36af86d95d527ull && in.vp_hash == 0x1123da4b4ae7dbe3ull) {
         static std::atomic<uint64_t> nfc{0};
         const uint64_t occ = nfc.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 5000 && occ < 5005) {
@@ -4365,7 +4728,7 @@ void draw(const DrawInputs& in) {
      * blend 1/5/6; the published colour is (R high, G 0, B high). That is the
      * signature of a constant blend source (1,0,1) or a wrong factor pair.
      * Print the blend constant and factors actually sent for these draws. */
-    if ((in.fp_hash == 0xd962a5a2efcab5cduLL || in.fp_hash == 0x88f36af86d95d527ull) && in.vertex_count == 4) {
+    if (mirror_probes_on && (in.fp_hash == 0xd962a5a2efcab5cduLL || in.fp_hash == 0x88f36af86d95d527ull) && in.vertex_count == 4) {
         static std::atomic<uint64_t> nbc{0};
         const uint64_t occ = nbc.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 5000 && occ < 5010) {
@@ -4381,7 +4744,7 @@ void draw(const DrawInputs& in) {
      * surface space (vp 42a3764e… / fp 9db5d20f…), no texture, blend off:
      * the only other fullscreen candidate. Print its vertex inputs, the
      * fragment constants block and the blend constant as sent. */
-    if (in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
+    if (mirror_probes_on && in.fp_hash == 0x9db5d20f92f6796cull && in.vp_hash == 0x42a3764e6f475c6cull) {
         static std::atomic<uint64_t> nnd{0};
         const uint64_t occ = nnd.fetch_add(1, std::memory_order_relaxed);
         if (occ >= 5 && occ < 11) {
@@ -4443,8 +4806,12 @@ void draw(const DrawInputs& in) {
     /* Every slot the pipeline declares is bound. The layout array is dense, so a
      * hole (a slot with no attribute) still occupies a buffer index and WebGPU
      * rejects the draw if it is not set. */
+    /* mirror-lite lot MISC: bit le plus haut O(1) (clz). _MISC=0: scan historique. */
     uint32_t vhighest = 0;
-    for (uint32_t i = 0; i < 16; i++) if (in.vertex_inputs & (1u << i)) vhighest = i + 1;
+    if (ML_MISC) {
+        const uint32_t vin16 = in.vertex_inputs & 0xFFFFu;
+        vhighest = vin16 ? (32u - uint32_t(__builtin_clz(vin16))) : 0u;
+    } else { for (uint32_t i = 0; i < 16; i++) if (in.vertex_inputs & (1u << i)) vhighest = i + 1; }
     static float zero_vertex[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     /* PS3BASE_WGPU_ALIAS_SLOT=<n>: bind slot n's data where slot 0 goes. With
      * GOWA_VP_DEBUG=2 (the vertex program routes v0 into the colour) this says
@@ -4470,7 +4837,9 @@ void draw(const DrawInputs& in) {
          * slot's binding works and the bytes were lost on the way; black means
          * the slot is not wired at all. */
         static const int const_attr = std::getenv("PS3BASE_WGPU_CONST_ATTR") ? std::atoi(std::getenv("PS3BASE_WGPU_CONST_ATTR")) : -1;
-        std::vector<float> const_fill;
+        /* mirror-lite lot MISC: tampon reutilise (const_attr=off en prod). */
+        thread_local std::vector<float> const_fill_ml;
+        std::vector<float>& const_fill = const_fill_ml;
         if (const_attr >= 0 && uint32_t(const_attr) == i && src) {
             const_fill.assign(size_t(in.vertex_count) * 4, 0.0f);
             for (uint32_t v = 0; v < in.vertex_count; v++) {
@@ -4484,7 +4853,7 @@ void draw(const DrawInputs& in) {
         WGPUBuffer vb = nullptr;
         uint64_t voff = 0;
         if (!ring_upload(src ? bytes : 16, src ? src : zero_vertex, vb, voff)) return;
-        {
+        if (mirror_probes_on) {
             /* Side B: the index actually passed to wgpu, the buffer and its size. */
             static std::atomic<uint32_t> ns{0};
             /* Only the multi-slot draws matter here: the movie quad declares one
@@ -5042,7 +5411,11 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
+            /* Per-image timeline: CPU submit window. One branch when unarmed. */
+            frametimeline::submit_begin();
+            const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
@@ -5717,6 +6090,7 @@ Stats stats() {
     out.textures = s.textures;
     out.upload_bytes = s.upload_bytes;
     out.skipped = s.skipped;
+    out.undef_window_bytes = g_undef_window_bytes.load(std::memory_order_relaxed);
     out.first_error = s.first_error;
     return out;
 }
