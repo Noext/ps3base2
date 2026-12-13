@@ -4,6 +4,7 @@
 
 | Document | Description |
 |---|---|
+| `PPUPROF-TOP30.md` | Profil PPU `ppuprof-1903` (6 fenêtres, dernier relevé 360 k éch. `inv_pure=95,3 %` / `syscall=4,7 %`) : top 1 = 7,0 % (boucle d'attente `0x1b000`, syscall 141+43), top 3 = 17,0 %, top 10 = 28,5 %, top 30 = 46,1 % ; **cible n°1 hors attente = `0x00643824` memmove, 6,7 % = 2,7 ms/frame** (623 sites), puis l'anneau de commandes `0x504e8`/`0x65f674` (5,5 %). |
 | `STATE-0800.md` | État consolidé 08h00 : acquis prouvé = `mirror-lite` seul (gap −1,95 ms) ; `pipecache` à refaire, 0 ms compté. **Note 13/12 : famille mirror/pipe close au verdict à l'œil (`FAMILY-MIRROR-CLOSED`) — acquis cadence nul, 0 ms compté.** |
 | `DELIVERABLE-V2.md` | Livrable du jour : aucun levier mirror/pipe livrable comme gain (joué, aucune différence visible) ; jalon ≤5 % et cumul −6,3 ms retirés. |
 | `TARGET-OPTIONS.md` | Cibles de rechange recalculées à charge appariée : cumul prouvé = `mirror-lite` seul, ≤5 % abandonné. **Note 13/12 : famille close (`FAMILY-MIRROR-CLOSED`), 0 ms de cadence compté.** |
