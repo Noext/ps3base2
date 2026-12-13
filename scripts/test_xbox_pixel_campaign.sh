@@ -209,6 +209,119 @@ out=$(bash -c '
 ' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
 expect_rc "simulé presence OFF avec mode=ON refusee" 1 "$rc"
 
+# 14 — --only : refus sans verification mode=ON|OFF (mode explicite exige)
+out=$(env OUT="$TMPBASE/out-only-nomode" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on "$TMPBASE/with-frustum.dll" testonlynm 2>&1); rc=$?
+expect_rc "--only sans --mode refuse (mode=ON|OFF non verifiable)" 2 "$rc"
+case "$out" in
+    *"mode=ON|OFF"*) pass "--only sans mode : refus cite la verification mode=ON|OFF" ;;
+    *) fail "--only sans mode : refus sans mention mode=ON|OFF — sortie: $out" ;;
+esac
+out=$(env OUT="$TMPBASE/out-only-val" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --mode value "$TMPBASE/with-frustum.dll" testonlyval 2>&1); rc=$?
+expect_rc "--only --mode value refuse (pas de mode=ON|OFF journalise)" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-only-bad" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only banana --mode presence "$TMPBASE/with-frustum.dll" testonlybad 2>&1); rc=$?
+expect_rc "--only banana refuse" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-only-rev" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --mode presence --reverse "$TMPBASE/with-frustum.dll" testonlyrev 2>&1); rc=$?
+expect_rc "--only --reverse refuse" 2 "$rc"
+
+# 15 — dry-run --only on --mode presence : plan manche unique, pas de proof
+out=$(env OUT="$TMPBASE/out-only-dry" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --mode presence "$TMPBASE/with-frustum.dll" testonlydry 2>&1); rc=$?
+expect_rc "dry-run --only on --mode presence accepte" 0 "$rc"
+case "$out" in
+    *"--only ON"*) pass "dry-run --only documente l'option" ;;
+    *) fail "dry-run --only sans mention --only — sortie: $out" ;;
+esac
+case "$out" in
+    *"AUCUNE manche"*|*"UNE manche seule"*) pass "dry-run --only documente la manche unique" ;;
+    *) fail "dry-run --only sans manche unique — sortie: $out" ;;
+esac
+case "$out" in
+    *"xbox-pixel-proof.py"*) pass "dry-run --only documente l'absence de preuve pixel" ;;
+    *) fail "dry-run --only sans mention proof — sortie: $out" ;;
+esac
+[ ! -e "$TMPBASE/out-only-dry" ] && pass "dry-run --only n'a créé aucun dossier de sortie" \
+    || fail "dry-run --only a créé $TMPBASE/out-only-dry"
+
+# 16 — fixtures --only : logs synthétiques (fenetre ly-, deltas frustumcull:)
+python3 - "$TMPBASE" <<'PYEOF'
+import os, sys
+tmp = sys.argv[1]
+def w(path, txt):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(txt)
+# ON vivant : 2 deltas dans la fenetre (t_inj=100 -> [105.2,162.2]) + 1 hors fenetre
+w(os.path.join(tmp, "only-on/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [counters: draws 2000000]\n"
+  "A 111.00 [frustumcull: tested=5000 skipped=800 skipped_state=12 vp_nonaffine=3 us=420 planes=x+:1 x-:2 y+:3 y-:4 z+:5 z-:6]\n"
+  "A 120.00 [counters: draws 2600000]\n"
+  "A 121.00 [frustumcull: tested=5000 skipped=700 skipped_state=8 vp_nonaffine=2 us=380 planes=x+:1 x-:2 y+:3 y-:4 z+:5 z-:6]\n"
+  "A 50.00 [frustumcull: tested=999999 skipped=999999 skipped_state=0 vp_nonaffine=0 us=1 planes=x+:0 x-:0 y+:0 y-:0 z+:0 z-:0]\n")
+w(os.path.join(tmp, "only-on/grove-start.log"),
+  "frustumcull: sentinel=found env=1 mode=ON\n")
+for i in (1, 2):
+    open(os.path.join(tmp, "only-on/img-%04d.png" % i), "wb").write(b"\x89PNG\r\n\x1a\n")
+# ON mort : ratio 5 % (<10 %), mode=ON present
+w(os.path.join(tmp, "only-mort/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [frustumcull: tested=10000 skipped=500 skipped_state=0 vp_nonaffine=0 us=100 planes=x+:0 x-:0 y+:0 y-:0 z+:0 z-:0]\n")
+w(os.path.join(tmp, "only-mort/grove-start.log"),
+  "frustumcull: sentinel=found env=1 mode=ON\n")
+# ON invalide : mode=OFF en manche ON (mismatch)
+w(os.path.join(tmp, "only-bad/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [frustumcull: tested=10000 skipped=5000 skipped_state=0 vp_nonaffine=0 us=100 planes=x+:0 x-:0 y+:0 y-:0 z+:0 z-:0]\n")
+w(os.path.join(tmp, "only-bad/grove-start.log"),
+  "frustumcull: sentinel=absent env=absent mode=OFF\n")
+# OFF propre : aucune ligne frustumcull:, mode=OFF
+w(os.path.join(tmp, "only-off/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [counters: draws 1234567]\n")
+w(os.path.join(tmp, "only-off/grove-start.log"),
+  "frustumcull: sentinel=absent env=absent mode=OFF\n")
+PYEOF
+rc=$?
+expect_rc "fixtures --only fabriquées (vivant/mort/bad/off)" 0 "$rc"
+
+# 17 — execution fixtures --only ON vivant => code 0, rapport complet
+out=$(env OUT="$TMPBASE/out-only-vivant" CAPTURE_DIR_ON="$TMPBASE/only-on" bash "$SCRIPT" --only on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only ON vivant => levier vivant (0)" 0 "$rc"
+case "$out" in
+    *"levier vivant"*) pass "fixtures --only vivant : verdict preliminaire" ;;
+    *) fail "fixtures --only vivant sans verdict — sortie: $out" ;;
+esac
+case "$out" in
+    *"tested=10000 skipped=1500"*) pass "fixtures --only vivant : sommes deltas fenetre (hors-fenetre ignore)" ;;
+    *) fail "fixtures --only vivant sans sommes — sortie: $out" ;;
+esac
+case "$out" in
+    *"draws/image="*) pass "fixtures --only vivant : draws/image present" ;;
+    *) fail "fixtures --only vivant sans draws/image — sortie: $out" ;;
+esac
+[ -s "$TMPBASE/out-only-vivant/manifest.md" ] && pass "fixtures --only vivant : manifest.md ecrit" \
+    || fail "fixtures --only vivant sans manifest.md"
+
+# 18 — execution fixtures --only ON mort (5 %) => code 1
+out=$(env OUT="$TMPBASE/out-only-mort" CAPTURE_DIR_ON="$TMPBASE/only-mort" bash "$SCRIPT" --only on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only ON mort (5 %) => preliminaire mort (1)" 1 "$rc"
+case "$out" in
+    *"preliminaire mort"*) pass "fixtures --only mort : verdict preliminaire mort" ;;
+    *) fail "fixtures --only mort sans verdict — sortie: $out" ;;
+esac
+
+# 19 — execution fixtures --only ON mode=OFF => manche invalide (4)
+out=$(env OUT="$TMPBASE/out-only-bad" CAPTURE_DIR_ON="$TMPBASE/only-bad" bash "$SCRIPT" --only on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only ON avec mode=OFF => manche invalide (4)" 4 "$rc"
+case "$out" in
+    *"INVALIDE"*) pass "fixtures --only mismatch : manche invalide rapportee" ;;
+    *) fail "fixtures --only mismatch sans INVALIDE — sortie: $out" ;;
+esac
+
+# 20 — execution fixtures --only OFF propre => code 0 (aucune ligne attendue)
+out=$(env OUT="$TMPBASE/out-only-off" CAPTURE_DIR_OFF="$TMPBASE/only-off" bash "$SCRIPT" --only off --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only OFF propre => 0" 0 "$rc"
+[ -s "$TMPBASE/out-only-off/manifest.md" ] && pass "fixtures --only OFF : manifest.md ecrit" \
+    || fail "fixtures --only OFF sans manifest.md"
+
 echo
 printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"
 [ "$FAILS" = 0 ]

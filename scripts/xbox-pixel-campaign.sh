@@ -46,10 +46,20 @@
 # Le script REFUSE de conclure si <200 paires : il relaie le verdict du
 # proof et distingue toujours `divergent` de `preuve insuffisante`.
 #
-# Usage : xbox-pixel-campaign.sh [--dry-run] [--reverse]
+# Usage : xbox-pixel-campaign.sh [--dry-run] [--reverse] [--only on|off]
 #           [--levier frustumcull|smallcull] [--val-on N]
 #           [--sentinel NOM] [--mode presence|value] [--values A,B,C]
 #           [--count N] [--interval SEC] [candidate-source] [tag]
+#   --only on|off      manche UNIQUE (defaut on) : ni comparaison pixel ni
+#                      proof — rapport preliminaire (frustumcull:
+#                      tested/skipped/skipped_state/vp_nonaffine/us +
+#                      draws/image, 'levier vivant' si skipped/tested
+#                      >=10 %) dans manifest.md ; --mode presence explicite
+#                      exige (verification mode=ON|OFF dans le log du build,
+#                      sinon manche invalide). Codes : 0 levier vivant ;
+#                      1 preliminaire mort ; 4 manche invalide (mode non
+#                      verifie, tested=0, ligne absente) ; 3 restauration KO ;
+#                      2 refus de pre-controle. Voir PIXEL-PROOF-RUNBOOK.md.
 #   --dry-run          plan affiche, aucun contact console/SMB, aucun verrou
 #   --reverse          manche ON d'abord, OFF ensuite (defaut OFF->ON)
 #   --levier NAME      frustumcull (defaut) | smallcull
@@ -83,12 +93,14 @@ export LC_ALL=C
 # ---- arguments / options ------------------------------------------------------
 DRY_RUN=0; REVERSE=0; LEVIER="${LEVIER:-frustumcull}"; VAL_ON="${VAL_ON:-}"
 SENTINELLE_ARG="${SENTINELLE_ARG:-}"; SENT_MODE_ARG="${SENT_MODE_ARG:-}"; SENT_VALUES_ARG="${SENT_VALUES_ARG:-}"
-COUNT="${COUNT:-200}"; INTERVAL="${INTERVAL:-0.2}"
+COUNT="${COUNT:-200}"; INTERVAL="${INTERVAL:-0.2}"; ONLY_MANCHE=""
 CAND_SRC_ARG=""; TAG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
         --reverse) REVERSE=1 ;;
+        --only)   ONLY_MANCHE="${2:?--only attend on|off (on, ON, off, OFF)}"; shift ;;
+        --only=*) ONLY_MANCHE="${1#--only=}"; ;;
         --levier)   LEVIER="${2:?--levier attend frustumcull|smallcull}"; shift ;;
         --levier=*) LEVIER="${1#--levier=}" ;;
         --val-on)   VAL_ON="${2:?--val-on attend une valeur entiere}"; shift ;;
@@ -111,6 +123,42 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# ---- manche unique (--only) -----------------------------------------------------
+# --only on|off : UNE seule manche (defaut ON, cible : lire skipped/tested
+# avant de depenser les deux manches). Aucune comparaison pixel, aucun
+# proof : a la place, manifest.md + compteurs extraits du log de la manche
+# (frustumcull: tested/skipped/skipped_state/vp_nonaffine/us, draws/image)
+# et verdict preliminaire (levier vivant si skipped/tested >= 10 %).
+# Refus (exit 2, avant tout contact/presence en pre-controle) :
+# --only sans --mode presence explicite (la verification mode=ON|OFF dans
+# la ligne de boot du build est impossible autrement — une manche dont le
+# mode reel n'est pas journalise est invalide par construction) ; --only
+# combine a --reverse (ordre sans objet sur une manche) ; --only sans
+# levier frustumcull (le rapport preliminaire est defini sur ses compteurs).
+# En execution, la manche unique reste soumise a TOUTES les verifications
+# du chemin deux manches : sentinelle relue avant captures (check_sentinel_log,
+# mode=ON|OFF), build-id attendu, purge prouvee, restauration c36ba73b —
+# toute ligne mode contraire/absente => manche invalide (code 4), comme avant.
+case "$ONLY_MANCHE" in
+    ''|on|On|ON) [ -z "$ONLY_MANCHE" ] || ONLY_MANCHE=ON ;;
+    off|Off|OFF) ONLY_MANCHE=OFF ;;
+    *) echo "--only invalide: '$ONLY_MANCHE' (on ou off attendu)" >&2; exit 2 ;;
+esac
+case "$LEVIER" in frustumcull|smallcull) ;;
+    *) echo "LEVIER invalide: '$LEVIER' (frustumcull ou smallcull attendu)" >&2; exit 2 ;;
+esac
+if [ -n "$ONLY_MANCHE" ]; then
+    [ "$LEVIER" = frustumcull ] \
+        || { echo "REFUS --only: rapport preliminaire defini sur les compteurs frustumcull uniquement (levier=$LEVIER)" >&2; exit 2; }
+    [ -n "$SENT_MODE_ARG" ] \
+        || { echo "REFUS --only: --mode explicite exige (presence) — sans verification mode=ON|OFF dans la ligne de boot du build, la manche est invalide" >&2; exit 2; }
+    case "$SENT_MODE_ARG" in presence) ;;
+        *) echo "REFUS --only: --mode $SENT_MODE_ARG sans verification mode=ON|OFF dans le log du build (presence seul journalise mode=ON|OFF)" >&2; exit 2 ;;
+    esac
+    [ "$REVERSE" = 0 ] \
+        || { echo "REFUS --only: --reverse sans objet sur une manche unique (utiliser --only on|off)" >&2; exit 2; }
+fi
 
 # ---- valeurs par levier -------------------------------------------------------
 # frustumcull (build frustumcull-sentinel-0555, md5 2833144e…) : sentinelle
@@ -175,6 +223,8 @@ WP1="${WP1:-OFF}"; WP2="${WP2:-ON}"
 if [ "$REVERSE" = 1 ]; then WP1="${WP1:-ON}"; WP2="${WP2:-OFF}"; fi
 # (les deux sont resolus ci-dessous de facon inconditionnelle)
 if [ "$REVERSE" = 1 ]; then WP1=ON; WP2=OFF; else WP1=OFF; WP2=ON; fi
+# --only : l'unique manche est celle demandee (pas WP1=OFF par defaut).
+if [ -n "$ONLY_MANCHE" ]; then WP1="$ONLY_MANCHE"; WP2=""; fi
 
 MIN_PAIRS=200
 DUR=$(awk -v n="$COUNT" -v i="$INTERVAL" 'BEGIN{printf "%.1f", n*i}')
@@ -235,6 +285,90 @@ PIXEL_PROOF_PY="${PIXEL_PROOF_PY:-$(find_tool xbox-pixel-proof.py || true)}"
 # CAPTURE_DIR_ON + CAPTURE_DIR_OFF fournis : on saute les manches et on
 # applique directement la preuve (fixtures de test, revue manuelle).
 if [ -n "${CAPTURE_DIR_ON:-}${CAPTURE_DIR_OFF:-}" ] && [ -z "${CAND_SRC_ARG:-}" ]; then
+    # --only sur fixtures : un seul dossier CAPTURE_DIR_(ON|OFF) + son log,
+    # rapport preliminaire seul (aucun contact, aucun proof) — chemin de test.
+    if [ -n "$ONLY_MANCHE" ]; then
+        only_fix_dir=""
+        if [ "$ONLY_MANCHE" = ON ]; then only_fix_dir="${CAPTURE_DIR_ON:-}"; else only_fix_dir="${CAPTURE_DIR_OFF:-}"; fi
+        [ -n "$only_fix_dir" ] || { echo "REFUS fixtures --only: CAPTURE_DIR_${ONLY_MANCHE} exige pour --only $ONLY_MANCHE" >&2; exit 2; }
+        [ -r "$only_fix_dir/ps3base.log" ] || { echo "REFUS fixtures --only: $only_fix_dir/ps3base.log absent (rapport impossible)" >&2; exit 2; }
+        mkdir -p "$OUT/${ONLY_MANCHE,,}" 2>/dev/null || true
+        echo "FIXTURES --only $ONLY_MANCHE : dossier deja capture, aucun boot, aucun proof"
+        echo "  manche : $only_fix_dir"
+        # write_only_report est definie plus bas (extraction) : en mode
+        # fixtures le script sort avant sa definition — on appelle donc la
+        # meme extraction via une relecture autonome ci-dessous.
+        only_rc_fix=0
+        python3 - "$only_fix_dir/ps3base.log" "$OUT/${ONLY_MANCHE,,}/only-report.txt" "${ONLY_MANCHE,,}" "$(find "$only_fix_dir" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" <<'PYFIX'
+import os.path as _p, re, sys
+log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+try:
+    lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+def t_of(l):
+    m = re.match(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[", l) or re.match(r"^\[\s*([0-9]+(?:\.[0-9]+)?)\s*\]", l)
+    return float(m.group(1)) if m else None
+inj = [t for t in (t_of(l) for l in lines if "vpad file: ly-" in l) if t is not None]
+start = inj[-1] + 5.20 if inj else None
+end = inj[-1] + 62.20 if inj else None
+def inwin(l):
+    t = t_of(l)
+    return t is not None and start is not None and start <= t <= end
+pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+hits = [(i, pat.search(l)) for i, l in enumerate(lines) if pat.search(l)]
+walk = [m for _, m in hits if inwin(lines[_])] if inj else []
+rows = walk if walk else [m for _, m in hits]
+tested = sum(int(m.group(1)) for m in rows); skipped = sum(int(m.group(2)) for m in rows)
+skipped_state = sum(int(m.group(3)) for m in rows); vp_nonaffine = sum(int(m.group(4)) for m in rows)
+us = sum(int(m.group(5)) for m in rows)
+nlines = len(rows); last = rows[-1] if rows else None
+ratio = (skipped / tested) if tested else 0.0
+draw_vals = [int(m.group(1)) for l in lines for m in [re.search(r"counters:\s*draws\s+(\d+)", l)] if m]
+draw_walk = [int(m.group(1)) for l in lines for m in [re.search(r"counters:\s*draws\s+(\d+)", l)] if m and inwin(l)] if inj and draw_vals else []
+if draw_walk and nimg: draws_per_image = (max(draw_walk) - min(draw_walk)) / nimg
+elif draw_vals and nimg: draws_per_image = (draw_vals[-1] - draw_vals[0]) / nimg
+else: draws_per_image = 0.0
+sent_lines = [l.strip() for l in lines if "sentinel=" in l]
+gs = _p.join(_p.dirname(log), "grove-start.log")
+if _p.isfile(gs):
+    try: gslines = open(gs, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError: gslines = []
+    sent_lines += [l.strip() for l in gslines if "sentinel=" in l]
+sent = sent_lines[-1] if sent_lines else ""
+want = label.upper(); mode_ok = ("mode=%s" % want) in sent and "sentinel=" in sent
+if label == "off":
+    verdict = "off de reference (aucune ligne frustumcull: attendue)" if not rows else "INVALIDE: lignes frustumcull: en OFF"
+    rc = 0 if not rows else 4
+elif not rows:
+    verdict = "INVALIDE: aucune ligne frustumcull: dans le log"; rc = 4
+elif not mode_ok:
+    verdict = "INVALIDE: ligne sentinelle mode=%s absente/mismatch (lu: %s)" % (want, sent or "<aucune>"); rc = 4
+elif tested == 0:
+    verdict = "INVALIDE: tested=0 (mecanisme jamais exerce)"; rc = 4
+elif ratio >= 0.10:
+    verdict = "levier vivant"; rc = 0
+else:
+    verdict = "preliminaire mort (skipped/tested < 10 %)"; rc = 1
+with open(out, "w") as f:
+    f.write(f"manche={label}\n")
+    f.write(f"log={log} lignes_frustumcull={nlines}\n")
+    f.write(f"tested={tested} skipped={skipped} skipped_state={skipped_state} vp_nonaffine={vp_nonaffine} us={us}\n")
+    if last: f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
+    f.write(f"skipped/tested={ratio:.4f} ({ratio*100:.1f} %)\n")
+    f.write(f"draws/image={draws_per_image:.1f} (images capturees={nimg})\n")
+    f.write(f"sentinelle_lue={sent}\n")
+    f.write(f"verdict_preliminaire={verdict}\n")
+    f.write(f"code_preliminaire={rc}\n")
+sys.exit(rc)
+PYFIX
+        only_rc_fix=$?
+        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt"
+        printf '# PIXEL-CAMPAIGN --only %s (fixtures, aucun verdict pixel)\nonly=%s\n' "$ONLY_MANCHE" "$ONLY_MANCHE" > "$OUT/manifest.md"
+        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt" >> "$OUT/manifest.md"
+        echo "manifest : $OUT/manifest.md"
+        exit "$only_rc_fix"
+    fi
     [ -n "${CAPTURE_DIR_ON:-}" ] && [ -n "${CAPTURE_DIR_OFF:-}" ] \
         || { echo "REFUS fixtures: CAPTURE_DIR_ON et CAPTURE_DIR_OFF exiges ensemble" >&2; exit 2; }
     [ -r "$PIXEL_PROOF_PY" ] || { echo "REFUS fixtures: xbox-pixel-proof.py introuvable" >&2; exit 2; }
@@ -263,11 +397,18 @@ case "$NAV_SECONDS" in ''|*[!0-9]*) preflight_fail "NAV_SECONDS malformé: $NAV_
 [ "$NAV_SECONDS" -ge 30 ] || preflight_fail "NAV_SECONDS=$NAV_SECONDS trop petit pour atteindre le monde"
 case "$BUDGET" in ''|*[!0-9]*) preflight_fail "BUDGET malformé: $BUDGET" ;; esac
 [ "$BUDGET" -le 960 ] || preflight_fail "BUDGET=$BUDGET > 960 (≤16 min exigé)"
-[ "$BUDGET" -ge 480 ] || preflight_fail "BUDGET=$BUDGET trop petit pour 2 manches nav+captures + restauration"
-# 2×(nav + marche 62 s) + captures DUR s + purge/déploiement/restauration (réserve)
 cap_int=$(awk -v n="$COUNT" -v i="$INTERVAL" 'BEGIN{printf "%d", n*i}')
-[ $(( 2 * (NAV_SECONDS + 62) + cap_int * 2 + 240 )) -le "$BUDGET" ] \
-    || preflight_fail "2×(nav ${NAV_SECONDS}s + marche 62s) + captures ${cap_int}s×2 + réserve 240s > BUDGET=$BUDGET (augmenter BUDGET ≤960 ou réduire NAV_SECONDS/count/interval)"
+if [ -n "$ONLY_MANCHE" ]; then
+    # une manche : nav + marche 62 s + captures + purge/deploiement/restauration
+    [ "$BUDGET" -ge 360 ] || preflight_fail "BUDGET=$BUDGET trop petit pour 1 manche nav+captures + restauration"
+    [ $(( NAV_SECONDS + 62 + cap_int + 300 )) -le "$BUDGET" ] \
+        || preflight_fail "--only ${ONLY_MANCHE} : nav ${NAV_SECONDS}s + marche 62s + captures ${cap_int}s + réserve 300s > BUDGET=$BUDGET (augmenter BUDGET ≤960 ou réduire NAV_SECONDS/count/interval)"
+else
+    [ "$BUDGET" -ge 480 ] || preflight_fail "BUDGET=$BUDGET trop petit pour 2 manches nav+captures + restauration"
+    # 2×(nav + marche 62 s) + captures DUR s + purge/déploiement/restauration (réserve)
+    [ $(( 2 * (NAV_SECONDS + 62) + cap_int * 2 + 240 )) -le "$BUDGET" ] \
+        || preflight_fail "2×(nav ${NAV_SECONDS}s + marche 62s) + captures ${cap_int}s×2 + réserve 240s > BUDGET=$BUDGET (augmenter BUDGET ≤960 ou réduire NAV_SECONDS/count/interval)"
+fi
 
 CAND_KIND=local; cand_md5_now=""; cand_size_now=""
 case "$CAND_SRC" in
@@ -344,7 +485,7 @@ fi
 if [ "$DRY_RUN" = 1 ]; then
     turn_guard_check gta --dry-run || true
     echo "  Grove.exe: préflight md5 relu en flux AVANT/APRES les manches (8014db23…/295424 o) ; écart ⇒ GROVE-DIRTY.txt + exit 3"
-    echo "DRY-RUN pixel-campaign ($LEVIER) — aucun contact console/SMB, aucun verrou pris"
+    echo "DRY-RUN pixel-campaign ($LEVIER) — aucun contact console/SMB, aucun verrou pris${ONLY_MANCHE:+ --only ${ONLY_MANCHE}}"
     if [ "$CAND_KIND" = url ]; then
         echo "  candidate : lien signé $CAND_SRC (pipe curl|smbclient) md5=$CAND_MD5 size=${CAND_SIZE:-?}"
     elif [ "$CAND_KIND" = smb ]; then
@@ -362,6 +503,12 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "             vérification sentinelle AVANT captures (grove-start.log relu au boot : mode/valeur du build contre manche attendue ; mismatch ou ligne absente => manche abandonnée code 4, 0 capture)"
     echo "             captures nommées img-0001.png…img-$(printf '%04d' "$COUNT").png par manche, appariées par nom (img-XXXX.png) ; même vpad ($WALK_SCHED), même seed, mêmes intervalles"
     echo "  preuve exigée : '$LEVIER_ARM_DESC' dans ps3base.log manche ON ; OFF doit journaliser le levier désactivé/absent"
+    if [ -n "$ONLY_MANCHE" ]; then
+        echo "  --only $ONLY_MANCHE : UNE manche seule (purge, deploiement md5 flux, nav, sentinelle mode=${ONLY_MANCHE} verifiee AVANT captures, marche $COUNT captures), PAS de comparaison pixel ni de xbox-pixel-proof.py dans cette manche"
+        echo "             rapport preliminaire attendu : manifest.md + compteurs frustumcull: tested/skipped/skipped_state/vp_nonaffine/us + draws/image, verdict 'levier vivant' si skipped/tested >= 10 % (sinon preliminaire mort, manche ON invalide)"
+        echo "             refus --only sans verification mode=ON|OFF dans le log du build (mode presence explicite exige) ; mismatch/ligne absente => manche invalide code 4, comme le chemin deux manches"
+        echo "             budget : ${BUDGET}s (≤960) ; sortie : $OUT/${ONLY_MANCHE,,}/ manifest.md session.log"
+    fi
     echo "  déterminisme : la preuve ON/OFF elle-même le vérifie — scène divergente ⇒ 'divergent' (signal, pas un OK)"
     echo "  verdicts : 0 preuve OK (≥$MIN_PAIRS paires, 0 écart) ; 1 divergent ; 2 preuve insuffisante (<$MIN_PAIRS) ; 3 restauration KO ; 4 manche invalide"
     echo "  budget : ${BUDGET}s (≤960 = 16 min) ; sortie : $OUT/{on,off}/ manifest.md session.log"
@@ -374,8 +521,8 @@ fi
 mkdir -p "$OUT/on" "$OUT/off" || exit 4
 JAR="$OUT/jar"; HDR="$OUT/hdr"; LOG="$OUT/session.log"
 : > "$LOG"
-{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\ncount=%s\ninterval=%s\nreverse=%s\n' \
-    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "$COUNT" "$INTERVAL" "$REVERSE" > "$OUT/session-meta.txt"; }
+{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\ncount=%s\ninterval=%s\nreverse=%s\nonly=%s\n' \
+    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "$COUNT" "$INTERVAL" "$REVERSE" "${ONLY_MANCHE:-none}" > "$OUT/session-meta.txt"; }
 { printf 'candidate_src=%s\ncandidate_kind=%s\ncandidate_md5=%s\ncandidate_size=%s\n' \
     "$CAND_SRC" "$CAND_KIND" "$CAND_MD5" "${CAND_SIZE:-$cand_size_now}" >> "$OUT/session-meta.txt"; }
 
@@ -842,6 +989,116 @@ PY
     cat "$out" | tee -a "$LOG"
 }
 
+# ---- rapport preliminaire frustumcull (--only) --------------------------------
+# Extrait les compteurs frustumcull: de $1/ps3base.log (somme des deltas
+# emisses par fcull_dump_and_reset — valeur = fenetre, pas cumul) et les
+# draws par image (delta counters: draws entre fenetre de marche et compteur
+# d'images captures). Append dans $2/only-report.txt (toujours produit, meme
+# si la manche est invalide : le rapport dit POURQUOI) ; logge dans session.log.
+# $1=dossier manche  $2=label (on|off) $3=nb captures effectuees
+# Retourne, via stdout, un code : 0 levier vivant, 1 preliminaire mort,
+# 4 manche invalide (mode=ON|OFF refuse, tested=0, ligne absente, ou
+# sentinelle presence non confirmee dans le log de la manche).
+write_only_report() {
+    local rdir="$1" label="$2" nimg="$3" log="$1/ps3base.log" out="$1/only-report.txt" rc=0
+    python3 - "$log" "$out" "$label" "$nimg" "ONLY_SKIP_LINES" <<'PY'
+import re, sys
+log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+if len(sys.argv) < 6: sys.exit(3)
+try:
+    lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+def t_of(l):
+    m = re.match(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[", l) or re.match(r"^\[\s*([0-9]+(?:\.[0-9]+)?)\s*\]", l)
+    return float(m.group(1)) if m else None
+# fenetre de marche : meme ancrage que extract_manche (derniere injection ly-)
+inj = [t for t in (t_of(l) for l in lines if "vpad file: ly-" in l) if t is not None]
+start = inj[-1] + 5.20 if inj else None
+end = inj[-1] + 62.20 if inj else None
+def inwin(l):
+    t = t_of(l)
+    return t is not None and start is not None and start <= t <= end
+# compteurs frustumcull: deltas par fenetre -> somme sur la marche (fenetre
+# derniere ligne = fenetre finale si pas d'ancre ly- : priorite fenetre).
+pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+hits = [(i, pat.search(l)) for i, l in enumerate(lines) if pat.search(l)]
+walk = [m for _, m in hits if inwin(lines[_])] if inj else []
+rows = walk if walk else [m for _, m in hits]
+tested = sum(int(m.group(1)) for m in rows)
+skipped = sum(int(m.group(2)) for m in rows)
+skipped_state = sum(int(m.group(3)) for m in rows)
+vp_nonaffine = sum(int(m.group(4)) for m in rows)
+us = sum(int(m.group(5)) for m in rows)
+nlines = len(rows)
+last = rows[-1] if rows else None
+ratio = (skipped / tested) if tested else 0.0
+# draws cumulatif `counters: draws N` : delta marche / images captures.
+draw_vals = [int(m.group(1)) for l in lines for m in [re.search(r"counters:\s*draws\s+(\d+)", l)] if m]
+draw_walk = []
+if inj and draw_vals:
+    draw_walk = [int(m.group(1)) for l in lines for m in [re.search(r"counters:\s*draws\s+(\d+)", l)] if m and inwin(l)]
+if draw_walk and nimg:
+    draws_per_image = (max(draw_walk) - min(draw_walk)) / nimg
+elif draw_vals and nimg:
+    draws_per_image = (draw_vals[-1] - draw_vals[0]) / nimg
+else:
+    draws_per_image = 0.0
+# ligne sentinelle : presence exige mode=ON|OFF explicite dans le log lu —
+# c'est LA verification exigee par --only (item 2) : absence/mismatch invalide.
+# La ligne de boot vit dans grove-start.log (say() coquille) ; le repli
+# ps3base.log couvre le miroir eventuel — check_sentinel_log (avant captures)
+# est l'autorite, ce rapport re-verifie sur les deux fichiers archives.
+import os.path as _p
+sent_lines = [l.strip() for l in lines if "sentinel=" in l]
+gs = _p.join(_p.dirname(log), "grove-start.log")
+if _p.isfile(gs):
+    try:
+        gslines = open(gs, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        gslines = []
+    sent_lines += [l.strip() for l in gslines if "sentinel=" in l]
+sent = sent_lines[-1] if sent_lines else ""
+want = label.upper()
+mode_ok = ("mode=%s" % want) in sent and "sentinel=" in sent
+# verdict preliminaire (definitions item 3)
+if label == "off":
+    verdict = "off de reference (aucune ligne frustumcull: attendue)" if not rows else "INVALIDE: lignes frustumcull: en OFF"
+    rc = 0 if not rows else 4
+elif not rows:
+    verdict = "INVALIDE: aucune ligne frustumcull: dans le log"
+    rc = 4
+elif not mode_ok:
+    verdict = "INVALIDE: ligne sentinelle mode=%s absente/mismatch (lu: %s)" % (want, sent or "<aucune>")
+    rc = 4
+elif tested == 0:
+    verdict = "INVALIDE: tested=0 (mecanisme jamais exerce)"
+    rc = 4
+elif ratio >= 0.10:
+    verdict = "levier vivant"
+    rc = 0
+else:
+    verdict = "preliminaire mort (skipped/tested < 10 %)"
+    rc = 1
+with open(out, "w") as f:
+    f.write(f"manche={label}\n")
+    f.write(f"log={log} lignes_frustumcull={nlines}\n")
+    f.write(f"tested={tested} skipped={skipped} skipped_state={skipped_state} vp_nonaffine={vp_nonaffine} us={us}\n")
+    if last:
+        f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
+    f.write(f"skipped/tested={ratio:.4f} ({ratio*100:.1f} %)\n")
+    f.write(f"draws/image={draws_per_image:.1f} (images capturees={nimg})\n")
+    f.write(f"sentinelle_lue={sent}\n")
+    f.write(f"verdict_preliminaire={verdict}\n")
+    f.write(f"code_preliminaire={rc}\n")
+sys.exit(rc)
+PY
+    rc=$?
+    say "rapport --only $label -> $out (code preliminaire $rc)"
+    cat "$out" 2>/dev/null | tee -a "$LOG" || true
+    return "$rc"
+}
+
 # ---- une manche (OFF ou ON, meme protocole de mesure) --------------------------
 # $1=dossier $2=valeur sentinelle $3=reserve_apres_nav_s ; label global MANCHE_LABEL (on|off)
 run_manche() {
@@ -1093,6 +1350,39 @@ run_manche "$OUT/$WP1" "$val1" $(( NAV_SECONDS + 62 + cap_int + 340 ))
 BID1="${BUILD_ID_MANCHE:-}"
 say "manche $WP1 terminée (build-id=$BID1) — manche $WP2 sans purge ni redéploiement"
 sleep 2
+
+# ---- manche unique (--only) : rapport preliminaire, PAS de preuve pixel -------
+# Une manche, aucune comparaison : on extrait les compteurs de la manche
+# (write_only_report), on ecrit manifest.md, on restaure c36ba73b et on sort
+# avec le code preliminaire (0 levier vivant / 1 preliminaire mort /
+# 4 mode=ON|OFF non verifie ou tested=0 -> manche invalide). Toute la chaine
+# de preuve de la manche run_manche (sentinelle avant captures, build-id,
+# purge) reste intacte : une --only invalide est une manche invalide, jamais
+# un rapport maquille.
+if [ -n "$ONLY_MANCHE" ]; then
+    only_rc=0
+    write_only_report "$OUT/${ONLY_MANCHE,,}" "${ONLY_MANCHE,,}" "$(find "$OUT/${ONLY_MANCHE,,}" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" || only_rc=$?
+    {
+        printf '# PIXEL-CAMPAIGN --only %s (manche unique, aucun verdict pixel)\n\n' "$ONLY_MANCHE"
+        printf 'candidate_md5=%s\n' "$CAND_MD5"
+        printf 'referencia_md5=%s\n' "$A_MD5"
+        printf 'build_id=%s\n' "${BUILD_ID_MANCHE:-?}"
+        printf 'levier=%s val_on=%s sentinelle=%s sent_mode=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE"
+        printf 'only=%s\n' "$ONLY_MANCHE"
+        printf '\n'
+        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt" 2>/dev/null || printf 'rapport absent (write_only_report KO)\n'
+        printf '\ncode_preliminaire=%s\n' "$only_rc"
+    } > "$OUT/manifest.md"
+    cat "$OUT/manifest.md" | tee -a "$LOG"
+    RESULT="only-${ONLY_MANCHE,,}-preliminaire-$only_rc"
+    restore_ref || alarm "restauration c36ba73b impossible apres --only — code 3 impose"
+    if [ "$RESTORED" != 1 ]; then
+        say "fin de session result=$RESULT restore=FAILED"
+        exit 3
+    fi
+    say "fin de session --only result=$RESULT restore=ok"
+    exit "$only_rc"
+fi
 
 MANCHE_LABEL="$WP2"
 val2="$VAL_ON"; [ "$WP2" = OFF ] && val2=0
