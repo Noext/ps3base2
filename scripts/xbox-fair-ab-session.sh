@@ -3,7 +3,7 @@
 # référence c36ba73b (protocole docs/perf/FAIR-SESSION-PROTOCOL.md).
 # Hérite l'orchestration pré-création (purge, md5 en flux, restauration)
 # et ajoute les garde-fous d'équité : même départ (sauvegarde ou
-# navigation + vpad.txt figé), même fenêtre de 60 s après le même
+# navigation + vpad.txt figé), même fenêtre de 20 s après le même
 # marqueur, alerte si draws/flip divergent >25 % (contrôle affiché,
 # jamais motif d'invalidité) ou fenêtre >10 %, invalide si
 # DEVICE LOST/crash, si A1 vs A2 diffère >2 % ; contrôle A/A (--aa)
@@ -22,11 +22,12 @@
 # smbclient (curl | smbclient put /dev/stdin) ou fichier local durable —
 # jamais de copie dans /tmp — md5 relu par flux tar sur SMB
 # (smbclient -Tc - | tar -xOf - | md5sum, aucune copie locale),
-# fps_overlay=3 + vpad `ly-@0.20:62` déposés et relus (LocalState),
+# fps_overlay=3 + vpad `ly-@0.20:25` déposés et relus (LocalState),
 # lancement Grove (paquet local.privategrove.unif via portail
 # https://192.168.100.6:11443), nav cross@ jusqu'au monde
 # (draws > 1 000 000 ET flips > 2 000) avec build-id journalisé vérifié
-# (A=unversioned, B<precreate>), marche mesurée 60 s (captures t0/t30/t60),
+# (A=unversioned, B<precreate>), marche mesurée 20 s (captures t0/t20,
+# garde-charge dès ~10 s : hors bande ⇒ manche rejetée, abort propre),
 # récupération ps3base.log (requis ; frameprof.csv / critpath.bin doivent
 # être ABSENTS — DLL prod), arrêt du seul paquet unif, RESTAURATION
 # c36ba73b prouvée par md5 relu en flux, « aucun Grove » confirmé.
@@ -120,9 +121,15 @@
 #                une seule session, réserve ~240 s/manche restante)
 #   WALK_SCHED_FIXE=1 : caméra fixe, AUCUNE entrée de marche (complément
 #                du trajet ly- pour isoler la charge ; même départ/nav)
+#   CHARGE_BAND=999|1000|1150|BAS|HAUT (défaut 999 = BAS, xbox-regime-check.py) :
+#                centre de la bande de garde-charge ±CHARGE_BAND_PCT %
+#                (défaut 10) ; dès ~10 s de fenêtre, draws/image hors bande
+#                ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée », abort propre
+#                (restauration c36ba73b prouvée + ligne free, budget rendu).
+#                Voir docs/perf/CHARGE-GUARD.md.
 #   WITNESS=0|1 (--aa) : témoin A/A, B figé smb:_candidates/gta/witness-1950.dll
 #                md5 078a9bb5926204a7d0c6e8a62d18beab (63 578 112 o), ordre BA/ABA
-#   WALK_SCHED='ly-@0.20:62'  OUT=/root/Dev/ps3/xbox-proof/fair-session[-tag]
+#   WALK_SCHED='ly-@0.20:25'  OUT=/root/Dev/ps3/xbox-proof/fair-session[-tag]
 #   METRICS_PY (défaut : /root/Dev/ps3/xbox-proof/scripts/xbox-metrics.py)
 #   CROSSCHECK_PY (défaut : xbox-proof/scripts/xbox_ab_crosscheck.py, à côté
 #                de ce script sinon ; absent ⇒ crosscheck sauté avec alarme)
@@ -130,7 +137,7 @@
 #   AUMID=local.privategrove.unif_6w2t429x7kbpe!App
 #   SMB_AUTH (défaut : /root/.config/xbox-smb-rw.auth en direct à smbclient -A)
 # Sorties : $OUT/{session.log,prev-md5.txt,verdict.json,verdict.md,aa-noise.json,
-#               A1|B1|B2|A2/{ps3base.log,t0.png,t30.png,t60.png,share-md5.txt,nav.log,precreate-extract.txt,fair-extract.txt}}
+#               A1|B1|B2|A2/{ps3base.log,t0.png,t20.png,share-md5.txt,nav.log,precreate-extract.txt,fair-extract.txt}}
 # Codes retour : 0 session ok + verdict adopte/neutre/rejete ;
 #   1 abort en cours (restauration tentée par le trap) ;
 #   2 pré-contrôle refusé (rien touché, aucun contact si --dry-run) ;
@@ -233,14 +240,36 @@ FAIR_MAX_AA="${FAIR_MAX_AA:-2}"      # écart A1 vs A2 max (%) après --require-
 FAIR_VPAD_FILE="${FAIR_VPAD_FILE:-}" # vpad.txt figé local ; vide = WALK_SCHED
 FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
 AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
-WALK_SCHED="${WALK_SCHED:-ly-@0.20:62}"   # trajet par défaut (mêmes entrées, mêmes timings)
+WALK_SCHED="${WALK_SCHED:-ly-@0.20:25}"   # trajet par défaut 25 s (fenêtre [t_inj+5,20 ; t_inj+25,20] = 20 s, DETERMINISTIC-WINDOW 5a661b8e)
+# ---- garde-charge en début de manche (docs/perf/CHARGE-GUARD.md) --------------
+# Dès ~10 s de fenêtre, draws/image (frames.bin si sonde, sinon log
+# `game clear` Δdraws/ΔN — même calcul que xbox-regime-check.py --pre) est
+# comparé à la bande attendue : CHARGE_BAND (centre, défaut 999 = BAS ;
+# 1154/1150 = HAUT ; BAS/HAUT acceptés) ± CHARGE_BAND_PCT % (défaut 10,
+# cohérent DETERMINISTIC-WINDOW spread ≤10 % sur [0,20) ; régime-check.py
+# utilise ±5 % en classification, la garde de session est ±10 %). Hors
+# bande ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée » puis die() : abort
+# propre (trap EXIT ⇒ arrêt Grove, restauration c36ba73b prouvée, ligne
+# free rendue) sans consommer le budget restant. CHARGE_GUARD=0 désactive
+# (jamais en session opérateur sans motif journalisé).
+CHARGE_BAND="${CHARGE_BAND:-999}"
+CHARGE_BAND_PCT="${CHARGE_BAND_PCT:-10}"
+CHARGE_GUARD="${CHARGE_GUARD:-1}"
+case "$CHARGE_BAND" in BAS) CHARGE_BAND=999 ;; HAUT) CHARGE_BAND=1154 ;; esac
+case "$CHARGE_BAND" in ''|*[!0-9.]*)
+    echo "CHARGE_BAND invalide: '$CHARGE_BAND' (999/1000/1150/1154 ou BAS/HAUT attendu)" >&2; exit 2 ;;
+esac
+case "$CHARGE_BAND_PCT" in ''|*[!0-9.]*)
+    echo "CHARGE_BAND_PCT invalide: '$CHARGE_BAND_PCT' (PCT > 0 attendu)" >&2; exit 2 ;;
+esac
+case "$CHARGE_GUARD" in 0|1) ;; *) echo "CHARGE_GUARD invalide: '$CHARGE_GUARD' (0 ou 1 attendu)" >&2; exit 2 ;; esac
 WALK_SCHED_FIXE="${WALK_SCHED_FIXE:-0}"    # 1 = caméra fixe, aucune entrée de marche (complément)
 NAV_SECONDS="${NAV_SECONDS:-120}"          # plafond nav/manche (mesuré 91–104 s)
 NAV_STEP_SLEEP="${NAV_STEP_SLEEP:-12}"       # pause par étape nav (test : 0)
 # Mode fixe (WALK_SCHED_FIXE=1) : caméra fixe, AUCUNE entrée de marche :
 # le vpad.txt déposé en manche de mesure est VIDE (aucune entrée du
-# tout), complément du trajet ly-@0.20:62 pour isoler la charge. Sans
-# ligne « vpad file: ly- », les extracteurs ancrent la fenêtre de 57 s
+# tout), complément du trajet ly-@0.20:25 pour isoler la charge. Sans
+# ligne « vpad file: ly- », les extracteurs ancrent la fenêtre de 20 s
 # sur le fichier $rdir/fixe-anchor.txt (horodatage du dépôt, +5,20 s).
 case "$WALK_SCHED_FIXE" in
     0|1) ;;
@@ -609,11 +638,11 @@ if [ "$DRY_RUN" = 1 ]; then
     else
         echo "  B doit être construit DEPUIS 76ae9448 + uniquement le levier precreate (pas de base76/vtxcache)"
     fi
-    echo "  portail=$BASE paquet=$PFN partage=$SHARE/$SHARE_DIR budget=${BUDGET}s nav=${NAV_SECONDS}s marche='${WALK_SCHED_EFFECTIF:-$WALK_SCHED}' 60s$([ "$WALK_SCHED_FIXE" = 1 ] && echo " (FIXE: caméra fixe, aucune entrée)")"
+    echo "  portail=$BASE paquet=$PFN partage=$SHARE/$SHARE_DIR budget=${BUDGET}s nav=${NAV_SECONDS}s marche='${WALK_SCHED_EFFECTIF:-$WALK_SCHED}' 20s$([ "$WALK_SCHED_FIXE" = 1 ] && echo " (FIXE: caméra fixe, aucune entrée)")"
     echo "  sortie : $OUT/{A1,B1,B2,A2}/ (/A,/B aussi en AB/BA, /A1,/B,/A2 en ABA) verdict compteurs : shader dumped / SLOWCREATE / pipelines (created) / histogramme <33,4|33,4-50|≥50 ms / max frame"
     [ "$WITNESS" = 1 ] && echo "  TEMOIN A/A : |Δfps| >= 2 % => biais d'ordre (tous les verdicts BA a refaire en ABA/ABBA); < 2 % => pas de biais mesurable"
-    echo "  EQUITE : même départ (sauvegarde ${FAIR_SAVE_DIR:-navigation+vpad figé}), même fenêtre 60 s"
-    echo "           (t_inj+5,20→t_inj+62,20) ; alerte si draws/flip >${FAIR_MAX_DPF} % (contrôle, jamais invalide), rejet si fenêtre >${FAIR_MAX_WIN} %,"
+    echo "  EQUITE : même départ (sauvegarde ${FAIR_SAVE_DIR:-navigation+vpad figé}), même fenêtre 20 s"
+    echo "           (t_inj+5,20→t_inj+25,20) ; alerte si draws/flip >${FAIR_MAX_DPF} % (contrôle, jamais invalide), rejet si fenêtre >${FAIR_MAX_WIN} %,"
     echo "           DEVICE LOST/crash, A1 vs A2 >${FAIR_MAX_AA} % ; --require-aa = $([ "$REQUIRE_AA" = 1 ] && echo oui || echo non)"
     case "${FAIR_MATCH_DRAWS}" in
         0|0.0) echo "  MATCH-DRAWS: désactivé (FAIR_MATCH_DRAWS=${FAIR_MATCH_DRAWS}) — verdict fps = métriques brutes, aucun crosscheck" ;;
@@ -624,6 +653,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
     echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
     [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "               MODE A/A (même build-id autorisé) — variance de boot : build-id identiques acceptés (avec journal explicite)," || echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
+    echo "  CHARGE : garde-charge dès ~10 s, centre CHARGE_BAND=$CHARGE_BAND ±${CHARGE_BAND_PCT} % (CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée », abort propre (restauration c36ba73b + free, budget rendu) — docs/perf/CHARGE-GUARD.md"
     echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
     echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
@@ -730,7 +760,7 @@ del_file() { # $1=nom distant : supprime un fichier de LocalState (nettoyage sen
         --data-urlencode 'path=\LocalState' \
         --data-urlencode "filename=$1" -o /dev/null -w "delete $1 http %{http_code}\n" || true
 }
-shoot() { # $1=dossier de manche $2=nom (t0|t30|t60)
+shoot() { # $1=dossier de manche $2=nom (t0|t20)
     local f="$1/$2.png" code
     for _ in 1 2 3; do
         code=$(curl -sS -k --connect-timeout 10 --max-time 40 -o "$f" -w '%{http_code}' "$BASE/ext/screenshot") || code=000
@@ -989,9 +1019,9 @@ get_file_sc() { # $1=nom sous LocalState\shader_cache $2=dest [timeout]
 }
 # ---- extraction compteurs precreate (preuve par manche, §4) ---------------------
 # Écrit $1/precreate-extract.txt : fenêtre marche = dernière injection ly-
-# (t_inj+5,20 → t_inj+62,20, même fenêtre que xbox-metrics.py) ; mode fixe
+# (t_inj+5,20 → t_inj+25,20, 20 s DETERMINISTIC-WINDOW) ; mode fixe
 # (WALK_SCHED_FIXE=1, vpad vide, pas de marqueur ly-) : fenêtre ancrée sur
-# $rdir/fixe-anchor.txt (horodatage du dépôt +5,20 → +62,20), sinon repli
+# $rdir/fixe-anchor.txt (horodatage du dépôt +5,20 → +25,20), sinon repli
 # sur le span des flips ; compteurs sur TOUT le log ET sur la fenêtre ;
 # série `pipelines (created)` ; histogramme des intervalles flip
 # <33,4 / 33,4–50 / ≥50 ms + max frame (worst/slowframe).
@@ -1008,7 +1038,7 @@ def t_of(l):
 inj = [t_of(l) for l in lines if "vpad file: ly-" in l]
 inj = [t for t in inj if t is not None]
 if inj:
-    start, end = inj[-1] + 5.20, inj[-1] + 62.20
+    start, end = inj[-1] + 5.20, inj[-1] + 25.20
 else:  # mode fixe : ancre dépôt, sinon span des flips
     start = end = None
     try:
@@ -1018,9 +1048,9 @@ else:  # mode fixe : ancre dépôt, sinon span des flips
     flip_ts = [t_of(l) for l in lines if re.search(r"\brsx:\s*flip\s+\d+\b", l, re.I) and t_of(l) is not None]
     # les timestamps du log sont relatifs au démarrage du processus, pas
     # à l'horloge murale : l'ancre murale ne sert qu'à repérer le dépôt ;
-    # la fenêtre fixe couvre le span des flips (57 s comme le trajet).
+    # la fenêtre fixe couvre le span des flips (20 s comme le trajet).
     if flip_ts:
-        start, end = flip_ts[0] + 5.20, flip_ts[0] + 62.20
+        start, end = flip_ts[0] + 5.20, flip_ts[0] + 25.20
 def inwin(l):
     t = t_of(l)
     return t is not None and start is not None and start <= t <= end
@@ -1153,7 +1183,7 @@ PY
     cat "$out" | tee -a "$LOG"
 }
 # ---- extraction équité (preuve par manche, FAIR-SESSION-PROTOCOL.md) ----------
-# draws/flip de la fenêtre marche (t_inj+5,20 → t_inj+62,20) : delta des
+# draws/flip de la fenêtre marche (t_inj+5,20 → t_inj+25,20) : delta des
 # compteurs `counters: draws … frame F` (source cumulative, pas la somme),
 # repli `drawprof2 (per draw, N draws)` si les compteurs sont absents ;
 # flips = delta du compteur `rsx: flip` sur la même fenêtre. slowframes =
@@ -1171,10 +1201,10 @@ def t_of(l):
 inj = [t_of(l) for l in lines if "vpad file: ly-" in l]
 inj = [t for t in inj if t is not None]
 if inj:
-    start, end = inj[-1] + 5.20, inj[-1] + 62.20
+    start, end = inj[-1] + 5.20, inj[-1] + 25.20
 else:  # mode fixe : span des flips (ancre dépôt murale non comparable, cf. precreate)
     flip_ts = [t_of(l) for l in lines if re.search(r"\brsx:\s*flip\s+\d+\b", l, re.I) and t_of(l) is not None]
-    start, end = (flip_ts[0] + 5.20, flip_ts[0] + 62.20) if flip_ts else (None, None)
+    start, end = (flip_ts[0] + 5.20, flip_ts[0] + 25.20) if flip_ts else (None, None)
 def inwin(l):
     t = t_of(l)
     return t is not None and start is not None and start <= t <= end
@@ -1245,6 +1275,106 @@ with open(out, "w") as f:
 PY
     say "extraction fair $label -> $out"
     cat "$out" | tee -a "$LOG"
+}
+# ---- garde-charge : rejet propre dès ~10 s (docs/perf/CHARGE-GUARD.md) --------
+# _charge_guard_eval RDIR LOG CENTRE PCT :
+#   calcule draws/image sur la fenêtre disponible (frames.bin GFRM1 si
+#   présent — champ draws index 13, même parse que xbox-regime-check.py —
+#   sinon log `game clear` Δdraws/ΔN), fenêtre ly- [t_inj+5,20 ; …] ;
+#   échoue (return 1, sans rejet) si <10 s exploitables ou source absente
+#   (la manche continue : pas de preuve ≠ charge mauvaise) ;
+#   sinon imprime « x<TAB>ecart_pct<TAB>d_source » et return 0 si dans
+#   ±PCT % du centre, 2 si hors bande. Aucun contact console/SMB.
+_charge_guard_eval() {
+    python3 - "$1" "$2" "$3" "$4" <<'PY'
+import math, os, re, struct, sys
+rdir, logp, centre, pct = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+REC = struct.Struct("<d12f6I")  # GFRM1 : t, gap, …, draws@13 (cf. xbox-regime-check.py)
+GVBS_REC = struct.Struct("<4q3q2Q2I")
+RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
+RE_LY = re.compile(r"vpad file:\s*ly-\s*at\s+([0-9]+(?:\.[0-9]+)?)s\s*for\s+([0-9]+(?:\.[0-9]+)?)s")
+RE_CLEAR = re.compile(r"game clear #(\d+).*\(draws\s+(\d+)\)")
+lys, clears, recs, src = [], [], [], None
+if not os.path.isfile(logp):
+    sys.exit(1)
+for line in open(logp, encoding="utf-8", errors="replace"):
+    m = RE_TS.match(line)
+    if not m: continue
+    t = float(m.group(1))
+    ml = RE_LY.search(line)
+    if ml: lys.append((t, float(ml.group(1)), float(ml.group(2))))
+    mc = RE_CLEAR.search(line)
+    if mc: clears.append((t, int(mc.group(1)), int(mc.group(2))))
+bp = os.path.join(rdir, "frames.bin")
+if os.path.isfile(bp) and os.path.getsize(bp) > 88:
+    try:
+        data = open(bp, "rb").read()
+        if data[:5] == b"GFRM1":
+            body = data[8:]
+            nblocks = len(body) // REC.size
+            blocks = [body[i * REC.size:(i + 1) * REC.size] for i in range(nblocks)]
+            paired = False
+            if nblocks >= 2:  # GVBS1 apparié (même détection que xbox-regime-check.py)
+                ok, cand = True, []
+                for i in range(0, nblocks - 1, 2):
+                    v = GVBS_REC.unpack(blocks[i + 1])
+                    if v[0] <= 0 or (v[3] != -1 and v[3] < v[0]) or v[7] > 10000:
+                        ok = False; break
+                    cand.append(v[8])
+                if ok and cand and all(cand[i] <= cand[i + 1] for i in range(len(cand) - 1)):
+                    paired = True
+            for blk in (blocks[0::2] if paired else blocks):
+                row = REC.unpack(blk)
+                if math.isfinite(row[0]) and row[0] >= 0:
+                    recs.append((float(row[0]), float(row[13])))
+            if recs: src = "frames.bin"
+    except Exception:
+        recs = []
+if not recs:
+    clears.sort()
+    for (t0, n0, d0), (t1, n1, d1) in zip(clears, clears[1:]):
+        if n1 > n0 and d1 >= d0:
+            recs.append((t1, (d1 - d0) / float(n1 - n0)))
+    if recs: src = "log (game clear)"
+if not recs or src is None or centre <= 0:
+    sys.exit(1)
+if lys:
+    lys.sort(); t_line, at_s, for_s = lys[-1]
+    lo, hi = t_line + at_s + 5.0, t_line + at_s + for_s
+else:
+    lo, hi = recs[0][0], recs[-1][0]
+inwin = [(t, d) for t, d in recs if lo <= t <= hi]
+vals = [d for t, d in inwin if d > 0]
+span = (max(t for t, d in inwin) - lo) if inwin else 0.0
+# log `game clear` : ~1 intervalle / 1,6 s ⇒ ~6 points pour 10 s (seuil 3) ;
+# frames.bin : ~30 images/s ⇒ ~300 points (seuil 30). <10 s ⇒ pas de rejet.
+need = 30 if src == "frames.bin" else 3
+if len(vals) < need or span < 10.0:
+    sys.exit(1)
+x = sum(vals) / len(vals)
+ec = (x - centre) / centre * 100.0
+print("%.1f\t%+.1f\t%s" % (x, ec, src))
+sys.exit(0 if abs(ec) <= pct else 2)
+PY
+}
+# charge_guard_check RDIR LOG LABEL : hors bande ⇒ journal explicite puis
+# die() (abort propre : trap EXIT restaure c36ba73b + ligne free, budget
+# rendu immédiatement, la manche n'attend pas la fin de la fenêtre).
+charge_guard_check() {
+    local rdir="$1" log="$2" lab="$3" out x ec src guard_rc=0
+    [ "$CHARGE_GUARD" = 1 ] || { say "garde-charge désactivée (CHARGE_GUARD=0) manche $lab : aucun contrôle à ~10 s"; return 0; }
+    out=$(_charge_guard_eval "$rdir" "$log" "$CHARGE_BAND" "$CHARGE_BAND_PCT") && guard_rc=0 || guard_rc=$?
+    if [ "$guard_rc" = 1 ]; then
+        say "garde-charge manche $lab : <10 s exploitables ou source absente (frames.bin/log) — pas de rejet (pas de preuve ≠ hors bande)"
+        return 0
+    fi
+    x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2); src=$(printf '%s' "$out" | cut -f3)
+    if [ "$guard_rc" = 2 ]; then
+        printf 'CHARGE HORS BANDE (%s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_BAND" "$CHARGE_BAND_PCT" "$src" | tee -a "$LOG"
+        printf 'CHARGE HORS BANDE (%s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_BAND" "$CHARGE_BAND_PCT" "$src" > "$rdir/charge-reject.txt"
+        die "CHARGE HORS BANDE ($x,$ec%) — manche rejetée (manche $lab forme non comparable, garde-charge ~10 s)"
+    fi
+    say "garde-charge manche $lab OK : draws/image=$x (${ec}%, source $src, centre $CHARGE_BAND ±${CHARGE_BAND_PCT}%)"
 }
 t_inj_of() { # $1=log -> horodatage de la dernière injection ly- (info, fenêtre du protocole)
     python3 - "$1" <<'PY'
@@ -1526,9 +1656,10 @@ run_round() {
     [ "$WORLD" = "yes" ] || die "monde non atteint manche $label (draws<=1M ou flips<=2000)"
     check_build_id "$label" "$expect" "$seen_id" || die "build-id attendu jamais journalisé manche $label (vu: '${seen_id:-rien}', attendu: '${expect:-TOUT-SAUF-UNVERSIONED}') — manche invalide"
 
-    # marche mesurée : vpad redéposé et relu, captures t0/t30/t60.
-    # Mode fixe : dépôt VIDE (aucune entrée, caméra fixe) ; l'ancre de
-    # fenêtre est alors l'horodatage du dépôt dans $rdir/fixe-anchor.txt.
+    # marche mesurée 20 s [t_inj+5,20 ; t_inj+25,20] : vpad redéposé et
+    # relu, capture t0, garde-charge à ~10 s (rejet propre si hors bande),
+    # capture t20, puis logs. Mode fixe : dépôt VIDE (aucune entrée) ;
+    # ancre de fenêtre $rdir/fixe-anchor.txt.
     printf '%s' "${WALK_SCHED_EFFECTIF:-}" > "$rdir/vpad.txt"
     seed "$rdir/vpad.txt" vpad.txt "${WALK_SCHED_EFFECTIF:-}" || die "vpad de marche manche $label non relu"
     if [ "$WALK_SCHED_FIXE" = 1 ]; then
@@ -1537,8 +1668,19 @@ run_round() {
     fi
     sleep 1
     shoot "$rdir" t0 || say "WARNING capture t0 manche $label manquante"
-    sleep 30; shoot "$rdir" t30 || say "WARNING capture t30 manche $label manquante"
-    sleep 30; shoot "$rdir" t60 || say "WARNING capture t60 manche $label manquante"
+    # garde-charge à ~10 s : lecture tolérante du log/bin partiel en cours
+    # (frames.bin sonde si --probe, sinon log `game clear`) ; hors bande
+    # ⇒ die() immédiat (trap EXIT : arrêt, restauration c36ba73b prouvée,
+    # ligne free — budget rendu plutôt qu'attendre la fin de fenêtre).
+    sleep 9
+    get_file ps3base.log "$rdir/charge-guard.log" 60
+    if [ "$FRAMES_HIST_PROBE" = 1 ]; then
+        rm -f "$rdir/frames.bin.partial"
+        get_session_file frames.bin "$rdir/frames.bin.partial" 60 || true
+        [ -s "$rdir/frames.bin.partial" ] && cp "$rdir/frames.bin.partial" "$rdir/frames.bin" 2>/dev/null || true
+    fi
+    charge_guard_check "$rdir" "$rdir/charge-guard.log" "$label"
+    sleep 10; shoot "$rdir" t20 || say "WARNING capture t20 manche $label manquante"
 
     # journaux : ps3base.log requis ; frameprof.csv/critpath.bin interdits (DLL prod)
     get_file ps3base.log "$rdir/ps3base.log"
