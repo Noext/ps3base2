@@ -2,7 +2,8 @@
 # Tests synthétiques de xbox-jalon-check.sh — aucune console, aucun run.
 # Fabrique des sessions A/B (frames.bin GFRM1[/GVBS1] + ps3base.log ly-)
 # fenêtre 20 s couverte, n=400/manche : bonne (% ≥3 vb ≈ 4 %, apparié et
-# ajusté), mauvaise (≈ 60 %), tronquée (fenêtre KO), source estimée (gap).
+# ajusté), moyenne (≈ 12 % : ≤ 20 % par défaut, > 5 % si --seuil-pct-ge3 5),
+# mauvaise (≈ 60 %), tronquée (fenêtre KO), source estimée (gap).
 # Vérifie tableau + verdicts + codes retour + --json.
 set -uo pipefail
 export LC_ALL=C
@@ -46,6 +47,14 @@ def vb_bad(i):
     return 2
 
 
+def vb_mid(i):
+    if i % 100 == 0:
+        return 4
+    if i % 9 == 0:
+        return 3
+    return 2
+
+
 def write_leg(root, name, kind, mode="log", truncated=False):
     leg = os.path.join(root, name)
     os.makedirs(leg, exist_ok=True)
@@ -55,7 +64,8 @@ def write_leg(root, name, kind, mode="log", truncated=False):
     lines = ["I   %.6f [ 100] input: vpad file: ly- at 0.20s for 62.00s" % LY_T]
     for i in range(n):
         t = LY_T + 5.2 + span * i / (n - 1)
-        nb = vb_clean(i) if kind == "clean" else vb_bad(i)
+        nb = vb_clean(i) if kind == "clean" else (
+            vb_mid(i) if kind == "mid" else vb_bad(i))
         draws = 1100 + ((i % 5) - 2) * 10
         gap = nb * VB_MS
         out += GFRM.pack(float(t), float(gap), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
@@ -84,6 +94,7 @@ def sess(name, ka, kb, mode="log", trunc_a=False):
 
 sess("bonne1", "clean", "clean")
 sess("bonne2", "clean", "clean")
+sess("moyenne", "clean", "mid")
 sess("mauvaise", "clean", "bad")
 sess("tronquee", "clean", "clean", trunc_a=True)
 sess("gap", "clean", "clean", mode="gap")
@@ -158,6 +169,19 @@ has x "Traceback"; [ $? -ne 0 ]; check "usage sans traceback" $? ""
 # 8. session absente -> rc=2
 run "" "$TMPD/bonne1" "$TMPD/absente"; rc=$?
 { [ $rc -eq 2 ]; }; check "session absente rc=2" $? "$(tailof x)"
+
+# 9. seuil par défaut 20 % : moyenne (≈12 %) + bonne (≈4 %) -> JALON ATTEINT rc=0
+#    (à l'ancien seuil 5 %, la moyenne échouerait -> À CONFIRMER : discriminant)
+run "" "$TMPD/bonne1" "$TMPD/moyenne"; rc=$?
+{ [ $rc -eq 0 ]; }; check "seuil 20% bonne+moyenne rc=0" $? "$(tailof x)"
+has x "JALON ATTEINT"; check "seuil 20% bonne+moyenne verdict" $? "$(tailof x)"
+has x "≤ 20 %"; check "seuil 20% affiche" $? ""
+
+# 10. --seuil-pct-ge3 5 : moyenne (>5 %) -> NON ATTEINT rc=1 (à seuil 5, rien ne passe)
+run "" "$TMPD/moyenne" "$TMPD/moyenne" --seuil-pct-ge3 5; rc=$?
+{ [ $rc -eq 1 ]; }; check "seuil 5% moyenne+moyenne rc=1" $? "$(tailof x)"
+has x "NON ATTEINT"; check "seuil 5% moyenne+moyenne verdict" $? "$(tailof x)"
+has x "≤ 5 %"; check "seuil 5% affiche" $? ""
 
 echo "$CASES cas, $FAILS échec(s)"
 [ "$FAILS" -eq 0 ]

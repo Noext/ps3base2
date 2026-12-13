@@ -1,6 +1,6 @@
 # Arbitrage performance
 
-Objectif : 30 images par seconde stables, au plus 5 % d'images trop lentes. Manque à combler : 11,6 ms par image, à charge fixe.
+Objectif (cible officielle révisée par Maxime le 13/12, matin) : **30 images par seconde stables, au plus 20 % d'images trop lentes** (`% ≥3 vb ≤ 20 %` à charge appariée, sur 2 sessions valides, **sans aucun changement d'image**). L'ancien jalon « ≤5 % » (11,6 ms/img à charge fixe) est **abandonné et hors périmètre** ; `smallcull` et tout retrait de draws sont **exclus** ; `frustumcull` est **reporté** (inutile pour cette cible).
 
 **La leçon des chiffres.** Baisser le coût du dessin ne comble pas le manque. `mirror-lite` enlève 4,29 ms de dessin, mais 1,95 ms d'image seulement. Pour le jalon, il faudrait environ 25 ms de dessin enlevé — plus que le dessin moyen (23,5 ms). Cette voie est close à elle seule.
 
@@ -8,13 +8,9 @@ Objectif : 30 images par seconde stables, au plus 5 % d'images trop lentes. Manq
 
 **Où sont les images lentes ?** 61 % attendent l'affichage (attente médiane 39,1 ms), 39 % travaillent trop. 84 % sont des pics isolés, sans dérive. Le démarrage ne coûte presque rien.
 
-## Options
+## Décision (13/12, matin — Maxime)
 
-1. **Attaquer l'affichage et les pics isolés.** Piste nouvelle : espoir réel, non prouvé. Image inchangée si ça marche.
-2. **Retirer des éléments visibles.** Gain plausible, écart visuel à assumer et à valider.
-3. **Réviser la cible** : part d'images lentes tolérée ou rythme visé.
+Cible révisée appliquée : `% ≥3 vb ≤ 20 %` apparié/ajusté @1000, 2 sessions valides, image identique (`JALON-CRITERIA.md`). Plus d'option « retrait visuel » : `smallcull` et tout retrait de draws sont **exclus**, `frustumcull` est **reporté**. L'ancien objectif ≤5 % est abandonné.
 
-Les micro-optimisations du seul coût de dessin ne mènent plus au jalon.
-
-- [ ] Choisir la piste : affichage/pics, retrait visible, ou cible révisée
+- [ ] Verrouiller la cible révisée : session propre `mirror-lite`, 2 sessions valides
 - [ ] Garder `mirror-lite` (prouvé) dans tous les cas ; `pipecache` livrable sans risque mais 0 ms compté au budget (à refaire)

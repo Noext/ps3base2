@@ -1,5 +1,7 @@
 # TARGET-OPTIONS — cible de rechange (analyse, aucun run)
 
+**Décision de Maxime (13/12, matin) : la cible officielle devient `% ≥3 vb ≤ 20 %` à charge appariée, sur 2 sessions valides, sans aucun changement d'image. Le jalon « ≤5 % » est abandonné (hors périmètre) ; `smallcull` et tout retrait de draws sont exclus ; `frustumcull` est reporté (inutile pour cette cible). Plus d'option « retrait visuel ».** (Critères : `JALON-CRITERIA.md`.)
+
 Recalculé sur `frames.bin` GFRM1 (fenêtre marche `ly-`, vb estimé, apparié
 ±10 % draws). `pipecache` et `mirror-lite` ne sont jamais mesurés ensemble ;
 seul `mirror-lite` est prouvé (`PIPECACHE-REVISED` : `pipecache` à refaire).
@@ -16,13 +18,13 @@ inchangés. ≤5 % exige 11,6 ms de gap @1000 : coût seul clos.
 | Cible | Joueur | Acquis ? | En plus |
 |---|---|---|---|
 | (a) 0 >50 ms / 2×60 s | Plus de gros à-coups | Non : 70–230/min | Présentation/variance ; queue 62–539 ms |
-| (b) ≥3 vb ≤20 % @1000 | 4/5 images ≥30 fps | **Oui déjà** (12,7 %) | Verrouiller 2×60 s |
+| (b) ≥3 vb ≤20 % @1000 | 4/5 images ≥30 fps | **Cible officielle (décidée 13/12, matin)** ; déjà tenue (12,7 %) | Verrouiller 2 sessions valides, image identique |
 | (c) 95 % ≤33,4 ms, ≤1 spike/min | Quasi-30 fps partout | Non : 5–19 % ≤33,4 ms | (a) + ~20 ms : visuel/refonte |
 
 (b) déjà atteinte : la vendre comme nouvelle serait trompeur.
 
-**À soumettre à Maxime** : « ≥3 vb ≤20 % @1000 draws/image (IC95 inclus),
-deux sessions 2×60 s marche+conduite, ≥300 images/manche,
-`DEVICE_LOST=0`, pixel identique. Le ≤5 % est abandonné (11,6 ms requis
+**Décidé (Maxime, 13/12 matin) :** « ≥3 vb ≤20 % @1000 draws/image (IC95 inclus),
+deux sessions valides 2×60 s marche+conduite, ≥300 images/manche,
+`DEVICE_LOST=0`, image identique (aucun levier visuel). Le ≤5 % est abandonné (11,6 ms requis
 vs −1,95 ms prouvé, `mirror-lite` seul ; −2,5 à −4 ms comptaient `pipecache`, non acquis). Cible déjà tenue par `mirror-lite` seul
-(12,7 % apparié), soumise pour verrouillage. »
+(12,7 % apparié) ; reste le verrouillage sur 2 sessions. »

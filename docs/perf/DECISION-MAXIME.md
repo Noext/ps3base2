@@ -5,10 +5,8 @@ Cible : 11,6 ms de gap. Coût-seul clos (`GAP-VS-DRAW`) : `mirror-lite` −4,29 
 | Option | Joueur voit | Gain estimé | Coût | Prouvé / estimé / risque |
 |---|---|---|---|---|
 | (a) Présentation : `presentq3`, `slowdraw2`, cache pics | Rien | Fort si `flip_wait` −1 tick (16,7 ms) ; sinon nul | 2–4 créneaux | Prouvé : 61 % attente. Estimé : −1 tick. Risque : nul possible. |
-| (b) `smallcull` 16 vertices | −19–21 % draws, écran plus pauvre | ≈2,5 ms/img ; ≥3 vb −25 à −31 pts (modèle) | 1 créneau + accord | Estimé, non mesuré. Risque : écart visuel livré. |
-| (c) Multi-thread | Rien / lag possible | 1–3 ms, lag 0–7 ms | Gros chantier | Estimé. Risque : < 11,6 ms, insuffisant seul. |
-| (d) Réviser la cible | Rien | 0 réel | 0 | « 0 image ≥50 ms » ou « ≥3 vb ≤20 % » atteignable. Risque : jalon abandonné. |
+| (b) `smallcull` 16 vertices | −19–21 % draws, écran plus pauvre | ≈2,5 ms/img ; ≥3 vb −25 à −31 pts (modèle) | 1 créneau + accord | **Exclu** (décision 13/12, matin) : retrait de draws interdit, image inchangée exigée. |
+| (c) Multi-thread | Rien / lag possible | 1–3 ms, lag 0–7 ms | Gros chantier | Hors périmètre de la cible révisée ; `< 11,6 ms`, insuffisant seul pour l'ancien ≤5 %. |
+| (d) Réviser la cible | Rien | 0 réel | 0 | **Décidé le 13/12 (matin)** : `% ≥3 vb ≤20 %` apparié, 2 sessions valides, image identique. |
 
-**Recommandation.** Livrer `mirror-lite` (seul prouvé) ; `pipecache` peut suivre sans risque mais 0 ms compté au budget (à refaire). Tenter (a) 2 créneaux (critère : Δgap apparié). Si nul, basculer sur (b) avec accord ; sinon (d).
-
-**Question pour Maxime :** autorises-tu (b) si (a) échoue après 2 créneaux, ou préfères-tu (d) réviser la cible ?
+**Décision prise (Maxime, 13/12 matin) :** la cible officielle devient `% ≥3 vb ≤ 20 %` à charge appariée, sur **2 sessions valides**, **sans aucun changement d'image**. Le jalon « ≤5 % » est abandonné (hors périmètre). `smallcull` et tout retrait de draws sont **exclus**. `frustumcull` est **reporté** (inutile pour cette cible). Reste à verrouiller par la session propre `mirror-lite` sur 2 sessions (critères : `JALON-CRITERIA.md`).
