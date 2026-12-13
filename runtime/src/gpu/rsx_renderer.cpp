@@ -3501,6 +3501,66 @@ bool draw() {
     if (vmin > vmax || vmax - vmin > (1u << 20)) return skip(__LINE__);
     uint32_t vcount = vmax - vmin + 1;
 
+    /* LOD cull prototype (perf/lodcull from 76ae9448): skip the whole draw
+     * when its vertex span is under PS3BASE_LODCULL_MIN_VERTS, BEFORE any
+     * texture bind / vertex decode / pipeline lookup, so a culled draw costs
+     * one counter pair and nothing else. Off by default (threshold 0 =
+     * historical exact behaviour, including the counters below staying
+     * untouched). PS3BASE_LODCULL=0 is the kill-switch even when a
+     * threshold is set. Thresholds to test: 16/32/64/128.
+     * Guardrail: never cull a draw that writes to the main target with a
+     * non-trivial blend state (blend enabled with factors other than
+     * ONE/ZERO on either channel, a non-ADD equation, or logic op on):
+     * those are the transparent/UI/composite draws whose loss is visible
+     * out of proportion to their vertex count. A color-only depth prepass
+     * (write mask 0) is likewise never culled: it writes no colour but
+     * feeds later draws through depth/stencil. */
+    {
+        static const uint32_t lodcull_verts = [] {
+            const char* e = std::getenv("PS3BASE_LODCULL_MIN_VERTS");
+            if (!e || !*e) return 0u;
+            const long v = std::strtol(e, nullptr, 10);
+            return v > 0 ? uint32_t(v) : 0u;
+        }();
+        static const bool lodcull_off = [] {
+            const char* e = std::getenv("PS3BASE_LODCULL");
+            return e && std::strcmp(e, "0") == 0;
+        }();
+        if (lodcull_verts && !lodcull_off && vcount < lodcull_verts) {
+            const bool blend_trivial =
+                !R(BLEND_ENABLE) && !(R(BLEND_ENABLE_MRT) & 0xE) && !R(LOGIC_OP_ENABLE) &&
+                (R(BLEND_SFACTOR) & 0xFFFF) == 0 && (R(BLEND_DFACTOR) & 0xFFFF) == 0 &&
+                (R(BLEND_SFACTOR) >> 16) == 0 && (R(BLEND_DFACTOR) >> 16) == 0 &&
+                (R(BLEND_EQUATION) & 0xFFFF) == 0 && (R(BLEND_EQUATION) >> 16) == 0;
+            const bool protected_main = !colors.empty() && colors[0] && colors[0]->main;
+            const bool color_only = (color_write_mask(0) != 0);
+            static std::atomic<uint64_t> lc_skipped{0}, lc_kept{0}, lc_guarded{0}, lc_window{0};
+            const uint64_t n = lc_window.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (blend_trivial && color_only && !protected_main) {
+                lc_skipped.fetch_add(1, std::memory_order_relaxed);
+                if ((n % 1000) == 0) {
+                    const uint64_t sk = lc_skipped.exchange(0, std::memory_order_relaxed);
+                    const uint64_t kp = lc_kept.exchange(0, std::memory_order_relaxed);
+                    const uint64_t gd = lc_guarded.exchange(0, std::memory_order_relaxed);
+                    LOG_INFO("lodcull", "lodcull: skipped=%llu kept=%llu threshold=%u guarded=%llu",
+                             (unsigned long long)sk, (unsigned long long)kp,
+                             unsigned(lodcull_verts), (unsigned long long)gd);
+                }
+                return skip(__LINE__);
+            }
+            lc_kept.fetch_add(1, std::memory_order_relaxed);
+            lc_guarded.fetch_add(1, std::memory_order_relaxed);
+            if ((n % 1000) == 0) {
+                const uint64_t sk = lc_skipped.exchange(0, std::memory_order_relaxed);
+                const uint64_t kp = lc_kept.exchange(0, std::memory_order_relaxed);
+                const uint64_t gd = lc_guarded.exchange(0, std::memory_order_relaxed);
+                LOG_INFO("lodcull", "lodcull: skipped=%llu kept=%llu threshold=%u guarded=%llu",
+                         (unsigned long long)sk, (unsigned long long)kp,
+                         unsigned(lodcull_verts), (unsigned long long)gd);
+            }
+        }
+    }
+
     uint32_t sx = R(SCISSOR_HORIZONTAL) & 0xFFFF, sw = R(SCISSOR_HORIZONTAL) >> 16;
     uint32_t sy = R(SCISSOR_VERTICAL) & 0xFFFF, sh = R(SCISSOR_VERTICAL) >> 16;
     uint32_t x0 = std::min(sx, w), y0 = std::min(sy, h), x1 = std::min(sx + sw, w), y1 = std::min(sy + sh, h);
