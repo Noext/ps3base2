@@ -21,7 +21,7 @@ trap cleanup_tmp EXIT
 
 FAILS=0; CASES=0
 pass() { CASES=$((CASES+1)); printf 'ok %s - %s\n' "$CASES" "$1"; }
-fail() { CASES=$((CASES+1)); printf 'FAIL %s - %s\n' "$CASES" "$1" >&2; }
+fail() { CASES=$((CASES+1)); FAILS=$((FAILS+1)); printf 'FAIL %s - %s\n' "$CASES" "$1" >&2; }
 expect_rc() { # $1=nom $2=attendu $3=obtenu
     if [ "$3" = "$2" ]; then pass "$1 (exit=$3)"; else fail "$1 (exit=$3 attendu=$2)"; fi
 }
@@ -321,6 +321,61 @@ out=$(env OUT="$TMPBASE/out-only-off" CAPTURE_DIR_OFF="$TMPBASE/only-off" bash "
 expect_rc "fixtures --only OFF propre => 0" 0 "$rc"
 [ -s "$TMPBASE/out-only-off/manifest.md" ] && pass "fixtures --only OFF : manifest.md ecrit" \
     || fail "fixtures --only OFF sans manifest.md"
+
+
+# 21 — dossiers de manche : libellé réel (ON/OFF) créé ; purge journalisée dedans.
+#      purge_cache extraite (mêmes stubs que cas 13) sur un dossier JAMAIS créé :
+#      son mkdir interne doit produire purge.log + pipecache-list-*.txt
+#      (régression 07:12 : $OUT/ON absent => purge non journalisée).
+out=$(bash -c '
+    say() { :; }; alarm() { :; }; die() { echo "DIE $*"; exit 1; }
+    del_file_sc() { echo "del_file_sc $1"; }; del_file() { echo "del_file $1"; }; del_file_pc() { echo "del_file_pc $1"; }
+    list_dir() { :; }; get_file_sc() { :; }
+    MANCHE_LABEL=ON
+    eval "$(sed -n "/^purge_cache()/,/^}/p" "$1")"
+    purge_cache "$2"
+' _ "$SCRIPT" "$TMPBASE/out-purge/ON" 2>&1); rc=$?
+expect_rc "purge_cache cree le dossier au libelle reel (ON)" 0 "$rc"
+[ -s "$TMPBASE/out-purge/ON/purge.log" ] && pass "purge.log journalisee dans le dossier ON" \
+    || fail "purge.log absent/vide dans out-purge/ON — sortie: $out"
+[ -f "$TMPBASE/out-purge/ON/pipecache-list-after.txt" ] && pass "pipecache-list-after.txt cree dans ON" \
+    || fail "pipecache-list-after.txt absent de ON"
+# 21b — fixtures --only : le rapport atterrit dans le dossier au libellé réel.
+out=$(env OUT="$TMPBASE/out-label" CAPTURE_DIR_ON="$TMPBASE/only-on" bash "$SCRIPT" --only on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only ON (dossier libelle reel)" 0 "$rc"
+[ -d "$TMPBASE/out-label/ON" ] && pass "dossier manche au libelle reel ON cree" \
+    || fail "dossier OUT/ON absent — sortie: $out"
+[ -s "$TMPBASE/out-label/ON/only-report.txt" ] && pass "only-report.txt dans le dossier ON" \
+    || fail "only-report.txt absent de ON"
+
+# 22 — garde d'intégrité : source modifiée pendant l'exécution => code 5 + marqueur.
+#      guard_session_integrity extraite (même code que la fin de session) :
+#      md5 de départ figé, source modifiée ensuite => rc 5, marqueur au log ;
+#      source inchangée => rc 0, aucun marqueur (pas de faux positif).
+printf 'script v1\n' > "$TMPBASE/guard-src.sh"
+mkdir -p "$TMPBASE/guard-out"
+out=$(bash -c '
+    SCRIPT_SRC="$2"; LOG="$3/session.log"; OUT="$3"
+    SCRIPT_MD5_START=$(md5sum -- "$2" | cut -d" " -f1)
+    eval "$(sed -n "/^guard_session_integrity()/,/^}/p" "$1")"
+    echo "# edition pendant lexecution" >> "$2"
+    guard_session_integrity
+' _ "$SCRIPT" "$TMPBASE/guard-src.sh" "$TMPBASE/guard-out" 2>&1); rc=$?
+expect_rc "script modifie pendant execution => code 5" 5 "$rc"
+case "$out" in
+    *SCRIPT-CHANGED-DURING-RUN*) pass "marqueur SCRIPT-CHANGED-DURING-RUN emis" ;;
+    *) fail "marqueur SCRIPT-CHANGED-DURING-RUN absent — sortie: $out" ;;
+esac
+[ -s "$TMPBASE/guard-out/session.log" ] && grep -qa 'SCRIPT-CHANGED-DURING-RUN' "$TMPBASE/guard-out/session.log" \
+    && pass "marqueur ecrit dans le log de session" \
+    || fail "marqueur absent du log de session"
+out=$(bash -c '
+    SCRIPT_SRC="$2"; LOG="$3/session.log"; OUT="$3"
+    SCRIPT_MD5_START=$(md5sum -- "$2" | cut -d" " -f1)
+    eval "$(sed -n "/^guard_session_integrity()/,/^}/p" "$1")"
+    guard_session_integrity
+' _ "$SCRIPT" "$TMPBASE/guard-src.sh" "$TMPBASE/guard-out" 2>&1); rc=$?
+expect_rc "source inchangee => garde rc 0" 0 "$rc"
 
 echo
 printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"

@@ -82,13 +82,73 @@
 #       CAPTURE_DIR_ON CAPTURE_DIR_OFF (fixtures : campagnes deja captures,
 #       aucun boot — verdix du proof seul, cf. test_xbox_pixel_campaign.sh)
 # Codes : 0 preuve OK ; 1 divergent ; 2 preuve insuffisante ;
-#         3 restauration KO ; 4 invalide ; 2 aussi en refus de pre-contrôle.
+#         3 restauration KO ; 4 invalide ;
+#         5 script modifié pendant l'exécution (garde auto-copie) ;
+#         2 aussi en refus de pre-contrôle.
 # NE LANCER QUE SUR AUTORISATION DU SUPERVISEUR. Ne construit rien.
 # Interdits : aucun http.server, aucun fichier >50 Mo hors artefacts,
 #             aucun bundle sur noext (flux smbclient/curl seulement).
 # Voir docs/perf/PIXEL-CAMPAIGN.md et docs/perf/PIXEL-PROOF.md.
 set -uo pipefail
 export LC_ALL=C
+
+# ---- auto-copie immuable + garde d'intégrité (docs/perf/CAMPAIGN-SELFPROTECT.md) -
+# bash lit le script paresseusement : une édition pendant l'exécution corrompt
+# la session (signature 07:12 : `put_share` pris alors que CAND_KIND=smb
+# devait appeler `put_share_smb`). Au démarrage (une fois), le script se copie
+# dans $OUT/_script-<md5>.sh (durable, jamais /tmp ni noext) et se relance
+# depuis cette copie via `exec bash` ; l'original n'est plus jamais lu.
+# PS3BASE_SELFCOPY=1 marque la copie (boucle impossible). --dry-run/--help :
+# aucun effet de bord (ni copie, ni dossier créé). Source modifiée depuis
+# moins de PS3BASE_SELFPROTECT_QUIET_S s (défaut 120) : avertissement clair
+# (édition en cours probable) — jamais d'édition pendant une exécution.
+# Fin de session : guard_session_integrity() compare le md5 de la SOURCE au
+# départ (PS3BASE_SCRIPT_MD5 transmis à la copie) et à la fin ; divergent =>
+# SCRIPT-CHANGED-DURING-RUN dans le log de session + code 5 (jamais silencieux).
+guard_session_integrity() { # code 5 si la source a changé depuis le départ
+    [ -n "${SCRIPT_MD5_START:-}" ] && [ -n "${SCRIPT_SRC:-}" ] || return 0
+    [ "${SCRIPT_GUARD_DONE:-0}" = 1 ] && return "${SCRIPT_GUARD_RC:-0}"
+    local now_md5
+    now_md5=$(md5sum -- "$SCRIPT_SRC" 2>/dev/null | cut -d' ' -f1)
+    SCRIPT_GUARD_DONE=1; SCRIPT_GUARD_RC=0
+    if [ -n "$now_md5" ] && [ "$now_md5" != "$SCRIPT_MD5_START" ]; then
+        SCRIPT_GUARD_RC=5
+        printf 'SCRIPT-CHANGED-DURING-RUN source=%s md5_depart=%s md5_fin=%s\n' \
+            "$SCRIPT_SRC" "$SCRIPT_MD5_START" "$now_md5" >&2
+        if [ -n "${LOG:-}" ]; then
+            printf 'SCRIPT-CHANGED-DURING-RUN source=%s md5_depart=%s md5_fin=%s\n' \
+                "$SCRIPT_SRC" "$SCRIPT_MD5_START" "$now_md5" >> "$LOG" 2>/dev/null || true
+        elif [ -n "${OUT:-}" ] && [ -d "$OUT" ]; then
+            printf 'SCRIPT-CHANGED-DURING-RUN source=%s md5_depart=%s md5_fin=%s\n' \
+                "$SCRIPT_SRC" "$SCRIPT_MD5_START" "$now_md5" >> "$OUT/session.log" 2>/dev/null || true
+        fi
+        return 5
+    fi
+    return 0
+}
+SELF_SOURCE="$0"
+SELF_QUIET_S="${PS3BASE_SELFPROTECT_QUIET_S:-120}"
+case "$SELF_QUIET_S" in ''|*[!0-9]*) SELF_QUIET_S=120 ;; esac
+self_inert=0
+for _a in "$@"; do case "$_a" in --dry-run|-h|--help) self_inert=1 ;; esac; done
+[ "$self_inert" = 0 ] && [ "${PS3BASE_SELFCOPY:-0}" != 1 ] && [ -r "$SELF_SOURCE" ] && {
+    _mtime=$(stat -c %Y "$SELF_SOURCE" 2>/dev/null || echo 0)
+    _age=$(( $(date +%s) - _mtime ))
+    [ "$_age" -lt "$SELF_QUIET_S" ] \
+        && echo "AVERTISSEMENT: source du script modifiée il y a ${_age}s (< ${SELF_QUIET_S}s) — édition en cours possible ; ne jamais éditer un script de session pendant son exécution (docs/perf/CAMPAIGN-SELFPROTECT.md)" >&2
+    _md5=$(md5sum -- "$SELF_SOURCE" 2>/dev/null | cut -d' ' -f1)
+    if [ -n "$_md5" ]; then
+        _self_out="${OUT:-/root/Dev/ps3/xbox-proof/pixel-campaign}"
+        _copy="$_self_out/_script-$_md5.sh"
+        if mkdir -p "$_self_out" 2>/dev/null && cp -- "$SELF_SOURCE" "$_copy" 2>/dev/null && [ -s "$_copy" ]; then
+            PS3BASE_SELFCOPY=1 PS3BASE_SCRIPT_MD5="$_md5" PS3BASE_SCRIPT_SRC="$SELF_SOURCE" \
+                exec bash "$_copy" "$@"
+        fi
+        echo "AVERTISSEMENT: auto-copie immuable impossible ($_copy) — poursuite sur la source (garde md5 toujours active)" >&2
+    fi
+}
+SCRIPT_MD5_START="${PS3BASE_SCRIPT_MD5:-$(md5sum -- "$0" 2>/dev/null | cut -d' ' -f1)}"
+SCRIPT_SRC="${PS3BASE_SCRIPT_SRC:-$0}"
 
 # ---- arguments / options ------------------------------------------------------
 DRY_RUN=0; REVERSE=0; LEVIER="${LEVIER:-frustumcull}"; VAL_ON="${VAL_ON:-}"
@@ -292,14 +352,14 @@ if [ -n "${CAPTURE_DIR_ON:-}${CAPTURE_DIR_OFF:-}" ] && [ -z "${CAND_SRC_ARG:-}" 
         if [ "$ONLY_MANCHE" = ON ]; then only_fix_dir="${CAPTURE_DIR_ON:-}"; else only_fix_dir="${CAPTURE_DIR_OFF:-}"; fi
         [ -n "$only_fix_dir" ] || { echo "REFUS fixtures --only: CAPTURE_DIR_${ONLY_MANCHE} exige pour --only $ONLY_MANCHE" >&2; exit 2; }
         [ -r "$only_fix_dir/ps3base.log" ] || { echo "REFUS fixtures --only: $only_fix_dir/ps3base.log absent (rapport impossible)" >&2; exit 2; }
-        mkdir -p "$OUT/${ONLY_MANCHE,,}" 2>/dev/null || true
+        mkdir -p "$OUT/$ONLY_MANCHE" "$OUT/${ONLY_MANCHE,,}" 2>/dev/null || true
         echo "FIXTURES --only $ONLY_MANCHE : dossier deja capture, aucun boot, aucun proof"
         echo "  manche : $only_fix_dir"
         # write_only_report est definie plus bas (extraction) : en mode
         # fixtures le script sort avant sa definition — on appelle donc la
         # meme extraction via une relecture autonome ci-dessous.
         only_rc_fix=0
-        python3 - "$only_fix_dir/ps3base.log" "$OUT/${ONLY_MANCHE,,}/only-report.txt" "${ONLY_MANCHE,,}" "$(find "$only_fix_dir" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" <<'PYFIX'
+        python3 - "$only_fix_dir/ps3base.log" "$OUT/$ONLY_MANCHE/only-report.txt" "${ONLY_MANCHE,,}" "$(find "$only_fix_dir" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" <<'PYFIX'
 import os.path as _p, re, sys
 log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 try:
@@ -363,10 +423,11 @@ with open(out, "w") as f:
 sys.exit(rc)
 PYFIX
         only_rc_fix=$?
-        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt"
+        cat "$OUT/$ONLY_MANCHE/only-report.txt"
         printf '# PIXEL-CAMPAIGN --only %s (fixtures, aucun verdict pixel)\nonly=%s\n' "$ONLY_MANCHE" "$ONLY_MANCHE" > "$OUT/manifest.md"
-        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt" >> "$OUT/manifest.md"
+        cat "$OUT/$ONLY_MANCHE/only-report.txt" >> "$OUT/manifest.md"
         echo "manifest : $OUT/manifest.md"
+        guard_session_integrity || exit 5
         exit "$only_rc_fix"
     fi
     [ -n "${CAPTURE_DIR_ON:-}" ] && [ -n "${CAPTURE_DIR_OFF:-}" ] \
@@ -377,7 +438,9 @@ PYFIX
     echo "  OFF : $CAPTURE_DIR_OFF"
     echo "  preuve : python3 $PIXEL_PROOF_PY --pairs ON OFF --min $MIN_PAIRS"
     python3 "$PIXEL_PROOF_PY" --pairs "$CAPTURE_DIR_ON" "$CAPTURE_DIR_OFF" --min "$MIN_PAIRS"
-    exit $?
+    _fix_rc=$?
+    guard_session_integrity || exit 5
+    exit "$_fix_rc"
 fi
 if [ -n "${CAPTURE_DIR_ON:-}${CAPTURE_DIR_OFF:-}" ]; then
     echo "REFUS: CAPTURE_DIR_ON/OFF melanges avec une candidate ($CAND_SRC_ARG) — un mode a la fois" >&2
@@ -507,18 +570,18 @@ if [ "$DRY_RUN" = 1 ]; then
         echo "  --only $ONLY_MANCHE : UNE manche seule (purge, deploiement md5 flux, nav, sentinelle mode=${ONLY_MANCHE} verifiee AVANT captures, marche $COUNT captures), PAS de comparaison pixel ni de xbox-pixel-proof.py dans cette manche"
         echo "             rapport preliminaire attendu : manifest.md + compteurs frustumcull: tested/skipped/skipped_state/vp_nonaffine/us + draws/image, verdict 'levier vivant' si skipped/tested >= 10 % (sinon preliminaire mort, manche ON invalide)"
         echo "             refus --only sans verification mode=ON|OFF dans le log du build (mode presence explicite exige) ; mismatch/ligne absente => manche invalide code 4, comme le chemin deux manches"
-        echo "             budget : ${BUDGET}s (≤960) ; sortie : $OUT/${ONLY_MANCHE,,}/ manifest.md session.log"
+        echo "             budget : ${BUDGET}s (≤960) ; sortie : $OUT/$ONLY_MANCHE/ manifest.md session.log"
     fi
     echo "  déterminisme : la preuve ON/OFF elle-même le vérifie — scène divergente ⇒ 'divergent' (signal, pas un OK)"
     echo "  verdicts : 0 preuve OK (≥$MIN_PAIRS paires, 0 écart) ; 1 divergent ; 2 preuve insuffisante (<$MIN_PAIRS) ; 3 restauration KO ; 4 manche invalide"
-    echo "  budget : ${BUDGET}s (≤960 = 16 min) ; sortie : $OUT/{on,off}/ manifest.md session.log"
+    echo "  budget : ${BUDGET}s (≤960 = 16 min) ; sortie : $OUT/{ON,OFF,on,off}/ manifest.md session.log"
     echo "  garde-fous : flock -n fd9 + garde de tour + append-only, Grove étranger refusé, md5 relu en flux, trap EXIT"
     echo "  portail=$BASE paquet=$PFN partage=$SHARE/$SHARE_DIR sortie=$OUT/"
     exit 0
 fi
 
 # ---- état de session / journaux ------------------------------------------------
-mkdir -p "$OUT/on" "$OUT/off" || exit 4
+mkdir -p "$OUT/on" "$OUT/off" "$OUT/$WP1" ${WP2:+"$OUT/$WP2"} || exit 4
 JAR="$OUT/jar"; HDR="$OUT/hdr"; LOG="$OUT/session.log"
 : > "$LOG"
 { printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\ncount=%s\ninterval=%s\nreverse=%s\nonly=%s\n' \
@@ -889,7 +952,7 @@ cleanup() { # trap EXIT : arrêt app, restauration si touché/non prouvée, verr
     fi
     rm -f "$OUT"/*.readback "$OUT"/share-current.dll "$OUT"/readback.dll \
           "$OUT"/restore-readback.dll "$OUT"/prev-ps3base_uwp.dll \
-          "$OUT/on"/*.readback "$OUT/off"/*.readback 2>/dev/null || true
+          "$OUT/on"/*.readback "$OUT/off"/*.readback "$OUT/ON"/*.readback "$OUT/OFF"/*.readback 2>/dev/null || true
     say "temporaires purgés (aucun dépôt intermédiaire, aucun fichier >50 Mo hors artefacts)"
     # trap EXIT : re-contrôle Grove.exe en flux (même exigence que la
     # restauration DLL) — écart ⇒ marqueur gta-unif/GROVE-DIRTY.txt + code 3.
@@ -903,6 +966,7 @@ cleanup() { # trap EXIT : arrêt app, restauration si touché/non prouvée, verr
         say "fin de session result=$RESULT restore=FAILED"
         exit 3
     fi
+    guard_session_integrity || exit 5
     say "fin de session result=$RESULT restore=ok"
 }
 trap cleanup EXIT
@@ -925,6 +989,7 @@ check_build_id() { # $1=attendu $2=vu (vide attendu = tout sauf unversioned)
 # aucune purge, aucun redeploiement — seule la sentinelle change.
 purge_cache() { # $1=dossier manche1 (preuve dans purge.log)
     local rdir="$1" name probe ok=1 n_pc=0
+    mkdir -p "$rdir" || die "dossier de manche illisible: $rdir"
     : > "$rdir/purge.log"
     for name in wgpu-pipeplan.bin wgpu-pipeplan.tmp wgpu-words.bin; do
         del_file_sc "$name" >>"$rdir/purge.log" 2>&1 || true
@@ -957,6 +1022,7 @@ purge_cache() { # $1=dossier manche1 (preuve dans purge.log)
 # ---- extraction compteurs (fenetre marche + armement levier) ------------------
 extract_manche() { # $1=dossier manche -> manche-extract.txt
     local rdir="$1" log="$1/ps3base.log" out="$1/manche-extract.txt"
+    mkdir -p "$rdir" || die "dossier de manche illisible: $rdir"
     python3 - "$log" "$out" "$LEVIER_ARM" <<'PY'
 import re, sys
 log, out, arm_pat = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -1001,6 +1067,7 @@ PY
 # sentinelle presence non confirmee dans le log de la manche).
 write_only_report() {
     local rdir="$1" label="$2" nimg="$3" log="$1/ps3base.log" out="$1/only-report.txt" rc=0
+    mkdir -p "$rdir" || { say "rapport --only: dossier de manche illisible: $rdir"; return 4; }
     python3 - "$log" "$out" "$label" "$nimg" "ONLY_SKIP_LINES" <<'PY'
 import re, sys
 log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
@@ -1361,7 +1428,7 @@ sleep 2
 # un rapport maquille.
 if [ -n "$ONLY_MANCHE" ]; then
     only_rc=0
-    write_only_report "$OUT/${ONLY_MANCHE,,}" "${ONLY_MANCHE,,}" "$(find "$OUT/${ONLY_MANCHE,,}" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" || only_rc=$?
+    write_only_report "$OUT/$ONLY_MANCHE" "${ONLY_MANCHE,,}" "$(find "$OUT/$ONLY_MANCHE" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" || only_rc=$?
     {
         printf '# PIXEL-CAMPAIGN --only %s (manche unique, aucun verdict pixel)\n\n' "$ONLY_MANCHE"
         printf 'candidate_md5=%s\n' "$CAND_MD5"
@@ -1370,7 +1437,7 @@ if [ -n "$ONLY_MANCHE" ]; then
         printf 'levier=%s val_on=%s sentinelle=%s sent_mode=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE"
         printf 'only=%s\n' "$ONLY_MANCHE"
         printf '\n'
-        cat "$OUT/${ONLY_MANCHE,,}/only-report.txt" 2>/dev/null || printf 'rapport absent (write_only_report KO)\n'
+        cat "$OUT/$ONLY_MANCHE/only-report.txt" 2>/dev/null || printf 'rapport absent (write_only_report KO)\n'
         printf '\ncode_preliminaire=%s\n' "$only_rc"
     } > "$OUT/manifest.md"
     cat "$OUT/manifest.md" | tee -a "$LOG"
@@ -1396,7 +1463,9 @@ say "manche $WP2 terminée (build-id=$BID2)"
 [ -n "$BID1" ] && [ -n "$BID2" ] && [ "$BID1" = "$BID2" ] \
     || invalid "build-id differents entre manches ($WP1: '${BID1:-rien}' $WP2: '${BID2:-rien}') — ON et OFF ne sont pas la meme DLL"
 
-on_dir="$OUT/on"; off_dir="$OUT/off"
+on_dir="$OUT/ON"; off_dir="$OUT/OFF"
+[ -d "$on_dir" ] || on_dir="$OUT/on"
+[ -d "$off_dir" ] || off_dir="$OUT/off"
 on_extract="$on_dir/manche-extract.txt"; off_extract="$off_dir/manche-extract.txt"
 armed="$(sed -n 's/^levier_arme_walk=//p' "$on_extract" 2>/dev/null | head -n1)"
 case "$armed" in ''|*[!0-9]*) armed=0 ;; esac
