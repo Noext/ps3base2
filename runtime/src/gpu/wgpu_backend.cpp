@@ -4348,6 +4348,24 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)g_ringmap.direct, (unsigned long long)g_ringmap.fallback,
                          (unsigned long long)g_ringmap.copy_saved,
                          (unsigned long long)g_ringmap.segments, (unsigned long long)g_ringmap.remaps);
+                /* mirrormap : ligne combinee -- writes classes mapped
+                 * (ecriture directe range mappee, ringmap-fix) ou
+                 * fallback retombe sur le tampon CPU unifie stageu_write
+                 * (mirror-lite _STAGEU, mbuf sans zero-fill) ; jamais
+                 * les deux copies pour une ecriture. Kill-switches :
+                 * PS3BASE_RING_MAP=0 (repli _STAGEU seul),
+                 * PS3BASE_MIRROR_LITE=0 (repli ringmap seul, tampon
+                 * vector historique), PS3BASE_PIPE_CACHE_DISK=0
+                 * (aucune persistence pipeline, chemin 76ae9448). */
+                LOG_INFO("wgpu", "mirrormap: writes=%llu mapped=%llu fallback=%llu segments=%llu remaps=%llu pipecache=%s mirrorlite=%s ringmap=%s",
+                         (unsigned long long)(g_ringmap.mapped + g_ringmap.fallback),
+                         (unsigned long long)g_ringmap.mapped,
+                         (unsigned long long)g_ringmap.fallback,
+                         (unsigned long long)g_ringmap.segments,
+                         (unsigned long long)g_ringmap.remaps,
+                         pipecache_disk_enabled() ? "on" : "off",
+                         ML_LITE ? "on" : "off",
+                         (ringmap_enabled && !g_ringmap.refused) ? "mapped" : "fallback");
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
                          (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
