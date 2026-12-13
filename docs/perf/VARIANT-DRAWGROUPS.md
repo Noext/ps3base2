@@ -55,3 +55,26 @@ sur ce proxy — ne pas conclure sur (b)/(c) par distance.
 Décision produit superviseur/Maxime inchangée (`STRATEGY-DRAWS`) : budget
 visuel (seuil de distance, saccade) arbitré par elle, aucune piste
 implémentée sans cette mesure.
+
+## Build livré (bac neuf POSIX, recette témoin corrigée)
+
+Bac Harbor **neuf** `gta-drawgroups-0147` (`sbx_ydzsr75vqr`, xlarge, POSIX),
+clone `git` direct de `perf/drawgroups` @`ffbb96b6` depuis GitHub (aucun
+bundle/archive sur noext ; `out-gta` + `wgpu-native` repris du bac témoin
+`witness-posix` par lien signé `gridanchor-inputs.tgz`, md5
+`6e97f80530e6937401de45eafb77879d` vérifié des deux côtés).
+Recette témoin : `cmake/toolchain-posix.cmake` (GCC 14-posix explicite),
+`RelWithDebInfo`, `PS3BASE_BUILD_UWP_DLL=ON`, `PS3BASE_EXPORT_GATE=OFF`,
+`PS3BASE_UWP_PROFILE=gta`, `PS3BASE_UWP_TITLE_ID=BLES02219`,
+`GENERATED_DIR=out-gta/ppu`, `SPU_NATIVE_GEN_DIR=out-gta/gen/spu`,
+`GOWA_SPU_GENERATED_DIR=out-gta/spu`, `WGPU_DIR=third_party/wgpu-native`,
+cible `ps3base_uwp` seule, `-j8`,
+`x86_64-w64-mingw32-strip --strip-all`,
+`PS3BASE_BUILD_ID=drawgroups-0152`. Artefact :
+`_candidates/gta/drawgroups-0152.dll` (md5
+`1714f97595c0b38bb1ab0f0424cb112c` relu en flux NAS = bac, 63 580 160 o)
++ `.json` (`fields_to_extract`). Préflight `dll-preflight.py --profile gta`
+**OK** (rc 0) : 12 DLL, `KERNEL32=77`, `libwinpthread-1=11`,
+`wgpu_native=51`, exports 6/6, delta PE = 0, build-id lu à l'ancre
+exacte. Chaînes binaires (bac et NAS relus en flux) : `drawgroups:` ×1
+ASCII, `drawgroups-0152` ×1 ASCII. Aucun run console dans cette livraison.
