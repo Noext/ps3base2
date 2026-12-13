@@ -102,8 +102,8 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `texthreads-1919` | `c4aa47fc` | 63579136 | (c) threads tex | en réserve (posix, garde) | indirect | fair ABBA P2 |
 | `timeres-2345` | `991bc91e` | 63579648 | timer réveil | officielle (mécanisme seul) | oui : `wake_err_us p50/p95/max` (0 chaîne sonde hist) | fair mécanisme timer sans `--probe` ; `timeres-hist-*` à livrer (branche `5c73182c` poussée, aucun paquet NAS) |
 | `timers-2205` | `5b9533f0` | 63588352 | sonde postes | sonde | oui : `timers agg` médiane/p95 par poste | session sonde postes |
-| `unifone-2206` | `7fef010b` | 63579136 | (e) uniform ring | en réserve (mesure via `-hist`) | oui : ligne `unifone:` reserves/directes | fair ABBA (préférer `unifone-hist-2332`) |
-| `unifone-hist-2332` | `ab65a9a4` | 63593984 | (e) uniform + sonde | officielle | oui : `unifone:` + `hist_*` | UNIFONE-HIST ABBA `--probe` |
+| `unifone-2206` | `7fef010b` | 63579136 | (e) uniform ring | en réserve (mesure via `-hist`) | oui : ligne `unifone:` reserves/directes | fair BA (préférer `unifone-hist-2332`) |
+| `unifone-hist-2332` | `ab65a9a4` | 63593984 | (e) uniform + sonde | officielle | oui : `unifone:` + `hist_*` | UNIFONE-HIST BA `--probe` |
 | `vblanksync-2316` | `22b220cd` | 68626474 | (b) sonde vblank | sonde | oui : GVBS1 (`nb_vb`, `attendu_vblank_us`) | session sonde #7 |
 | `vslots2-2156` | `aaa60b32` | 63578624 | (e) vertex slots | en réserve ⚠ préflight absent du JSON | oui : ligne `vslots2` croissante | fair ABBA P2 après rejeu préflight |
 | `vtxcache2-1839` | `57268e84`† | 64439808 | (e) vertex cache | inutilisable (sans JSON, déjà jugée neutre) | inconnu (pas de JSON) | aucune |
@@ -194,12 +194,12 @@ LIVE_MD5=bf4298216749cd69ff129b7187c8892f LIVE_SIZE=63594496 EXPECT_ID=finishgat
 scripts/xbox-live-ab-session.sh --phases off:60,on:60,off:60,on:60 \
   smb:_candidates/gta/finishgate-live-0040.dll finishgate-live-0040
 
-# unifone-hist ABBA --probe (fiche UNIFONE-HIST-SESSION, A=2332) :
+# unifone-hist BA --probe (fiche UNIFONE-HIST-SESSION, A=2332) :
 cd /root/Dev/ps3/xbox-proof && A_SRC='smb:_candidates/gta/frames-hist-2332.dll' \
 A_MD5=fbb1c43f067fded4ce823aa051a0584a A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 \
 B_MD5=ab65a9a4cc88b046193827d8ca2c5d1c B_SIZE=63593984 EXPECT_B_ID=unifone-hist-2332 \
-./scripts/xbox-fair-ab-session.sh --probe frames-hist --require-aa --order ABBA \
-  'smb:_candidates/gta/unifone-hist-2332.dll'
+BUDGET=480 ./scripts/xbox-fair-ab-session.sh --probe frames-hist --order BA \
+  'smb:_candidates/gta/unifone-hist-2332.dll' unifone-hist-2332
 
 # warmwalk-hist ABBA --probe (A=2332, même gabarit) :
 A_SRC=smb:_candidates/gta/frames-hist-2332.dll A_MD5=fbb1c43f067fded4ce823aa051a0584a \
