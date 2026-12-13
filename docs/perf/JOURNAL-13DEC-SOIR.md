@@ -1,4 +1,4 @@
-# JOURNAL 13DEC SOIR — cinq runs appariés, aucun ne passe
+# JOURNAL 13DEC SOIR — cinq runs du même créneau, aucun ne passe
 
 > **objectif** : 0 image ≥60 ms, <5 ≥50 ms/min, p50 ≤ 39 ms, bande rouge vide ;
 > **aucun run ne l'atteint ce soir ; le meilleur est `audiooff` (6,0 / 29,3 / 40,6)**.
