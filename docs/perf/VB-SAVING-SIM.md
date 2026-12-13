@@ -1,4 +1,4 @@
-# VB-SAVING-SIM — gain ms/image pour ≥3 vb ≈ 0 (aucun run)
+# VB-SAVING-SIM — gain ms/image pour ≥3 vb ≈ 0
 
 `xbox-vb-saving-sim.py MANCHE…` retranche `k` (0…12/0,5 ; uniforme, proportionnel) au `gap`, recalcule `round(gap'/16,667)`. Fenêtre marche. Modèle estimé (~26 % ≠ tick ; réf. ≥3 56 %/≥4 26,8 %). k=12 : A ≥3 2,4 % ; A1 7,0 % (max 581 ms).
 
