@@ -68,10 +68,10 @@ def write_leg(root, name, rows, ly_t=10.0):
 def leg_rows(draws_lo, n_lo, frac3_lo, draws_hi, n_hi, frac3_hi, t0=16.0, dt=0.20):
     """Images : bloc bas (draws_lo, frac3_lo >=3vb) + bloc haut idem.
 
-    Fenêtre marche [15,2 ; 72,2] (ly_t=10, +5,2 -> +62,2) ; tardif = >=35,2.
+    Fenêtre marche [15,2 ; 72,2] (ly_t=10, +5,0 -> +62,0) ; tardif =
+    moitié = >=43,7 (LATE-ALIGN ; ancien >=35,2).
     Les deux blocs sont mélangés en temps pour que tardif et fenêtre
-    partagent la même composition draws/vb. dt=0,20 s/image : avec
-    n_total=200 -> span 40 s, tranche tardive pleine.
+    partagent la même composition draws/vb. dt=0,20 s/image.
     """
     rows = []
     k_lo = int(round(n_lo * frac3_lo))
@@ -114,9 +114,10 @@ def main():
         root = os.path.join(tmp, "sess")
         os.makedirs(root)
         # A : 80 % bas (900 draws, 20 % >=3vb) + 20 % haut (1300, 80 %)
-        write_leg(root, "A", leg_rows(900, 160, 0.20, 1300, 40, 0.80))
+        # (400 images/manche : ≥100 tardives à la moitié de la fenêtre 62 s)
+        write_leg(root, "A", leg_rows(900, 320, 0.20, 1300, 80, 0.80))
         # B : 20 % bas + 80 % haut, même loi par bloc
-        write_leg(root, "B", leg_rows(900, 40, 0.20, 1300, 160, 0.80))
+        write_leg(root, "B", leg_rows(900, 80, 0.20, 1300, 320, 0.80))
         rc, out = run_tool([root, "--reference-load", "1000", "--json"])
         try:
             doc = json.loads(out)
@@ -187,6 +188,64 @@ def main():
         check("--table --json : points + table 700..1400", ok, out6[:300])
         rc7, out7 = run_tool(["--table", "--archives", arch])
         check("--table texte sans traceback", "Traceback" not in out7, out7[:200])
+
+        # --- LATE-ALIGN : tardif = moitié de la fenêtre demandée
+        # Manche synthétique : 0-10 s draws=800, 10-20 s draws=1200.
+        def write_late_leg(root, name, ly_for, rows):
+            leg = os.path.join(root, name)
+            os.makedirs(leg, exist_ok=True)
+            write_frames_bin(os.path.join(leg, "frames.bin"), rows)
+            with open(os.path.join(leg, "ps3base.log"), "w", encoding="utf-8") as fh:
+                fh.write("I   %.6f [ 100] input: vpad file: ly- at 0.20s "
+                         "for %.2fs\n" % (10.0, ly_for))
+            return leg
+
+        def late_rows(ly_for, n1=120, gap2_ms=2.0 * VB_MS):
+            lo, hi = 15.2, 10.2 + ly_for
+            mid = lo + (hi - lo) / 2.0
+            rows = []
+            for i in range(n1):
+                rows.append((lo + (mid - lo) * i / n1, gap2_ms, 800))
+            for i in range(n1):
+                rows.append((mid + (hi - mid) * i / n1, gap2_ms, 1200))
+            return rows
+
+        leg20 = write_late_leg(os.path.join(tmp, "late20sess"), "A",
+                               25.0, late_rows(25.0))
+        rc, out = run_tool([leg20, "--json"])
+        try:
+            li = json.loads(out)["legs"]["A"]["load_info"]
+            ok = li["late"] == 1200.0 and li["late_s"] == 10.0 \
+                and li["n_late"] == 120 and li["n_late_suffisant"] is True
+        except Exception:
+            ok = False; li = {}
+        check("charge tardive 20 s = moitié (≥10 s, 1200 draws)", ok, str(li))
+        leg62 = write_late_leg(os.path.join(tmp, "late62sess"), "A",
+                               62.0, late_rows(62.0))
+        rc, out = run_tool([leg62, "--json"])
+        try:
+            li = json.loads(out)["legs"]["A"]["load_info"]
+            ok = li["late"] == 1200.0 and li["late_s"] == 28.5 \
+                and li["req_span_s"] == 57.0
+        except Exception:
+            ok = False; li = {}
+        check("charge tardive fenêtre 62 s = moitié (28,5 s de fenêtre vb-dist)",
+              ok, str(li))
+        # span tronqué : records jusqu'à 27,2 s, 50 tardives ≥25,2 s
+        leg_t_rows = [(15.2 + 0.1 * i, 2.0 * VB_MS,
+                       800 if i < 100 else 1200) for i in range(150)]
+        leg_t = write_late_leg(os.path.join(tmp, "latetruncsess"), "A",
+                               25.0, leg_t_rows)
+        rc, out = run_tool([leg_t, "--json"])
+        try:
+            doc_t = json.loads(out)
+            li = doc_t["legs"]["A"]["load_info"]
+            ok = li["late"] == 1200.0 and li["n_late"] < 100 \
+                and li["n_late_suffisant"] is False
+        except Exception:
+            ok = False; li = {}
+        check("span tronqué : tardif fenêtre demandée, n<100 signalé",
+              ok, str(li))
 
         # --- Usage
         rc8, out8 = run_tool([])
