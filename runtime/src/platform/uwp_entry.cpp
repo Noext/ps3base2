@@ -530,48 +530,76 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
         }
     }
-    /* smallcull (perf/smallcull) : levier VISUEL desactive par defaut.
-     * Sentinelle LocalState\smallcull (premier entier, borne [0,64]) pose
-     * PS3BASE_SMALLCULL_MAX_VERTS au boot, prioritaire sur rien d'autre :
-     * absent ou 0 = aucun filtrage (reference). Balayage 0/16/32 SANS
-     * rebuild, un boot par valeur, toujours avec captures. */
-    if (writable_dir) {
-        wchar_t sf2[1024];
-        swprintf(sf2, 1024, L"%ls\\smallcull", writable_dir);
-        void* h = CreateFileW(sf2, 0x80000000 /* GENERIC_READ */, 3 /* share read|write */, nullptr,
-                              3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
-        if (h && h != (void*)-1) {
-            char txt[32] = {};
-            unsigned long got = 0;
-            const bool read_ok = ReadFile(h, txt, sizeof txt - 1, &got, nullptr) != 0;
-            CloseHandle(h);
-            unsigned long v = 0;
-            bool any_digit = false;
-            for (unsigned long i = 0; read_ok && i < got; ++i) {
-                if (txt[i] < '0' || txt[i] > '9') {
-                    if (any_digit) break;
-                    continue;
+    /* smallcull16 (perf/smallcull16) : levier VISUEL strictement arme, OFF
+     * par defaut. Meme patron que frustumcull_on (presence = ON) :
+     * sentinelle LocalState\smallcull_on (fichier vide ou tout contenu ;
+     * presence seule compte) lue au boot, POSE PS3BASE_SMALLCULL=16 avant
+     * ps3base_main (le renderer garde sa cache static au premier draw, env
+     * seul). Kill-switch : retirer la sentinelle ET ne pas poser
+     * PS3BASE_SMALLCULL avec une valeur positive (0/absent = OFF strict).
+     * L'ancienne sentinelle VALEUR LocalState\smallcull (perf/smallcull,
+     * seuil 0/16/32 via PS3BASE_SMALLCULL_MAX_VERTS) n'arme PLUS rien dans
+     * ce build : elle est lue a titre diagnostique seulement (journal
+     * legacy=...), pour qu'un operateur qui l'a laissee ne croie pas le
+     * levier arme. Toute valeur positive relue vaut 16 (borne defensive
+     * dans le renderer : jamais 32/64).
+     * Journal a chaque boot (say() -> gowa.log, shell logger) :
+     *   smallcull: sentinel=found|absent env=<valeur lue|absent> mode=ON|OFF legacy=<ancienne valeur smallcull|absent>
+     * Les compteurs renderer restent LOG_INFO("smallcull", ...) dans
+     * ps3base.log (`smallcull: tested=… skipped=… skipped_us=… threshold=…
+     * draws=…`), emeises seulement quand arme (OFF strict = zero ligne). */
+    {
+        bool sc_sentinel = false;
+        if (writable_dir) {
+            wchar_t sc[1024];
+            swprintf(sc, 1024, L"%ls\\smallcull_on", writable_dir);
+            void* h = CreateFileW(sc, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+            if (h && h != (void*)-1) { CloseHandle(h); sc_sentinel = true; }
+        }
+        const char* sc_env = std::getenv("PS3BASE_SMALLCULL");
+        const bool sc_env_on = sc_env && *sc_env &&
+            !(sc_env[0] == '0' && sc_env[1] == '\0') &&
+            std::strtoul(sc_env, nullptr, 10) > 0ul;
+        if (sc_sentinel && !sc_env_on) {
+            SetEnvironmentVariableW(L"PS3BASE_SMALLCULL", L"16");
+            _putenv_s("PS3BASE_SMALLCULL", "16");
+            const char* now = std::getenv("PS3BASE_SMALLCULL");
+            sc_env = now ? now : "16";
+        } else if (!sc_env) {
+            sc_env = "absent";
+        }
+        /* Diagnostic legacy : ancienne sentinelle valeur `smallcull`. */
+        char legacy_buf[32] = "absent";
+        if (writable_dir) {
+            wchar_t sf2[1024];
+            swprintf(sf2, 1024, L"%ls\\smallcull", writable_dir);
+            void* h = CreateFileW(sf2, 0x80000000 /* GENERIC_READ */, 3 /* share read|write */, nullptr,
+                                  3 /* OPEN_EXISTING */, 0x80 /* NORMAL */, nullptr);
+            if (h && h != (void*)-1) {
+                char txt[32] = {};
+                unsigned long got = 0;
+                const bool read_ok = ReadFile(h, txt, sizeof txt - 1, &got, nullptr) != 0;
+                CloseHandle(h);
+                unsigned long v = 0;
+                bool any_digit = false;
+                for (unsigned long i = 0; read_ok && i < got; ++i) {
+                    if (txt[i] < '0' || txt[i] > '9') {
+                        if (any_digit) break;
+                        continue;
+                    }
+                    any_digit = true;
+                    v = v * 10 + static_cast<unsigned long>(txt[i] - '0');
+                    if (v > 1000000ul) v = 1000000ul;
                 }
-                any_digit = true;
-                v = v * 10 + static_cast<unsigned long>(txt[i] - '0');
-                if (v > 1000000ul) v = 1000000ul;
-            }
-            if (any_digit && v <= 64ul) {
-                wchar_t wv[16];
-                swprintf(wv, 16, L"%lu", v);
-                SetEnvironmentVariableW(L"PS3BASE_SMALLCULL_MAX_VERTS", wv);
-                char av[16];
-                snprintf(av, sizeof av, "%lu", v);
-                _putenv_s("PS3BASE_SMALLCULL_MAX_VERTS", av);
-                char msg[128];
-                snprintf(msg, sizeof msg, "runtime: LocalState smallcull -> PS3BASE_SMALLCULL_MAX_VERTS=%lu", v);
-                say(msg);
-            } else if (read_ok) {
-                say("runtime: LocalState\\smallcull unreadable/out of range, smallcull stays 0");
-            } else {
-                say("runtime: LocalState\\smallcull exists but could not be read; smallcull stays 0");
+                if (any_digit) std::snprintf(legacy_buf, sizeof legacy_buf, "%lu", v);
+                else std::snprintf(legacy_buf, sizeof legacy_buf, "unreadable");
             }
         }
+        char scmsg[256];
+        std::snprintf(scmsg, sizeof scmsg, "smallcull: sentinel=%s env=%s mode=%s legacy=%s",
+                      sc_sentinel ? "found" : "absent", sc_env,
+                      (sc_sentinel || sc_env_on) ? "ON" : "OFF", legacy_buf);
+        say(scmsg);
     }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");

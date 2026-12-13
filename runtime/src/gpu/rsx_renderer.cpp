@@ -3324,46 +3324,82 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
-/* smallcull (perf/smallcull, LEVIER VISUEL DESACTIVE PAR DEFAUT) : les draws
- * de moins de 64 sommets pesent ~50 % du temps de draw (7,3 ms/image,
- * DRAWGROUPS-RESULT) mais rien ne prouve qu'ils soient invisibles (hors
- * frustum ou degeneres) : la distance n'a jamais ete mesuree (d_unk=100 %).
- * Ce filtre est donc un levier VISUEL derriere drapeau, jamais un culling
- * image-identique : tout ecart de capture = rejet immediat. Seuil =
- * PS3BASE_SMALLCULL_MAX_VERTS (defaut 0 = aucun filtrage), borné [0,64] ;
- * PS3BASE_SMALLCULL est le kill-switch/alias prioritaire (0 = desactive,
- * sinon meme valeur). Sur Xbox la variable se pose par sentinelle
- * LocalState\smallcull (uwp_entry.cpp), sans rebuild entre 0/16/32.
- * Conditions de surete (TOUTES requises, sinon draw garde) : cible
- * principale unique (colors.size()==1 && main), blend trivial opaque
+/* smallcull16 (perf/smallcull16, LEVIER VISUEL STRICTEMENT ARME, OFF PAR
+ * DEFAUT) : les draws de moins de 64 sommets pesent ~50 % du temps de draw
+ * (7,3 ms/image, DRAWGROUPS-RESULT) mais rien ne prouve qu'ils soient
+ * invisibles (hors frustum ou degeneres) : la distance n'a jamais ete
+ * mesuree (d_unk=100 %). Ce filtre est donc un levier VISUEL derriere
+ * drapeau, jamais un culling image-identique : tout ecart de capture =
+ * rejet immediat hors perimetre sans accord de Maxime.
+ * Seuil FIXE : 16 vertices (le plus prudent de perf/smallcull, qui prenait
+ * PS3BASE_SMALLCULL_MAX_VERTS borne [0,64]) -- vcount < 16 STRICT (1..15
+ * sautes, 16 garde), jamais une autre valeur en dur.
+ * Arming, deux voies seulement, OFF strict sinon :
+ *  (a) sentinelle LocalState\smallcull_on (PRESENCE) : uwp_entry.cpp la lit
+ *      au boot et pose PS3BASE_SMALLCULL=16 (SetEnvironmentVariableW +
+ *      _putenv_s) avant ps3base_main, puis journalise
+ *      `smallcull: sentinel=found|absent env=<valeur|absent> mode=ON|OFF` ;
+ *  (b) PS3BASE_SMALLCULL=16 dans l'environnement (valeur numerique lue une
+ *      fois, cache static au premier draw, comme frustumcull).
+ * Kill-switch : retirer LocalState\smallcull_on ET ne pas poser
+ * PS3BASE_SMALLCULL avec une valeur positive -- PS3BASE_SMALLCULL=0 (ou
+ * absent, ou tout non-numerique) = OFF strict, thresh=0, aucun compteur,
+ * branche unique, chemin historique octet pour octet. Toute valeur env
+ * positive autre que 16 retombe sur 16 (bornage defensif : jamais 32/64).
+ * Legacy : PS3BASE_SMALLCULL_MAX_VERTS n'existe plus comme source de seuil
+ * dans ce build (le litteral reste seulement dans la journalisation de
+ * l'ancienne sentinelle `smallcull` pour diagnostic du boot -- voir
+ * uwp_entry.cpp, qui ne l'arme JAMAIS). L'ancienne sentinelle valeur
+ * LocalState\smallcull est lue a titre diagnostique uniquement.
+ * Conditions de surete INCHANGEES (TOUTES requises, sinon draw garde) :
+ * cible principale unique (colors.size()==1 && main), blend trivial opaque
  * (BLEND_ENABLE=0 et MRT masque nul, pas de logic-op), masque couleur
  * plein (pas de prepass depth-only ni de passe masquee), pas d'alpha-test,
  * pas de stencil, pas de query occlusion (zcount), primitives triangle
  * uniquement (points/lignes/quads prim 8 exclus), pas d'immediate-mode,
  * pas de plein-ecran (scissor couvrant tout le clip = composite/passe),
  * programmes fullscreen/UI en blacklist (fp composite/copie/NDC, vp copie),
- * aucun atlas glyphe en texture (UI texte). Compteurs par fenetre de
- * 60 presents, ligne unique "smallcull:" : skipped/kept, verts_max (plus
- * grand vcount parmi les sautes), skipped_us (CPU entree->decision des
- * sautes), kept_us (CPU entree->retour des gardes, si actif), thresh. */
+ * aucun atlas glyphe en texture (UI texte).
+ * Compteurs par fenetre de 60 presents, ligne unique emise seulement quand
+ * le levier est arme (sinon OFF strict, zero ligne) :
+ *   smallcull: tested=N skipped=N skipped_us=N threshold=16 draws=N
+ * tested  = draws vcount<seuil AYANT passe toutes les gardes (evaluables
+ *           au point de decision, apres vcount/scissor) -- c.-a-d. les
+ *           sautes potentiels ; tested == skipped quand armed (une garde
+ *           qui echoue retombe en `kept`, pas tested). Garde aussi
+ *           verts_max < threshold comme preuve que le seuil est respecte :
+ *           verts_max = plus grand vcount parmi les sautes.
+ * skipped = draws effectivement sautes (vcount < threshold STRICT).
+ * skipped_us = CPU entree->decision des sautes (ticks converts).
+ * threshold = seuil fixe lu a l'armement (16 quand arme, 0 sinon).
+ * draws   = g_stats.draws ECOULE dans la fenetre (snapshot au dump moins
+ *           snapshot precedent) : verifie que le nombre de draws baisse
+ *           quand skipped > 0 (draws + skipped coherent avec le total
+ *           historique de la fenetre). Les gains gardent aussi kept/kept_us
+ *           en interne (non journalises) pour le diagnostic local. */
 struct SmallCull {
+    uint64_t tested = 0;
     uint64_t skipped = 0;
     uint64_t kept = 0;
     uint32_t verts_max = 0;
     uint64_t skipped_us = 0;
     uint64_t kept_us = 0;
+    uint64_t draws_at_dump = 0;
 };
 SmallCull g_smallcull;
 
+/* Seuil FIXE 16 quand arme, 0 sinon : cf. commentaire ci-dessus. La cache
+ * static se remplit au premier draw, apres la pose d'env par uwp_entry
+ * (sentinelle presence), comme frustumcull. Toute valeur positive -> 16 ;
+ * 0/absent/non-numerique -> 0 (OFF strict). */
 uint32_t smallcull_max_verts() {
     static const uint32_t v = [] {
         const char* e = std::getenv("PS3BASE_SMALLCULL");
-        if (!e) e = std::getenv("PS3BASE_SMALLCULL_MAX_VERTS");
         if (!e || !*e) return 0u;
         char* end = nullptr;
         const unsigned long n = std::strtoul(e, &end, 10);
-        if (end == e) return 0u;
-        return n > 64ul ? 64u : uint32_t(n);
+        if (end == e || n == 0ul) return 0u;
+        return 16u;
     }();
     return v;
 }
@@ -3413,12 +3449,28 @@ bool smallcull_safety_ok(const std::vector<Surface*>& colors, uint32_t w, uint32
 }
 
 void smallcull_dump_and_reset() {
+    /* OFF strict : aucune ligne, aucun compteur emis (chemin historique
+     * octet pour octet). OFF = thresh 0, aucun tested/skipped journalise. */
+    if (!smallcull_enabled()) {
+        g_smallcull = SmallCull{};
+        return;
+    }
+    /* draws de la fenetre : ecoule g_stats.draws depuis le dump precedent
+     * (g_stats.draws est cumule et jamais remis a zero dans present()). */
+    const uint64_t draws_win = g_stats.draws - g_smallcull.draws_at_dump;
+    /* Garde de coherence interne (ne journalise rien de plus que la ligne
+     * canonique) : verts_max doit rester < threshold quand skipped > 0. */
+    if (g_smallcull.skipped && g_smallcull.verts_max >= smallcull_max_verts())
+        LOG_WARN("smallcull", "smallcull: verts_max=%u >= threshold=%u (seuil non respecte ?)",
+                 g_smallcull.verts_max, smallcull_max_verts());
     LOG_INFO("smallcull",
-             "smallcull: skipped=%llu kept=%llu verts_max=%u skipped_us=%llu kept_us=%llu thresh=%u",
-             (unsigned long long)g_smallcull.skipped, (unsigned long long)g_smallcull.kept,
-             g_smallcull.verts_max, (unsigned long long)g_smallcull.skipped_us,
-             (unsigned long long)g_smallcull.kept_us, smallcull_max_verts());
+             "smallcull: tested=%llu skipped=%llu skipped_us=%llu threshold=%u draws=%llu",
+             (unsigned long long)g_smallcull.tested, (unsigned long long)g_smallcull.skipped,
+             (unsigned long long)g_smallcull.skipped_us, smallcull_max_verts(),
+             (unsigned long long)draws_win);
+    const uint64_t prev_draws = g_stats.draws;
     g_smallcull = SmallCull{};
+    g_smallcull.draws_at_dump = prev_draws;
 }
 
 /* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
@@ -3613,14 +3665,17 @@ bool draw() {
     uint32_t x0 = std::min(sx, w), y0 = std::min(sy, h), x1 = std::min(sx + sw, w), y1 = std::min(sy + sh, h);
     if (x1 <= x0 || y1 <= y0) return skip(__LINE__);
 
-    /* smallcull : decision AVANT binds/decode (le gain est le draw evite
-     * entier). vcount < seuil STRICT (seuil 16 saute 1..15 sommets, garde
-     * 16) et toutes les conditions de surete : sinon le draw suit le chemin
+    /* smallcull16 : decision AVANT binds/decode (le gain est le draw evite
+     * entier). vcount < 16 STRICT (seuil 16 saute 1..15 sommets, garde 16)
+     * et toutes les conditions de surete : sinon le draw suit le chemin
      * historique octet pour octet. Desactive (seuil 0) = branche unique,
-     * aucun compteur, aucun temps attribue. */
+     * aucun compteur, aucun temps attribue.
+     * tested : draws sous le seuil ayant passe toutes les gardes (ici,
+     * au point de decision, tested == skipped quand arme). */
     if (smallcull_enabled() && vcount < smallcull_max_verts() &&
         smallcull_safety_ok(colors, w, h, x0, y0, x1, y1, g_prim, imv_draw,
                             fp->hash, vp->hash, fp->textures)) {
+        g_smallcull.tested++;
         g_smallcull.skipped++;
         if (vcount > g_smallcull.verts_max) g_smallcull.verts_max = vcount;
         g_smallcull.skipped_us += uint64_t(double(ticks() - sc_t0) * 1e6 / tick_hz());
