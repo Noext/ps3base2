@@ -174,6 +174,80 @@ void rsx_write32(uint32_t addr, uint32_t value) {
     rsv::store_locked(addr, &be, 4);
 }
 
+/* gridanchor (perf/gridanchor, famille b): ancrer les grilles d'attente au
+ * flip sur des multiples absolus depuis l'origine (FLIP-WAIT-EVIDENCE, 4a5a6984).
+ *
+ * Echeance suivante = t0 + k*P (k incremente), jamais now + P : une attente
+ * en retard ne decale alors plus toutes les suivantes. Si l'echeance est deja
+ * passee, on ne dort pas et on resynchronise k sur l'horloge (k_resync compte
+ * les resyncs) : pas de saut de trame, pas de rattrapage en rafale.
+ *
+ * Deux grilles dans ce fichier, une sonde commune err_us :
+ *  - le limiteur fps-unlock du flip (case 0x102, actif sur Xbox :
+ *    GOWA_FPS_UNLOCK=1 applique par settings::apply_env) : historique
+ *    next_flip = now + period des que l'echeance est manquee d'au moins une
+ *    periode (now - next_flip >= period) : la grille se re-ancrait sur le
+ *    retard a chaque image manquee, d'ou la dispersion +/-3 ms/image.
+ *  - le tick vblank 59,94 Hz (vblank_thread) : historique next += P depuis
+ *    t0 (deja ancre en principe), mais P = period_ns/time_scale() tronque
+ *    a chaque iteration et sleep_until_ns passe par le deadline_ns
+ *    thread_local de sleep_us (Win32) : la grille derive si la periode
+ *    tronquee n'est pas la vraie. On ancre ici aussi sur t0 + k*P.
+ *
+ * err_us par fenetre de 60 ticks : ecart signe entre le reveil reel (lu juste
+ * apres sleep_until_ns) et l'echeance absolue visee, en microsecondes ;
+ * p50/p95/max sur |err|, k_resync = ticks de resynchronisation de la fenetre.
+ *
+ * Kill-switch PS3BASE_GRID_ANCHOR=0 : chemins historiques octet pour octet
+ * (les deux grilles), sonde eteinte. Aucun changement de rendu. */
+bool gridanchor_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_GRID_ANCHOR");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+
+struct GridWindow {
+    int64_t err[60];
+    int64_t per[60];
+    int n = 0;
+    int64_t k_resync = 0;
+    void add(int64_t err_us, int64_t period_us, bool resynced) {
+        if (resynced) ++k_resync;
+        if (n >= 60) return;
+        int i = n++;
+        const int64_t a = err_us < 0 ? -err_us : err_us;
+        while (i > 0 && (err[i - 1] < 0 ? -err[i - 1] : err[i - 1]) > a) {
+            err[i] = err[i - 1];
+            per[i] = per[i - 1];
+            --i;
+        }
+        err[i] = err_us;
+        per[i] = period_us;
+    }
+    void flush() {
+        if (n == 0) return;
+        const int64_t p50 = err[(n - 1) / 2] < 0 ? -err[(n - 1) / 2] : err[(n - 1) / 2];
+        const int64_t p95v = err[static_cast<int>((n - 1) * 0.95)];
+        const int64_t p95 = p95v < 0 ? -p95v : p95v;
+        const int64_t mxv = err[n - 1];
+        const int64_t mx = mxv < 0 ? -mxv : mxv;
+        int64_t per_med = per[n / 2];
+        LOG_INFO("gridanchor", "gridanchor: err_us p50=%lld p95=%lld max=%lld k_resync=%lld n=%d period_us=%lld",
+                 static_cast<long long>(p50), static_cast<long long>(p95),
+                 static_cast<long long>(mx), static_cast<long long>(k_resync), n,
+                 static_cast<long long>(per_med));
+        n = 0;
+        k_resync = 0;
+    }
+};
+
+GridWindow& grid_window() {
+    static thread_local GridWindow w;
+    return w;
+}
+
 void flip_done(uint32_t buffer) {
     uint32_t h = head_addr(1);
     vm::write32(h + 8, vm::read32(h + 8) | 0x80000000u);
@@ -254,11 +328,36 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             double target = hooks::fps_unlock_target();
             int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
             int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (next_flip && now < next_flip) {
-                host::sleep_until_ns(next_flip);
-                now = next_flip;
+            if (gridanchor_on()) {
+                if (!next_flip) {
+                    /* Origine t0 de la grille : prend l'horloge au premier flip. */
+                    next_flip = now;
+                }
+                const int64_t deadline = next_flip;
+                bool resynced = false;
+                if (now < deadline) {
+                    host::sleep_until_ns(deadline);
+                    now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count();
+                } else if (now - deadline >= period) {
+                    /* Echeance manquee d'au moins une periode : ne pas dormir,
+                     * resynchroniser k sur l'horloge (t0 + k*P >= now). */
+                    const int64_t missed = (now - deadline) / period;
+                    next_flip = deadline + (missed + 1) * period;
+                    resynced = true;
+                } else {
+                    next_flip = deadline + period;
+                }
+                GridWindow& w = grid_window();
+                w.add((now - deadline) / 1000, period / 1000, resynced);
+                if (w.n >= 60) w.flush();
+            } else {
+                if (next_flip && now < next_flip) {
+                    host::sleep_until_ns(next_flip);
+                    now = next_flip;
+                }
+                next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
             }
-            next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
             flip_done(buffer);
             return CELL_OK;
         }
@@ -888,9 +987,35 @@ void vblank_thread() {
     auto vb_win = std::chrono::steady_clock::now();
     uint64_t vb_win_n = 0, vb_win_flips = 0;
     auto next = std::chrono::steady_clock::now();
+    /* gridanchor : origine absolue du tick et index k (voir gridanchor_on). */
+    const int64_t grid_t0 = std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count();
+    int64_t grid_k = 0;
     while (g_rsx.running) {
-        next += std::chrono::nanoseconds(static_cast<int64_t>(period_ns / ppu::time_scale()));
-        host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        int64_t period_now = static_cast<int64_t>(period_ns / ppu::time_scale());
+        if (gridanchor_on()) {
+            ++grid_k;
+            int64_t deadline = grid_t0 + grid_k * period_now;
+            const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            bool resynced = false;
+            if (now_ns < deadline) {
+                host::sleep_until_ns(deadline);
+            } else if (now_ns - deadline >= period_now) {
+                /* Echeance manquee : ne pas dormir, resynchroniser k. */
+                grid_k += (now_ns - deadline) / period_now;
+                deadline = grid_t0 + grid_k * period_now;
+                resynced = true;
+            }
+            const int64_t woke_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            next = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadline));
+            GridWindow& w = grid_window();
+            w.add((woke_ns - deadline) / 1000, period_now / 1000, resynced);
+            if (w.n >= 60) w.flush();
+        } else {
+            next += std::chrono::nanoseconds(period_now);
+            host::sleep_until_ns(std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count());
+        }
         {  /* 0.8.172.0 sonde intervalles vblank */
             const auto _now = std::chrono::steady_clock::now();
             const double _dt = std::chrono::duration<double, std::milli>(_now - vb_t0).count();
