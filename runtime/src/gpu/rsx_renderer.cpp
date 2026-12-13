@@ -3,6 +3,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
 #include "runtime/session.h"
+#include "runtime/frametimeline.h"
 #if defined(__wasm__)
 /* wasm32 has no x86 intrinsics and none are needed: the four uses in this file
  * are a TSC read (for the perf probe only), a spin pause, and two unaligned
@@ -3321,6 +3322,24 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * marks explain at most 2 ms, so time the RENDERER side of a draw and the mirror call
  * separately: "before" is everything this function does up to the call, "mirror" is
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
+/* residprobes (perf/residprobes, UNEXPLORED-RECORD #2): these 3 clocks are
+ * never gated by _PROBES/_CLOCKS -- 2 steady_clock::now() plus 3 fetch_add on
+ * every draw, win path or not. Reading paresseuse (uwp_entry sets the env
+ * AFTER DLL load, same trap as ledger_probe_cached). Off by default:
+ * historical behaviour kept via PS3BASE_RESID_PROBES=1, where the drawprof2
+ * line (before/mirror us per draw) is produced exactly as before. When off:
+ * no mid-draw clock, no fetch_add; the drawprof2 line never appears (the
+ * accumulator stays at 0, so the %1200 print never fires -- there is no
+ * separate off-switch line to suppress). drawcount for verdicts does NOT
+ * depend on this: it reads `counters:` (g_draw_count, backend) as primary
+ * and drawprof2 only as fallback (xbox-fair-ab-session extract_fair). */
+static bool resid_probes_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_RESID_PROBES");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
 /* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
@@ -3359,7 +3378,7 @@ void draw_begin_dump() {
 }  // namespace
 
 bool draw() {
-    const auto _rd_t0 = std::chrono::steady_clock::now();
+    const auto _rd_t0 = resid_probes_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
      * other question answered first. */
@@ -4690,18 +4709,22 @@ bool draw() {
             }
         }
         {
-            const auto _rd_t1 = std::chrono::steady_clock::now();
-            wgpu::draw(win);
-            const auto _rd_t2 = std::chrono::steady_clock::now();
-            auto us = [](auto a, auto b) { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count()); };
-            t_rdraw_before_us.fetch_add(us(_rd_t0, _rd_t1), std::memory_order_relaxed);
-            t_rdraw_mirror_us.fetch_add(us(_rd_t1, _rd_t2), std::memory_order_relaxed);
-            const uint64_t n = n_rdraw.fetch_add(1, std::memory_order_relaxed) + 1;
-            if ((n % 1200) == 0) {
-                LOG_INFO("drawprof2", "renderer draw: before mirror %llu us, mirror %llu us (per draw, %llu draws)",
-                         (unsigned long long)(t_rdraw_before_us.load() / n),
-                         (unsigned long long)(t_rdraw_mirror_us.load() / n),
-                         (unsigned long long)n);
+            if (resid_probes_on()) {
+                const auto _rd_t1 = std::chrono::steady_clock::now();
+                wgpu::draw(win);
+                const auto _rd_t2 = std::chrono::steady_clock::now();
+                auto us = [](auto a, auto b) { return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(b - a).count()); };
+                t_rdraw_before_us.fetch_add(us(_rd_t0, _rd_t1), std::memory_order_relaxed);
+                t_rdraw_mirror_us.fetch_add(us(_rd_t1, _rd_t2), std::memory_order_relaxed);
+                const uint64_t n = n_rdraw.fetch_add(1, std::memory_order_relaxed) + 1;
+                if ((n % 1200) == 0) {
+                    LOG_INFO("drawprof2", "renderer draw: before mirror %llu us, mirror %llu us (per draw, %llu draws)",
+                             (unsigned long long)(t_rdraw_before_us.load() / n),
+                             (unsigned long long)(t_rdraw_mirror_us.load() / n),
+                             (unsigned long long)n);
+                }
+            } else {
+                wgpu::draw(win);
             }
         }    }
     if (query) {
@@ -5369,7 +5392,13 @@ uint32_t zpass_value(uint32_t ea) {
 
 void frame_complete_body();
 
-void sync_decodes() { g_texture_pool.sync(); }
+/* Per-image timeline (frametimeline.cpp): timed even when no job is pending
+ * (~0), so the distribution is real. One branch when unarmed. */
+void sync_decodes() {
+    const int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+    g_texture_pool.sync();
+    if (t0) frametimeline::add_sync_wait_us((frametimeline::now_ns() - t0) / 1000);
+}
 
 /* One line per run saying what the WebGPU mirror actually did. Printed from the
  * RSX stats path because the process does not return from main, so an atexit
@@ -5553,9 +5582,11 @@ void method(uint32_t reg, uint32_t arg) {
             g_in_begin = false;
             g_begin_counting = false;
             imm_vertex_finish();
+            frametimeline::draw_begin();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
             g_stats.draw_ticks += ticks() - t0;
+            frametimeline::draw_end();
         }
         break;
     default: break;

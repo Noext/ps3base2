@@ -32,6 +32,7 @@
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
+#include "runtime/frametimeline.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -138,6 +139,26 @@ std::atomic<uint64_t> lg_pre_us{0}, lg_prof_us{0}, lg_tail_us{0}, lg_post_us{0},
  * voit jamais PS3BASE_LEDGER_PROBE. Lecture paresseuse (au premier draw). */
 static bool ledger_probe_cached() { static const bool on = std::getenv("PS3BASE_LEDGER_PROBE") != nullptr; return on; }
 #define ledger_probe_on ledger_probe_cached()
+/* residprobes (perf/residprobes, UNEXPLORED-RECORD #2): the tail of draw()
+ * below is never gated by _PROBES/_CLOCKS -- the LAST-draw ring of 64, the
+ * sh_seen insert test and the `seen` map count run on EVERY backend draw,
+ * capped only by their output budgets. Same lazy-read pattern as
+ * ledger_probe_cached (uwp_entry sets env after DLL load). Off by default:
+ * probes restore historically with PS3BASE_RESID_PROBES=1. When off, none of
+ * the following is measured any more: shadowprobe OMB dumps + ring (incl.
+ * g_shadow_live arming the clear probe), diag state/BLEND+NOWRITE first-seen
+ * lines, and the per-draw stderr line up to %100. Nothing verdict-read is in
+ * this list: drawcount reads `counters:` (g_draw_count, untouched here),
+ * drawprof2 is the RSX-side pair (rsx_renderer.cpp), drawprof/ledger stay
+ * under PS3BASE_LEDGER_PROBE (already gated since 0.8.214). */
+static bool resid_probes_cached() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_RESID_PROBES");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+#define resid_probes_on resid_probes_cached()
 std::atomic<uint64_t> lg_chunk_us{0};  /* 0.8.168.0 sonde post-ledger */
 std::atomic<uint64_t> lg_ck_flush_us{0}, lg_ck_endpass_us{0}, lg_ck_finish_us{0}, lg_ck_submit_us{0}, lg_ck_note_us{0};  /* 0.8.169.0 ventilation chunk */
 /* Bind-group reuse, OFF by default. 0.8.15.0 tried it and measured 10.1 ms per
@@ -295,7 +316,16 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+/* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
+ * so every caller (chunk flush, frame-end flush, readback flush) is covered
+ * without touching each site. One branch when unarmed. */
 inline void stageu_flush() {
+    struct StageuTimer {
+        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+        ~StageuTimer() {
+            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
+        }
+    } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
@@ -4714,8 +4744,8 @@ void draw(const DrawInputs& in) {
      * sa cible/profondeur puis les draws precedents: on veut prouver si un
      * opaque (depth write) couvrant la zone existe, s il est sur la MEME cible
      * couleur/zeta, et si un clear ou un switch de cible s intercale. Aucun
-     * effet sur le rendu; 8 dumps par run. */
-    {
+     * effet sur le rendu; 8 dumps par run. residprobes: block gated. */
+    if (resid_probes_on) {
         struct Ent {
             uint64_t n, vp, fp;
             uint32_t tgt, idx, cf, df;
@@ -4765,8 +4795,9 @@ void draw(const DrawInputs& in) {
     /* 0.8.250.0 SONDE ETAT PAR PROGRAMME (diagnostic personnages transparents /
      * sol invisible): une ligne par (vp,fp) distincte, avec depth test/func/
      * write, cull, front, blend, masque d ecriture. Comparer l etat RSX au
-     * pipeline WebGPU. Pas de cout mesurable : 40 lignes au plus par run. */
-    {
+     * pipeline WebGPU. Pas de cout mesurable : 40 lignes au plus par run.
+     * residprobes: block gated (seen.count par draw + budget fetch_add). */
+    if (resid_probes_on) {
         static std::map<std::pair<uint64_t, uint64_t>, int> seen;
         static std::atomic<uint32_t> budget{0};
         const auto key = std::make_pair(uint64_t(in.vp_hash), uint64_t(in.fp_hash));
@@ -4790,7 +4821,7 @@ void draw(const DrawInputs& in) {
     }
     s.last_fp = in.fp_hash;
     s.last_mask = in.texture_mask;
-    if (s.draws <= 4 || s.draws % 100 == 0) {
+    if (resid_probes_on && (s.draws <= 4 || s.draws % 100 == 0)) {
         std::fprintf(stderr, "wgpu: draw %llu idx %u base %d vtx[0]=%p vtx[1]=%p nv %u vp %016llx fp %016llx\n",
                      (unsigned long long)s.draws, in.index_count, in.base_vertex,
                      (const void*)in.vertex[0], (const void*)in.vertex[1], in.vertex_count,
@@ -5042,7 +5073,12 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
+            /* Per-image timeline: CPU submit window (queue serialization only,
+             * no GPU timestamp). One branch when unarmed. */
+            frametimeline::submit_begin();
+            const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
