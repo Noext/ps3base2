@@ -556,9 +556,10 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * ps3base.log (`smallcull: tested=… skipped=… skipped_us=… threshold=…
      * draws=…`), emeises seulement quand arme (OFF strict = zero ligne). */
     {
-        /* Jeton ASCII pour la preuve binaire (voir commentaire ci-dessus). */
-        static const char* const sc_sentinel_name_ascii = "smallcull_on";
-        (void)sc_sentinel_name_ascii;
+        /* Jeton ASCII pour la preuve binaire (voir commentaire ci-dessus) :
+         * passe a say() pour survivre a l'optimisation (un litteral mort
+         * serait elimine par le compilateur et ne laisserait que l'UTF-16). */
+        say("runtime: smallcull_on presence sentinel (PS3BASE_SMALLCULL=16 when present)");
         bool sc_sentinel = false;
         if (writable_dir) {
             wchar_t sc[1024];
