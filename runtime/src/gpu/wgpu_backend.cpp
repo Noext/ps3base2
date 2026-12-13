@@ -109,6 +109,11 @@ std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
 void clear_bind_cache(const char* why) {
+    /* drawbatch: a pending batch holds bind groups captured from this cache.
+     * Emit it before releasing them, or the captured pointers dangle.
+     * drawbatch_flush is a no-op while an emit is already running (guarded
+     * there), so the fresh-ring clear inside that emit cannot recurse. */
+    drawbatch_flush("cache-clear");
     if (g_bg_cache.empty()) return;
     g_bg_clear_count.fetch_add(1, std::memory_order_relaxed);  /* 0.8.159.0 */
     const size_t n = g_bg_cache.size();
@@ -954,6 +959,9 @@ void make_depth(const DepthKey& key, bool clear_if_new) {
 
 void make_targets(uint32_t width, uint32_t height, const TargetKey& key,
                   uint32_t zeta_offset = 0, bool zeta_main = false) {
+    /* drawbatch: a target switch reopens the pass on another attachment;
+     * pending draws belong to the outgoing pass and must be emitted first. */
+    drawbatch_flush("make_targets");
     static int resizes = 0;
     const auto make_all_begin = std::chrono::steady_clock::now();
     auto seg_us = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
@@ -4881,6 +4889,7 @@ struct DbSeg {
     uint64_t voff[16] = {};
     uint32_t vlen[16] = {};
     uint32_t bind_slot[16] = {};
+    uint32_t attr_slot[16] = {};
     uint32_t slot_count = 0;
     uint64_t ioff_rec = 0;
     WGPUBuffer ib_rec = nullptr;
@@ -4970,13 +4979,22 @@ void db_refuse_state(const char* why) {
 bool db_ring_upload(const void* data, uint64_t size, WGPUBuffer& buf, uint64_t& offset) {
     return ring_upload(size, data, buf, offset);
 }
+void db_discard_batch() {
+    g_db.segs.clear();
+    g_db.active = false;
+    g_db.pipe = nullptr;
+    g_db.para_bytes = 0;
+}
+/* Re-entrance guard for emission: an upload during emission may replace the
+ * ring and clear the BG cache, whose first action is a flush -- that flush
+ * must be a no-op here or the batch recurses into itself. */
+static bool g_db_emit_active = false;
 void db_emit_batch() {
+    if (g_db_emit_active) return;
     if (!g_db.active || g_db.segs.empty()) return;
     if (!g.pass) {
         db_refuse_other("batch pending with no pass (dropped)");
-        g_db.segs.clear();
-        g_db.active = false;
-        g_db.pipe = nullptr;
+        db_discard_batch();
         return;
     }
     if (!bg_cache_enabled()) {
@@ -4985,11 +5003,11 @@ void db_emit_batch() {
          * group, so dyn offsets would mismatch for later segments. Only the
          * cached path can share (group, offsets). */
         db_refuse_other("batch emitted without BG cache (dropped)");
-        g_db.segs.clear();
-        g_db.active = false;
-        g_db.pipe = nullptr;
+        db_discard_batch();
         return;
     }
+    struct DbEmitGuard { bool& f; ~DbEmitGuard() { f = false; } } _dbguard{g_db_emit_active};
+    g_db_emit_active = true;
     if (g_cur_pipeline != g_db.pipe) {
         wgpuRenderPassEncoderSetPipeline(g.pass, g_db.pipe);
         g_cur_pipeline = g_db.pipe;
@@ -5013,7 +5031,7 @@ void db_emit_batch() {
         uint64_t total = 0;
         for (const DbSeg& sgm : g_db.segs)
             for (uint32_t j = 0; j < sgm.slot_count; j++)
-                if (sgm.bind_slot[j] == bs) total += sgm.vlen[sgm.bind_slot[j]];
+                if (sgm.bind_slot[j] == bs) total += sgm.vlen[sgm.attr_slot[j]];
         if (total == 0) continue;
         if (total > kBatchMaxVertexBytes) { ok = false; break; }
         std::vector<uint8_t> buf;
@@ -5021,11 +5039,16 @@ void db_emit_batch() {
         for (const DbSeg& sgm : g_db.segs) {
             for (uint32_t j = 0; j < sgm.slot_count; j++) {
                 if (sgm.bind_slot[j] != bs) continue;
-                buf.insert(buf.end(), sgm.vbytes[sgm.bind_slot[j]].begin(), sgm.vbytes[sgm.bind_slot[j]].end());
+                buf.insert(buf.end(), sgm.vbytes[sgm.attr_slot[j]].begin(), sgm.vbytes[sgm.attr_slot[j]].end());
             }
         }
+        /* The built buffer must be exactly the accounted total: a short
+         * buffer means a segment lacked this slot, and binding it short
+         * would read past the concatenated vertex data. */
+        if (buf.size() != size_t(total)) { ok = false; break; }
         WGPUBuffer b = nullptr; uint64_t o = 0;
         if (!db_ring_upload(buf.data(), buf.size(), b, o)) { ok = false; break; }
+        if (!b) { ok = false; break; }
         slotpos[si] = {b, o, uint32_t(buf.size())};
     }
     if (!ok) {
@@ -5039,15 +5062,15 @@ void db_emit_batch() {
             }
             wgpuRenderPassEncoderSetBindGroup(g.pass, 0, sgm.bg, sgm.dyn_count, (sgm.dyn_count ? sgm.dyn : nullptr));
             for (uint32_t j = 0; j < sgm.slot_count; j++) {
-                wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[sgm.bind_slot[j]], sgm.voff[sgm.bind_slot[j]], sgm.vlen[sgm.bind_slot[j]]);
+                const uint32_t at = sgm.attr_slot[j];
+                if (!sgm.vb[at]) { db_refuse_other("batch fallback: segment vertex buffer missing (dropped)"); continue; }
+                wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[at], sgm.voff[at], sgm.vlen[at]);
             }
             wgpuRenderPassEncoderSetIndexBuffer(g.pass, sgm.ib_rec, WGPUIndexFormat_Uint32, sgm.ioff_rec, uint64_t(sgm.iwords.size()) * 4);
             wgpuRenderPassEncoderDrawIndexed(g.pass, sgm.idx_count, 1, 0, sgm.base_vertex, 0);
         }
         g_db_emitted.fetch_add(1, std::memory_order_relaxed);
-        g_db.segs.clear();
-        g_db.active = false;
-        g_db.pipe = nullptr;
+        db_discard_batch();
         return;
     }
     {
@@ -5057,12 +5080,31 @@ void db_emit_batch() {
         idx.reserve(size_t(itotal / 4));
         uint32_t vbase = 0;
         for (const DbSeg& sgm : g_db.segs) {
+            if (UINT32_MAX - vbase < sgm.vertex_count) { ok = false; break; }
             for (uint32_t w : sgm.iwords) idx.push_back(w + vbase);
             vbase += sgm.vertex_count;
         }
+        if (!ok) {
+            for (const DbSeg& sgm : g_db.segs) {
+                if (g_cur_pipeline != sgm.pipe) {
+                    wgpuRenderPassEncoderSetPipeline(g.pass, sgm.pipe);
+                    g_cur_pipeline = sgm.pipe;
+                }
+                wgpuRenderPassEncoderSetBindGroup(g.pass, 0, sgm.bg, sgm.dyn_count, (sgm.dyn_count ? sgm.dyn : nullptr));
+                for (uint32_t j = 0; j < sgm.slot_count; j++) {
+                    const uint32_t at = sgm.attr_slot[j];
+                    if (!sgm.vb[at]) continue;
+                    wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[at], sgm.voff[at], sgm.vlen[at]);
+                }
+                wgpuRenderPassEncoderSetIndexBuffer(g.pass, sgm.ib_rec, WGPUIndexFormat_Uint32, sgm.ioff_rec, uint64_t(sgm.iwords.size()) * 4);
+                wgpuRenderPassEncoderDrawIndexed(g.pass, sgm.idx_count, 1, 0, sgm.base_vertex, 0);
+            }
+            db_discard_batch();
+            return;
+        }
         const uint32_t idx_count = uint32_t(idx.size());
         WGPUBuffer ib = nullptr; uint64_t ioff = 0;
-        if (!db_ring_upload(idx.data(), uint64_t(idx.size()) * 4, ib, ioff)) {
+        if (!db_ring_upload(idx.data(), uint64_t(idx.size()) * 4, ib, ioff) || !ib) {
             ok = false;
         } else {
             for (uint32_t si = 0; si < g_db.slot_count; si++) {
@@ -5082,16 +5124,17 @@ void db_emit_batch() {
                     g_cur_pipeline = sgm.pipe;
                 }
                 wgpuRenderPassEncoderSetBindGroup(g.pass, 0, sgm.bg, sgm.dyn_count, (sgm.dyn_count ? sgm.dyn : nullptr));
-                for (uint32_t j = 0; j < sgm.slot_count; j++)
-                    wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[sgm.bind_slot[j]], sgm.voff[sgm.bind_slot[j]], sgm.vlen[sgm.bind_slot[j]]);
+                for (uint32_t j = 0; j < sgm.slot_count; j++) {
+                    const uint32_t at = sgm.attr_slot[j];
+                    if (!sgm.vb[at]) continue;
+                    wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[at], sgm.voff[at], sgm.vlen[at]);
+                }
                 wgpuRenderPassEncoderSetIndexBuffer(g.pass, sgm.ib_rec, WGPUIndexFormat_Uint32, sgm.ioff_rec, uint64_t(sgm.iwords.size()) * 4);
                 wgpuRenderPassEncoderDrawIndexed(g.pass, sgm.idx_count, 1, 0, sgm.base_vertex, 0);
             }
         }
     }
-    g_db.segs.clear();
-    g_db.active = false;
-    g_db.pipe = nullptr;
+    db_discard_batch();
 }
 bool db_flush_pending() { return g_db.active && !g_db.segs.empty(); }
 }  // namespace
@@ -5131,6 +5174,8 @@ bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
         if (in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height)) {
             db_refuse_other("target resize"); return false;
         }
+    } else if (in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height)) {
+        db_refuse_other("target resize (legacy)"); return false;
     }
     /* pipeline must resolve without side effects we cannot replay: a null
      * pipeline is historic-skipped (the body logs it); refuse intake so the
@@ -5185,8 +5230,20 @@ bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
             }
         }
         if (g_db.segs.size() >= kBatchMaxDraws) { db_refuse_size("batch at max draws"); return false; }
+        /* Cumulative caps, each in the unit that is actually allocated:
+         * vertices per bind slot and recoled indices in total. para_bytes
+         * accumulates vbytes*slot_count + index bytes, which is neither,
+         * so it is kept only as a memory bound; the two caps below are the
+         * allocation bounds the emitter enforces. */
+        uint64_t cum_vslot = 0, cum_idx = 0;
+        for (const DbSeg& ps : g_db.segs) {
+            cum_idx += uint64_t(ps.iwords.size()) * 4ull;
+            for (uint32_t j = 0; j < ps.slot_count; j++) cum_vslot += ps.vlen[ps.attr_slot[j]];
+        }
+        if (cum_vslot + vbytes_need > kBatchMaxVertexBytes) { db_refuse_size("batch vertex per-slot cap"); return false; }
+        if (cum_idx + ibytes_need > kBatchMaxIndexBytes) { db_refuse_size("batch index cap"); return false; }
         const uint64_t para = g_db.para_bytes + vbytes_need * dense + ibytes_need;
-        if (para > kBatchMaxVertexBytes + kBatchMaxIndexBytes) { db_refuse_size("batch over byte cap"); return false; }
+        if (para > (kBatchMaxVertexBytes * 16ull) + kBatchMaxIndexBytes) { db_refuse_size("batch over byte cap"); return false; }
         /* texture identity is implied by the captured bind group: two draws
          * whose textures differ produce different groups and must not merge.
          * bind_for below builds the group; comparison happens after capture
@@ -5219,6 +5276,7 @@ bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
             }
             seg.vb[i] = vb; seg.voff[i] = voff; seg.vlen[i] = uint32_t(vbytes_need);
             seg.bind_slot[seg.slot_count] = dense2++;
+            seg.attr_slot[seg.slot_count] = i;
             seg.slot_count++;
         }
     }
@@ -5246,7 +5304,17 @@ bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
     const bool bound = bind_for(in);
     g_batch_capture = false;
     if (!bound || !g_batch_group) {
+        g_batch_capture = false;
         db_refuse_other("bind_for failed under capture");
+        if (db_flush_pending()) { drawbatch_flush("bind-fail"); flushed_for_me = true; }
+        return false;
+    }
+    if (g_batch_dyn_count != 4u) {
+        /* BG cache is on (checked above), so bind_for must report 4 dynamic
+         * offsets. Anything else means the capture did not come from the
+         * cached hit/creation path and cannot be replayed safely. */
+        g_batch_capture = false;
+        db_refuse_other("capture reported unexpected dyn count");
         if (db_flush_pending()) { drawbatch_flush("bind-fail"); flushed_for_me = true; }
         return false;
     }
@@ -5294,10 +5362,9 @@ bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
  * run without presents still reports. */
 void drawbatch_flush(const char* why) {
     if (!db_env_on()) return;
-    if (db_flush_pending()) {
-        db_emit_batch();
-        (void)why;
-    }
+    if (g_db_emit_active) return;
+    (void)why;
+    if (db_flush_pending()) db_emit_batch();
 }
 
 void clear(uint32_t mask, const float color[4], float depth, uint32_t,
@@ -6164,6 +6231,7 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 void shutdown() {
     if (!g.ready) return;
     report_at_exit();
+    drawbatch_flush("shutdown");
     end_pass();
     release_frame_buffers();
     /* 0.8.101.0: vider les generations en attente a l arret. */
