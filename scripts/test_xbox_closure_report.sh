@@ -194,5 +194,136 @@ has x "Traceback"; [ $? -ne 0 ]; check "usage sans traceback" $? ""
 run "" "$TMPD/bonne1" "$TMPD/absente"; rc=$?
 { [ $rc -eq 2 ]; }; check "session absente rc=2" $? "$(tailof x)"
 
+# 12. FORGE : sessions assemblées forge-sessions/<tag>/<A1|B1|B2|A2>/
+#     (frames/frames.bin GFRM1+GVBS1, logs/ps3base.log, traces/, screenshots/)
+"$PY" - "$TMPD" <<'PYEOF'
+import os, struct, sys
+tmp = sys.argv[1]
+MAGIC = b"GFRM1\x00\x00\x00"
+GFRM = struct.Struct("<d12f6I")
+GVBS = struct.Struct("<4q3q2Q2I")
+VB_MS = 1000.0 / 60.0
+LY_T = 10.0
+
+
+def vb_clean(i):
+    if i % 200 == 0:
+        return 4
+    if i % 25 == 0:
+        return 3
+    return 2
+
+
+def vb_bad(i):
+    if i < 160:
+        return 3
+    if i < 240:
+        return 4
+    return 2
+
+
+def write_run(root, run, kind, mode="log", verdict=None, dl=False):
+    rdir = os.path.join(root, run)
+    os.makedirs(os.path.join(rdir, "frames"), exist_ok=True)
+    os.makedirs(os.path.join(rdir, "logs"), exist_ok=True)
+    os.makedirs(os.path.join(rdir, "traces"), exist_ok=True)
+    os.makedirs(os.path.join(rdir, "screenshots"), exist_ok=True)
+    n = 400
+    out = bytearray(MAGIC)
+    lines = ["I   %.6f [ 100] input: vpad file: ly- at 0.20s for 62.00s" % LY_T]
+    for i in range(n):
+        t = LY_T + 5.2 + 19.8 * i / (n - 1)
+        nb = vb_clean(i) if kind == "clean" else vb_bad(i)
+        draws = 1100 + ((i % 5) - 2) * 10
+        gap = nb * VB_MS
+        out += GFRM.pack(float(t), float(gap), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                         0.0, 0.0, 0.0, 0.0, 0.0, int(draws), 0, 0, 0, 0, 0)
+        if mode == "log":
+            # paires GFRM1+GVBS1 entrelacées ; log avec framebudget vb=
+            out += GVBS.pack(int(t * 1e9), 0, 0, int(t * 1e9), 0, 0, 0,
+                             int(nb), 1000, 0, 0)
+            lines.append(
+                "I   %.6f [ 200] wgpu: framebudget: f=%d draws=%d "
+                "draw_ms=1.000 top1_ms=1.000 top5_ms=1.000 submit_ms=0.100 "
+                "wait_ms=1.000 vb=%d total_ms=%.3f"
+                % (t, i, draws, nb, gap))
+        # mode "gap" : GFRM1 seul + log SANS framebudget => vb estimé round(gap)
+    if dl:
+        lines.append("I   %.6f [ 300] DEVICE LOST (fixture forge)" % (LY_T + 6.0))
+    if verdict:
+        lines.append("I   %.6f [ 400] verdict: %s" % (LY_T + 20.0, verdict))
+    with open(os.path.join(rdir, "frames", "frames.bin"), "wb") as fh:
+        fh.write(bytes(out))
+    with open(os.path.join(rdir, "logs", "ps3base.log"), "w",
+              encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    with open(os.path.join(rdir, "traces", "frametimeline.csv"), "w",
+              encoding="utf-8") as fh:
+        fh.write("t_ms,gap_ms,draw_ms,draws\n")
+        for i in range(0, n, 40):
+            t = LY_T + 5.2 + 19.8 * i / (n - 1)
+            nb = vb_clean(i) if kind == "clean" else vb_bad(i)
+            fh.write("%.3f,%.3f,1.000,%d\n"
+                     % (t * 1000.0, nb * VB_MS, 1100 + ((i % 5) - 2) * 10))
+
+
+def forge_sess(tag, ka, kb, mode_a="log", mode_b="log", verdicts=None,
+               dl_a=False, missing=None):
+    root = os.path.join(tmp, "forge-sessions", tag)
+    os.makedirs(root)
+    verdicts = verdicts or {}
+    for run, kind, mode in (("A1", ka, mode_a), ("B1", kb, mode_b),
+                            ("B2", kb, mode_b), ("A2", ka, mode_a)):
+        if missing and run in missing:
+            continue
+        write_run(root, run, kind, mode,
+                  verdicts.get(run) or "run-%s-ok" % run,
+                  dl_a and run == "A1")
+    return root
+
+
+forge_sess("bonnefg1", "clean", "clean",
+           verdicts={"A1": "forge-A1-OK", "B1": "forge-B1-OK",
+                     "B2": "forge-B2-OK", "A2": "forge-A2-OK"})
+forge_sess("bonnefg2", "clean", "clean")
+forge_sess("mauvaisefg", "clean", "bad")
+forge_sess("mixtefg", "clean", "clean", mode_a="log", mode_b="gap")
+forge_sess("manquantefg", "clean", "clean", missing=("B2",))
+forge_sess("devlostfg", "clean", "clean", dl_a=True)
+print("fixtures forge OK")
+PYEOF
+[ $? -eq 0 ] || { echo "génération des fixtures forge impossible" >&2; exit 1; }
+
+# 12a. forge : deux sessions conformes -> JALON ATTEINT rc=0
+run "" --forge "$TMPD/forge-sessions/bonnefg1" "$TMPD/forge-sessions/bonnefg2"; rc=$?
+{ [ $rc -eq 0 ]; }; check "forge bonne+bonne rc=0" $? "$(tailof x)"
+has x "JALON ATTEINT"; check "forge bonne+bonne verdict global" $? "$(tailof x)"
+has x "Runs forge"; check "runs forge dits" $? ""
+has x "forge-A1-OK"; check "verdict forge par run dit" $? ""
+has x "n/bras"; check "forge n/bras dit" $? ""
+has x "apparié ±10 %"; check "forge apparié dit" $? ""
+
+# 12b. forge : une conforme + une non conforme -> À CONFIRMER rc=1
+run "" --forge "$TMPD/forge-sessions/bonnefg1" "$TMPD/forge-sessions/mauvaisefg"; rc=$?
+{ [ $rc -eq 1 ]; }; check "forge bonne+mauvaise rc=1" $? "$(tailof x)"
+has x "À CONFIRMER"; check "forge bonne+mauvaise verdict" $? "$(tailof x)"
+
+# 12c. forge : sources mixtes (exact contre estimé) -> INVALIDE rc=2
+run "" --forge "$TMPD/forge-sessions/bonnefg1" "$TMPD/forge-sessions/mixtefg"; rc=$?
+{ [ $rc -eq 2 ]; }; check "forge exact vs estimé rc=2" $? "$(tailof x)"
+has x "INVALIDE"; check "forge exact vs estimé verdict" $? "$(tailof x)"
+has x "REFUS"; check "forge refus dit" $? ""
+
+# 12d. forge : manche manquante -> INVALIDE rc=2
+run "" --forge "$TMPD/forge-sessions/bonnefg1" "$TMPD/forge-sessions/manquantefg"; rc=$?
+{ [ $rc -eq 2 ]; }; check "forge manche manquante rc=2" $? "$(tailof x)"
+has x "INVALIDE"; check "forge manche manquante verdict" $? "$(tailof x)"
+has x "REFUS"; check "forge manche manquante raison" $? ""
+
+# 12e. forge : DEVICE_LOST dans logs/ -> INVALIDE rc=2
+run "" --forge "$TMPD/forge-sessions/bonnefg1" "$TMPD/forge-sessions/devlostfg"; rc=$?
+{ [ $rc -eq 2 ]; }; check "forge DEVICE_LOST rc=2" $? "$(tailof x)"
+has x "DEVICE_LOST="; check "forge DEVICE_LOST dit" $? ""
+
 echo "$CASES cas, $FAILS échec(s)"
 [ "$FAILS" -eq 0 ]
