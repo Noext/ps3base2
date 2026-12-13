@@ -1,13 +1,13 @@
 # MIRROR-LITE-SESSION — levier mirror-lite (16,55 → 8,4 µs/draw, ~82 % du `record`)
 
-Préparation, aucun run. Levier en build (`perf/mirror-lite-hist`) : banc 16,55 → 8,4 µs/draw, soit −8,15 µs/draw ≈ **−7,7 à −8,5 ms/image**.
+Build déposé, aucun run. Levier (`perf/mirror-lite-hist` @`bdc566d7`, B = `mirror-lite-hist-0452` NAS md5 `e9844786…`/63610368) : banc 16,55 → 8,4 µs/draw, soit −8,15 µs/draw ≈ **−7,7 à −8,5 ms/image**.
 
 ## Commande de session
 
-A = `frames-hist-2332` (`fbb1c43f…`/63591936), B = `mirror-lite-hist-*` (MD5/size à figer au build), `--probe frames-hist`, `--order ABBA` si `BUDGET=960`, sinon `BA` :
+A = `frames-hist-2332` (`fbb1c43f…`/63591936), B = `mirror-lite-hist-0452` (`e9844786…`/63610368), `--probe frames-hist`, `--order ABBA` si `BUDGET=960`, sinon `BA` :
 
 ```sh
-cd /root/Dev/ps3/xbox-proof && A_SRC='smb:_candidates/gta/frames-hist-2332.dll' A_MD5=fbb1c43f067fded4ce823aa051a0584a A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 B_MD5=<md5 B> B_SIZE=<size B> EXPECT_B_ID=mirror-lite-hist-<n> WALK_SCHED='ly-@0.20:25' BUDGET=960 ./scripts/xbox-fair-ab-session.sh --probe frames-hist --order ABBA 'smb:_candidates/gta/mirror-lite-hist-<n>.dll' mirror-lite-hist-<n>
+cd /root/Dev/ps3/xbox-proof && A_SRC='smb:_candidates/gta/frames-hist-2332.dll' A_MD5=fbb1c43f067fded4ce823aa051a0584a A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 B_MD5=e9844786ee6b70f277859a64b62103d0 B_SIZE=63610368 EXPECT_B_ID=mirror-lite-hist-0452 WALK_SCHED='ly-@0.20:25' BUDGET=960 ./scripts/xbox-fair-ab-session.sh --probe frames-hist --order ABBA 'smb:_candidates/gta/mirror-lite-hist-0452.dll' mirror-lite-hist-0452
 ```
 
 **Fenêtre 20 s** : `WALK_SCHED='ly-@0.20:25'` dès que le script est patché (défaut actuel `ly-@0.20:62`, override par variable déjà supporté) — fenêtre `ly-@0.20:25` = marche 20 s, puis régime tardif (≥20 s) analysable.
