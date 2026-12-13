@@ -1,0 +1,25 @@
+# SLOT-QUEUE.txt — file ordonnée du veilleur xbox-slot-watcher.sh
+# Une ligne active = une commande complète (bash -c, détachée setsid).
+# Vides et # ignorées. Consommation AVANT lancement (une tentative/créneau).
+# Chaque entrée cite ses DLL (…/<build-id>.dll) : le veilleur exige
+# xbox-nas-verify ARMABLE pour CHAQUE dll citée, sinon entrée sautée+
+# consommée (motif dans logs/slot-watcher.log). Rien sans feu vert.
+# Ordre imposé : (1) manche ON frustumcull-guards-0723, (2) mirror-lite
+# propre (commentée tant que le md5 de B n'est pas livré), (3) spikestack3
+# ABBA seulement si (2) n'a pas conclu. Câblage : SLOT-QUEUE-WIRING.md.
+
+# (1) Manche ON seule frustumcull-guards-0723 — md5 74341685dc4152106e337a3716bcb62d, taille 63597056 o.
+# Critère: skipped/tested ≥25 % = bascule jalon ; ≥10 % = levier vivant (code 0) ; <10 % = abandon (code 1) ; mode=ON vérifié au boot sinon manche invalide (code 4).
+cd /root/Dev/ps3/xbox-proof && CAND_MD5=74341685dc4152106e337a3716bcb62d CAND_SIZE=63597056 EXPECT_ID=frustumcull-guards-0723 BUDGET=600 NAV_SECONDS=60 timeout 120 ./scripts/xbox-session-detached.sh --owner gta --tag frustumcull-guards-0723 ./scripts/xbox-pixel-campaign.sh --levier frustumcull --mode presence --only on --count 200 --interval 0.2 'smb:_candidates/gta/frustumcull-guards-0723.dll' frustumcull-guards-0723
+
+# (2) Session propre mirror-lite (ABBA, vb exacts) — DÉCOMMENTER seulement quand B est livré sur le NAS (md5 relu en flux).
+# A=frames-hist-vb2-0838 md5 bcd3b1aec8c8050fd6978519c431e589 taille 63596032 o (exact, connu).
+# B=mirror-vb2-<HHMM> md5 <À COMPLÉTER à la livraison> taille <À COMPLÉTER> — tant que le md5 de B est inconnu : NON ARMABLE, l'entrée reste commentée.
+# Critère: A1≈A2 à ±2 % sur draws/flip ET sur ≥3 vb sinon session invalide ; Δ≥3 vb en vb exacts ; ≥4 vb non dégradé ; restauration c36ba73b prouvée.
+#cd /root/Dev/ps3/xbox-proof && A_SRC='smb:_candidates/gta/frames-hist-vb2-0838.dll' A_MD5=bcd3b1aec8c8050fd6978519c431e589 A_SIZE=63596032 EXPECT_A_ID=frames-hist-vb2-0838 B_MD5=<À-COMPLÉTER> B_SIZE=<À-COMPLÉTER> EXPECT_B_ID=mirror-vb2-<HHMM> WALK_SCHED='ly-@0.20:25' CHARGE_BAND=1000 BUDGET=960 ./scripts/xbox-session-detached.sh --owner gta --tag mirror-vb2-clean ./scripts/xbox-fair-ab-session.sh --probe frames-hist --order ABBA 'smb:_candidates/gta/mirror-vb2-<HHMM>.dll' mirror-vb2-<HHMM>
+
+# (3) spikestack3 ABBA — seulement si (2) n'a pas conclu.
+# A=frames-hist-2332 md5 fbb1c43f067fded4ce823aa051a0584a taille 63591936 o ; B=spikestack3-0554 md5 9ccd1043548d0f8531ce74cc7c1a6e49 taille 63637504 o.
+# Critère: Δgap apparié IC95<0, Δ≥3 vb<0, Δ≥4 vb non dégradé, stack3: pipecache=1 mirror=1 stageu=1, pixel identique.
+# Rappel dépôt: B doit être déposé sur le NAS avant l'arrivée en (3), sinon entrée sautée+consommée (DEPOSIT-PROTOCOL.md).
+cd /root/Dev/ps3/xbox-proof && A_SRC='smb:_candidates/gta/frames-hist-2332.dll' A_MD5=fbb1c43f067fded4ce823aa051a0584a A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 B_MD5=9ccd1043548d0f8531ce74cc7c1a6e49 B_SIZE=63637504 EXPECT_B_ID=spikestack3-0554 WALK_SCHED='ly-@0.20:25' CHARGE_BAND=1000 BUDGET=960 ./scripts/xbox-session-detached.sh --owner gta --tag spikestack3 ./scripts/xbox-fair-ab-session.sh --probe frames-hist --order ABBA 'smb:_candidates/gta/spikestack3-0554.dll' spikestack3-0554
