@@ -122,11 +122,14 @@
 #   WALK_SCHED_FIXE=1 : caméra fixe, AUCUNE entrée de marche (complément
 #                du trajet ly- pour isoler la charge ; même départ/nav)
 #   CHARGE_BAND=999|1000|1150|BAS|HAUT (défaut 999 = BAS, xbox-regime-check.py) :
-#                centre de la bande de garde-charge ±CHARGE_BAND_PCT %
-#                (défaut 10) ; dès ~10 s de fenêtre, draws/image hors bande
-#                ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée », abort propre
-#                (restauration c36ba73b prouvée + ligne free, budget rendu).
-#                Voir docs/perf/CHARGE-GUARD.md.
+#                bande draws/image TARDIVE relue après manche (contrôle
+#                post-manche : hors bande ⇒ verdict invalide, jamais abort).
+#   CHARGE_DPF=1083 (défaut) : centre draws/flip aligné de la GARDE à ~10 s
+#                ±CHARGE_BAND_PCT % (défaut 15) ; hors bande ⇒
+#                « CHARGE HORS BANDE (draws/flip x,%) — manche rejetée »,
+#                abort propre (restauration c36ba73b prouvée + ligne free,
+#                budget rendu). Voir docs/perf/CHARGE-GUARD.md et
+#                CHARGE-GUARD-FIX.md (pourquoi draws/image à 10 s était muet).
 #   WITNESS=0|1 (--aa) : témoin A/A, B figé smb:_candidates/gta/witness-1950.dll
 #                md5 078a9bb5926204a7d0c6e8a62d18beab (63 578 112 o), ordre BA/ABA
 #   WALK_SCHED='ly-@0.20:25'  OUT=/root/Dev/ps3/xbox-proof/fair-session[-tag]
@@ -242,18 +245,26 @@ FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
 AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
 WALK_SCHED="${WALK_SCHED:-ly-@0.20:25}"   # trajet par défaut 25 s (fenêtre [t_inj+5,20 ; t_inj+25,20] = 20 s, DETERMINISTIC-WINDOW 5a661b8e)
 # ---- garde-charge en début de manche (docs/perf/CHARGE-GUARD.md) --------------
-# Dès ~10 s de fenêtre, draws/image (frames.bin si sonde, sinon log
-# `game clear` Δdraws/ΔN — même calcul que xbox-regime-check.py --pre) est
-# comparé à la bande attendue : CHARGE_BAND (centre, défaut 999 = BAS ;
-# 1154/1150 = HAUT ; BAS/HAUT acceptés) ± CHARGE_BAND_PCT % (défaut 10,
-# cohérent DETERMINISTIC-WINDOW spread ≤10 % sur [0,20) ; régime-check.py
-# utilise ±5 % en classification, la garde de session est ±10 %). Hors
-# bande ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée » puis die() : abort
-# propre (trap EXIT ⇒ arrêt Grove, restauration c36ba73b prouvée, ligne
-# free rendue) sans consommer le budget restant. CHARGE_GUARD=0 désactive
-# (jamais en session opérateur sans motif journalisé).
+# À ~10 s (fetch du log partiel), draws/flip ALIGNÉ (compteurs
+# `counters: draws` × `rsx: flip` du log partiel — déjà relus par la nav)
+# est comparé à la bande attendant : centre CHARGE_DPF (défaut 1083,
+# médiane des manches archivées à l'instant de garde, voir CHARGE-GUARD.md)
+# ± CHARGE_BAND_PCT % (défaut 15 : [921, 1245]). Hors bande ⇒
+# « CHARGE HORS BANDE (draws/flip x,±%) — manche rejetée » puis die() :
+# abort propre (trap EXIT ⇒ arrêt Grove, restauration c36ba73b prouvée,
+# ligne free rendue) sans consommer le budget restant. CHARGE_GUARD=0
+# désactive (jamais en session opérateur sans motif journalisé).
+# CHARGE_BAND (999/1000/1150/1154, BAS/HAUT) n'est PLUS le centre de la
+# garde : c'est la bande de régime draws/image tardive (régime-check),
+# relue APRÈS manche par charge_post_check (invalidation du verdict si
+# hors bande, jamais d'abort à mi-manche — voir CHARGE-GUARD-FIX.md).
+CHARGE_DPF="${CHARGE_DPF:-1083}"
+case "$CHARGE_DPF" in ''|*[!0-9.]*)
+    echo "CHARGE_DPF invalide: '$CHARGE_DPF' (nombre attendu, défaut 1083)" >&2; exit 2 ;;
+esac
+case "$CHARGE_DPF" in 0|0.0) echo "CHARGE_DPF invalide: '$CHARGE_DPF' (> 0 attendu)" >&2; exit 2 ;; esac
 CHARGE_BAND="${CHARGE_BAND:-999}"
-CHARGE_BAND_PCT="${CHARGE_BAND_PCT:-10}"
+CHARGE_BAND_PCT="${CHARGE_BAND_PCT:-15}"
 CHARGE_GUARD="${CHARGE_GUARD:-1}"
 case "$CHARGE_BAND" in BAS) CHARGE_BAND=999 ;; HAUT) CHARGE_BAND=1154 ;; esac
 case "$CHARGE_BAND" in ''|*[!0-9.]*)
@@ -653,7 +664,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
     echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
     [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "               MODE A/A (même build-id autorisé) — variance de boot : build-id identiques acceptés (avec journal explicite)," || echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
-    echo "  CHARGE : garde-charge dès ~10 s, centre CHARGE_BAND=$CHARGE_BAND ±${CHARGE_BAND_PCT} % (CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ « CHARGE HORS BANDE (x,%) — manche rejetée », abort propre (restauration c36ba73b + free, budget rendu) — docs/perf/CHARGE-GUARD.md"
+    echo "  CHARGE : garde-charge à ~10 s sur draws/flip aligné (counters×flip log partiel, centre CHARGE_DPF=$CHARGE_DPF ±${CHARGE_BAND_PCT} % = [$(python3 -c "print(round($CHARGE_DPF*(1-$CHARGE_BAND_PCT/100)))"),$(python3 -c "print(round($CHARGE_DPF*(1+$CHARGE_BAND_PCT/100)))")], CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ « CHARGE HORS BANDE (draws/flip x,%) — manche rejetée », abort propre (restauration c36ba73b + free, budget rendu) ; contrôle post-manche draws/image tardif vs CHARGE_BAND=$CHARGE_BAND ±10 % ⇒ verdict invalide si hors bande (jamais abort) — docs/perf/CHARGE-GUARD.md, CHARGE-GUARD-FIX.md"
     echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
     echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
@@ -1277,47 +1288,159 @@ PY
     cat "$out" | tee -a "$LOG"
 }
 # ---- garde-charge : rejet propre dès ~10 s (docs/perf/CHARGE-GUARD.md) --------
-# _charge_guard_eval RDIR LOG CENTRE PCT :
-#   calcule draws/image sur la fenêtre disponible (frames.bin GFRM1 si
-#   présent — champ draws index 13, même parse que xbox-regime-check.py —
-#   sinon log `game clear` Δdraws/ΔN), fenêtre ly- [t_inj+5,20 ; …] ;
-#   échoue (return 1, sans rejet) si <10 s exploitables ou source absente
-#   (la manche continue : pas de preuve ≠ charge mauvaise) ;
-#   sinon imprime « x<TAB>ecart_pct<TAB>d_source » et return 0 si dans
+# _charge_guard_eval LOG CENTRE PCT CUT_SPEC [CUT] :
+#   draws/flip ALIGNÉ sur la fenêtre disponible du log PARTIEL :
+#   flips `rsx: flip` dans [lo, hi], draws = compteur cumulatif
+#   `counters: draws` interpolé (plus proche ≤ t) aux deux flips extrêmes,
+#   lo = t_inj+5,20 (dernière injection ly-). Source disponible dès la
+#   nav (déjà relue par la nav) : ni frames.bin (écrit en fin de manche)
+#   ni `game clear` (Δdraws/ΔN faux : N compte les clears, pas les flips)
+#   ne sont utilisés. échoue (return 1, sans rejet) si <2 flips dans la
+#   fenêtre ou span de flips < 2,5 s (pas de preuve ≠ charge mauvaise) ;
+#   sinon imprime « x<TAB>ecart_pct<TAB>source » et return 0 si dans
 #   ±PCT % du centre, 2 si hors bande. Aucun contact console/SMB.
+# CUT_SPEC : « win+<s> » (fin de fenêtre relative, ex. win+6.5) ou
+#   « full » (fenêtre complète, contrôle post-manche). CUT optionnel =
+#   horodatage absolu de fin (prioritaire sur CUT_SPEC).
 _charge_guard_eval() {
-    python3 - "$1" "$2" "$3" "$4" <<'PY'
+    python3 - "$1" "$2" "$3" "$4" "${5:-}" <<'PY'
+import os, re, sys
+logp, centre, pct, cut_spec, cut = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4], sys.argv[5]
+RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
+RE_LY = re.compile(r"vpad file:\s*ly-\s*at\s+([0-9]+(?:\.[0-9]+)?)s\s*for\s+([0-9]+(?:\.[0-9]+)?)s")
+RE_CTR = re.compile(r"counters:\s*draws\s+(\d+)")
+RE_FLIP = re.compile(r"\brsx:\s*flip\s+(\d+)\b")
+if centre <= 0 or not os.path.isfile(logp):
+    sys.exit(1)
+lys, ctrs, flips = [], [], []
+try:
+    fh = open(logp, encoding="utf-8", errors="replace")
+except Exception:
+    sys.exit(1)
+with fh:
+    for line in fh:
+        m = RE_TS.match(line)
+        if not m: continue
+        t = float(m.group(1))
+        ml = RE_LY.search(line)
+        if ml: lys.append((t, float(ml.group(1)), float(ml.group(2))))
+        mc = RE_CTR.search(line)
+        if mc: ctrs.append((t, int(mc.group(1))))
+        mf = RE_FLIP.search(line)
+        if mf: flips.append((t, int(mf.group(1))))
+if lys:
+    lys.sort(); lo = lys[-1][0] + lys[-1][1] + 5.0
+else:
+    lo = flips[0][0] if flips else None
+if lo is None:
+    sys.exit(1)
+if cut:
+    try: hi = float(cut)
+    except Exception: sys.exit(1)
+elif cut_spec.startswith("win+"):
+    try: hi = lo + float(cut_spec[4:])
+    except Exception: sys.exit(1)
+elif cut_spec == "full":
+    hi = float("inf")
+else:
+    sys.exit(1)
+fs = [(t, c) for t, c in flips if lo <= t <= hi]
+if len(fs) < 2:
+    sys.exit(1)
+def draws_at(t):
+    v = None
+    for tt, d in ctrs:
+        if tt <= t: v = d
+        else: break
+    return v
+d0, d1 = draws_at(fs[0][0]), draws_at(fs[-1][0])
+df = fs[-1][1] - fs[0][1]
+if d0 is None or d1 is None or df <= 0 or d1 < d0:
+    sys.exit(1)
+span = fs[-1][0] - fs[0][0]
+if span < 2.5:
+    sys.exit(1)
+x = (d1 - d0) / float(df)
+ec = (x - centre) / centre * 100.0
+print("%.1f\t%+.1f\tcounters/flip" % (x, ec))
+sys.exit(0 if abs(ec) <= pct else 2)
+PY
+}
+# charge_guard_check RDIR LOG LABEL : hors bande ⇒ journal explicite puis
+# die() (abort propre : trap EXIT restaure c36ba73b + ligne free, budget
+# rendu immédiatement, la manche n'attend pas la fin de fenêtre).
+# Le cutoff « win+6.5 » (fenêtre + 6,5 s ≈ fetch à ~10 s) garantit ≥2 flips
+# sur 25/25 manches archivées (à +5,5 s : 24/25, un flip manquant).
+charge_guard_check() {
+    local rdir="$1" log="$2" lab="$3" out x ec src guard_rc=0
+    [ "$CHARGE_GUARD" = 1 ] || { say "garde-charge désactivée (CHARGE_GUARD=0) manche $lab : aucun contrôle à ~10 s"; return 0; }
+    out=$(_charge_guard_eval "$log" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "win+6.5" "") && guard_rc=0 || guard_rc=$?
+    if [ "$guard_rc" = 1 ]; then
+        say "garde-charge manche $lab : source counters/flip absente ou <2 flips exploitables à ~10 s (win+6.5) — pas de rejet (pas de preuve ≠ hors bande)"
+        return 0
+    fi
+    x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2); src=$(printf '%s' "$out" | cut -f3)
+    if [ "$guard_rc" = 2 ]; then
+        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" | tee -a "$LOG"
+        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" > "$rdir/charge-reject.txt"
+        die "CHARGE HORS BANDE (draws/flip $x,$ec%) — manche rejetée (manche $lab forme non comparable, garde-charge ~10 s)"
+    fi
+    say "garde-charge manche $lab OK : draws/flip=$x (${ec}%, source $src, centre $CHARGE_DPF ±${CHARGE_BAND_PCT}%)"
+}
+# charge_post_check RDIR LABEL : contrôle APRÈS manche sur le log COMPLET
+# (docs/perf/CHARGE-GUARD-FIX.md §3) : draws/flip aligné pleine fenêtre vs
+# CHARGE_DPF ±15 % ET draws/image tardif (frames.bin sinon `game clear`
+# Δdraws/ΔN, parse xbox-regime-check.py --pre) vs CHARGE_BAND ±10 %.
+# Retourne 0 si conforme/incalculable (ALARME journalisée), 2 si hors
+# bande (le verdict est invalidé par l'appelant — jamais d'abort ici).
+charge_post_check() {
+    local rdir="$1" lab="$2" out x ec guard_rc=0 rc=0
+    out=$(_charge_guard_eval "$rdir/ps3base.log" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "full" "") && guard_rc=0 || guard_rc=$?
+    if [ "$guard_rc" = 1 ]; then
+        alarm "charge post-manche $lab : draws/flip pleine fenêtre incalculable (counters/flip absents ?) — contrôle n/a"
+    else
+        x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2)
+        if [ "$guard_rc" = 2 ]; then
+            printf 'CHARGE POST-MANCHE HORS BANDE (draws/flip %s,%s%%) — manche %s à invalider (centre %s ±%s%%)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE HORS BANDE (draws/flip %s,%s%%) — manche %s à invalider (centre %s ±%s%%)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" > "$rdir/charge-post-reject.txt"
+            rc=2
+        else
+            say "charge post-manche $lab OK : draws/flip pleine fenêtre=$x (${ec}%, centre $CHARGE_DPF ±${CHARGE_BAND_PCT}%)"
+        fi
+    fi
+    # draws/image tardif : même parse que regime-check (frames.bin sinon clears)
+    if command -v python3 >/dev/null 2>&1; then
+        local dpi_out dpi_rc=0
+        dpi_out=$(python3 - "$rdir" "$CHARGE_BAND" <<'PY'
 import math, os, re, struct, sys
-rdir, logp, centre, pct = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
-REC = struct.Struct("<d12f6I")  # GFRM1 : t, gap, …, draws@13 (cf. xbox-regime-check.py)
-GVBS_REC = struct.Struct("<4q3q2Q2I")
+rdir, centre = sys.argv[1], float(sys.argv[2])
+REC = struct.Struct("<d12f6I"); GVBS = struct.Struct("<4q3q2Q2I")
 RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
 RE_LY = re.compile(r"vpad file:\s*ly-\s*at\s+([0-9]+(?:\.[0-9]+)?)s\s*for\s+([0-9]+(?:\.[0-9]+)?)s")
 RE_CLEAR = re.compile(r"game clear #(\d+).*\(draws\s+(\d+)\)")
+logp = os.path.join(rdir, "ps3base.log")
 lys, clears, recs, src = [], [], [], None
-if not os.path.isfile(logp):
-    sys.exit(1)
-for line in open(logp, encoding="utf-8", errors="replace"):
-    m = RE_TS.match(line)
-    if not m: continue
-    t = float(m.group(1))
-    ml = RE_LY.search(line)
-    if ml: lys.append((t, float(ml.group(1)), float(ml.group(2))))
-    mc = RE_CLEAR.search(line)
-    if mc: clears.append((t, int(mc.group(1)), int(mc.group(2))))
+if os.path.isfile(logp):
+    for line in open(logp, encoding="utf-8", errors="replace"):
+        m = RE_TS.match(line)
+        if not m: continue
+        t = float(m.group(1))
+        ml = RE_LY.search(line)
+        if ml: lys.append((t, float(ml.group(1)), float(ml.group(2))))
+        mc = RE_CLEAR.search(line)
+        if mc: clears.append((t, int(mc.group(1)), int(mc.group(2))))
 bp = os.path.join(rdir, "frames.bin")
 if os.path.isfile(bp) and os.path.getsize(bp) > 88:
     try:
         data = open(bp, "rb").read()
         if data[:5] == b"GFRM1":
-            body = data[8:]
-            nblocks = len(body) // REC.size
-            blocks = [body[i * REC.size:(i + 1) * REC.size] for i in range(nblocks)]
+            body = data[8:]; nb = len(body) // REC.size
+            blocks = [body[i * REC.size:(i + 1) * REC.size] for i in range(nb)]
             paired = False
-            if nblocks >= 2:  # GVBS1 apparié (même détection que xbox-regime-check.py)
+            if nb >= 2:
                 ok, cand = True, []
-                for i in range(0, nblocks - 1, 2):
-                    v = GVBS_REC.unpack(blocks[i + 1])
+                for i in range(0, nb - 1, 2):
+                    v = GVBS.unpack(blocks[i + 1])
                     if v[0] <= 0 or (v[3] != -1 and v[3] < v[0]) or v[7] > 10000:
                         ok = False; break
                     cand.append(v[8])
@@ -1325,56 +1448,42 @@ if os.path.isfile(bp) and os.path.getsize(bp) > 88:
                     paired = True
             for blk in (blocks[0::2] if paired else blocks):
                 row = REC.unpack(blk)
-                if math.isfinite(row[0]) and row[0] >= 0:
-                    recs.append((float(row[0]), float(row[13])))
+                if math.isfinite(row[0]) and row[0] >= 0: recs.append((float(row[0]), float(row[13])))
             if recs: src = "frames.bin"
     except Exception:
         recs = []
 if not recs:
     clears.sort()
     for (t0, n0, d0), (t1, n1, d1) in zip(clears, clears[1:]):
-        if n1 > n0 and d1 >= d0:
-            recs.append((t1, (d1 - d0) / float(n1 - n0)))
+        if n1 > n0 and d1 >= d0: recs.append((t1, (d1 - d0) / float(n1 - n0)))
     if recs: src = "log (game clear)"
-if not recs or src is None or centre <= 0:
-    sys.exit(1)
+if not recs or src is None: sys.exit(1)
 if lys:
-    lys.sort(); t_line, at_s, for_s = lys[-1]
-    lo, hi = t_line + at_s + 5.0, t_line + at_s + for_s
+    lys.sort(); lo = lys[-1][0] + lys[-1][1] + 5.0
 else:
-    lo, hi = recs[0][0], recs[-1][0]
-inwin = [(t, d) for t, d in recs if lo <= t <= hi]
-vals = [d for t, d in inwin if d > 0]
-span = (max(t for t, d in inwin) - lo) if inwin else 0.0
-# log `game clear` : ~1 intervalle / 1,6 s ⇒ ~6 points pour 10 s (seuil 3) ;
-# frames.bin : ~30 images/s ⇒ ~300 points (seuil 30). <10 s ⇒ pas de rejet.
-need = 30 if src == "frames.bin" else 3
-if len(vals) < need or span < 10.0:
-    sys.exit(1)
-x = sum(vals) / len(vals)
-ec = (x - centre) / centre * 100.0
-print("%.1f\t%+.1f\t%s" % (x, ec, src))
-sys.exit(0 if abs(ec) <= pct else 2)
+    lo = recs[0][0]
+vals = [d for t, d in recs if t >= lo + 20.0 and d > 0]
+if len(vals) < 30 and src == "frames.bin": sys.exit(1)
+if not vals: sys.exit(1)
+x = sum(vals) / len(vals); ec = (x - centre) / centre * 100.0
+print("%.1f\t%+.1f\t%s" % (x, ec, src)); sys.exit(0 if abs(ec) <= 10.0 else 2)
 PY
-}
-# charge_guard_check RDIR LOG LABEL : hors bande ⇒ journal explicite puis
-# die() (abort propre : trap EXIT restaure c36ba73b + ligne free, budget
-# rendu immédiatement, la manche n'attend pas la fin de la fenêtre).
-charge_guard_check() {
-    local rdir="$1" log="$2" lab="$3" out x ec src guard_rc=0
-    [ "$CHARGE_GUARD" = 1 ] || { say "garde-charge désactivée (CHARGE_GUARD=0) manche $lab : aucun contrôle à ~10 s"; return 0; }
-    out=$(_charge_guard_eval "$rdir" "$log" "$CHARGE_BAND" "$CHARGE_BAND_PCT") && guard_rc=0 || guard_rc=$?
-    if [ "$guard_rc" = 1 ]; then
-        say "garde-charge manche $lab : <10 s exploitables ou source absente (frames.bin/log) — pas de rejet (pas de preuve ≠ hors bande)"
-        return 0
+) && dpi_rc=0 || dpi_rc=$?
+        if [ "$dpi_rc" = 1 ]; then
+            alarm "charge post-manche $lab : draws/image tardif incalculable (frames.bin/log absents ou <20 s) — contrôle n/a"
+        elif [ "$dpi_rc" = 2 ]; then
+            local dx dec dsrc
+            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3)
+            printf 'CHARGE POST-MANCHE HORS BANDE (draws/image %s,%s%%) — manche %s à invalider (centre %s ±10%%, source %s)\n' "$dx" "$dec" "$lab" "$CHARGE_BAND" "$dsrc" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE HORS BANDE (draws/image %s,%s%%) — manche %s à invalider (centre %s ±10%%, source %s)\n' "$dx" "$dec" "$lab" "$CHARGE_BAND" "$dsrc" > "$rdir/charge-post-reject.txt"
+            rc=2
+        else
+            local dx dec dsrc
+            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3)
+            say "charge post-manche $lab OK : draws/image tardif=$dx (${dec}%, source $dsrc, centre $CHARGE_BAND ±10 %)"
+        fi
     fi
-    x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2); src=$(printf '%s' "$out" | cut -f3)
-    if [ "$guard_rc" = 2 ]; then
-        printf 'CHARGE HORS BANDE (%s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_BAND" "$CHARGE_BAND_PCT" "$src" | tee -a "$LOG"
-        printf 'CHARGE HORS BANDE (%s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_BAND" "$CHARGE_BAND_PCT" "$src" > "$rdir/charge-reject.txt"
-        die "CHARGE HORS BANDE ($x,$ec%) — manche rejetée (manche $lab forme non comparable, garde-charge ~10 s)"
-    fi
-    say "garde-charge manche $lab OK : draws/image=$x (${ec}%, source $src, centre $CHARGE_BAND ±${CHARGE_BAND_PCT}%)"
+    return $rc
 }
 t_inj_of() { # $1=log -> horodatage de la dernière injection ly- (info, fenêtre du protocole)
     python3 - "$1" <<'PY'
@@ -1668,11 +1777,13 @@ run_round() {
     fi
     sleep 1
     shoot "$rdir" t0 || say "WARNING capture t0 manche $label manquante"
-    # garde-charge à ~10 s : lecture tolérante du log/bin partiel en cours
-    # (frames.bin sonde si --probe, sinon log `game clear`) ; hors bande
-    # ⇒ die() immédiat (trap EXIT : arrêt, restauration c36ba73b prouvée,
-    # ligne free — budget rendu plutôt qu'attendre la fin de fenêtre).
-    sleep 9
+    # garde-charge à ~10 s : draws/flip aligné (counters×flip) du log
+    # PARTIEL (source dispo dès la nav ; frames.bin n'existe qu'en fin de
+    # manche) ; hors bande ⇒ die() immédiat (trap EXIT : arrêt,
+    # restauration c36ba73b prouvée, ligne free — budget rendu plutôt
+    # qu'attendre la fin de fenêtre). Délai : sleep 10 (pas 9) pour
+    # garantir ≥2 flips dans [t_inj+5,20 ; +6,5] (25/25 archivées).
+    sleep 10
     get_file ps3base.log "$rdir/charge-guard.log" 60
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
         rm -f "$rdir/frames.bin.partial"
@@ -1727,6 +1838,11 @@ run_round() {
     extract_precreate "$rdir"
     # preuve équité de la manche (draws/flip fenêtre, slowframes, crash)
     extract_fair "$rdir"
+    # contrôle post-manche (CHARGE-GUARD-FIX.md §3) : draws/flip aligné
+    # pleine fenêtre + draws/image tardif vs CHARGE_BAND ; hors bande ⇒
+    # marqueur charge-post-reject.txt lu par le verdict équité (invalide,
+    # jamais d'abort à mi-manche). Incalculable ⇒ ALARME, manche conservée.
+    charge_post_check "$rdir" "$label" || say "charge post-manche $label HORS BANDE (voir charge-post-reject.txt) — verdict équité invalidera"
     # mode sonde : histogramme log-averaged = INTERDIT comme preuve (moyennes
     # sur ~60 flips, pics lisses, total != flips). Refus de conclure.
     if [ "$FRAMES_HIST_PROBE" = 1 ] && { [ ! -s "$rdir/frames.bin" ] || grep -aq 'hist_source=log-averaged' "$rdir/precreate-extract.txt" 2>/dev/null; }; then
@@ -2037,6 +2153,12 @@ def mean(rows, k):
 for lab, r in A + B:
     if (fv(r, "device_lost") or 0) > 0: reasons.append("%s DEVICE LOST" % lab)
     if (fv(r, "crash") or 0) > 0: reasons.append("%s crash" % lab)
+# contrôle post-manche (CHARGE-GUARD-FIX.md §3) : marqueur posé par
+# charge_post_check si draws/flip aligné pleine fenêtre ou draws/image
+# tardif hors bande — invalide le verdict (jamais un abort en manche).
+for lab, r in A + B:
+    if os.path.exists(os.path.join(out, lab, "charge-post-reject.txt")):
+        reasons.append("%s charge post-manche hors bande (voir %s/charge-post-reject.txt)" % (lab, lab))
 dpf_a, dpf_b = mean(A, "draws_per_flip"), mean(B, "draws_per_flip")
 win_a, win_b = mean(A, "window_span_s"), mean(B, "window_span_s")
 d_dpf = pct(dpf_a, dpf_b); d_win = pct(win_a, win_b)

@@ -6,7 +6,7 @@ Session de référence pour tout verdict de levier. Aucun verdict hors de ce pro
 
 2. **Fenêtre.** `ly-@0.20:25`, 20 s (`[t_inj+5,20 ; t_inj+25,20]`). Seule fenêtre où `draws/image` reste à ±10 % entre sessions ; au-delà, la scène diverge et le bruit devient compositionnel.
 
-3. **Contrôle de charge.** En début de manche, `draws/image` tardif vérifié contre `CHARGE_BAND` (±10 %). Hors bande : manche rejetée, budget rendu, sans attendre la fin de fenêtre.
+3. **Contrôle de charge.** En début de manche (~10 s), `draws/flip` aligné (log partiel, centre 1083 ±15 %) vérifié ; hors bande : manche rejetée, budget rendu, sans attendre la fin de fenêtre. Après manche, `draws/image` tardif vérifié contre `CHARGE_BAND` (±10 %) : hors bande ⇒ verdict invalide (jamais d'abort). Voir `CHARGE-GUARD-FIX.md`.
 
 4. **Verdict.** `% ≥3 vb` et `% ≥4 vb` (Δ Newcombe), à charge appariée ±10 % ou en ms/draw — jamais de `% ≥3 vb` brut entre sessions. ABBA intra-session, garde-fou `|A1−A2| ≤ 5 pts`. Seuils : 6,1 pts simple, 4,3 pts ABBA poolé.
 
