@@ -1839,3 +1839,13 @@ avant le run console qui les compare à extent égal.
 le renderer garde son env seul. Sans sentinelle ni env, historique exact —
 `xbox-pixel-campaign.sh` peut basculer ON/OFF même DLL sur la preuve 200 images.
 Fiche : `docs/perf/VARIANT-FRUSTUMCULL-SENTINEL.md`.
+
+## Gardes frustumcull (branche `perf/frustumcull-guards` depuis `46f174f2`, aucun run)
+
+Correctifs de `FRUSTUM-GUARDS-AUDIT.md` : viewport exact (`sx,sy,sz>0`,
+couverture `clip_w×clip_h`, Z dans `[0,1]`) dans `fcull_state_ok()`, VP à flot
+invalidé (`finish_pos()` : `has_flow_` => `pos_bad_`), gardes motion-vectors
+(`mv::enabled()`) et non-triangles (`topology_class != 2`), `skipped_state`
+granulaire `why[11]` + `vpwhy[3]` journalisés. OFF strict historique.
+Fiche : `docs/perf/VARIANT-FRUSTUMCULL-GUARDS.md`. Interdiction de lancer
+l'ancienne `-0555` (viewport jamais lu, VP à flot accepté).

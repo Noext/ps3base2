@@ -238,6 +238,7 @@ private:
         }
     }
     void finish_pos() {
+        if (has_flow_) pos_bad_ = true;
         if (pos_bad_) { pos_slot_ = -1; pos_matrix_ = false; return; }
         for (int l = 0; l < 4; l++) if (pos_lane_slot_[l] < 0) { pos_slot_ = -1; pos_matrix_ = false; return; }
         for (int l = 1; l < 4; l++) if (pos_lane_slot_[l] != pos_lane_slot_[0] || pos_lane_mat_[l] != pos_lane_mat_[0]) { pos_slot_ = -1; pos_matrix_ = false; return; }
