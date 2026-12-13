@@ -1,0 +1,8 @@
+# FORGE-ASKS — demandes à l'équipe forge (priorisées, gain/effort)
+
+1. **Injection d'environnement par run.** Besoin : champ `env: {"PS3BASE_MIRROR_LITE":"0|1"}` écrit en `LocalState\env.txt` avant launch (patron `push_vpad`, `real.rs:1275`). Absent aujourd'hui : `SubmitRun` sans champ env (`runs.rs:592-604`). Débloque : preuve pixel ON/OFF sur une même DLL, sans rebuild (`PIXEL-VIA-FORGE.md`).
+2. **Purge avant launch + collecte fraîche.** Besoin : supprimer `\LocalState\session\frametimeline.csv` et `frames.bin` avant launch (`delete_file` existe, `portal.rs:584`, jamais appelé par le driver — seul usage : test `content_length_411.rs:295`) ; refuser un artefact hors fenêtre du run ou identique au précédent. Aujourd'hui `collect_aux_files` copie le premier corps non vide (`real.rs:594-631`). Débloque : verdicts sur l'artefact du run courant (`INCIDENT-FRAMETIMELINE.md`).
+3. **Poussée de la sentinelle `sessionframes`.** Besoin : quand la sonde frames est requise, pousser le fichier sentinelle avant launch (même patron que `push_vpad`). Absent : aucune poussée, seulement des commentaires (`real.rs:589,639,666`). Débloque : le runtime ouvre CSV/`frames.bin` en écriture ; collecte réelle au lieu du repli SMB.
+4. **Cadence de capture et watchdog configurables.** Forme : `probes.measure_shots` relevé à ≥200 (aujourd'hui clampé à 60, `process_run.rs:607`) et `probes.watchdog_identical` désactivable (aujourd'hui figé à 3, `process_run.rs:618` ; défaut `executor.rs:31`). Débloque : 200 captures appariées, plus de faux `frozen_screen` sur écrans statiques.
+
+Non demandé : accès console, priorité spéciale, modification du scénario.
