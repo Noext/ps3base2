@@ -65,7 +65,6 @@ void* native_window();
 #endif
 #include <thread>
 #include <atomic>
-#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -1212,7 +1211,6 @@ namespace pipewarm {
 constexpr size_t kPipeWarmMax = 64;   /* resultats pas encore recoltes */
 
 std::mutex g_warm_mx;
-std::condition_variable g_warm_cv;
 std::thread g_warm_thread;
 bool g_warm_started = false;
 bool g_warm_dead = false;
@@ -1308,22 +1306,32 @@ void warm_worker() {
     t_on_worker = true;
     uint64_t seen_epoch = 0;
     for (;;) {
-        {
-            std::unique_lock<std::mutex> lk(g_warm_mx);
-            g_warm_cv.wait(lk, [&] { return g_warm_quit || g_pub_epoch != seen_epoch; });
-            if (g_warm_quit) return;
-            seen_epoch = g_pub_epoch;
+        /* SONDAGE, pas condition_variable : mesure console, cond_wait gele
+         * (voir runtime/poll_wait.h). 1 ms est le plancher honore. On attend
+         * une PUBLICATION (mots ou module) avant de rescaner : une cle dont la
+         * paire n'est pas encore connue ne peut pas avancer sans elle. */
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lk(g_warm_mx);
+                if (g_warm_quit) return;
+                if (g_pub_epoch != seen_epoch) { seen_epoch = g_pub_epoch; break; }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        bool progress = false;
         for (size_t i = 0; i < g_warm_plan.size(); ++i) {
             if (g_warm_done[i]) continue;
-            if (g_warm_results.load(std::memory_order_relaxed) >= kPipeWarmMax) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                break;   /* le RSX recoltera, on reprendra */
+            if (g_warm_results.load(std::memory_order_relaxed) >= kPipeWarmMax) break; /* le RSX recoltera */
+            {
+                std::lock_guard<std::mutex> lk(g_warm_mx);
+                if (g_warm_quit) return;
             }
             if (!warm_create_one(g_warm_plan[i])) continue;
             g_warm_done[i] = 1;
             g_warm_pending.fetch_sub(1, std::memory_order_relaxed);
+            progress = true;
         }
+        if (!progress) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 
@@ -1358,7 +1366,6 @@ void warm_publish_words(uint64_t vs_hash, uint64_t fs_hash) {
         if (fw != g_fs_words.end() && !g_pub_fs.count(fs_hash)) { g_pub_fs[fs_hash] = fw->second; added = true; }
         if (added) ++g_pub_epoch;
     }
-    if (added) g_warm_cv.notify_one();
 }
 
 /* Publie un module de shader cree par le RSX : le worker le reutilise au lieu
@@ -1372,7 +1379,6 @@ void warm_publish_module(uint64_t hash, WGPUShaderModule mod, bool is_vs) {
         if (!m.count(hash)) { m[hash] = mod; added = true; }
         if (added) ++g_pub_epoch;
     }
-    if (added) g_warm_cv.notify_one();
 }
 
 /* Recolte des pipelines crees par le worker. Appelee depuis le thread RSX
@@ -1417,7 +1423,6 @@ void warm_stop() {
         std::lock_guard<std::mutex> lk(g_warm_mx);
         g_warm_quit = true;
     }
-    g_warm_cv.notify_all();
     if (g_warm_thread.joinable()) g_warm_thread.join();
     warm_merge();
     for (auto& kv : g_warm_pipelines) {
