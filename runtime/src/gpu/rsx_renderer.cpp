@@ -3323,6 +3323,78 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
+/* guestprobe (perf/guestprobe, mesure seule): attribuer le temps hors draw()
+ * entre deux flips sur le thread FIFO producteur. Bornes (doc
+ * GUEST-BOUND.md): t_flip = arrivee du paquet flip 0x102 (executeE920/E924,
+ * lu sur le meme thread FIFO que method()/draw(), avant present()); pre =
+ * t_flip -> entree du 1er draw de la fenetre; inter = sorties des draws ->
+ * entree du suivant (cumule, draw() exclus); post = sortie du dernier draw
+ * -> t_submit (sortie de present()). Cout: 1 ticks() par flip + les deux
+ * ticks() deja lus autour de draw() dans method() (reutilises, rien
+ * d'ajoute par draw). Aucun changement de rendu : compteurs uniquement. */
+struct GuestProbe {
+    uint64_t flip_t = 0;
+    uint64_t first_draw_t = 0;
+    uint64_t last_draw_end_t = 0;
+    uint64_t draws = 0;
+    uint64_t pre_ticks = 0, inter_ticks = 0, post_ticks = 0, total_ticks = 0, win_inter = 0;
+    uint64_t n = 0;
+    uint64_t w_pre = 0, w_inter = 0, w_post = 0, w_total = 0;
+    uint64_t cnt = 0;
+};
+GuestProbe g_guestprobe;
+void guestprobe_on_flip(uint64_t now) {
+    GuestProbe& g = g_guestprobe;
+    if (g.flip_t) {
+        const double ms = 1000.0 / tick_hz();
+        const uint64_t draws = g.draws;
+        const uint64_t pre = (draws && g.first_draw_t) ? (g.first_draw_t - g.flip_t) : 0;
+        const uint64_t post = (draws && g.last_draw_end_t) ? (now - g.last_draw_end_t) : 0;
+        const uint64_t total = now - g.flip_t;
+        LOG_INFO("guestprobe",
+                 "guestprobe: f=%llu pre_draw_ms=%.3f inter_draw_ms=%.3f post_draw_ms=%.3f total_ms=%.3f draws=%llu n=%llu",
+                 (unsigned long long)g.n + 1, double(pre) * ms, double(g.inter_ticks) * ms,
+                 double(post) * ms, double(total) * ms, (unsigned long long)draws, (unsigned long long)(g.n + 1));
+        g.pre_ticks += pre;
+        g.win_inter += g.inter_ticks;
+        g.post_ticks += post;
+        g.total_ticks += total;
+        g.n++;
+        g.w_pre = (std::max)(g.w_pre, pre);
+        g.w_inter = (std::max)(g.w_inter, g.inter_ticks);
+        g.w_post = (std::max)(g.w_post, post);
+        g.w_total = (std::max)(g.w_total, total);
+        g.cnt++;
+        if ((g.cnt % 60) == 0) {
+            LOG_INFO("guestprobe",
+                     "guestprobe-win: frames=%llu pre_ms=%.3f inter_ms=%.3f post_ms=%.3f total_ms=%.3f w_pre_ms=%.3f w_inter_ms=%.3f w_post_ms=%.3f w_total_ms=%.3f",
+                     (unsigned long long)g.cnt, double(g.pre_ticks) * ms / double(g.cnt),
+                     double(g.win_inter) * ms / double(g.cnt), double(g.post_ticks) * ms / double(g.cnt),
+                     double(g.total_ticks) * ms / double(g.cnt), double(g.w_pre) * ms, double(g.w_inter) * ms,
+                     double(g.w_post) * ms, double(g.w_total) * ms);
+            g.pre_ticks = g.win_inter = g.post_ticks = g.total_ticks = 0;
+            g.w_pre = g.w_inter = g.w_post = g.w_total = 0;
+            g.cnt = 0;
+        }
+    }
+    g.flip_t = now;
+    g.first_draw_t = 0;
+    g.last_draw_end_t = 0;
+    g.draws = 0;
+    g.inter_ticks = 0;
+}
+void guestprobe_on_draw(uint64_t in_t, uint64_t out_t) {
+    GuestProbe& g = g_guestprobe;
+    if (!g.flip_t) return;
+    if (g.draws == 0) {
+        g.first_draw_t = in_t;
+    } else {
+        g.inter_ticks += in_t - g.last_draw_end_t;
+    }
+    g.last_draw_end_t = out_t;
+    g.draws++;
+}
+
 /* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
 namespace {
 uint32_t g_begin_reg_hist[0x2000] = {};
@@ -5555,7 +5627,9 @@ void method(uint32_t reg, uint32_t arg) {
             imm_vertex_finish();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
-            g_stats.draw_ticks += ticks() - t0;
+            const uint64_t t1 = ticks();
+            g_stats.draw_ticks += t1 - t0;
+            guestprobe_on_draw(t0, t1);
         }
         break;
     default: break;
@@ -5655,6 +5729,7 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
 }
 
 bool present(uint32_t buffer_id) {
+    guestprobe_on_flip(ticks());
     /* Not "only when Vulkan is up": the wgpu backend presents the frame on a
      * host that has no Vulkan, and this early return is why the first decoded
      * draw reached the mirror and then never reached the screen. */
