@@ -53,7 +53,12 @@
 #   Ne construit rien.
 #
 # Usage :
-#   xbox-fair-ab-session.sh [--dry-run] [--order ABBA|ABA|AB|BA] [--match-draws PCT] [--require-aa] [B-source] [tag]
+#   xbox-fair-ab-session.sh [--dry-run] [--order ABBA|ABA|AB|BA] [--match-draws PCT] [--require-aa] [--presentmode] [B-source] [tag]
+#   --presentmode/--presentmode=1 (désactivé par défaut, gta-unif uniquement) :
+#       déploie la coquille candidate présentmode (Grove-presentmode-0012.exe,
+#       md5 fa0ce0c4…) après le préflight Grove.exe officiel et la restaure
+#       en fin de session/trap ; tout autre partage/paquet refusé (jamais
+#       lego-unif ni local.privategrove.shell). Voir GROVE-EXE-PREFLIGHT.md.
 #   xbox-fair-ab-session.sh --aa [--dry-run] [--order BA|ABA]
 #       témoin A/A anti-biais (B=witness-1950, md5 scellé imposé) ; voir
 #       docs/perf/ORDER-BIAS.md. Ordre ABA (A1 B A2, 3 manches) encadre la
@@ -163,6 +168,8 @@ TAG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
+        --presentmode) GROVE_PRESENTMODE=1 ;;
+        --presentmode=*) GROVE_PRESENTMODE="${1#--presentmode=}" ;;
         --probe)   PROBE="${2:?--probe attend frames-hist}"; shift ;;
         --probe=*) PROBE="${1#--probe=}" ;;
         --require-aa) REQUIRE_AA=1 ;;
@@ -210,6 +217,17 @@ fi
 LOCK_EVENTS=/root/Dev/ps3/console-events.log
 SHARE=//192.168.100.100/xbox-dev
 SHARE_DIR=gta-unif
+# --- préflight Grove.exe (gta-unif uniquement, docs/perf/GROVE-EXE-PREFLIGHT.md) ---
+_GROVE_PREFLIGHT_SRC=""
+for _cand in "${XBOX_IMMUT_ORIGIN_DIR:-$(dirname "$0")}/xbox-grove-preflight.sh" "/root/Dev/ps3/moteur/ps3base2/scripts/xbox-grove-preflight.sh" "/root/Dev/ps3/xbox-proof/scripts/xbox-grove-preflight.sh"; do
+    if [ -r "$_cand" ]; then _GROVE_PREFLIGHT_SRC="$_cand"; break; fi
+done
+if [ -n "$_GROVE_PREFLIGHT_SRC" ] && command -v xbox_immutable_copy_sourced >/dev/null 2>&1; then
+    _GROVE_PREFLIGHT_SRC=$(xbox_immutable_copy_sourced "$_GROVE_PREFLIGHT_SRC")
+fi
+[ -n "$_GROVE_PREFLIGHT_SRC" ] || { echo "REFUS: préflight Grove.exe xbox-grove-preflight.sh introuvable" >&2; exit 2; }
+# shellcheck source=/dev/null
+. "$_GROVE_PREFLIGHT_SRC"
 OUT="${OUT:-/root/Dev/ps3/xbox-proof/fair-session${TAG:+-$TAG}}"
 AGENT="gta-fair-ab${TAG:+:$TAG}"
 # ---- équité (protocole docs/perf/FAIR-SESSION-PROTOCOL.md) --------------------
@@ -569,6 +587,7 @@ fi
 
 if [ "$DRY_RUN" = 1 ]; then
     turn_guard_check gta --dry-run || true
+    echo "  Grove.exe: préflight md5 relu en flux AVANT/APRES les manches (8014db23…/295424 o) ; écart ⇒ GROVE-DIRTY.txt + exit 3 ; presentmode=$( [ "${GROVE_PRESENTMODE:-0}" = 1 ] && echo OUI-gta-unif-seul || echo non)"
     echo "DRY-RUN precreate A/B — aucun contact console/SMB, aucun verrou pris"
     [ "$WITNESS" = 1 ] && echo "  MODE TEMOIN A/A : B=witness-1950 (meme code que A), mesure du biais d'ordre — docs/perf/ORDER-BIAS.md"
     echo "  ordre des manches : $ORDER ($NROUNDS manches, UNE session de ${BUDGET}s)"
@@ -627,7 +646,8 @@ say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 alarm() { printf 'ALARME: %s\n' "$*" | tee -a "$LOG" >&2; }
 
 LOCKED=0; APP_PID=""; TOK=""; RESULT="unknown"; LAUNCHED=0
-SHARE_TOUCHED=0; RESTORED=0; CLEANUP_DONE=0
+SHARE_TOUCHED=0; GROVE_DIRTY=""
+ RESTORED=0; CLEANUP_DONE=0
 SMB_AUTH="${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}"
 die() { say "ABORT: $*"; exit 1; }
 
@@ -875,6 +895,14 @@ cleanup() {
     rm -f "$OUT"/*.readback "$OUT"/share-current.dll "$OUT"/readback.dll \
           "$OUT"/restore-readback.dll "$OUT"/prev-ps3base_uwp.dll 2>/dev/null || true
     say "temporaires purgés (aucun dépôt intermédiaire, aucun fichier >50 Mo hors artefacts)"
+    # trap EXIT : re-contrôle Grove.exe en flux (même exigence que la
+    # restauration DLL) — en presentmode avec coquille touchée, restauration
+    # prouvée d'abord ; écart ⇒ marqueur gta-unif/GROVE-DIRTY.txt + code 3.
+    _grove_rc=0; grove_final_check "trap-exit" || _grove_rc=$?
+    if [ "$_grove_rc" != 0 ]; then
+        GROVE_DIRTY="$_grove_rc"
+        RESTORED=0
+    fi
     release_lock
     if [ "$RESTORED" != 1 ]; then
         say "fin de session result=$RESULT restore=FAILED"
@@ -1543,6 +1571,25 @@ while IFS=$'\t' read -r pid pkg pstate; do
 done <<< "$rows"
 [ -n "$foreign" ] && die "Grove.exe d'un autre paquet en cours:$foreign — on n'y touche pas"
 for p in $ours; do stop_ours "$p" || die "arrêt du Grove précédent impossible"; done
+# préflight Grove.exe (md5 relu en flux, avant toute manche) : poste de
+# porte d'entrée, même exigence de preuve que pour la DLL — avant la
+# première manche, la coquille doit être l'officielle (8014db23…) ; écart
+# ⇒ marqueur gta-unif/GROVE-DIRTY.txt + sortie 3, sans aucun lancement.
+_grove_rc=0; grove_preflight_check "preflight" || _grove_rc=$?
+if [ "$_grove_rc" = 2 ]; then exit 2; fi
+if [ "$_grove_rc" != 0 ]; then
+    say "Grove.exe modifié/non restauré — partage dirty (préflight) : session refusée, GROVE-DIRTY.txt déposé"
+    exit 3
+fi
+say "Grove.exe préflight OK: md5=$GROVE_MD5 taille=$GROVE_SIZE (relu en flux, exigence DLL identique)"
+# mode presentmode explicite (désactivé par défaut, gta-unif uniquement) :
+# coquille candidate déployée après le préflight officiel et restaurée en
+# fin de session/trap EXIT (grove_pm_restore) ; tout autre partage refusé.
+if [ "${GROVE_PRESENTMODE:-0}" = 1 ]; then
+    grove_pm_deploy || { say "presentmode: déploiement de la coquille refusé/non prouvé — abort"; exit 3; }
+    say "presentmode: coquille candidate déployée (md5=$GROVE_PM_MD5 relu en flux) ; restauration en fin de session/trap"
+fi
+
 say "aucun Grove.exe actif"
 
 # ---- porte d entree : c36ba73b doit être en place (md5 relu en flux) -----------
@@ -1591,6 +1638,17 @@ rows=$(grove_rows) || die "liste des processus illisible en fin de session"
 say "aucun Grove.exe en fin de session"
 share_md5 || die "relecture finale du partage impossible"
 [ "$SHARE_MD5" = "$REF_MD5" ] || die "partage final md5=$SHARE_MD5 != c36ba73b (restauration rejouée par le trap)"
+# contrôle final Grove.exe (même exigence de preuve que la DLL) : après
+# la dernière manche, la coquille doit être l'officielle relue en flux
+# (en presentmode : restauration prouvée d'abord) ; écart ⇒ marqueur
+# gta-unif/GROVE-DIRTY.txt + code 3, rejoué aussi par le trap EXIT.
+_grove_rc=0; grove_final_check "final" || _grove_rc=$?
+if [ "$_grove_rc" != 0 ]; then
+    say "Grove.exe modifié/non restauré — partage dirty (final): verdict non prononcé"
+    exit 3
+fi
+say "Grove.exe final OK: md5=$GROVE_MD5 taille=$GROVE_SIZE (relu en flux)"
+
 say "partage final: c36ba73b prouvée (md5=$SHARE_MD5)"
 
 # ---- verdict automatique (refus si build-id identiques) -------------------------

@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """dll-preflight.py — contrôle pré-session d'une DLL ps3base_uwp.
 
-Usage : dll-preflight.py [--profile gta|lego] <dll>
+Usage : dll-preflight.py [--profile gta|lego] [--grove-md5 <md5>]
+        [--share <chemin>] <dll>
+
+Option Grove.exe (gta-unif uniquement, docs/perf/GROVE-EXE-PREFLIGHT.md) :
+`--grove-md5 <attendu>` (défaut `8014db23349261421a3bf6720441d8f1`,
+295 424 o) et `--share <chemin>` : relit `<chemin>/Grove.exe` en flux et
+refuse (exit 1) si le md5 diffère — message « Grove.exe modifié/non
+restauré — partage dirty ». Sans option, comportement actuel inchangé.
 
 Affiche un tableau vérifiable (md5, taille, PE, imports complets par DLL,
 exports, build id, toolchain GCC, variables d'environnement connues) et
@@ -84,6 +91,11 @@ REF_LEGO_DLLS = frozenset({
 })
 
 GCC_RE = re.compile(rb"GCC: \(GNU\) ([0-9]+(?:\.[0-9]+)?)-(posix|win32)")
+
+# Référence Grove.exe officielle de gta-unif (295 424 o) : tout autre
+# md5 = coquille modifiée/non restaurée (docs/perf/GROVE-EXE-PREFLIGHT.md).
+GROVE_REF_MD5 = "8014db23349261421a3bf6720441d8f1"
+GROVE_REF_SIZE = 295424
 
 
 def fail(msg):
@@ -212,16 +224,33 @@ Format de sortie :
 def main(argv):
     args = argv[1:]
     profile = None
-    if args and args[0] == "--profile":
-        if len(args) < 2 or args[1] not in ("gta", "lego"):
-            print("usage: dll-preflight.py [--profile gta|lego] <dll>")
-            return 1
-        profile, args = args[1], args[2:]
+    grove_md5_expected = GROVE_REF_MD5
+    share_path = None
+    while args and args[0] in ("--profile", "--grove-md5", "--share"):
+        if args[0] == "--profile":
+            if len(args) < 2 or args[1] not in ("gta", "lego"):
+                print("usage: dll-preflight.py [--profile gta|lego] "
+                      "[--grove-md5 <md5>] [--share <chemin>] <dll>")
+                return 1
+            profile, args = args[1], args[2:]
+        elif args[0] == "--grove-md5":
+            if len(args) < 2:
+                print("usage: dll-preflight.py [--profile gta|lego] "
+                      "[--grove-md5 <md5>] [--share <chemin>] <dll>")
+                return 1
+            grove_md5_expected, args = args[1], args[2:]
+        else:  # --share
+            if len(args) < 2:
+                print("usage: dll-preflight.py [--profile gta|lego] "
+                      "[--grove-md5 <md5>] [--share <chemin>] <dll>")
+                return 1
+            share_path, args = args[1], args[2:]
     if len(args) == 1 and args[0] in ("-h", "--help"):
         print(HELP)
         return 0
     if len(args) != 1:
-        print("usage: dll-preflight.py [--profile gta|lego] <dll>")
+        print("usage: dll-preflight.py [--profile gta|lego] "
+              "[--grove-md5 <md5>] [--share <chemin>] <dll>")
         return 1
     path = args[0]
     if not os.path.isfile(path):
@@ -458,6 +487,42 @@ def main(argv):
         for var in ENV_VARS:
             n = count_occurrences(data, var.encode())
             print(f"  {var:24} : {'absente' if n == 0 else f'présente ({n} occ.)'}")
+
+    # ---- Grove.exe du partage (--share, gta-unif uniquement) ---------------
+    # Sans --share : aucun contrôle (comportement actuel inchangé). Avec :
+    # relit <share>/Grove.exe en flux (4 Mo à la fois, jamais de copie) et
+    # refuse si md5/taille diffèrent de l'attendu (défaut 8014db23…/295424 o).
+    # En test : <share> local, sinon le fichier Grove.exe du partage.
+    if share_path:
+        _grove_path = os.path.join(share_path, "Grove.exe")
+        print(f"\nGrove.exe (partage {share_path})")
+        if not os.path.isfile(_grove_path):
+            reasons.append(f"Grove.exe absent du partage: {_grove_path}")
+            print(f"  {_grove_path} ABSENT — Grove.exe modifié/non restauré — partage dirty")
+        else:
+            try:
+                _grove_md5 = md5_of(_grove_path)
+                _grove_size = os.path.getsize(_grove_path)
+            except OSError as _e:
+                reasons.append(f"Grove.exe illisible: {_e}")
+                print(f"  illisible ({_e}) — Grove.exe modifié/non restauré — partage dirty")
+            else:
+                _grove_ok = (_grove_md5 == grove_md5_expected)
+                print(f"  md5 lu     : {_grove_md5}")
+                print(f"  md5 attendu: {grove_md5_expected} (défaut {GROVE_REF_MD5})")
+                print(f"  taille     : {_grove_size} octets (référence {GROVE_REF_SIZE})")
+                if not _grove_ok:
+                    reasons.append(
+                        f"Grove.exe modifié/non restauré — partage dirty "
+                        f"(md5={_grove_md5} != attendu {grove_md5_expected})")
+                    print("  Grove.exe modifié/non restauré — partage dirty")
+                elif _grove_size != GROVE_REF_SIZE:
+                    reasons.append(
+                        f"Grove.exe modifié/non restauré — partage dirty "
+                        f"(taille={_grove_size} != {GROVE_REF_SIZE})")
+                    print("  Grove.exe modifié/non restauré — partage dirty (taille)")
+                else:
+                    print("  Grove.exe : md5 conforme (relu en flux)")
 
     print("\nContrôle")
     print(f"  profil                   : {profile}"
