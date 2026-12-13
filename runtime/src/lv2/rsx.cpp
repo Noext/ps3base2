@@ -86,7 +86,7 @@ RsxState g_rsx;
  * wgpu_backend.cpp (ligne chunksmall: flip_wait_ms). Mesure seule : aucune
  * ligne d attente ni de flip n est alteree. Kill-switch PS3BASE_CHUNK_SMALL=0
  * (meme lecture paresseuse que wgpu_backend.cpp). */
-namespace gpu { namespace wgpu { extern std::atomic<uint64_t> cs_flipwait_us; } }
+namespace ::gpu { namespace wgpu { extern std::atomic<uint64_t> cs_flipwait_us; } }
 static bool chunksmall_rsx_on() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_CHUNK_SMALL");
@@ -273,7 +273,7 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
                 host::sleep_until_ns(next_flip);
                 now = next_flip;
                 if (chunksmall_rsx_on())
-                    gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t((now - fw_before) / 1000), std::memory_order_relaxed);
+                    ::gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t((now - fw_before) / 1000), std::memory_order_relaxed);
             }
             next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
             flip_done(buffer);
@@ -284,7 +284,7 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             g_rsx.pending_flip = buffer;
             while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
             if (chunksmall_rsx_on())
-                gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw_t0).count()), std::memory_order_relaxed);
+                ::gpu::wgpu::cs_flipwait_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw_t0).count()), std::memory_order_relaxed);
         }
         return CELL_OK;
     }
