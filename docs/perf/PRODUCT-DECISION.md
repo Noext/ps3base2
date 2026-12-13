@@ -40,3 +40,11 @@ recommande (d) assorti d'un culling léger (a) : seul combo crédible sans refon
 1. Acceptes-tu (d) : « 0 image ≥50 ms », sans 100 % ≤33,4 ms ?
 2. Acceptes-tu, sinon, le pop visible d'un culling ~40 % ?
 3. Valides-tu la mesure `drawgroups` avant tout code ?
+
+## Annexe — note LOD-cull pour Maxime
+
+`LOD-NOTE-MAXIME.md` : note en 10 lignes (retrait sous seuil de vertices
+16/32/64/128, gain estimé, pop-in/perte de détail lointain, captures uniquement
+si Maxime autorise une session de comparaison) + encart « ce que je ne propose
+pas ». Étude seule (`lodcull-0145`, `VARIANT-LODCULL.md`), hors pile, liée à
+`DRAWS-MODEL.md` (`b2a17c81`).
