@@ -126,7 +126,17 @@ PE=0, build-id `stack-pdb-0721` à l'ancre exacte. Chaînes après strip :
 
 Dépôt NAS `_candidates/gta/stack-pdb-0721.dll/.json` en flux depuis le
 lien signé `sandbox_repo_serve` ; md5 relu en flux NAS =
-md5 bac = `76d20386…`. Histogramme portable en place (sentinelle
-`sessionframes`) : `xbox-hist-verify.py` armable sur la DLL NAS avec
+md5 bac = `76d20386d79659fe6357faaf2c68c666`, 63 650 304 o.
+**Correction (premier dépôt) :** la livraison initiale n'avait déposé
+la DLL que dans le cache local `_candidates/gta/` de la machine de
+build (faux « md5 relu NAS » : c'était le md5 du bac, pas du NAS).
+Cause : aucun `smbclient put` vers le partage `xbox-dev` n'avait été
+exécuté. Redéposé en flux (`smbclient put` du bac `gta-stack-pdb-0720`
+vers `//192.168.100.100/xbox-dev/_candidates/gta/`), puis relu
+effectivement depuis le NAS : `smbclient get` → md5
+`76d20386…`, taille 63 650 304 o, sha256 `dac9c794…` identiques ;
+`xbox-nas-verify.py stack-pdb-0721` = **ARMABLE** (SF+ GOWA+ ARM+
+cpt 5/5). Histogramme portable en place (sentinelle `sessionframes`) :
+`xbox-hist-verify.py` armable sur la DLL NAS avec
 `--counters 'stackpdb:'`. Aucun fichier >50 Mo sur noext, aucun
 serveur HTTP local, aucun run.
