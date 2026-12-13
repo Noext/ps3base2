@@ -1,9 +1,10 @@
 # LEVERS-FINAL — tableau final des leviers
 
-Aucun levier n'est prouvé sur la **cadence** (Δgap + ≥3 vb, session propre). La famille mirror/pipe est **close au verdict à l'œil (13/12, Maxime, juge final)** : `mirror-vb2-0902`, `mirrorwin-0816`, `mirrorpipepre-0822` joués, aucune différence visible (`FAMILY-MIRROR-CLOSED`). **Un levier peut être prouvé sur le coût et non prouvé sur la cadence ; les deux ne se confondent pas** — et un coût prouvé ne vaut pas une soumission. La colonne « valeur Xbox » donne ce que chaque levier vaut réellement sur console, mesuré dans la même session.
+Premier levier **image identique** prouvé sur la **cadence**, sur deux sessions : `-O3` (voir ci-dessous). Le reste tient toujours : la famille mirror/pipe est **close au verdict à l'œil (13/12, Maxime, juge final)** : `mirror-vb2-0902`, `mirrorwin-0816`, `mirrorpipepre-0822` joués, aucune différence visible (`FAMILY-MIRROR-CLOSED`). **Un levier peut être prouvé sur le coût et non prouvé sur la cadence ; les deux ne se confondent pas** — et un coût prouvé ne vaut pas une soumission. La colonne « valeur Xbox » donne ce que chaque levier vaut réellement sur console, mesuré dans la même session.
 
 | Levier | État | Preuve / chiffre | Valeur réelle sur Xbox |
 |---|---|---|---|
+| `-O3` (runtime + PPU) | **Acquis** — image identique, 2 sessions | p50 41,4 → 39,46 (`opt3-2100`) → **36,74 ms** (`opt3b-2200`) ; ≤33,4 ms 25,35 %, ≥50 ms 2,28 %, fps 25,72 (n=10 864, `device_lost=0`, monde atteint) ; critère pré-enregistré p50 ≤ 40 ms **et** pics ≤ 2,5 % tenu deux fois | **≈4,7 ms de p50 acquis** |
 | `pipecache` | **Clos — famille mirror/pipe** (`FAMILY-MIRROR-CLOSED`, 13/12) | Poolé ABBA : Δgap apparié −0,25 ms [−1,27 ; +0,79] nul (`PIPECACHE-REVISED`) ; retiré des candidats, plus aucune soumission | 0 ms, non livrable comme gain |
 | `mirror-lite` (+ `mirrorwin`, `mirrorpipepre`, `mirrormap`) | **Clos — joué, aucune différence visible** (`FAMILY-MIRROR-CLOSED`, 13/12) | Coût vrai : Δdraw −4,4 ms [−5,2 ; −3,5] (`MIRROR-ROBUSTNESS`) ; cadence : verdict à l'œil — `mirror-vb2-0902` / `mirrorwin-0816` / `mirrorpipepre-0822` joués sans effet | 0 ms de cadence ; coût seul, ne se soumet plus |
 | `unifone` | Mesuré nul | Δ nul en session | 0 ms |
@@ -30,4 +31,4 @@ Le Δdraw −4,4 ms [−5,2 ; −3,5] (`MIRROR-ROBUSTNESS`) reste un fait de **c
 
 ## Conclusion
 
-**0 ms de gap compté sur la cadence.** Sur le coût seul, `mirror-lite` = Δdraw −4,4 ms — fait clos, sans valeur de livraison. `pipecache` : 0 ms compté en poolé (`PIPECACHE-REVISED`). Aucun cumul n'est annoncé : l'ancien jalon ≤5 % (9–16 ms) est hors de portée par les micro-leviers ; seuls des prototypes d'architecture (`QUEUE-GTA-ARCH-ONLY`) peuvent encore avancer.
+**Cumul image identique : `-O3` ≈ 4,7 ms de p50 (mesuré) + `storefast2` et GPR en locaux (en file).** `-O3` est le premier levier image identique validé sur deux sessions depuis le début ; il reste ~2,7 ms à gagner pour p50 ≤ 33,4 ms. Sur le coût seul et hors image identique, `mirror-lite` = Δdraw −4,4 ms — fait clos, sans valeur de livraison ; `pipecache` : 0 ms compté en poolé (`PIPECACHE-REVISED`). L'ancien jalon ≤5 % (9–16 ms) reste hors de portée par les micro-leviers ; seuls des prototypes d'architecture (`QUEUE-GTA-ARCH-ONLY`) peuvent encore avancer.

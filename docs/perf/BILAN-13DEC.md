@@ -11,11 +11,11 @@ Une journée de mesures, aucune console. Ce qui est mesuré tient ; ce qui ne s'
 | `storefast2` | course corrigée (CAS par ligne), audit « sûr » | à juger en jeu |
 | `fps30` | porte `PS3BASE_GAME_HOOKS` fermée | inerte |
 | `MainThread` | 84–94 % d'un cœur | le moteur calcule |
-| `-O3` | 24,0 → 24,8 fps, p50 41,4 → 39,5 ms, pics 3,3 → 2,06 % | une session, `opt3b` en file |
+| `-O3` | p50 41,4 → 39,46 → **36,74 ms**, pics 3,3 → 2,06 → 2,28 %, 25,72 img/s (n=10 864) | **acquis**, image identique, deux sessions (`opt3-2100`, `opt3b-2200`) |
 
 ## Ce que ça change
 
-La famille attente/flip/verrou/ordonnancement est éliminée par la mesure. Reste un seul chemin : réduire le travail par instruction (`storefast2`, GPR en locaux, inline mémoire). Il manque ≈5,5 ms de CPU PPU pour 33,4 ms ; `-O3` en donne ≈1,9.
+La famille attente/flip/verrou/ordonnancement est éliminée par la mesure. Reste un seul chemin : réduire le travail par instruction (`storefast2`, GPR en locaux, inline mémoire). Cumul image identique : **`-O3` ≈ 4,7 ms de p50 (mesuré) + `storefast2` et GPR en locaux (en file)**. `-O3` est le premier levier image identique validé sur deux sessions depuis le début ; il reste ~2,7 ms à gagner pour p50 ≤ 33,4 ms.
 
 ## Bloqué
 
@@ -23,7 +23,7 @@ La forge est saturée par LEGO : 4 runs priorité 2 devant les nôtres. Chaque i
 
 ## Ensuite
 
-`opt3b` (confirmation), `ppureg2` (après correctifs d'audit), `storefast2` (monde atteint d'abord), `ppuprof-1903` (top 30 nommé).
+`opt3b` fait — `-O3` confirmé ; restent `storefast2` (monde atteint d'abord), `ppureg2` (après correctifs d'audit), `ppuprof-1903` (top 30 nommé).
 
 ## Probabilité
 
