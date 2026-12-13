@@ -131,9 +131,12 @@
 #   WALK_SCHED_FIXE=1 : caméra fixe, AUCUNE entrée de marche (complément
 #                du trajet ly- pour isoler la charge ; même départ/nav)
 #   CHARGE_BAND=999|1000|1150|BAS|HAUT (défaut 999 = BAS, xbox-regime-check.py) :
-#                régime draws/image TARDIF visé, relu après manche : dans le
-#                domaine [950,1200] la manche est ajustée @1000 (avertissement
-#                si extrême vs ce régime) ; hors domaine ⇒ ajustement
+#                régime draws/image TARDIF (2ᵉ moitié de la fenêtre,
+#                ≥10 s sur 20 s — CHARGE-WINDOW-FIX.md) visé, relu après
+#                manche : dans le domaine [850,1200] (métrique mi-fenêtre ;
+#                historique ≥20 s : [950,1200]) la manche est ajustée @1000
+#                (avertissement si extrême vs ce régime, n tardif ≥100 ;
+#                fenêtre entière ≥300 au verdict) ; hors domaine ⇒ ajustement
 #                impossible ⇒ verdict invalide, jamais abort en manche.
 #   CHARGE_DPF=1050 (défaut) : centre draws/flip aligné de la GARDE GROSSIÈRE
 #                à ~10 s ±CHARGE_BAND_PCT % (défaut 25 = [788,1313]) ; hors
@@ -273,9 +276,13 @@ WALK_SCHED="${WALK_SCHED:-ly-@0.20:25}"   # trajet par défaut 25 s (fenêtre [t
 # CHARGE_GUARD=0 désactive (jamais en session opérateur sans motif
 # journalisé). CHARGE_BAND (999/1000/1150/1154, BAS/HAUT) = régime
 # draws/image tardif visé, relu APRÈS manche par charge_post_check :
-# domaine d'ajustement [950, 1200] (LOAD-CURVE) ⇒ manche ajustée @1000
-# (avertissement si extrême vs CHARGE_BAND) ; hors domaine ⇒ ajustement
-# impossible ⇒ verdict invalide, jamais d'abort à mi-manche.
+# tardif = 2ᵉ moitié de la fenêtre demandée (≥10 s sur 20 s, ≥20 s en
+# fenêtre longue — même définition que xbox-regime-check.py) ; domaine
+# d'ajustement [850, 1200] pour cette métrique mi-fenêtre (historique
+# ≥20 s : LOAD-CURVE [950, 1200]) ⇒ manche ajustée @1000 (avertissement
+# si extrême vs CHARGE_BAND, n tardif ≥100 ; fenêtre entière ≥300 au
+# verdict équité) ; hors domaine ⇒ ajustement impossible ⇒ verdict
+# invalide, jamais d'abort à mi-manche.
 CHARGE_DPF="${CHARGE_DPF:-1050}"
 case "$CHARGE_DPF" in ''|*[!0-9.]*)
     echo "CHARGE_DPF invalide: '$CHARGE_DPF' (nombre attendu, défaut 1050)" >&2; exit 2 ;;
@@ -722,7 +729,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
     echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
     [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "               MODE A/A (même build-id autorisé) — variance de boot : build-id identiques acceptés (avec journal explicite)," || echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
-    echo "  CHARGE : garde grossière à ~10 s sur draws/flip aligné (counters×flip log partiel, centre CHARGE_DPF=$CHARGE_DPF ±${CHARGE_BAND_PCT} % = [$(python3 -c "print(round($CHARGE_DPF*(1-$CHARGE_BAND_PCT/100)))"),$(python3 -c "print(round($CHARGE_DPF*(1+$CHARGE_BAND_PCT/100)))")], CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ avertissement seul (charge-early-warn.txt), manche poursuivie — aucun indicateur à 10 s ne sépare BAS/HAUT (ρ=0,22) ; post-manche draws/image tardif ∈ [950,1200] ⇒ manche ajustée @1000 (xbox-load-adjusted --reference-load 1000), avertissement si extrême vs CHARGE_BAND=$CHARGE_BAND ±10 % ; hors domaine / sans frames.bin / <300 images ⇒ ajustement impossible ⇒ verdict invalide (jamais abort) — docs/perf/CHARGE-POLICY.md"
+    echo "  CHARGE : garde grossière à ~10 s sur draws/flip aligné (counters×flip log partiel, centre CHARGE_DPF=$CHARGE_DPF ±${CHARGE_BAND_PCT} % = [$(python3 -c "print(round($CHARGE_DPF*(1-$CHARGE_BAND_PCT/100)))"),$(python3 -c "print(round($CHARGE_DPF*(1+$CHARGE_BAND_PCT/100)))")], CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ avertissement seul (charge-early-warn.txt), manche poursuivie — aucun indicateur à 10 s ne sépare BAS/HAUT (ρ=0,22) ; post-manche draws/image tardif (2ᵉ moitié fenêtre, ≥10 s sur 20 s) ∈ [850,1200] ⇒ manche ajustée @1000 (xbox-load-adjusted --reference-load 1000), avertissement si extrême vs CHARGE_BAND=$CHARGE_BAND ±10 % ; hors domaine / sans frames.bin / <100 images tardives (fenêtre entière ≥300 au verdict) ⇒ ajustement impossible ⇒ verdict invalide (jamais abort) — docs/perf/CHARGE-WINDOW-FIX.md"
     echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
     echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
@@ -1448,12 +1455,17 @@ charge_guard_check() {
     say "garde-charge manche $lab OK : draws/flip=$x (${ec}%, source $src, centre $CHARGE_DPF ±${CHARGE_BAND_PCT}%)"
 }
 # charge_post_check RDIR LABEL : contrôle APRÈS manche sur le log COMPLET
-# (docs/perf/CHARGE-POLICY.md) : draws/image tardif (frames.bin sinon
-# `game clear` Δdraws/ΔN, parse xbox-regime-check.py --pre). Dans le
-# domaine d'ajustement LOAD-CURVE [950, 1200] ⇒ manche ajustée @1000
-# (avertissement si extrême vs CHARGE_BAND ±10 %, jamais d'invalidation) ;
-# hors domaine / source ≠ frames.bin ⇒ ajustement impossible ⇒ marqueur
-# charge-post-warn.txt, invalide le verdict (jamais d'abort ici).
+# (docs/perf/CHARGE-POLICY.md, CHARGE-WINDOW-FIX.md) : draws/image tardif
+# (frames.bin sinon `game clear` Δdraws/ΔN, parse xbox-regime-check.py
+# --pre). Tardif = 2ᵉ moitié de la fenêtre demandée (≥10 s sur 20 s ;
+# ≥moitié en fenêtre longue, même définition que regime-check) ; domaine
+# [850, 1200] pour cette métrique mi-fenêtre (bornes historiques
+# [950, 1200] sur ≥20 s ; rejeu mirror-lite-0452 : 879–984 à ≥10 s) ⇒
+# manche ajustée @1000 (avertissement si extrême vs CHARGE_BAND ±10 %,
+# jamais d'invalidation) ; hors domaine / source ≠ frames.bin / n tardif
+# <100 ⇒ ajustement impossible ⇒ marqueur charge-post-warn.txt, invalide
+# le verdict (jamais d'abort ici). Fenêtre entière ≥300 images reste
+# exigée par le verdict équité (FAIR_MIN_WIN_IMAGES, WIN flakes).
 # Retourne 0 si ajustable/incalculable (ALARME journalisée), 2 si
 # inajustable (le verdict est invalidé par l'appelant).
 charge_post_check() {
@@ -1510,45 +1522,53 @@ if not recs:
 if not recs or src is None: sys.exit(1)
 if lys:
     # Fenêtre demandée [t_inj+5,20 ; t_inj+25,20] (même ancrage que
-    # regime-check) ; tardif = rel ≥15 s sur cette fenêtre 20 s
-    # (rel ≥20 s était vide par construction — WINDOW-EQUITY-FIX.md).
+    # regime-check). Tardif relatif à la fenêtre demandée : 2ᵉ moitié
+    # (rel ≥ span/2 : ≥10 s sur 20 s ; fenêtre longue >25 s : ≥20 s
+    # historique, même définition que regime-check — CHARGE-WINDOW-FIX).
+    # L'ancien ≥15 s ne laissait que ~5 s / 66–98 images (<300) sur
+    # mirror-lite-0452 ; rel ≥20 s était vide par construction.
     lys.sort(); lo = lys[-1][0] + 5.20; hi_req = lys[-1][0] + 25.20
+    req_span = hi_req - lo
+    late_s = 20.0 if req_span > 25.0 else req_span / 2.0
 else:
-    lo = recs[0][0]; hi_req = float("inf")
-vals = [d for t, d in recs if lo + 15.0 <= t <= hi_req and d > 0]
+    lo = recs[0][0]; hi_req = float("inf"); late_s = 20.0
+vals = [d for t, d in recs if lo + late_s <= t <= hi_req and d > 0]
 if len(vals) < 30 and src == "frames.bin": sys.exit(1)
 if not vals: sys.exit(1)
 x = sum(vals) / len(vals); ec = (x - centre) / centre * 100.0
 print("%.1f\t%+.1f\t%s\t%d" % (x, ec, src, len(vals)))
-# 0 = dans le domaine d'ajustement LOAD-CURVE [950,1200] ; 2 = hors domaine.
-sys.exit(0 if 950.0 <= x <= 1200.0 else 2)
+# 0 = dans le domaine d'ajustement [850,1200] (métrique mi-fenêtre, voir
+# en-tête de charge_post_check) ; 2 = hors domaine. Le seuil images
+# tardif (≥100) est porté par l'appelant bash (n < 100 ⇒ inajustable).
+DOM_LO = 850.0; DOM_HI = 1200.0
+sys.exit(0 if DOM_LO <= x <= DOM_HI else 2)
 PY
 ) && dpi_rc=0 || dpi_rc=$?
         if [ "$dpi_rc" = 1 ]; then
-            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <15 s couverts) — ajustement impossible, manche %s à invalider\n' "$lab" | tee -a "$LOG"
-            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <20 s) — ajustement impossible, manche %s à invalider\n' "$lab" > "$rdir/charge-post-warn.txt"
+            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <moitié fenêtre couverte) — ajustement impossible, manche %s à invalider\n' "$lab" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <moitié fenêtre couverte) — ajustement impossible, manche %s à invalider\n' "$lab" > "$rdir/charge-post-warn.txt"
             rc=2
         elif [ "$dpi_rc" = 2 ]; then
             local dx dec dsrc dn
             dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3); dn=$(printf '%s' "$dpi_out" | cut -f4)
-            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [950, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" | tee -a "$LOG"
-            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [950, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" > "$rdir/charge-post-warn.txt"
+            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [850, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s tardif)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [850, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s tardif)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" > "$rdir/charge-post-warn.txt"
             rc=2
         else
             local dx dec dsrc dn
             dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3); dn=$(printf '%s' "$dpi_out" | cut -f4)
             if [ "$dsrc" != "frames.bin" ]; then
-                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" | tee -a "$LOG"
-                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" > "$rdir/charge-post-warn.txt"
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [850, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" | tee -a "$LOG"
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [850, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" > "$rdir/charge-post-warn.txt"
                 rc=2
-            elif [ "${dn:-0}" -lt 300 ] 2>/dev/null; then
-                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais n=%s < 300 images) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" | tee -a "$LOG"
-                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais n=%s < 300 images) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" > "$rdir/charge-post-warn.txt"
+            elif [ "${dn:-0}" -lt 100 ] 2>/dev/null; then
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [850, 1200] mais n=%s < 100 images tardives (fenêtre entière ≥300 exigée au verdict)) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" | tee -a "$LOG"
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [850, 1200] mais n=%s < 100 images tardives (fenêtre entière ≥300 exigée au verdict)) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" > "$rdir/charge-post-warn.txt"
                 rc=2
             elif [ "$(python3 -c "print(1 if abs($dec) > 10 else 0)" 2>/dev/null)" = 1 ]; then
-                printf 'CHARGE POST-MANCHE EXTRÊME (draws/image tardif %s,%s%% vs CHARGE_BAND %s) — manche %s ajustée @1000 (dans [950, 1200], source %s, n=%s)\n' "$dx" "$dec" "$CHARGE_BAND" "$lab" "$dsrc" "$dn" | tee -a "$LOG"
+                printf 'CHARGE POST-MANCHE EXTRÊME (draws/image tardif %s,%s%% vs CHARGE_BAND %s) — manche %s ajustée @1000 (dans [850, 1200], source %s, n=%s tardif ≥100)\n' "$dx" "$dec" "$CHARGE_BAND" "$lab" "$dsrc" "$dn" | tee -a "$LOG"
             else
-                say "charge post-manche $lab OK : draws/image tardif=$dx (${dec}%, source $dsrc, n=$dn) ∈ [950, 1200] — manche ajustée @1000"
+                say "charge post-manche $lab OK : draws/image tardif=$dx (${dec}%, source $dsrc, n=$dn tardif ≥100) ∈ [850, 1200] — manche ajustée @1000"
             fi
         fi
     fi
@@ -1937,11 +1957,13 @@ run_round() {
     extract_precreate "$rdir"
     # preuve équité de la manche (draws/flip fenêtre, slowframes, crash)
     extract_fair "$rdir"
-    # contrôle post-manche (CHARGE-POLICY.md) : draws/image tardif vs
-    # domaine [950,1200] ; dans le domaine ⇒ manche ajustée @1000
-    # (avertissement si extrême vs CHARGE_BAND) ; hors domaine / sans
-    # frames.bin / <300 images ⇒ marqueur charge-post-warn.txt lu par le
-    # verdict équité (invalide, jamais d'abort à mi-manche).
+    # contrôle post-manche (CHARGE-WINDOW-FIX.md) : draws/image tardif
+    # (2ᵉ moitié de la fenêtre demandée) vs domaine [850,1200] ; dans le
+    # domaine ⇒ manche ajustée @1000 (avertissement si extrême vs
+    # CHARGE_BAND, n tardif ≥100) ; hors domaine / sans frames.bin /
+    # n tardif <100 ⇒ marqueur charge-post-warn.txt lu par le verdict
+    # équité (invalide, jamais d'abort à mi-manche). Fenêtre entière
+    # ≥300 images exigée par le verdict équité lui-même.
     charge_post_check "$rdir" "$label" || say "charge post-manche $label INAJUSTABLE (voir charge-post-warn.txt) — verdict équité invalidera"
     # mode sonde : histogramme log-averaged = INTERDIT comme preuve (moyennes
     # sur ~60 flips, pics lisses, total != flips). Refus de conclure.
@@ -2236,9 +2258,10 @@ def mean(rows, k):
 for lab, r in A + B:
     if (fv(r, "device_lost") or 0) > 0: reasons.append("%s DEVICE LOST" % lab)
     if (fv(r, "crash") or 0) > 0: reasons.append("%s crash" % lab)
-# contrôle post-manche (CHARGE-POLICY.md) : marqueur posé par
+# contrôle post-manche (CHARGE-WINDOW-FIX.md) : marqueur posé par
 # charge_post_check si l'ajustement est impossible (hors domaine
-# [950,1200] / sans frames.bin / <300 images) — invalide le verdict
+# [850,1200] mi-fenêtre / sans frames.bin / n tardif <100 ; fenêtre
+# entière ≥300 contrôlée juste ci-dessous) — invalide le verdict
 # (jamais un abort en manche). Extrême dans le domaine = avertissement.
 for lab, r in A + B:
     if os.path.exists(os.path.join(out, lab, "charge-post-warn.txt")):

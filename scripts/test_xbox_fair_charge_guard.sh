@@ -6,8 +6,10 @@
 # [t_inj+5,20 ; +6,5] — compteurs `counters: draws` × flips `rsx: flip`)
 # qui doit produire avertissement seul (jamais de rejet) hors bande
 # 1050 ±25 %, continuation sinon ; + contrôle post-manche (draws/image
-# tardif : domaine [950,1200] ⇒ ajustée @1000, extrême vs CHARGE_BAND ⇒
-# avertissement, hors domaine/sans frames.bin/<300 ⇒ inajustable).
+# tardif = 2ᵉ moitié de la fenêtre (≥10 s sur 20 s, CHARGE-WINDOW-FIX) :
+# domaine [850,1200] ⇒ ajustée @1000 (n tardif ≥100 ; fenêtre entière
+# ≥300 au verdict), extrême vs CHARGE_BAND ⇒ avertissement, hors
+# domaine/sans frames.bin/n tardif <100 ⇒ inajustable).
 # Fichiers sous /tmp/opencode/charge-guard-test-$$.
 set -uo pipefail
 export LC_ALL=C
@@ -102,10 +104,10 @@ open(path, "w").write("\n".join(lines) + "\n")
 PYEOF
 }
 # Log COMPLET pour le contrôle post-manche : même injection, fenêtre pleine
-# 20 s (flips toutes les ~2,9 s jusqu'à 43,1 ; tardif = rel ≥15 s de la
-# fenêtre demandée [15,20 ; 35,20] via clears), draws/image tardif via
-# clears (Δdraws/ΔN = draws/flip ici : N incrémente de 60/flip, draws de
-# dpf*60). Source = log (pas frames.bin)
+# 20 s (flips toutes les ~2,9 s jusqu'à 43,1 ; tardif = 2ᵉ moitié de la
+# fenêtre demandée [15,20 ; 35,20], soit rel ≥10 s ⇒ t ≥25,20, via clears),
+# draws/image tardif via clears (Δdraws/ΔN = draws/flip ici : N incrémente
+# de 60/flip, draws de dpf*60). Source = log (pas frames.bin)
 # ⇒ post-manche inajustable attendu (l'ajustement exige frames.bin) —
 # sauf le cas fullfb explicite ci-dessous (frames.bin synthétique).
 make_full_log() { # $1=chemin $2=draws/flip (entier)
@@ -127,16 +129,16 @@ for k in range(10):  # flips 17,0 .. ~43,1 : tardif ≥35,20 alimenté (clears �
 open(path, "w").write("\n".join(lines) + "\n")
 PYEOF
 }
-mkdir -p "$TMPBASE/ok" "$TMPBASE/bad" "$TMPBASE/fullok" "$TMPBASE/fullbad" "$TMPBASE/fullfb"
+mkdir -p "$TMPBASE/ok" "$TMPBASE/bad" "$TMPBASE/fullok" "$TMPBASE/fullbad" "$TMPBASE/fullfb" "$TMPBASE/fullsmall"
 make_log "$TMPBASE/ok/ps3base.log" 1050      # conforme centre 1050 ±25 % (0 %)
 make_log "$TMPBASE/bad/ps3base.log" 1400     # hors bande grossière (+33,3 % vs 1050)
 make_full_log "$TMPBASE/fullok/ps3base.log" 1000   # post log-only : tardif 1000, source ≠ frames.bin
-make_full_log "$TMPBASE/fullbad/ps3base.log" 1400  # post : tardif 1400 hors domaine [950,1200]
+make_full_log "$TMPBASE/fullbad/ps3base.log" 1400  # post : tardif 1400 hors domaine [850,1200]
 # frames.bin GFRM1 synthétique (enregistrements REC "<d12f6I" : t + draws
 # en champ 13, seuls lus par le parseur post-manche) : 400 images à 1000
-# draws/image dans le tardif rel ≥15 s (t ≥ 30,20) ⇒ branche ajustable.
-# (L'ancien tardif rel ≥20 s = t ≥ 35,20 exigeait une sonde au-delà de la
-# fenêtre 20 s demandée — vide par construction, WINDOW-EQUITY-FIX.md.)
+# draws/image dans le tardif rel ≥10 s (2ᵉ moitié, t ≥ 25,20) ⇒ branche
+# ajustable. (Anciens tardifs : rel ≥20 s vide sur 20 s ; rel ≥15 s ne
+# laissait que 66–98 images < seuil — CHARGE-WINDOW-FIX.md.)
 python3 - "$TMPBASE/fullfb" <<'PYEOF'
 import struct, sys
 rdir = sys.argv[1]
@@ -144,7 +146,7 @@ REC = struct.Struct("<d12f6I")
 assert REC.size == 80, REC.size
 with open(rdir + "/frames.bin", "wb") as f:
     f.write(b"GFRM1" + b"\0\0\0")
-    t = 31.0
+    t = 26.0
     for _ in range(400):
         f.write(REC.pack(t, *([0.0] * 12), 1000, 0, 0, 0, 0, 0))
         t += 0.01
@@ -152,6 +154,20 @@ PYEOF
 fb_rc=$?
 [ "$fb_rc" = 0 ] && [ -s "$TMPBASE/fullfb/frames.bin" ] && pass "frames.bin synthétique généré (400 images à 1000 draws/image)" || fail "génération frames.bin synthétique échouée (rc=$fb_rc)"
 make_full_log "$TMPBASE/fullfb/ps3base.log" 1000
+# même structure, tardif n=50 <100 ⇒ inajustable (fenêtre entière synthétique
+# ≥300 n'est pas le critère post-manche : seuil tardif = 100).
+python3 - "$TMPBASE/fullsmall" <<'PYEOF'
+import struct, sys
+rdir = sys.argv[1]
+REC = struct.Struct("<d12f6I")
+with open(rdir + "/frames.bin", "wb") as f:
+    f.write(b"GFRM1" + b"\0\0\0")
+    t = 26.0
+    for _ in range(50):
+        f.write(REC.pack(t, *([0.0] * 12), 1000, 0, 0, 0, 0, 0))
+        t += 0.01
+PYEOF
+make_full_log "$TMPBASE/fullsmall/ps3base.log" 1000
 
 extract_guard() {
     # Extraction par bornes de FONCTION (awk) : sed '/^charge_post_check() {/'
@@ -236,9 +252,9 @@ expect_rc "garde-charge source absente: continuation" 0 "$rc"
 has "pas de rejet" "$out" "source absente journalisée sans rejet"
 
 # --- 6. contrôle post-manche (log complet) ---
-# frames.bin 1000 ∈ [950,1200], n=400 ≥300 ⇒ ajustable, manche ajustée @1000.
+# frames.bin 1000 ∈ [850,1200], n tardif=400 ≥100 ⇒ ajustable, manche ajustée @1000.
 out=$(run_post "$TMPBASE/fullfb"); rc=$?
-expect_rc "post-manche conforme (frames.bin tardif 1000 ∈ [950,1200])" 0 "$rc"
+expect_rc "post-manche conforme (frames.bin tardif 1000 ∈ [850,1200])" 0 "$rc"
 has "charge post-manche SIM OK" "$out" "post-manche conforme journalisé (dans le domaine)"
 has "manche ajustée @1000" "$out" "post-manche: manche ajustée dans le domaine"
 hasnt "INAJUSTABLE" "$out" "post-manche conforme: pas d'inajustable"
@@ -256,6 +272,13 @@ expect_rc "post-manche hors domaine (1400) inajustable" 2 "$rc"
 has "CHARGE POST-MANCHE HORS DOMAINE" "$out" "post-manche hors domaine journalisé"
 has "ajustement impossible" "$out" "post-manche: ajustement impossible explicite"
 has "CHARGE POST-MANCHE HORS DOMAINE" "$(cat "$TMPBASE/fullbad/charge-post-warn.txt" 2>/dev/null)" "preuve durable charge-post-warn.txt"
+
+# tardif dans le domaine mais n tardif = 50 < 100 ⇒ inajustable (le seuil
+# fenêtre entière ≥300 est celui du verdict équité, pas de l'ajustement).
+out=$(run_post "$TMPBASE/fullsmall"); rc=$?
+expect_rc "post-manche n tardif 50 < 100 inajustable" 2 "$rc"
+has "< 100 images tardives" "$out" "post-manche: seuil tardif 100 journalisé"
+has "CHARGE POST-MANCHE INAJUSTABLE" "$(cat "$TMPBASE/fullsmall/charge-post-warn.txt" 2>/dev/null)" "preuve durable charge-post-warn.txt (n tardif <100)"
 
 # --- 7. équité fenêtre demandée (WINDOW-EQUITY-FIX.md) ---
 # L'équité compare la fenêtre DEMANDÉE [t_inj+5,20 ; t_inj+25,20], pas le

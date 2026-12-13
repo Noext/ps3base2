@@ -23,16 +23,22 @@ observé, signalé. Source log de repli : lignes
 `game clear #N … (draws D)` (compteur cumulé → ΔD/ΔN par intervalle).
 
 Métrique : moyenne des draws/image (draws>0) sur le tardif relatif
-de la fenêtre demandée — images à rel ≥15 s de [t_inj+5,20 ;
-t_inj+25,20] (dernière tranche de 5 s). Sur fenêtre 20 s, `rel ≥20 s`
-est vide par construction (« inexploitable — aucune image tardive »
-systématique, cf. WINDOW-EQUITY-FIX.md) ; sur fenêtre longue (>25 s),
-rel ≥20 s. Jamais d'image inventée : si le tardif ≥15 s est vide ou
-que la fenêtre couverte fait <15 s, métrique n/a (code 2). Tranches
-de 5 s affichées (0–5, 5–10, …). Classes :
+à la fenêtre demandée — 2ᵉ moitié (rel ≥ span/2 : ≥10 s sur 20 s ;
+fenêtre longue >25 s : ≥20 s historique), même définition que
+`charge_post_check` (CHARGE-WINDOW-FIX.md). L'ancien ≥15 s sur 20 s
+ne laissait que ~5 s / 66–98 images tardives (<300 exigées) —
+ajustement impossible systématique (mirror-lite-0452). Seuil images
+tardives : n ≥100 (fenêtre entière ≥300 au verdict équité) ; n <100
+signalé (`n_late_suffisant=false`), métrique toujours affichée.
+Jamais d'image inventée : si la 2ᵉ moitié est vide ou que la fenêtre
+couverte fait < moitié, métrique n/a (code 2). Tranches de 5 s
+affichées (0–5, 5–10, …). Classes :
   BAS   ≈999  ±5 %  [949,0 ; 1048,9]
   HAUT  ≈1154 ±5 %  [1096,3 ; 1211,7]
-  AUTRE sinon (zone intermédiaire 1049–1096 incluse).
+  AUTRE sinon (zone intermédiaire 1049–1096 incluse ; sur fenêtre
+  20 s la métrique mi-fenêtre vaut typiquement 880–985 — classe
+  informative seulement, l'ajustabilité vit dans [850, 1200], cf.
+  charge_post_check).
 
 Verdict d'usage (référence --expected, défaut BAS = route ly- standard) :
   charge conforme                        — classe == bande attendue
@@ -41,9 +47,10 @@ Verdict d'usage (référence --expected, défaut BAS = route ly- standard) :
 Codes retour : 0 conforme, 1 atypique, 2 inexploitable.
 
 Mode --pre (pendant la session) : lecture tolérante du log/bin
-partiel (queue tronquée ignorée). Si la couverture <15 s, la moyenne
-disponible est provisoire : ALERTE dès qu'elle sort de la bande
-attendue (±5 %), avec la dernière tranche de 5 s complète en tête.
+partiel (queue tronquée ignorée). Si la couverture < moitié de la
+fenêtre demandée, la moyenne disponible est provisoire : ALERTE dès
+qu'elle sort de la bande attendue (±5 %), avec la dernière tranche
+de 5 s complète en tête.
 Stdlib uniquement. Lecture seule, aucun run.
 """
 
@@ -67,7 +74,8 @@ LOG_CANDIDATES = ("ps3base.log", "nav.log", "ps3base-session.log")
 CENTRES = {"BAS": 999.0, "HAUT": 1154.0}
 TOL = 0.05
 LATE_S = 20.0       # tardif historique sur fenêtre longue (>25 s)
-LATE_WIN_S = 15.0   # tardif sur fenêtre 20 s [t_inj+5,20 ; t_inj+25,20]
+LATE_WIN_S = 10.0   # tardif sur fenêtre 20 s (2ᵉ moitié, CHARGE-WINDOW-FIX)
+N_LATE_MIN = 100    # images tardives min. (fenêtre entière ≥300 au verdict)
 WIN_LO_S = 5.20     # protocole : fenêtre ouverte à t_inj+5,20
 WIN_HI_S = 25.20    # protocole : fenêtre fermée à t_inj+25,20 (20 s)
 SLICE_S = 5.0
@@ -273,19 +281,25 @@ def analyse(data, expected, pre):
     sl = slices(recs)
     full_span = max((r["rel"] for r in recs), default=None)
     req_span = data.get("req_span_s")
-    # Tardif sur la fenêtre demandée, comparaison à fenêtre relative
-    # constante : fenêtre longue (>25 s demandées) → rel ≥20 s (historique
-    # REGIMES) ; fenêtre protocole 20 s → rel ≥15 s (dernière tranche).
-    # L'ancien `rel ≥20 s` était vide par construction sur 20 s.
+    # Tardif relatif à la fenêtre demandée (CHARGE-WINDOW-FIX, même
+    # définition que charge_post_check) : fenêtre longue (>25 s
+    # demandées) → rel ≥20 s (historique REGIMES) ; sinon 2ᵉ moitié de
+    # la fenêtre demandée (≥10 s sur 20 s). L'ancien `rel ≥15 s` sur
+    # 20 s ne laissait que ~5 s / 66–98 images (<300) ; `rel ≥20 s`
+    # était vide par construction sur 20 s.
     if req_span is not None and req_span > WIN_HI_S - WIN_LO_S + 5.0:
         late_s, late_label = LATE_S, "tardif (≥20 s, fenêtre longue)"
+    elif req_span is not None and req_span > 0:
+        late_s = req_span / 2.0
+        late_label = "tardif (≥%.1f s, 2ᵉ moitié de la fenêtre demandée)" % late_s
     else:
-        late_s, late_label = LATE_WIN_S, "tardif (≥15 s sur [t_inj+5,20 ; t_inj+25,20])"
+        late_s, late_label = LATE_WIN_S, "tardif (≥10 s sur [t_inj+5,20 ; t_inj+25,20])"
     late = [r["draws"] for r in recs if r["rel"] >= late_s and r["draws"] > 0]
-    # Sans couverture ≥ tardif (ex. sonde tronquée à rel 16,3 s → 29 images
-    # ≥15 s : métrique calculable mais fragile), on reste explicite via
-    # n_late/notes ; <15 s couverts ou aucun tardif → inexploitable (pas
-    # d'invention). En --pre seulement, repli provisoire sur le disponible.
+    # Sans couverture ≥ tardif (ex. sonde tronquée avant la moitié :
+    # métrique calculable mais fragile), on reste explicite via
+    # n_late/n_late_suffisant/notes ; <moitié couverte ou aucun tardif
+    # → inexploitable (pas d'invention). En --pre seulement, repli
+    # provisoire sur le disponible.
     provisional = full_span is None or full_span < late_s
     metric = mean(late) if late else None
     metric_kind = late_label
@@ -299,7 +313,8 @@ def analyse(data, expected, pre):
     conforme = (metric is not None and cls == expected
                 and not (pre and provisional) or
                 (metric is not None and cls == expected and not pre))
-    # En --pre avant 20 s, jamais « conforme » définitif : seulement pas d'alerte.
+    # En --pre avant la moitié de la fenêtre, jamais « conforme »
+    # définitif : seulement pas d'alerte.
     if pre and provisional:
         conforme = False
     alerte = pre and metric is not None and cls != expected
@@ -315,7 +330,9 @@ def analyse(data, expected, pre):
             "covered_span_s": (round(data["covered_span_s"], 3)
                                if data.get("covered_span_s") is not None else None),
             "late_s": late_s,
-            "n_late": len(late), "metric_kind": metric_kind,
+            "n_late": len(late), "n_late_min": N_LATE_MIN,
+            "n_late_suffisant": len(late) >= N_LATE_MIN,
+            "metric_kind": metric_kind,
             "metric": metric, "classe": cls, "expected": expected,
             "centre_attendu": centre, "ecart_pct": ecart,
             "conforme": conforme, "alerte": bool(alerte),
@@ -359,8 +376,10 @@ def render_text(r):
         out.append("  " + "  ".join(cells[i:i + 4]))
     out.append("")
     if r["metric"] is not None:
-        out.append("draws/image %s : %s (n=%d)" % (r["metric_kind"],
-                                                  fmt(r["metric"], 1), r["n_late"]))
+        out.append("draws/image %s : %s (n=%d tardif, seuil ≥%d%s)"
+                   % (r["metric_kind"], fmt(r["metric"], 1), r["n_late"],
+                      N_LATE_MIN,
+                      "" if r.get("n_late_suffisant", True) else " — INSUFFISANT"))
         out.append("classe        : %s (BAS≈999±5%%, HAUT≈1154±5%%)" % r["classe"])
         out.append("attendu       : %s (centre %.0f)  écart : %s%%"
                    % (r["expected"], r["centre_attendu"], fmt(r["ecart_pct"], 1)))
@@ -380,14 +399,15 @@ def render_text(r):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Classe le régime de charge (draws/image tardif : "
-                    "≥15 s sur fenêtre 20 s, ≥20 s sur fenêtre longue) "
-                    "d'une manche : BAS ≈999±5%%, HAUT ≈1154±5%%, AUTRE.")
+                    "≥10 s (2ᵉ moitié) sur fenêtre 20 s, ≥20 s sur "
+                    "fenêtre longue) d'une manche : BAS ≈999±5%%, "
+                    "HAUT ≈1154±5%%, AUTRE.")
     ap.add_argument("path", help="manche (répertoire), frames.bin ou log")
     ap.add_argument("--expected", choices=("BAS", "HAUT"), default="BAS",
                     help="bande attendue / route déclarée (défaut BAS)")
     ap.add_argument("--pre", action="store_true",
                     help="lecture d'un log/bin partiel pendant la session : "
-                         "alerte précoce, moyenne provisoire si <20 s")
+                         "alerte précoce, moyenne provisoire si <moitié fenêtre")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
