@@ -38,22 +38,31 @@ Kill-switch : retirer `LocalState\frustumcull_on` (et ne pas poser l'env).
 
 ## Artefact déposé
 
-`_candidates/gta/frustumcull-sentinel-<HHMM>.dll` + `.json` compagnon
-(cf. `VARIANT-FRUSTUMCULL.md` pour le `0515` env-seul, remplacé par ce build
-pour toute campagne). Build-id `frustumcull-sentinel-<HHMM>`,
-`PS3BASE_BUILD_ID=frustumcull-sentinel-<HHMM>`. Bac neuf POSIX + hist :
-toolchain explicite md5 `8374f61c…`, `poll_wait.h` build-local md5
-`d213cbd5…`, `out-gta` + wgpu repris du bac témoin `gta-timeres-hist-0205`
-(wgpu `f4c6a94c…` vérifié), cible unique `ps3base_uwp`, `RelWithDebInfo`,
-`EXPORT_GATE=OFF`, `-j8`, strip. Code amené par `git push` direct (aucun
-bundle/archive > 50 Mo sur noext) ; dépôt DLL bac→NAS en flux depuis le lien
-signé + auth noext, md5 relu en flux NAS = bac.
+`_candidates/gta/frustumcull-sentinel-0555.dll` (63 596 032 o, md5
+`2833144e6ba611cd5991b4d891470203`, relu en flux NAS = bac) +
+`frustumcull-sentinel-0555.json` (5792 o, md5 `a0029d8f621adc8d51ddda52d3f563a1`,
+relu en flux NAS = bac, conforme). Build-id `frustumcull-sentinel-0555`,
+`PS3BASE_BUILD_ID=frustumcull-sentinel-0555` (commit `3e1c98c0`).
+
+Bac neuf `gta-frustumcull-sentinel-0555` (`sbx_tvedj77jr2`, xlarge, source
+clonée GitHub `origin` public `perf/frustumcull-sentinel` @ `3e1c98c0`, code
+amené par `git push` direct — aucun bundle/archive > 50 Mo sur noext),
+recette corrigée POSIX (`toolchain-posix.cmake` md5 `8374f61c…`,
+`poll_wait.h` build-local md5 `d213cbd5…`, `out-gta` + wgpu repris du bac
+témoin `gta-frustumcull-0515` — wgpu `f4c6a94c…`, `libwgpu_native.dll.a`
+`a456e069…` vérifiés —, `out-gta/ppu` + `out-gta/spu` + `out-gta/gen/spu`),
+cible unique `ps3base_uwp`, `RelWithDebInfo`, `EXPORT_GATE=OFF`, `-j8`, strip.
+Dépôt DLL bac→NAS en flux depuis le lien signé, md5 relu en flux NAS = bac.
+Pré-contrôle binaire NAS : `xbox-hist-verify.py smb:_candidates/gta/frustumcull-sentinel-0555.dll --counters frustumcull:,frustumcull_on,PS3BASE_FRUSTUMCULL`
+→ `ARMABLE`.
 
 Preflight `--profile gta` : `VERDICT: OK` (12 DLL importées == référence,
 `KERNEL32=77`, `WINMM=1`, exports 6/6, `wgpu_native=51`, build-id exact à
-l'ancre, delta PE = 0). Chaînes binaires requises (ASCII) : `frustumcull:`,
-`frustumcull_on`, `sessionframes`, `GOWA_FRAMES_HIST` (+ `PS3BASE_FRUSTUMCULL`,
-`sessionframes armed`).
+l'ancre, delta PE = 0). Chaînes binaires : `frustumcull:` (2 ASCII),
+`frustumcull_on` (1 UTF-16LE, 0 ASCII — littéral large), `sentinel=` (1 ASCII),
+`PS3BASE_FRUSTUMCULL` (2 ASCII + 1 UTF-16LE), `sessionframes` (3 ASCII + 1
+UTF-16LE), `GOWA_FRAMES_HIST` (3 ASCII + 1 UTF-16LE), `sessionframes armed`
+(2 ASCII), `frustumcull-sentinel-0555` (1 ASCII).
 
 ## Commande de campagne pixel (dry-run d'abord, aucun run ici)
 
@@ -68,10 +77,10 @@ présence `frustumcull_on` : déposer le fichier (contenu indifférent, p. ex.
 
 ```sh
 cd /root/Dev/ps3/moteur/ps3base2   # scripts/xbox-pixel-campaign.sh (arbre de travail)
-CAND_MD5=<md5 relu en flux> CAND_SIZE=<taille> \
+CAND_MD5=2833144e6ba611cd5991b4d891470203 CAND_SIZE=63596032 \
 FAIR_VPAD_FILE=<vpad marche> \
   scripts/xbox-pixel-campaign.sh --levier frustumcull \
-  'smb:_candidates/gta/frustumcull-sentinel-<HHMM>.dll'
+  'smb:_candidates/gta/frustumcull-sentinel-0555.dll'
 # puis, ou inclus : xbox-pixel-proof.py --pairs <ON> <OFF> --min 200
 ```
 
