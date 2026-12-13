@@ -17,6 +17,7 @@
  */
 #include "overlay.h"
 
+#include "runtime/build_id.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -528,9 +529,36 @@ void draw_frame(uint8_t* bgra, unsigned w, unsigned h) {
         if (lv2::live_spu_groups_try(v)) grp = v;
     }
 
-    char lines[12][128];   /* level 3 uses ten */
+    char lines[13][128];   /* level 3 uses eleven (build-id line + ten) */
     int n = 0;
     const int ms = fps > 0.5 ? int(1000.0 / fps + 0.5) : 0;
+    /* First line, at every level above 0: which DLL is being tested. The
+     * packaged identity is "DLL_COMMIT-DATE" (tools/xbox/package.sh); it is
+     * rendered uppercase because the 3x5 rasteriser has A-Z, digits and
+     * '-'/'+' only. The hex commit is the identifying part; the date is
+     * truncated away cleanly on a narrow frame. Bound: the line must fit
+     * the frame minus the 16 px padding, so the panel never widens past
+     * the screen. The macro is used directly, not ps3base_build_id():
+     * package.sh replaces build_id.h with a one-line stub that defines
+     * only the macro, so the accessor declaration is absent there. */
+    {
+        const int fit = std::max(0, (int(w) - 16) / kAdvance);
+        const int room = std::min(int(sizeof lines[0]) - 1, fit);
+        std::string bid("BUILD ");
+        const char* raw = PS3BASE_BUILD_ID;
+        for (const char* p = raw; *p && int(bid.size()) < room; ++p) {
+            char c = *p;
+            if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+            /* The rasteriser has no glyph for '_' or most punctuation and
+             * would fall back to the space glyph, silently eating a commit
+             * character. A dash stays readable as "something was here". */
+            const bool known = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                               c == '-' || c == '+' || c == '/' || c == '.' ||
+                               c == ':' || c == '%' || c == ' ';
+            bid.push_back(known ? c : '-');
+        }
+        std::snprintf(lines[n++], sizeof lines[0], "%s", bid.c_str());
+    }
     std::snprintf(lines[n++], sizeof lines[0], "FPS %d %dMS", int(fps + 0.5), ms);
 
     if (lvl >= 2) {
