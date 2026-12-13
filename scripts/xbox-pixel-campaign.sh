@@ -51,9 +51,10 @@
 #           [--sentinel NOM] [--mode presence|value] [--values A,B,C]
 #           [--count N] [--interval SEC] [candidate-source] [tag]
 #   --only on|off      manche UNIQUE (defaut on) : ni comparaison pixel ni
-#                      proof — rapport preliminaire (frustumcull:
-#                      tested/skipped/skipped_state/vp_nonaffine/us +
-#                      draws/image, 'levier vivant' si skipped/tested
+#                      proof — rapport preliminaire (compteurs du levier :
+#                      frustumcull: tested/skipped/skipped_state/vp_nonaffine/us ;
+#                      smallcull16-0745: tested/skipped/skipped_us/threshold/draws
+#                      + draws/image, 'levier vivant' si skipped/tested
 #                      >=10 %) dans manifest.md ; --mode presence explicite
 #                      exige (verification mode=ON|OFF dans le log du build,
 #                      sinon manche invalide). Codes : 0 levier vivant ;
@@ -188,14 +189,17 @@ done
 # --only on|off : UNE seule manche (defaut ON, cible : lire skipped/tested
 # avant de depenser les deux manches). Aucune comparaison pixel, aucun
 # proof : a la place, manifest.md + compteurs extraits du log de la manche
-# (frustumcull: tested/skipped/skipped_state/vp_nonaffine/us, draws/image)
+# (frustumcull: tested/skipped/skipped_state/vp_nonaffine/us ; smallcull16:
+# tested/skipped/skipped_us/threshold/draws ; draws/image dans les deux cas)
 # et verdict preliminaire (levier vivant si skipped/tested >= 10 %).
 # Refus (exit 2, avant tout contact/presence en pre-controle) :
 # --only sans --mode presence explicite (la verification mode=ON|OFF dans
 # la ligne de boot du build est impossible autrement — une manche dont le
 # mode reel n'est pas journalise est invalide par construction) ; --only
-# combine a --reverse (ordre sans objet sur une manche) ; --only sans
-# levier frustumcull (le rapport preliminaire est defini sur ses compteurs).
+# combine a --reverse (ordre sans objet sur une manche). Le rapport --only
+# suit le levier demande (frustumcull|smallcull) : smallcull16-0745
+# journalise `smallcull: sentinel=… env=… mode=ON|OFF legacy=…` (presence),
+# meme verification mode=ON|OFF qu'en frustumcull.
 # En execution, la manche unique reste soumise a TOUTES les verifications
 # du chemin deux manches : sentinelle relue avant captures (check_sentinel_log,
 # mode=ON|OFF), build-id attendu, purge prouvee, restauration c36ba73b —
@@ -209,8 +213,14 @@ case "$LEVIER" in frustumcull|smallcull) ;;
     *) echo "LEVIER invalide: '$LEVIER' (frustumcull ou smallcull attendu)" >&2; exit 2 ;;
 esac
 if [ -n "$ONLY_MANCHE" ]; then
-    [ "$LEVIER" = frustumcull ] \
-        || { echo "REFUS --only: rapport preliminaire defini sur les compteurs frustumcull uniquement (levier=$LEVIER)" >&2; exit 2; }
+    # --only : rapport defini sur les compteurs du levier (frustumcull:
+    # tested/skipped/skipped_state/vp_nonaffine/us ; smallcull16-0745:
+    # tested/skipped/skipped_us/threshold — voir write_only_report).
+    # L'ancien refus smallcull est leve : la presence smallcull_on journalise
+    # mode=ON|OFF comme frustumcull_on, la verification exigee reste la meme.
+    case "$LEVIER" in frustumcull|smallcull) ;;
+        *) echo "REFUS --only: rapport preliminaire defini sur les compteurs du levier (frustumcull|smallcull attendu, levier=$LEVIER)" >&2; exit 2 ;;
+    esac
     [ -n "$SENT_MODE_ARG" ] \
         || { echo "REFUS --only: --mode explicite exige (presence) — sans verification mode=ON|OFF dans la ligne de boot du build, la manche est invalide" >&2; exit 2; }
     case "$SENT_MODE_ARG" in presence) ;;
@@ -359,9 +369,10 @@ if [ -n "${CAPTURE_DIR_ON:-}${CAPTURE_DIR_OFF:-}" ] && [ -z "${CAND_SRC_ARG:-}" 
         # fixtures le script sort avant sa definition — on appelle donc la
         # meme extraction via une relecture autonome ci-dessous.
         only_rc_fix=0
-        python3 - "$only_fix_dir/ps3base.log" "$OUT/$ONLY_MANCHE/only-report.txt" "${ONLY_MANCHE,,}" "$(find "$only_fix_dir" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" <<'PYFIX'
+        python3 - "$only_fix_dir/ps3base.log" "$OUT/$ONLY_MANCHE/only-report.txt" "${ONLY_MANCHE,,}" "$(find "$only_fix_dir" -maxdepth 1 -name 'img-*.png' -type f 2>/dev/null | wc -l)" "$LEVIER" <<'PYFIX'
 import os.path as _p, re, sys
 log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+levier = sys.argv[5] if len(sys.argv) > 5 else "frustumcull"
 try:
     lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
@@ -375,13 +386,19 @@ end = inj[-1] + 62.20 if inj else None
 def inwin(l):
     t = t_of(l)
     return t is not None and start is not None and start <= t <= end
-pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+if levier == "smallcull":
+    pat = re.compile(r"smallcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_us=(\d+)\s+threshold=(\d+)\s+draws=(\d+)")
+    prefix = "smallcull"
+else:
+    pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+    prefix = "frustumcull"
 hits = [(i, pat.search(l)) for i, l in enumerate(lines) if pat.search(l)]
 walk = [m for _, m in hits if inwin(lines[_])] if inj else []
 rows = walk if walk else [m for _, m in hits]
 tested = sum(int(m.group(1)) for m in rows); skipped = sum(int(m.group(2)) for m in rows)
-skipped_state = sum(int(m.group(3)) for m in rows); vp_nonaffine = sum(int(m.group(4)) for m in rows)
-us = sum(int(m.group(5)) for m in rows)
+extra3 = sum(int(m.group(3)) for m in rows); extra4 = sum(int(m.group(4)) for m in rows)
+extra5 = sum(int(m.group(5)) for m in rows)
+threshold = rows[-1].group(4) if (levier == "smallcull" and rows) else None
 nlines = len(rows); last = rows[-1] if rows else None
 ratio = (skipped / tested) if tested else 0.0
 draw_vals = [int(m.group(1)) for l in lines for m in [re.search(r"counters:\s*draws\s+(\d+)", l)] if m]
@@ -398,23 +415,30 @@ if _p.isfile(gs):
 sent = sent_lines[-1] if sent_lines else ""
 want = label.upper(); mode_ok = ("mode=%s" % want) in sent and "sentinel=" in sent
 if label == "off":
-    verdict = "off de reference (aucune ligne frustumcull: attendue)" if not rows else "INVALIDE: lignes frustumcull: en OFF"
+    verdict = "off de reference (aucune ligne %s: attendue)" % prefix if not rows else "INVALIDE: lignes %s: en OFF" % prefix
     rc = 0 if not rows else 4
 elif not rows:
-    verdict = "INVALIDE: aucune ligne frustumcull: dans le log"; rc = 4
+    verdict = "INVALIDE: aucune ligne %s: dans le log" % prefix; rc = 4
 elif not mode_ok:
     verdict = "INVALIDE: ligne sentinelle mode=%s absente/mismatch (lu: %s)" % (want, sent or "<aucune>"); rc = 4
 elif tested == 0:
     verdict = "INVALIDE: tested=0 (mecanisme jamais exerce)"; rc = 4
+elif levier == "smallcull" and threshold != "16":
+    verdict = "INVALIDE: threshold=%s != 16 (lu: %s)" % (threshold or "?", last.group(0) if last else "?"); rc = 4
 elif ratio >= 0.10:
     verdict = "levier vivant"; rc = 0
 else:
     verdict = "preliminaire mort (skipped/tested < 10 %)"; rc = 1
 with open(out, "w") as f:
     f.write(f"manche={label}\n")
-    f.write(f"log={log} lignes_frustumcull={nlines}\n")
-    f.write(f"tested={tested} skipped={skipped} skipped_state={skipped_state} vp_nonaffine={vp_nonaffine} us={us}\n")
-    if last: f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
+    f.write(f"levier={levier}\n")
+    f.write(f"log={log} lignes_{prefix}={nlines}\n")
+    if levier == "smallcull":
+        f.write(f"tested={tested} skipped={skipped} skipped_us={extra3} threshold={threshold or '?'} draws_last={extra5}\n")
+        if last: f.write("derniere_ligne=%s\n" % last.group(0).strip())
+    else:
+        f.write(f"tested={tested} skipped={skipped} skipped_state={extra3} vp_nonaffine={extra4} us={extra5}\n")
+        if last: f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
     f.write(f"skipped/tested={ratio:.4f} ({ratio*100:.1f} %)\n")
     f.write(f"draws/image={draws_per_image:.1f} (images capturees={nimg})\n")
     f.write(f"sentinelle_lue={sent}\n")
@@ -532,9 +556,13 @@ case "$LEVIER" in
         LEVIER_ARM='frustumcull: tested=[1-9][0-9]* skipped=[1-9][0-9]* .*us=[1-9][0-9]*'
         LEVIER_ARM_DESC='frustumcull: tested>0 skipped>0 us>0' ;;
     smallcull)
-        LEVIER_NEEDLE='smallcull: skipped='
-        LEVIER_ARM='smallcull: skipped=[1-9][0-9]* .*skipped_us=[1-9][0-9]*'
-        LEVIER_ARM_DESC='smallcull: skipped>0 skipped_us>0' ;;
+        # smallcull16-0745 : ligne `smallcull: tested=%llu skipped=%llu
+        # skipped_us=%llu threshold=%u draws=%llu` (rsx_renderer, fenetre 60
+        # presents) — l'ancienne aiguille 'smallcull: skipped=' (0502) ne
+        # matche plus ce format ; motif d'armement sur tested+skipped+us.
+        LEVIER_NEEDLE='smallcull: tested='
+        LEVIER_ARM='smallcull: tested=[1-9][0-9]* skipped=[1-9][0-9]* .*skipped_us=[1-9][0-9]*'
+        LEVIER_ARM_DESC='smallcull: tested>0 skipped>0 skipped_us>0 threshold=16' ;;
 esac
 LEVIER_WARN_STR=""
 if [ "$CAND_KIND" = local ]; then
@@ -568,7 +596,11 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "  preuve exigée : '$LEVIER_ARM_DESC' dans ps3base.log manche ON ; OFF doit journaliser le levier désactivé/absent"
     if [ -n "$ONLY_MANCHE" ]; then
         echo "  --only $ONLY_MANCHE : UNE manche seule (purge, deploiement md5 flux, nav, sentinelle mode=${ONLY_MANCHE} verifiee AVANT captures, marche $COUNT captures), PAS de comparaison pixel ni de xbox-pixel-proof.py dans cette manche"
-        echo "             rapport preliminaire attendu : manifest.md + compteurs frustumcull: tested/skipped/skipped_state/vp_nonaffine/us + draws/image, verdict 'levier vivant' si skipped/tested >= 10 % (sinon preliminaire mort, manche ON invalide)"
+        if [ "$LEVIER" = smallcull ]; then
+            echo "             rapport preliminaire attendu : manifest.md + compteurs smallcull: tested/skipped/skipped_us/threshold/draws + draws/image, verdict 'levier vivant' si skipped/tested >= 10 % (sinon preliminaire mort, manche ON invalide)"
+        else
+            echo "             rapport preliminaire attendu : manifest.md + compteurs frustumcull: tested/skipped/skipped_state/vp_nonaffine/us + draws/image, verdict 'levier vivant' si skipped/tested >= 10 % (sinon preliminaire mort, manche ON invalide)"
+        fi
         echo "             refus --only sans verification mode=ON|OFF dans le log du build (mode presence explicite exige) ; mismatch/ligne absente => manche invalide code 4, comme le chemin deux manches"
         echo "             budget : ${BUDGET}s (≤960) ; sortie : $OUT/$ONLY_MANCHE/ manifest.md session.log"
     fi
@@ -1068,10 +1100,11 @@ PY
 write_only_report() {
     local rdir="$1" label="$2" nimg="$3" log="$1/ps3base.log" out="$1/only-report.txt" rc=0
     mkdir -p "$rdir" || { say "rapport --only: dossier de manche illisible: $rdir"; return 4; }
-    python3 - "$log" "$out" "$label" "$nimg" "ONLY_SKIP_LINES" <<'PY'
+    python3 - "$log" "$out" "$label" "$nimg" "$LEVIER" <<'PY'
 import re, sys
 log, out, label, nimg = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 if len(sys.argv) < 6: sys.exit(3)
+levier = sys.argv[5]
 try:
     lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
@@ -1086,17 +1119,25 @@ end = inj[-1] + 62.20 if inj else None
 def inwin(l):
     t = t_of(l)
     return t is not None and start is not None and start <= t <= end
-# compteurs frustumcull: deltas par fenetre -> somme sur la marche (fenetre
+# compteurs du levier : deltas par fenetre -> somme sur la marche (fenetre
 # derniere ligne = fenetre finale si pas d'ancre ly- : priorite fenetre).
-pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+# frustumcull: tested/skipped/skipped_state/vp_nonaffine/us ;
+# smallcull16-0745: tested/skipped/skipped_us/threshold/draws (threshold lu).
+if levier == "smallcull":
+    pat = re.compile(r"smallcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_us=(\d+)\s+threshold=(\d+)\s+draws=(\d+)")
+    prefix = "smallcull"
+else:
+    pat = re.compile(r"frustumcull:\s*tested=(\d+)\s+skipped=(\d+)\s+skipped_state=(\d+)\s+vp_nonaffine=(\d+)\s+us=(\d+)")
+    prefix = "frustumcull"
 hits = [(i, pat.search(l)) for i, l in enumerate(lines) if pat.search(l)]
 walk = [m for _, m in hits if inwin(lines[_])] if inj else []
 rows = walk if walk else [m for _, m in hits]
 tested = sum(int(m.group(1)) for m in rows)
 skipped = sum(int(m.group(2)) for m in rows)
-skipped_state = sum(int(m.group(3)) for m in rows)
-vp_nonaffine = sum(int(m.group(4)) for m in rows)
-us = sum(int(m.group(5)) for m in rows)
+extra3 = sum(int(m.group(3)) for m in rows)
+extra4 = sum(int(m.group(4)) for m in rows)
+extra5 = sum(int(m.group(5)) for m in rows)
+threshold = rows[-1].group(4) if (levier == "smallcull" and rows) else None
 nlines = len(rows)
 last = rows[-1] if rows else None
 ratio = (skipped / tested) if tested else 0.0
@@ -1130,16 +1171,19 @@ want = label.upper()
 mode_ok = ("mode=%s" % want) in sent and "sentinel=" in sent
 # verdict preliminaire (definitions item 3)
 if label == "off":
-    verdict = "off de reference (aucune ligne frustumcull: attendue)" if not rows else "INVALIDE: lignes frustumcull: en OFF"
+    verdict = "off de reference (aucune ligne %s: attendue)" % prefix if not rows else "INVALIDE: lignes %s: en OFF" % prefix
     rc = 0 if not rows else 4
 elif not rows:
-    verdict = "INVALIDE: aucune ligne frustumcull: dans le log"
+    verdict = "INVALIDE: aucune ligne %s: dans le log" % prefix
     rc = 4
 elif not mode_ok:
     verdict = "INVALIDE: ligne sentinelle mode=%s absente/mismatch (lu: %s)" % (want, sent or "<aucune>")
     rc = 4
 elif tested == 0:
     verdict = "INVALIDE: tested=0 (mecanisme jamais exerce)"
+    rc = 4
+elif levier == "smallcull" and threshold != "16":
+    verdict = "INVALIDE: threshold=%s != 16 (lu: %s)" % (threshold or "?", last.group(0) if last else "?")
     rc = 4
 elif ratio >= 0.10:
     verdict = "levier vivant"
@@ -1149,10 +1193,16 @@ else:
     rc = 1
 with open(out, "w") as f:
     f.write(f"manche={label}\n")
-    f.write(f"log={log} lignes_frustumcull={nlines}\n")
-    f.write(f"tested={tested} skipped={skipped} skipped_state={skipped_state} vp_nonaffine={vp_nonaffine} us={us}\n")
-    if last:
-        f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
+    f.write(f"levier={levier}\n")
+    f.write(f"log={log} lignes_{prefix}={nlines}\n")
+    if levier == "smallcull":
+        f.write(f"tested={tested} skipped={skipped} skipped_us={extra3} threshold={threshold or '?'} draws_last={extra5}\n")
+        if last:
+            f.write("derniere_ligne=%s\n" % last.group(0).strip())
+    else:
+        f.write(f"tested={tested} skipped={skipped} skipped_state={extra3} vp_nonaffine={extra4} us={extra5}\n")
+        if last:
+            f.write("derniere_ligne=frustumcull: tested=%s skipped=%s skipped_state=%s vp_nonaffine=%s us=%s\n" % last.groups())
     f.write(f"skipped/tested={ratio:.4f} ({ratio*100:.1f} %)\n")
     f.write(f"draws/image={draws_per_image:.1f} (images capturees={nimg})\n")
     f.write(f"sentinelle_lue={sent}\n")

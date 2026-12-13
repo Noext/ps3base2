@@ -377,6 +377,129 @@ out=$(bash -c '
 ' _ "$SCRIPT" "$TMPBASE/guard-src.sh" "$TMPBASE/guard-out" 2>&1); rc=$?
 expect_rc "source inchangee => garde rc 0" 0 "$rc"
 
+# 23 — smallcull16-0745 presence : dry-run 2 manches + --only smallcull
+#      (sentinelle smallcull_on, mode presence, aiguille `smallcull: tested=`,
+#      ligne de boot `smallcull: sentinel=… mode=ON|OFF legacy=…`).
+printf 'MZ\x90\x00\x03\x00\x00\x00smallcull: tested=%%llu skipped=%%llu skipped_us=%%llu threshold=%%u draws=%%llu stub\x00\x01\x02' > "$TMPBASE/with-smallcull16.dll"
+out=$(env OUT="$TMPBASE/out-sc-pres" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier smallcull --sentinel smallcull_on --mode presence --val-on 16 --count 200 --interval 0.2 "$TMPBASE/with-smallcull16.dll" testscpres 2>&1); rc=$?
+expect_rc "dry-run smallcull presence accepte (aiguille tested=)" 0 "$rc"
+case "$out" in
+    *"smallcull_on"*presence*) pass "dry-run smallcull presence documente smallcull_on+presence" ;;
+    *) fail "dry-run smallcull presence sans smallcull_on/presence — sortie: $out" ;;
+esac
+case "$out" in
+    *"AVANT captures"*) pass "dry-run smallcull presence documente la verification avant captures" ;;
+    *) fail "dry-run smallcull presence sans verification avant captures — sortie: $out" ;;
+esac
+case "$out" in
+    *"threshold=16"*) pass "dry-run smallcull presence documente threshold=16" ;;
+    *) fail "dry-run smallcull presence sans threshold=16 — sortie: $out" ;;
+esac
+# cas simulé : ligne de boot smallcull16 (presence:*) — conforme / mismatch / recroisee
+printf 'smallcull: sentinel=found env=16 mode=ON legacy=absent\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=smallcull; VAL_ON=16; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé smallcull presence ON conforme acceptee (mode=ON lu)" 0 "$rc"
+printf 'smallcull: sentinel=absent env=absent mode=OFF legacy=absent\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=smallcull; VAL_ON=16; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé smallcull presence ON non prise refusee (mode=OFF)" 1 "$rc"
+printf 'smallcull: sentinel=absent env=absent mode=OFF legacy=absent\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=smallcull; VAL_ON=16; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" OFF
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé smallcull presence OFF conforme acceptee (mode=OFF lu)" 0 "$rc"
+# --only smallcull : dry-run accepte (presence explicite), refus sans mode conserve
+out=$(env OUT="$TMPBASE/out-sc-only-dry" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --levier smallcull --sentinel smallcull_on --mode presence --val-on 16 "$TMPBASE/with-smallcull16.dll" testonlysc 2>&1); rc=$?
+expect_rc "dry-run --only smallcull presence accepte" 0 "$rc"
+case "$out" in
+    *"smallcull: tested"*) pass "dry-run --only smallcull documente les compteurs smallcull:" ;;
+    *) fail "dry-run --only smallcull sans compteurs smallcull: — sortie: $out" ;;
+esac
+out=$(env OUT="$TMPBASE/out-sc-only-nomode" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --levier smallcull --sentinel smallcull_on "$TMPBASE/with-smallcull16.dll" testonlyscnm 2>&1); rc=$?
+expect_rc "dry-run --only smallcull sans --mode refuse (mode=ON|OFF non verifiable)" 2 "$rc"
+
+# 24 — fixtures --only smallcull16 : logs `smallcull: tested/skipped/skipped_us/
+#      threshold/draws` + boot `smallcull: sentinel=… mode=ON|OFF legacy=…`.
+python3 - "$TMPBASE" <<'PYEOF'
+import os, sys
+tmp = sys.argv[1]
+def w(path, txt):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(txt)
+# ON vivant : 2 deltas dans la fenetre (t_inj=100 -> [105.2,162.2]) + 1 hors fenetre
+w(os.path.join(tmp, "sc-only-on/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [counters: draws 2000000]\n"
+  "A 111.00 [smallcull: tested=5000 skipped=4500 skipped_us=75000 threshold=16 draws=5000]\n"
+  "A 120.00 [counters: draws 2600000]\n"
+  "A 121.00 [smallcull: tested=5000 skipped=4500 skipped_us=75000 threshold=16 draws=5000]\n"
+  "A 50.00 [smallcull: tested=999999 skipped=999999 skipped_us=999999 threshold=16 draws=999999]\n")
+w(os.path.join(tmp, "sc-only-on/grove-start.log"),
+  "smallcull: sentinel=found env=16 mode=ON legacy=absent\n")
+# ON threshold faux (32) : manche invalide (4)
+w(os.path.join(tmp, "sc-only-badthresh/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [smallcull: tested=10000 skipped=9000 skipped_us=150000 threshold=32 draws=10000]\n")
+w(os.path.join(tmp, "sc-only-badthresh/grove-start.log"),
+  "smallcull: sentinel=found env=16 mode=ON legacy=absent\n")
+# OFF propre : aucune ligne smallcull:, mode=OFF
+w(os.path.join(tmp, "sc-only-off/ps3base.log"),
+  "A 100.00 [vpad file: ly-@0.20:62] injection\n"
+  "A 110.00 [counters: draws 1234567]\n")
+w(os.path.join(tmp, "sc-only-off/grove-start.log"),
+  "smallcull: sentinel=absent env=absent mode=OFF legacy=absent\n")
+PYEOF
+rc=$?
+expect_rc "fixtures --only smallcull fabriquées (vivant/seuil-faux/off)" 0 "$rc"
+
+# 25 — execution fixtures --only smallcull ON vivant => code 0, rapport smallcull
+out=$(env OUT="$TMPBASE/out-sc-only-vivant" CAPTURE_DIR_ON="$TMPBASE/sc-only-on" bash "$SCRIPT" --only on --levier smallcull --sentinel smallcull_on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only smallcull ON vivant => levier vivant (0)" 0 "$rc"
+case "$out" in
+    *"levier vivant"*) pass "fixtures --only smallcull vivant : verdict preliminaire" ;;
+    *) fail "fixtures --only smallcull vivant sans verdict — sortie: $out" ;;
+esac
+case "$out" in
+    *"tested=10000 skipped=9000"*) pass "fixtures --only smallcull vivant : sommes deltas fenetre (hors-fenetre ignore)" ;;
+    *) fail "fixtures --only smallcull vivant sans sommes — sortie: $out" ;;
+esac
+case "$out" in
+    *"skipped_us=150000"*) pass "fixtures --only smallcull vivant : skipped_us somme" ;;
+    *) fail "fixtures --only smallcull vivant sans skipped_us — sortie: $out" ;;
+esac
+case "$out" in
+    *"threshold=16"*) pass "fixtures --only smallcull vivant : threshold=16 rapporte" ;;
+    *) fail "fixtures --only smallcull vivant sans threshold — sortie: $out" ;;
+esac
+[ -s "$TMPBASE/out-sc-only-vivant/manifest.md" ] && pass "fixtures --only smallcull vivant : manifest.md ecrit" \
+    || fail "fixtures --only smallcull vivant sans manifest.md"
+
+# 26 — execution fixtures --only smallcull threshold=32 => manche invalide (4)
+out=$(env OUT="$TMPBASE/out-sc-only-bad" CAPTURE_DIR_ON="$TMPBASE/sc-only-badthresh" bash "$SCRIPT" --only on --levier smallcull --sentinel smallcull_on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only smallcull threshold=32 => manche invalide (4)" 4 "$rc"
+case "$out" in
+    *"threshold"*"!= 16"*|*"INVALIDE"*) pass "fixtures --only smallcull seuil faux : manche invalide rapportee" ;;
+    *) fail "fixtures --only smallcull seuil faux sans INVALIDE — sortie: $out" ;;
+esac
+
+# 27 — execution fixtures --only smallcull OFF propre => code 0 (aucune ligne attendue)
+out=$(env OUT="$TMPBASE/out-sc-only-off" CAPTURE_DIR_OFF="$TMPBASE/sc-only-off" bash "$SCRIPT" --only off --levier smallcull --sentinel smallcull_on --mode presence 2>&1); rc=$?
+expect_rc "fixtures --only smallcull OFF propre => 0" 0 "$rc"
+[ -s "$TMPBASE/out-sc-only-off/manifest.md" ] && pass "fixtures --only smallcull OFF : manifest.md ecrit" \
+    || fail "fixtures --only smallcull OFF sans manifest.md"
+
 echo
 printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"
 [ "$FAILS" = 0 ]
