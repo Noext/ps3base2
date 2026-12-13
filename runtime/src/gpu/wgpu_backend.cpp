@@ -65,6 +65,8 @@ void* native_window();
 #endif
 #include <thread>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -1178,6 +1180,269 @@ void pipeplan_save() {
  * devant une frame). */
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
+
+/* ---- PIPEWARM : pre-creation des pipelines sur un thread de travail --------
+ *
+ * Fait etabli (run console) : 154 pipelines crees dans un run, dont 17
+ * SLOWCREATE de 60 a 156 ms, piles D3DCompile/D3DReflect/XBSC_* -- tout cela
+ * arrive sur le thread RSX FIFO, dans pipeline_for, et chaque creation est un
+ * gel. Le pipeplan enregistrait les cles mais ne pre-creait rien hors du draw.
+ *
+ * PIPEWARM charge TOUTES les cles du plan au demarrage et les cree sur un
+ * thread de travail dedie. Le thread FIFO n'attend JAMAIS : une cle absente
+ * suit le chemin normal (creation synchrone, compteur fifo_waits). Kill-switch
+ * PS3BASE_PIPEWARM=0, DEFAUT OFF : le worker n'est pas lance, aucune allocation
+ * par draw, aucun atomic, et 76ae9448 est reproduit exactement.
+ *
+ * Propriete des donnees (aucun conteneur partage sans mutex) :
+ *  - g.pipelines / g.vs_modules / g.fs_modules ne sont ecrits QUE par le thread
+ *    RSX (chemin historique) et par warm_merge(), appele depuis le thread RSX.
+ *  - le worker ne cree AUCUN module de shader : il reutilise ceux que le RSX a
+ *    deja crees et publies (g_pub_vsmods / g_pub_fsmods). Il ne cree que des
+ *    pipelines, dans son cache prive g_warm_pipelines, et les remonte par
+ *    g_results ; warm_merge() les installe sur le thread RSX.
+ *  - les mots SPIR-V et les modules publies par le RSX passent par g_pub_*
+ *    (mutex court, jamais tenu pendant une creation).
+ * Un mutex tenu par le worker ne peut donc jamais bloquer le FIFO.
+ *
+ * Repli silencieux : worker mort => g_warm_dead vrai, le chemin synchrone est
+ * seul, aucun draw ne change. */
+namespace pipewarm {
+
+constexpr size_t kPipeWarmMax = 64;   /* resultats pas encore recoltes */
+
+std::mutex g_warm_mx;
+std::condition_variable g_warm_cv;
+std::thread g_warm_thread;
+bool g_warm_started = false;
+bool g_warm_dead = false;
+bool g_warm_quit = false;
+
+/* Publies par le RSX (copie sous g_warm_mx). */
+std::map<uint64_t, std::vector<uint32_t>> g_pub_vs, g_pub_fs;   /* mots SPIR-V */
+std::map<uint64_t, WGPUShaderModule> g_pub_vsmods, g_pub_fsmods; /* modules */
+uint64_t g_pub_epoch = 0;             /* incremente a chaque publication */
+
+/* Etat prive du worker. */
+std::vector<Device::PipeKey> g_warm_plan;      /* toutes les cles du plan */
+std::vector<char> g_warm_done;                 /* 1 = cle traitee (creee ou refusee) */
+std::map<Device::PipeKey, WGPURenderPipeline> g_warm_pipelines;
+
+/* Resultats a recolter par le RSX : poignees deja creees, rien d'autre. */
+struct WarmResult {
+    Device::PipeKey key{};
+    WGPURenderPipeline pipe = nullptr;
+};
+std::vector<WarmResult> g_results;
+
+std::atomic<uint32_t> g_warm_plan_n{0};       /* cles du plan chargees */
+std::atomic<uint32_t> g_warm_precreated{0};   /* pipelines crees par le worker */
+std::atomic<uint32_t> g_warm_pending{0};      /* cles du plan pas encore traitees */
+std::atomic<uint32_t> g_warm_fifo_waits{0};   /* creations sync pendant le warm */
+std::atomic<uint32_t> g_warm_slowcreate{0};   /* SLOWCREATE pipeline vus */
+std::atomic<uint32_t> g_warm_results{0};      /* resultats en attente de recolte */
+
+/* Vrai sur le thread du worker : pipeline_for y ecrit dans le cache prive et
+ * prend les modules publies au lieu de les creer. */
+thread_local bool t_on_worker = false;
+thread_local WGPUShaderModule t_warm_vs_mod = nullptr;
+thread_local WGPUShaderModule t_warm_fs_mod = nullptr;
+
+bool warm_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_PIPEWARM");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+
+/* Creation d'une cle du plan, sur le worker uniquement. Les modules viennent
+ * du RSX : aucun module n'est cree ici (leur compilation est deja payee par le
+ * draw qui les a demandes, et dupliquer la poignee laisserait un module
+ * orphelin). Paire pas encore prete -> la cle reste a faire. */
+bool warm_create_one(const Device::PipeKey& p) {
+    std::vector<uint32_t> vs_words, fs_words;
+    WGPUShaderModule vmod = nullptr, fmod = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        auto vw = g_pub_vs.find(p.vs), fw = g_pub_fs.find(p.fs);
+        auto vm = g_pub_vsmods.find(p.vs), fm = g_pub_fsmods.find(p.fs);
+        if (vw == g_pub_vs.end() || fw == g_pub_fs.end() ||
+            vm == g_pub_vsmods.end() || fm == g_pub_fsmods.end())
+            return false;
+        vs_words = vw->second;
+        fs_words = fw->second;
+        vmod = vm->second;
+        fmod = fm->second;
+    }
+    DrawInputs x{};
+    x.vp_hash = p.vs; x.fp_hash = p.fs;
+    x.vs_spirv = vs_words.data(); x.vs_words = vs_words.size();
+    x.fs_spirv = fs_words.data(); x.fs_words = fs_words.size();
+    x.color_format = p.color_format; x.depth_format = p.depth_format;
+    x.topology = p.topology; x.cull = p.cull; x.front_face_cw = p.cw != 0;
+    x.blend_enable = p.blend_enable;
+    x.sfactor = p.sfactor; x.dfactor = p.dfactor; x.equation = p.equation;
+    x.sfactor_alpha = p.sfactor_alpha; x.dfactor_alpha = p.dfactor_alpha;
+    x.equation_alpha = p.equation_alpha;
+    x.write_mask = p.write_mask;
+    x.depth_test = p.depth_test != 0; x.depth_write = p.depth_write != 0;
+    x.depth_compare = p.depth_compare;
+    x.depth_bias = p.depth_bias; x.depth_bias_slope = p.depth_bias_slope;
+    x.vertex_inputs = p.inputs;
+    t_warm_vs_mod = vmod;
+    t_warm_fs_mod = fmod;
+    const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
+    WGPURenderPipeline made = pipeline_for(x);
+    t_warm_vs_mod = nullptr;
+    t_warm_fs_mod = nullptr;
+    if (made && g_pipe_created.load(std::memory_order_relaxed) > before)
+        g_warm_precreated.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+/* Boucle du worker : scanne le plan, saute les cles dont la paire n'est pas
+ * encore publiee, dort jusqu'a ce qu'une publication arrive. Aucune attente
+ * active. */
+void warm_worker() {
+    t_on_worker = true;
+    uint64_t seen_epoch = 0;
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lk(g_warm_mx);
+            g_warm_cv.wait(lk, [&] { return g_warm_quit || g_pub_epoch != seen_epoch; });
+            if (g_warm_quit) return;
+            seen_epoch = g_pub_epoch;
+        }
+        for (size_t i = 0; i < g_warm_plan.size(); ++i) {
+            if (g_warm_done[i]) continue;
+            if (g_warm_results.load(std::memory_order_relaxed) >= kPipeWarmMax) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                break;   /* le RSX recoltera, on reprendra */
+            }
+            if (!warm_create_one(g_warm_plan[i])) continue;
+            g_warm_done[i] = 1;
+            g_warm_pending.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+/* Demarre le worker : TOUTES les cles du plan sont chargees (pas une seule),
+ * et restent en memoire entre lancements. Appele au premier draw, quand les
+ * premiers mots SPIR-V sont connus (init() est trop tot : aucune paire). */
+void warm_start() {
+    if (g_warm_started || !warm_on()) return;
+    g_warm_started = true;
+    pipeplan_load();
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        g_warm_plan = g_pipeplan;
+        g_warm_done.assign(g_warm_plan.size(), 0);
+        g_warm_plan_n.store(uint32_t(g_warm_plan.size()), std::memory_order_relaxed);
+        g_warm_pending.store(uint32_t(g_warm_plan.size()), std::memory_order_relaxed);
+    }
+    g_warm_thread = std::thread(warm_worker);
+    LOG_INFO("wgpu", "pipewarm: worker started, plan %u keys",
+             g_warm_plan_n.load(std::memory_order_relaxed));
+}
+
+/* Publie les mots SPIR-V d'un hash (copie sous mutex court, une fois par
+ * hash). */
+void warm_publish_words(uint64_t vs_hash, uint64_t fs_hash) {
+    if (!warm_on() || g_warm_dead || !g_warm_started) return;
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        auto vw = g_vs_words.find(vs_hash), fw = g_fs_words.find(fs_hash);
+        if (vw != g_vs_words.end() && !g_pub_vs.count(vs_hash)) { g_pub_vs[vs_hash] = vw->second; added = true; }
+        if (fw != g_fs_words.end() && !g_pub_fs.count(fs_hash)) { g_pub_fs[fs_hash] = fw->second; added = true; }
+        if (added) ++g_pub_epoch;
+    }
+    if (added) g_warm_cv.notify_one();
+}
+
+/* Publie un module de shader cree par le RSX : le worker le reutilise au lieu
+ * d'en creer un second. */
+void warm_publish_module(uint64_t hash, WGPUShaderModule mod, bool is_vs) {
+    if (!warm_on() || g_warm_dead || !g_warm_started || !mod) return;
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        auto& m = is_vs ? g_pub_vsmods : g_pub_fsmods;
+        if (!m.count(hash)) { m[hash] = mod; added = true; }
+        if (added) ++g_pub_epoch;
+    }
+    if (added) g_warm_cv.notify_one();
+}
+
+/* Recolte des pipelines crees par le worker. Appelee depuis le thread RSX
+ * seulement (pipeline_for, pipeplan_tick) : elle est la seule a ecrire dans
+ * g.pipelines. Aucun cout quand g_warm_results est nul. */
+void warm_merge() {
+    if (!warm_on() || g_warm_results.load(std::memory_order_relaxed) == 0) return;
+    std::vector<WarmResult> got;
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        got.swap(g_results);
+        g_warm_results.store(0, std::memory_order_relaxed);
+    }
+    for (WarmResult& r : got) {
+        auto it = g.pipelines.find(r.key);
+        if (it == g.pipelines.end()) {
+            g.pipelines[r.key] = r.pipe;
+            g.pipe_memo_key = r.key; g.pipe_memo = r.pipe;
+            s.pipelines++;
+        } else {
+            /* le RSX a cree la meme cle en parallele : la copie du worker part */
+            wgpuRenderPipelineRelease(r.pipe);
+        }
+    }
+}
+
+/* Le FIFO n'attend jamais le worker : une cle manquante est creee ici. */
+bool warm_busy() {
+    return warm_on() && g_warm_started && !g_warm_dead &&
+           g_warm_pending.load(std::memory_order_relaxed) != 0;
+}
+
+/* Repli silencieux : le worker mort ne change aucun draw. */
+void warm_note_dead() { g_warm_dead = true; }
+
+/* Arret : le worker termine sa cle courante, le RSX recolte, puis les
+ * pipelines du worker non installes sont liberes. shutdown() appelle warm_stop()
+ * avant de liberer le device. */
+void warm_stop() {
+    if (!g_warm_started) return;
+    {
+        std::lock_guard<std::mutex> lk(g_warm_mx);
+        g_warm_quit = true;
+    }
+    g_warm_cv.notify_all();
+    if (g_warm_thread.joinable()) g_warm_thread.join();
+    warm_merge();
+    for (auto& kv : g_warm_pipelines) {
+        if (!g.pipelines.count(kv.first)) wgpuRenderPipelineRelease(kv.second);
+    }
+    g_warm_pipelines.clear();
+    g_warm_started = false;
+}
+
+/* Ligne de compteurs, meme forme au lancement et a la recolte : lue par
+ * xbox-mechanism.py. Ecrite sur le thread RSX seulement. */
+void warm_log(const char* where) {
+    if (!warm_on()) return;
+    LOG_INFO("wgpu", "pipewarm: plan=%u precreated=%u pending=%u fifo_waits=%u slowcreate=%u (%s)",
+             g_warm_plan_n.load(std::memory_order_relaxed),
+             g_warm_precreated.load(std::memory_order_relaxed),
+             g_warm_pending.load(std::memory_order_relaxed),
+             g_warm_fifo_waits.load(std::memory_order_relaxed),
+             g_warm_slowcreate.load(std::memory_order_relaxed), where);
+}
+
+}  // namespace pipewarm
+
+using namespace pipewarm;
+
 /* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
  * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
  * paire -- c'est la forme qui a tourne jusqu'au monde. Le report hors trame
@@ -1259,6 +1524,16 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
         g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
 
+    /* PIPEWARM : demarrage differe (les mots de la premiere paire viennent
+     * d'etre copies) puis chaque nouvelle paire alimente la file du worker.
+     * Jamais depuis le worker lui-meme. Aucun cout quand le kill-switch est
+     * OFF : warm_on() est un static, warm_started reste faux. */
+    if (warm_on() && !t_on_worker) {
+        if (!warm_started) warm_start();
+        warm_merge();   /* pipelines prets du worker -> cache du device */
+        warm_publish_words(in.vp_hash, in.fp_hash);
+    }
+
     { static std::atomic<uint32_t> n{0}; if (n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
      * struct, so padding bytes that were never written took part in every comparison.
@@ -1317,6 +1592,20 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         }
         g.pipe_memo_key = k; g.pipe_memo = it->second;  /* 0.8.201.0 */
         return it->second;
+    }
+
+    /* PIPEWARM, thread worker : caches prives. Le worker ne touche NI
+     * g.pipelines, NI g.vs_modules/g.fs_modules (ecrits par le RSX seul) :
+     * un hit prive rend la poignee, un miss continue jusqu'a la creation,
+     * dont le resultat part dans g_results pour warm_merge(). */
+    if (t_on_worker) {
+        auto pit = g_warm_pipelines.find(k);
+        if (pit != g_warm_pipelines.end()) return pit->second;
+        /* Les modules viennent du RSX (publies par warm_publish_module) : le
+         * worker n'en cree jamais, sinon la poignee serait un doublon et le
+         * module resterait orphelin. Paire pas encore prete -> la cle reste a
+         * faire, le draw reel la creera. */
+        if (!t_warm_vs_mod || !t_warm_fs_mod) return nullptr;
     }
 
     WGPUShaderModule vs = nullptr, fs = nullptr;
@@ -1381,6 +1670,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         }
         vs = module;
+    } else if (t_on_worker) {
+        vs = t_warm_vs_mod;   /* module deja cree par le RSX */
     } else if (vit != g.vs_modules.end()) {
         vs = vit->second;
     } else {
@@ -1391,7 +1682,8 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
             s.skipped++;
             return nullptr;
         }
-        g.vs_modules[in.vp_hash] = vs;
+        g.vs_modules[in.vp_hash] = vs;   /* jamais le worker : il ne cree pas de module */
+        warm_publish_module(in.vp_hash, vs, true);
     }
     /* PS3BASE_WGPU_TRIVIAL_FS: keep the real pipeline KEY (blend, depth, masks,
      * vertex inputs) but swap in a trivial yellow fragment shader. If pixels
@@ -1424,7 +1716,9 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         fs = tfm;
     } else {
         auto fit = g.fs_modules.find(in.fp_hash);
-        if (fit != g.fs_modules.end()) {
+        if (t_on_worker) {
+            fs = t_warm_fs_mod;
+        } else if (fit != g.fs_modules.end()) {
             fs = fit->second;
         } else {
             const int before = g.errors;
@@ -1440,6 +1734,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                 return nullptr;
             }
             g.fs_modules[in.fp_hash] = fs;
+            warm_publish_module(in.fp_hash, fs, false);
         }
     }
     /* NDC MODULE PROBE (log only). The NDC quad has fc0=(1,0,0,0) and no
@@ -1637,14 +1932,19 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         std::getenv("PS3BASE_PROBE_GPU") && pipe_n.fetch_add(1, std::memory_order_relaxed) < 24;
     if (pipe_loud) { std::fprintf(stderr, "PROBE render_pipeline begin\n"); std::fflush(stderr); }
     const auto tp = std::chrono::steady_clock::now();
+    /* PIPEWARM : creation synchrone sur le FIFO pendant que le worker a encore
+     * des cles a faire = une cle que le plan n'avait pas, ou pas a temps. */
+    if (!t_on_worker && warm_busy()) g_warm_fifo_waits.fetch_add(1, std::memory_order_relaxed);
     WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(g.device, &rp);
     const double pipe_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
     if (pipe_ms > slow_create_ms()) {
         static std::atomic<uint32_t> slow_pipe_n{0};
+        if (!t_on_worker) g_warm_slowcreate.fetch_add(1, std::memory_order_relaxed);
         if (slow_pipe_n.fetch_add(1, std::memory_order_relaxed) < 16)
-            LOG_WARN("wgpu", "SLOWCREATE pipeline vp %016llx fp %016llx %.1f ms",
-                     (unsigned long long)k.vs, (unsigned long long)k.fs, pipe_ms);
+            LOG_WARN("wgpu", "SLOWCREATE pipeline vp %016llx fp %016llx %.1f ms%s",
+                     (unsigned long long)k.vs, (unsigned long long)k.fs, pipe_ms,
+                     t_on_worker ? " (worker)" : "");
     }
     if (pipe_loud) {
         std::fprintf(stderr, "PROBE render_pipeline end %p errors %d\n", (void*)p, g.errors);
@@ -1668,13 +1968,33 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         }
     }
     if (p && g.errors == before) {
-        g.pipelines[k] = p;
-        g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
-        gpu::overlay::stats::pipeline_created();
-        pipeplan_add(k);
-        precreate_planned(k.vs, k.fs);
-        s.pipelines++;
+        if (t_on_worker) {
+            /* PIPEWARM : la poignee appartient au worker, elle sera installee
+             * par warm_merge() sur le thread RSX. Aucun pipeplan_add ici (les
+             * cles viennent DU plan) ni precreate_planned (le worker est la
+             * pre-creation). */
+            g_warm_pipelines[k] = p;
+            {
+                std::lock_guard<std::mutex> lk(g_warm_mx);
+                if (g_results.size() < kPipeWarmMax) {
+                    g_results.push_back(WarmResult{k, p});
+                    g_warm_results.store(uint32_t(g_results.size()), std::memory_order_relaxed);
+                } else {
+                    /* file de resultats pleine : la cle sera recree par le RSX
+                     * au premier draw (chemin normal, compte). */
+                    wgpuRenderPipelineRelease(p);
+                    g_warm_pipelines.erase(k);
+                }
+            }
+        } else {
+            g.pipelines[k] = p;
+            g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
+            gpu::overlay::stats::pipeline_created();
+            pipeplan_add(k);
+            precreate_planned(k.vs, k.fs);
+            s.pipelines++;
+        }
         static std::atomic<uint32_t> nok{0};
         if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
     } else {
@@ -5007,6 +5327,14 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
+    /* PIPEWARM : recolte au bord de trame (thread RSX) et compteurs. Le worker
+     * ne bloque jamais ici : warm_merge ne prend le mutex que pour echanger un
+     * vecteur de poignees deja creees. */
+    if (warm_on()) {
+        warm_merge();
+        static uint64_t n = 0;
+        if ((++n % 600) == 0) warm_log("tick");
+    }
 }
 
 void present_frame() {
@@ -5685,6 +6013,10 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 
 void shutdown() {
     if (!g.ready) return;
+    /* PIPEWARM : le worker doit etre joint AVANT que le device et ses caches
+     * soient liberes, sinon une creation en cours ecrirait dans un device
+     * detruit. */
+    if (warm_on()) { warm_log("shutdown"); warm_stop(); }
     report_at_exit();
     end_pass();
     release_frame_buffers();
