@@ -6396,10 +6396,43 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
  * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
  * chargement du monde). */
+/* stack-pdb: ligne de pile, publiee 1/900 frontieres a la meme cadence
+ * que pipecache (via pipeplan_tick). Facteurs effectifs relus a la
+ * publication : pipecache=PS3BASE_PIPE_CACHE_DISK (pipecache_disk_enabled),
+ * mirror=PS3BASE_MIRROR_LITE (ml_lite_cached), drawbatch=PS3BASE_DRAW_BATCH
+ * (db_env_on). Cumuls : pipecache loaded/created/missed/hits + drawbatch
+ * merged/emitted/refused/saved_calls (+ruptures state/size/other).
+ * Compte ses propres frontieres : si pipecache est coupe,
+ * pipecache_disk_tick() sort tot mais stackpdb: continue (facteur 0). */
+static void stackpdb_log_counters() {
+    /* db_env_on()/g_db_* vivent dans un namespace anonyme ferme plus haut :
+     * on les voit via des fins forwards locaux (meme pratique que
+     * db_try_intake, declaration + corps visibles depuis draw()). */
+    LOG_INFO("wgpu", "stackpdb: pipecache=%llu mirror=%llu drawbatch=%llu loaded=%llu created=%llu missed=%llu hits=%llu merged=%llu emitted=%llu refused=%llu saved_calls=%llu state=%llu size=%llu other=%llu",
+             (unsigned long long)(pipecache_disk_enabled() ? 1 : 0),
+             (unsigned long long)(ml_lite_cached() ? 1 : 0),
+             (unsigned long long)(drawbatch_enabled() ? 1 : 0),
+             (unsigned long long)g_pc_loaded.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_created.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_missed.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_merged.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_emitted.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_saved.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused_state.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused_size.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused_other.load(std::memory_order_relaxed));
+}
+void stackpdb_tick() {
+    static uint64_t ticks = 0;
+    if (++ticks % 900 == 0) stackpdb_log_counters();
+}
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
     pipecache_disk_tick();
+    stackpdb_tick();
 }
 
 void present_frame() {
