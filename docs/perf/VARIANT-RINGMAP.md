@@ -71,9 +71,20 @@ premier refus » est le volet repli du même correctif).
 
 `_candidates/gta/ringmap-fix-0638.dll` (63 596 032 o, md5
 `89d1978fc249a6ee450e80888886cf65`, sha256
-`b5a5418e01eab83669fdea0f0a14b2f00e91968839fc230abb8cda9776292fde`,
-relu en flux NAS = bac) + `ringmap-fix-0638.json` compagnon.
+`b5a5418e01eab83669fdea0f0a14b2f00e91968839fc230abb8cda9776292fde`)
++ `ringmap-fix-0638.json` compagnon.
 Build-id `ringmap-fix-0638`, `PS3BASE_BUILD_ID=ringmap-fix-0638`.
+**Redépôt SMB réel (13/12 08:19 CET)** : l'annonce initiale reposait sur
+la copie locale `/root/Dev/ps3/moteur/_candidates/gta/` (hors share) —
+`xbox-nas-verify.py` et `smbclient ls` relisaient ABSENT. Bac
+`gta-ringmap-fix-0623` (`sbx_p6cxx44qnr`) revérifié : DLL présente, md5
+`89d1978f…` = copie locale. Redépôt par `smbclient put` (auth
+`/root/.config/xbox-smb-rw.auth`) vers
+`//192.168.100.100/xbox-dev/_candidates/gta/` (DLL + JSON), puis
+relecture **depuis le NAS** : `get ringmap-fix-0638.dll /dev/stdout |
+md5sum` = `89d1978fc249a6ee450e80888886cf65`, 63 596 032 o lus.
+`xbox-nas-verify.py ringmap-fix-0638` = **ARMABLE** (exit 0, SF+ GOWA+
+ARM+ cpt 3/3). Seule cette relecture NAS fait foi.
 (Artefact intermédiaire `ringmap-fix-0623`/`f9c388ce` sans le rejeu
 d'identité : retiré du dépôt, ne pas lancer.)
 
@@ -96,7 +107,11 @@ build-id exact à l'ancre, delta PE = 0, ABI posix). Chaînes binaires
 `GOWA_FRAMES_HIST` (3 ASCII + 1 UTF-16LE), `sessionframes armed`
 (2 ASCII), build-id `ringmap-fix-0638` (1 ASCII).
 `xbox-hist-verify.py --counters 'ringmap:,PS3BASE_RING_MAP'` sur la DLL
-déposée = **ARMABLE** (exit 0) — le pré-contrôle binaire
+déposée = **ARMABLE** (exit 0) ; chaînes relues **en flux NAS** après
+redépôt (13/12 08:20 CET) : `ringmap:` 3 ASCII, `PS3BASE_RING_MAP` 1,
+`sessionframes` 3 ASCII + 1 UTF-16LE, `GOWA_FRAMES_HIST` 3 + 1,
+`sessionframes armed` 2, build-id 1 — et `xbox-nas-verify.py
+ringmap-fix-0638` **ARMABLE** (exit 0). Le pré-contrôle binaire
 `--probe frames-hist` accepte donc ce bras B.
 
 ## Vérification dé-map / repli (lecture du code, avant tout run)
