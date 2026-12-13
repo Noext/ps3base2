@@ -10,8 +10,8 @@
 # rend le verdict consolidé via xbox-verdict-all.py sur l'archive.
 #
 # Règle de tour (xbox-turn-guard.sh, aucun override, aucun retry) : avant
-# chaque lancement, la porte exige la garde en --dry-run — autre équipe a
-# rendu free depuis, ou console libre >= 300 s — plus flock console.lock
+# chaque lancement, la porte exige la garde en --dry-run — console libre
+# >= 300 s depuis le dernier free, quel que soit le détenteur — plus flock console.lock
 # libre et intégrité append-only du journal. Sinon refus journalisé et
 # attente (poll court, bornée par --wait-max). Un refus du lanceur détaché
 # lui-même (exit 2, tour/doublon au moment du lancement) arrête la file :
@@ -220,8 +220,8 @@ parse_queue() {
 }
 
 # ---- porte de tour (garde en --dry-run, lecture seule) -----------------------------
-# Tour OK ssi : autre équipe a rendu free depuis la dernière session GTA,
-# ou console libre >= 300 s (règle xbox-turn-guard.sh / TURN-RULES.md) —
+# Tour OK ssi : console libre >= 300 s depuis le dernier free, quel que
+# soit le détenteur (règle xbox-turn-guard.sh / TURN-RULES.md) —
 # plus flock console.lock libre. Aucun override, aucun retry de lancement :
 # la porte attend (poll), le lanceur détaché revérifie à son lancement.
 GATE_REASON=""; GATE_TOUR_OUT=""
@@ -234,7 +234,7 @@ gate_check() { # -> 0 porte ouverte
     fi
     GATE_TOUR_OUT=$(turn_guard_check gta --dry-run 2>&1) || tour_rc=$?
     if [ "$tour_rc" != 0 ]; then
-        GATE_REASON="tour refusé (dernier détenteur ≠ autre équipe et libre < 300 s, ou console non rendue) : $GATE_TOUR_OUT"
+        GATE_REASON="tour refusé (console libre < 300 s depuis le dernier free, ou console non rendue) : $GATE_TOUR_OUT"
         return 1
     fi
     flock -n "$LOCK" true >/dev/null 2>&1 || {
