@@ -6,4 +6,6 @@ Classes : `0x3000xxxx` liblv2/attente, `0x32xxxxxx`/`0x33xxxxxx` drivers Sony, `
 
 Verdict : jeu > 60 % → le PPU calcule ; liblv2 > 40 % → temps dans nos attentes ; une fonction > 25 % → suspecte, nommée via `--symbols`.
 
+**Nommer et classer juste.** `docs/perf/FN-MAP.md` porte les plages réelles des 9 images ; `--module-map docs/perf/FN-MAP.md` les charge (0x34–0x37 ne sont plus « inconnu » mais libfs/libvdec/libsmvd2/libspurs_jq → drivers). `scripts/xbox-fn-map.py` traduit un `top=` en `module/f_ENTREE+offset` + fichier, et son `--symbols-out` alimente `--symbols`.
+
 Tests : `scripts/test_xbox_ppuprof_report.py` (27 cas, fixture deux fenêtres). Aucun run.

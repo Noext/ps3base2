@@ -3,7 +3,7 @@
 
 Usage :
   xbox-ppuprof-report.py [FICHIER ...] [--json] [--top N] [--pairs N]
-                         [--symbols FICHIER] [--stdin]
+                         [--symbols FICHIER] [--module-map FICHIER] [--stdin]
 
 Sans FICHIER (ou avec `-`), lit stdin. Le run émet une ligne toutes les
 60 s, sur deux formes (elles peuvent coexister ou alterner) :
@@ -33,6 +33,13 @@ Verdict (règles de docs/perf/PPUPROF-REPORT.md) :
 ligne ; `#` commentaire. Sans lui, une fonction n'est nommée que par son
 adresse et sa classe.
 
+`--module-map` : plages réelles des 9 images, une par ligne
+(`module 0xMIN 0xMAX`, dont `docs/perf/FN-MAP.md`). Elles remplacent les
+plages approximatives ci-dessus : libfs/libvdec/libsmvd2/libspurs_jq
+(0x34–0x37) cessent d'être « inconnu » et rejoignent « drivers » ;
+0x3000xxxx à 0x30013b68 compte comme liblv2. `gta`→jeu, `liblv2`→liblv2,
+les autres bibliothèques→drivers. Le module précis est affiché à côté du nom.
+
 Stdlib uniquement. Lecture seule, aucun run, aucune console.
 """
 
@@ -51,6 +58,11 @@ GAME_DOMINANT = 60.0     # % du temps listé → le PPU calcule
 WAIT_DOMINANT = 40.0     # % → le temps est dans nos attentes
 SUSPECT_SHARE = 25.0     # % → la fonction est le suspect
 
+# Plages réelles (--module-map, docs/perf/FN-MAP.md) et classe de verdict
+# associée à chaque module. Vide = heuristiques historiques ci-dessous.
+MODULE_RANGES = []
+MODULE_TO_CLASS = {"gta": "jeu", "liblv2": "liblv2"}
+
 CLASS_LABEL = {
     "jeu": "code du jeu",
     "liblv2": "liblv2/attente",
@@ -66,6 +78,31 @@ RE_ENTRY = re.compile(r"^(0x[0-9a-fA-F]+):([0-9]+(?:\.[0-9]+)?)$")
 RE_PAIR = re.compile(
     r"^(0x[0-9a-fA-F]+)->(0x[0-9a-fA-F]+):([0-9]+(?:\.[0-9]+)?)$")
 RE_SYMBOL = re.compile(r"^\s*(?:0x)?([0-9a-fA-F]+)\s+(.+?)\s*$")
+RE_RANGE = re.compile(r"^\s*\|?\s*`?([A-Za-z0-9_]+)`?\s*\|?\s*"
+                      r"0x([0-9a-fA-F]+)\s*\|?\s*0x([0-9a-fA-F]+)")
+
+
+def load_module_map(path):
+    """Plages `module 0xMIN 0xMAX` (TSV ou ligne de tableau Markdown)."""
+    global MODULE_RANGES
+    ranges = []
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise SystemExit("erreur : plages %s : %s" % (path, exc))
+    with fh:
+        for line in fh:
+            line = line.split("#", 1)[0].strip()
+            m = RE_RANGE.match(line)
+            if m:
+                ranges.append((m.group(1), int(m.group(2), 16),
+                               int(m.group(3), 16)))
+    if not ranges:
+        raise SystemExit("erreur : aucune plage dans %s" % path)
+    ranges.sort(key=lambda r: r[1])
+    MODULE_RANGES = ranges
+    return ranges
+
 
 
 def fmt(v, nd=1):
@@ -82,10 +119,21 @@ def addr_key(value):
     return "0x%08x" % value
 
 
+def module_of(value):
+    """Module de l'adresse d'après --module-map, ou None."""
+    for module, start, end in MODULE_RANGES:
+        if start <= value <= end:
+            return module
+    return None
+
+
 def classify(value):
     """Classe d'une adresse PPU (clé stable, libellé)."""
     if value >= RUNTIME_MIN:
         return "runtime"
+    module = module_of(value)
+    if module is not None:
+        return MODULE_TO_CLASS.get(module, "drivers")
     if (value & 0xFFFF0000) == 0x30000000:
         return "liblv2"
     if 0x32000000 <= value <= 0x33FFFFFF:
@@ -263,6 +311,7 @@ def aggregate(windows, stats, symbols, top_n, pair_n):
             "share": share,
             "class": cls,
             "class_label": CLASS_LABEL[cls],
+            "module": module_of(addr),
             "name": symbols.get(addr),
         })
     top.sort(key=lambda e: (-e["share"], e["addr"]))
@@ -405,7 +454,8 @@ def render_text(res):
     for entry in res["top"]:
         L.append("  %-11s %7s  %-16s %s"
                  % (entry["addr"], fmt(entry["share"]),
-                    entry["class_label"], entry["name"] or "—"))
+                    entry["class_label"],
+                    entry["name"] or entry.get("module") or "—"))
     L.append("  listé %s %% ; hors top (tronqué par fenêtre) %s %%"
              % (fmt(res["listed"]), fmt(res["hors_top"])))
     L.append("")
@@ -448,7 +498,13 @@ def main(argv=None):
                         help="couples affichés (défaut 10)")
     parser.add_argument("--symbols", metavar="FICHIER",
                         help="table `0xADRESSE nom` pour nommer les suspects")
+    parser.add_argument("--module-map", metavar="FICHIER",
+                        help="plages réelles des modules "
+                             "(docs/perf/FN-MAP.md) pour classer juste")
     args = parser.parse_args(argv)
+
+    if args.module_map:
+        load_module_map(args.module_map)
 
     windows, stats = read_windows(args.files)
     if not windows:
