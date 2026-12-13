@@ -1,9 +1,17 @@
 # Variante `spikestack3` — pile pipecache-disk + mirror-lite + stageu-lite (`spikestack3-0554`)
 
-DLL : `_candidates/gta/spikestack3-0554.dll` (+ `.json`), md5
-`9ccd1043548d0f8531ce74cc7c1a6e49`, sha256
+DLL : `//192.168.100.100/xbox-dev/_candidates/gta/spikestack3-0554.dll`
+(+ `.json` 5514 o), md5 `9ccd1043548d0f8531ce74cc7c1a6e49`, sha256
 `fb1cdfcaddae9f288527321b62f84023b5a3c7f10f7c827f7bc6a2b5f9a857d8`,
-63 637 504 o. Build-id `spikestack3-0554` lu dans la DLL.
+63 637 504 o — **relu en flux SMB** (`smbclient get … /dev/stdout`,
+md5+taille) après dépôt : conforme bac (`gta-spikestack3-0652`
+`/workspace/spikestack3-0554.dll`, md5 relu dans le bac) ;
+`xbox-nas-verify.py` → **ARMABLE** (`SF+ GOWA+ ENV- ARM+ cpt 5/5` ;
+`env.txt` absent est informatif, l'armement réel est la sentinelle).
+Build-id `spikestack3-0554` lu dans la DLL. Correction : une première
+livraison n'avait déposé qu'une copie locale
+`/root/Dev/ps3/moteur/_candidates/gta/` (pas le partage) — redéposée
+sur le partage et relue en flux le 13/12.
 Branche `perf/spikestack3` depuis `76ae9448` (= `c36ba73b`), tête
 `56cdec32`. Préflight `--profile gta` OK (12 DLL, `KERNEL32=77`,
 `WINMM=1`, `wgpu_native=51`, `libwinpthread-1=11`, 6/6 exports,
@@ -123,6 +131,9 @@ build-local à copier) ; cibles explicites
 `WGPU_DIR=third_party/wgpu-native` (md5 `f4c6a94c…`/`a456e069…`
 vérifiés), cible unique `ps3base_uwp`, `RelWithDebInfo`,
 `PS3BASE_EXPORT_GATE=OFF`, `PS3BASE_BUILD_UWP_DLL=ON`, `-j8`, strip.
-Dépôt NAS `_candidates/gta/spikestack3-0554.dll/.json` en flux depuis
-le lien signé, md5 relu en flux NAS = bac (`9ccd1043…`). Aucun fichier
+Dépôt NAS : `smbclient put` dans le bac vers
+`//192.168.100.100/xbox-dev/_candidates/gta/spikestack3-0554.dll/.json`
+(auth `-A` xbox-smb-rw, supprimée après usage) ; md5+taille relus en
+flux SMB depuis le partage = bac (`9ccd1043…`, 63 637 504 o) ;
+`xbox-nas-verify.py spikestack3-0554` → ARMABLE. Aucun fichier
 >50 Mo sur `noext`, aucun serveur HTTP local, aucun run.
