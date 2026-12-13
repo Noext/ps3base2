@@ -17,7 +17,7 @@ Fichiers : `frametimeline.{h,cpp}` (glob CMake), hooks `rsx_renderer.cpp`,
 `wgpu_backend.cpp`, `lv2/rsx.cpp`, sentinelle `uwp_entry.cpp`, `session.cpp`.
 Sorties : `LocalState\session\{frames.bin,frametimeline.csv,frametimeline-summary.txt}`.
 
-## Tests réels (`git apply`, worktrees jetables)
+## Tests (`git apply`, worktrees jetables)
 
 `perf/texbudget`, `perf/unifone` : propre. `perf/pollless`,
 `perf/finishgate` : 1 hunk rejeté (`wgpu_backend.cpp`, submit de trame) —
