@@ -1,5 +1,11 @@
 # BILAN 00 h 30 — 14/12 : ce qui est comparable
 
+> **Correction (14/12, 01 h) — le tableau initial était calculé avec une
+> sélection par moyenne de 8 intervalles, invalide ; voir V2**
+> (`docs/perf/CONTENT-NORMALIZED-V2.md`, sélection par image, 39 cas de test).
+> Les p50 en bande y baissent de 0,1 à 1,0 ms, les % gardés changent, l'ordre des
+> bras tient à 0,1 ms près. Ce qui suit est conservé pour l'historique.
+
 **Le seul tableau comparable de la nuit.** 180 s, bande `draws/image` 950–1 150,
 `scripts/xbox-verdict.py --content-band`, commit `2721daa6` : même fenêtre,
 contenu apparié, coût par draw.

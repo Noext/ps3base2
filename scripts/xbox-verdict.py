@@ -57,10 +57,17 @@ DEFAULT_SHOT_DIR = "/tmp/opencode/shots"
 DEFAULT_WINDOW = 180.0
 DEFAULT_BAND_MIN_PX = 500
 DEFAULT_CONTENT_BAND = (950.0, 1150.0)
-# drawprof2 n'emet que tous les 1200 draws : une image seule n'a pas de
-# `draws` fiable. La bande s'applique donc a des fenetres de 8 images.
-MIN_CONTENT_FRAMES = 8
+# La bande s'applique a CHAQUE image : `draws` d'une image = cum(t_i) -
+# cum(t_{i-1}), la courbe etant interpolee a chaque `submit(frame)`. Aucun
+# moyennage sur plusieurs images, sinon 900/1300 alternes passeraient pour
+# 1100 et toutes les images seraient declarees « dans la bande ».
 ENTER_RE = re.compile(r"wgpu:\s*submit\s*\(\s*frame\s*\)\s*:\s*enter", re.IGNORECASE)
+# Frontiere de run : `ps3base.log` est ouvert en append par le lanceur, donc un
+# fichier peut contenir deux runs et leurs horodatages repartent a 0. Toute
+# lecture doit s'arreter au dernier `build: id` ; sinon la selection par valeur
+# (`t >= last - window`) ramasse le run precedent entier et les intervalles
+# negatifs qui vont avec.
+BUILD_RE = re.compile(r"build:\s*id\b", re.IGNORECASE)
 DRAWPROF2_RE = re.compile(r"per draw,\s*(\d+)\s+draws\)")
 CHUNK_RE = re.compile(
     r"chunk\s+(\d+):\s*(\d+)\s+draws in ([0-9.]+)\s*ms\s*\(([0-9.]+)\s*ms/draw\)")
@@ -129,14 +136,26 @@ def percentile(vals, q):
 
 def measure_log(path, window=DEFAULT_WINDOW):
     stamps = []
+    runs = 1
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if BUILD_RE.search(line):
+                if stamps:
+                    runs += 1
+                    stamps.clear()
+                continue
             if ENTER_RE.search(line):
                 ts = parse_ts(line)
-                if ts is not None:
-                    stamps.append(ts)
+                if ts is None:
+                    continue
+                if stamps and ts < stamps[-1] - 1.0:
+                    # repli : temps qui recule sans ligne `build: id`
+                    runs += 1
+                    stamps.clear()
+                stamps.append(ts)
     res = {
         "file": str(path), "window_s": window, "n_lines": len(stamps),
+        "runs": runs,
         "n": 0, "span_s": 0.0, "fps": None, "p50": None, "p95": None,
         "p99": None, "le_33_4_pct": None, "ge_50": 0, "ge_60": 0,
         "ge_50_pct": None, "ge_60_pct": None, "ge_50_per_min": None,
@@ -204,14 +223,29 @@ def read_draw_stream(path):
              (N est cumulatif depuis le boot). Completee par les `chunk` si
              le profil est absent : `chunk N: C draws` finit a (N+1)*C.
     chunks : [(t, index, n_draws, ms)] des `chunk N: C draws in M ms (m ms/draw)`.
+
+    Seul le dernier run est lu : un fichier en append peut en contenir deux et
+    une courbe cumulee qui repart de zero ne se melange pas.
     """
     frames, curve, chunks = [], [], []
+
+    def cut():
+        frames.clear()
+        curve.clear()
+        chunks.clear()
+
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if BUILD_RE.search(line):
+                if frames or curve or chunks:
+                    cut()
+                continue
             if "submit" in line:
                 if ENTER_RE.search(line):
                     ts = parse_ts(line)
                     if ts is not None:
+                        if frames and ts < frames[-1] - 1.0:
+                            cut()
                         frames.append(ts)
                 continue
             if "drawprof2" in line:
@@ -219,6 +253,8 @@ def read_draw_stream(path):
                 if m:
                     ts = parse_ts(line)
                     if ts is not None:
+                        if curve and int(m.group(1)) < curve[-1][1]:
+                            cut()
                         curve.append((ts, int(m.group(1))))
                 continue
             if "chunk" in line:
@@ -252,43 +288,53 @@ def cum_at(curve):
     return cum
 
 
-def content_windows(frames, curve, min_frames=MIN_CONTENT_FRAMES):
-    """[(i0, i1, draws/image)] : paquets de `min_frames` images consecutives.
+def content_images(frames, curve):
+    """[(i, draws)] : `draws` de CHAQUE image i, sans moyennage.
 
-    Une image seule n'a pas de `draws` fiable : `drawprof2` n'emet que tous les
-    1200 draws (0,8 a 1,7 echantillon par image selon la scene), donc differer
-    le cumul image par image alterne 600/1200 sans rien dire du decor. Sur un
-    paquet, (cum[t_i1] - cum[t_i0]) / (i1 - i0) est exact en moyenne, et la
-    bande s'applique a ces fenetres. Resolution = min_frames images (~0,3 s a
-    25 fps), bien plus fine que la derive de scene observee (848 -> 1471 sur un
-    run).
+    `draws_i = cum(t_i) - cum(t_{i-1})` : la courbe cumulee (`drawprof2` tous
+    les 1200 draws, completee par les `chunk`) est interpolee a chaque
+    `submit(frame)` ; la difference entre deux images consecutives est le
+    nombre de draws soumis pour l'image i. `i` est l'indice dans `frames`, donc
+    `frames[i] - frames[i-1]` est la duree de cette image.
+
+    La granularite de la sonde (1200 draws) reste une limite : entre deux
+    points la courbe est lineaire, donc une image dont le cumul n'a pas bouge
+    n'est pas distinguable d'une image a 0 draw. C'est une approximation de la
+    sonde, pas un moyennage volontaire -- et elle ne fabrique pas de valeur
+    mediane : 900/1300 alternes donnent ~600/~1200, hors bande.
     """
     if len(frames) < 2 or len(curve) < 2:
         return []
     cum = cum_at(curve)
     marks = [cum(t) for t in frames]
-    step = max(2, int(min_frames))
     out = []
-    for a in range(0, len(frames) - step, step):
-        c0, c1 = marks[a], marks[a + step]
-        if c0 is None or c1 is None or c1 < c0:
+    for i in range(1, len(frames)):
+        a, b = marks[i - 1], marks[i]
+        if a is None or b is None or b < a:
             continue
-        out.append((a, a + step, (c1 - c0) / float(step)))
+        out.append((i, b - a))
     return out
 
 
 def measure_content(path, window=DEFAULT_WINDOW, band=DEFAULT_CONTENT_BAND):
     """Contenu sur la fenetre `window` + cout par draw (`chunk`).
 
-    `draws` par fenetre de MIN_CONTENT_FRAMES images, bande de contenu, et
-    cadence des images retenues. Les debits par minute sont rapportes au temps
-    reellement passe sur ces images : sinon la retention (11 % sur une scene
-    lourde) sous-estime mecaniquement le nombre d'images lentes.
+    `draws` par image (une valeur par image, pas une moyenne de fenetre),
+    bande de contenu, et cadence des images retenues. Les debits par minute
+    sont rapportes au temps reellement passe sur ces images : sinon la
+    retention (11 % sur une scene lourde) sous-estime mecaniquement le nombre
+    d'images lentes.
+
+    `band_scope` vaut toujours "image" : `kept_pct` est la part des IMAGES dont
+    `draws` tombe dans la bande, et `p50`/`p95`/`>=50/min` sont calcules sur
+    les intervalles de ces images seules. `band_applied` tombe a faux quand la
+    courbe `draws` manque (le repli est deja tente par `read_draw_stream`) :
+    la bande est alors ignoree et `kept` reste nul.
     """
     frames, curve, chunks = read_draw_stream(path)
     res = {
         "band": list(band) if band else None, "frames": len(frames),
-        "min_frames": MIN_CONTENT_FRAMES,
+        "band_scope": "image", "band_applied": False, "kept_img_pct": None,
         "n_images": 0, "n_windows": 0, "span_s": 0.0,
         "draws_med": None, "draws_mean": None,
         "kept": 0, "kept_pct": None, "kept_windows": 0, "kept_span_s": 0.0,
@@ -298,39 +344,34 @@ def measure_content(path, window=DEFAULT_WINDOW, band=DEFAULT_CONTENT_BAND):
         "per_400_ms": None, "us_per_draw": None, "chunks": 0,
         "per_400_ms_all": None,
     }
-    if not frames:
+    all_imgs = content_images(frames, curve)
+    if not all_imgs:
         return res
     last = frames[-1]
-    sel = [t for t in frames if t >= last - window]
-    res["n_images"] = len(sel)
-    wins = content_windows(sel, curve)
-    res["n_windows"] = len(wins)
-    if not wins:
+    imgs = [(i, d) for (i, d) in all_imgs if frames[i] >= last - window]
+    res["n_images"] = len(imgs)
+    if not imgs:
         return res
-    res["span_s"] = round(sel[wins[-1][1]] - sel[wins[0][0]], 3)
-    dr = sorted(w[2] for w in wins)
+    sel = frames[imgs[0][0]:imgs[-1][0] + 1]
+    res["span_s"] = round(sel[-1] - sel[0], 3)
+    dr = sorted(d for (_i, d) in imgs)
     res["draws_med"] = round(percentile(dr, 0.50), 0)
     res["draws_mean"] = round(sum(dr) / len(dr), 0)
-    kept = [w for w in wins if band is None or band[0] <= w[2] <= band[1]]
+    kept = [(i, d) for (i, d) in imgs
+            if band is None or band[0] <= d <= band[1]]
     res["kept_windows"] = len(kept)
+    res["band_applied"] = band is not None
     if band is not None:
-        res["kept_pct"] = round(100.0 * len(kept) / len(wins), 1)
-    idx = set()
-    for (i0, i1, _d) in kept:
-        idx.update(range(i0, i1 + 1))
-    res["kept"] = len(idx)
+        # `kept_pct` porte sur des IMAGES : une image = une valeur de draws.
+        res["kept_pct"] = round(100.0 * len(kept) / len(imgs), 1)
+        res["kept"] = len(kept)
+        res["kept_img_pct"] = res["kept_pct"]
     if kept:
-        # les images retenues ne sont pas contigues entre fenetres : l'ecart
-        # entre la fin d'une fenetre et le debut de la suivante traverse des
-        # images exclues et n'est pas une duree d'image. Chaque fenetre ne
-        # fournit donc que ses ecarts internes.
-        gaps = []
-        span = 0.0
-        for (i0, i1, _d) in kept:
-            win_ts = sel[i0:i1 + 1]
-            gaps.extend((b - a) * 1000.0 for a, b in zip(win_ts, win_ts[1:]))
-            span += win_ts[-1] - win_ts[0]
-        gaps.sort()
+        # une image retenue fournit exactement son propre intervalle
+        # `frames[i] - frames[i-1]` ; les images ne sont pas contigues, donc
+        # aucun ecart ne traverse une image exclue.
+        gaps = sorted((frames[i] - frames[i - 1]) * 1000.0 for (i, _d) in kept)
+        span = sum(gaps) / 1000.0
         mins = span / 60.0
         ge50 = sum(1 for g in gaps if g >= 50.0)
         ge60 = sum(1 for g in gaps if g >= 60.0)
@@ -711,6 +752,21 @@ def shot_index(art):
     return int(m.group(1)) if m else -1
 
 
+def newest_artifact(arts):
+    """L'artefact le plus recent : `id` numerique si present, sinon le dernier.
+
+    `prepare` prenait `logs[0]`. Si le run a televerse deux `ps3base.log`
+    (redemarrage), c'etait donc celui du PREMIER run qui etait mesure, quel que
+    soit celui que le lanceur venait d'ecrire.
+    """
+    if len(arts) == 1:
+        return arts[0]
+    ids = [a.get("id") for a in arts]
+    if all(isinstance(i, (int, float)) for i in ids):
+        return max(arts, key=lambda a: float(a["id"]))
+    return arts[-1]
+
+
 def prepare(run_id, base, log_dir, shot_dir, log_override, shot_override):
     meta, metrics = {}, {}
     try:
@@ -731,7 +787,10 @@ def prepare(run_id, base, log_dir, shot_dir, log_override, shot_override):
         logs = [a for a in arts if (a.get("name") or "").endswith("ps3base.log")]
         if not logs:
             raise FileNotFoundError("ps3base.log absent des artefacts")
-        a = logs[0]
+        a = newest_artifact(logs)
+        if len(logs) > 1:
+            print(f"xbox-verdict: {len(logs)} ps3base.log, le plus recent retenu",
+                  file=sys.stderr)
         log_path = Path(log_dir) / f"{run_id}.log"
         download(artifact_url(base, run_id, a), log_path, a.get("sha256"))
     if shot_path is None:
@@ -746,13 +805,27 @@ def prepare(run_id, base, log_dir, shot_dir, log_override, shot_override):
 
 # -------------------------------------------------------------------- verdict
 
-def judge(m, osd, band):
+def osd_read(osd) -> bool:
+    """Le panneau a-t-il ete lu ? Une capture noire ou 360p n'en a pas.
+
+    Sans cette garde, `measure_band` rend `empty=True` aussi bien pour la ligne
+    « SPIKE: NONE YET » (blanche, donc pas de rouge) que pour une capture sans
+    aucun panneau : un ecran noir validait alors le critere de la bande, et un
+    run sans OSD sortait OK.
+    """
+    return bool(osd.get("fps") is not None or len(osd.get("decoded") or []) >= 2)
+
+
+def judge(m, osd, band, seen=None):
+    if seen is None:
+        seen = osd_read(osd)
     checks = {
         "ge_60_zero": m.get("ge_60") == 0,
         "ge_50_lt_5": (m.get("ge_50_per_min") is not None
                        and m.get("ge_50_per_min") < 5),
         "p50_le_39": (m.get("p50") is not None and m.get("p50") <= 39.0),
-        "band_empty": bool(band.get("empty")),
+        "osd_read": seen,
+        "band_empty": bool(band.get("empty")) and seen,
     }
     reasons = []
     if not checks["ge_60_zero"]:
@@ -761,7 +834,9 @@ def judge(m, osd, band):
         reasons.append(f">=50/min {m.get('ge_50_per_min')} >= 5")
     if not checks["p50_le_39"]:
         reasons.append(f"p50 {m.get('p50')} > 39")
-    if not checks["band_empty"]:
+    if not seen:
+        reasons.append("OSD illisible : bande rouge NON verifiee")
+    elif not checks["band_empty"]:
         reasons.append(f"bande rouge {band.get('red_px')} px (non vide)")
     return ("OK" if all(checks.values()) else "KO"), checks, reasons
 
@@ -771,7 +846,11 @@ def run(run_id, args):
     meta, metrics, log_path, shot_path = prepare(
         run_id, base, args.log_dir, args.shot_dir, args.log, args.shot)
     m = measure_log(log_path, args.window)
-    content = measure_content(log_path, args.window, args.content_band)
+    # getattr : `xbox-abab.py` construit un Namespace sans `content_band` et
+    # `args.content_band` y levait un AttributeError que son `except` ne
+    # rattrape pas -- l'outil etait inutilisable depuis ce harnais.
+    content = measure_content(log_path, args.window,
+                              getattr(args, "content_band", DEFAULT_CONTENT_BAND))
     tmpdir = tempfile.mkdtemp(prefix="xbox-verdict-", dir="/tmp/opencode")
     try:
         w, h, rgb = read_png(shot_path)
@@ -803,22 +882,28 @@ def print_text(res):
           f">=60/min={f(m['ge_60_per_min'])} max={f(m['max'])}")
     if c.get("band"):
         tag = f"bande {c['band'][0]:.0f}-{c['band'][1]:.0f} draws"
-        kept = f"retenu {f(c.get('kept_pct'))}% ({c['kept']}/{c['n_images']})"
-        if c.get("kept_pct") is None:
-            kept = f"retenu n/a ({c['kept']}/{c['n_images']})"
-        p50 = f(c.get("p50"))
-        if c.get("n_images") and c.get("p50") is None:
-            p50 = "n/a"
-        print(f"CONTENU draws/img med={f(c.get('draws_med'), '{:.0f}')} "
-              f"moy={f(c.get('draws_mean'), '{:.0f}')} | {tag} : {kept} "
-              f"p50={p50} p95={f(c.get('p95'))} "
-              f">=50/min={f(c.get('ge_50_per_min'))} "
-              f">=60/min={f(c.get('ge_60_per_min'))}")
+        if not c.get("band_applied"):
+            print(f"CONTENU draws/img med={f(c.get('draws_med'), '{:.0f}')} | "
+                  f"{tag} IGNOREE : courbe draws absente "
+                  f"({c.get('frames')} images) -- aucun resultat normalise")
+        else:
+            kept = (f"retenu {f(c.get('kept_pct'))}% des images "
+                    f"({c['kept']}/{c['n_images']})")
+            p50 = f(c.get("p50"))
+            if c.get("n_images") and c.get("p50") is None:
+                p50 = "n/a"
+            print(f"CONTENU draws/img med={f(c.get('draws_med'), '{:.0f}')} "
+                  f"moy={f(c.get('draws_mean'), '{:.0f}')} | {tag} : {kept} "
+                  f"p50={p50} p95={f(c.get('p95'))} "
+                  f">=50/min={f(c.get('ge_50_per_min'))} "
+                  f">=60/min={f(c.get('ge_60_per_min'))}")
     print(f"COUT {f(c.get('per_400_ms'), '{:.2f}')} ms/400 draws = "
           f"{f(c.get('us_per_draw'))} us/draw "
           f"(median {c.get('chunks_window', 0)}/{c.get('chunks', 0)} chunks)")
     band_txt = "VIDE" if band["empty"] else "NON VIDE"
     where = f"y{band['y0']}-{band['y1']}" if band.get("present") else "absente"
+    if not osd_read(osd):
+        band_txt += " (OSD ABSENT : non verifiee)"
     print(f"OSD FPS={f(osd['fps'], '{:.0f}')} MIN={f(osd['min'], '{:.0f}')} "
           f"AVG={f(osd['avg'], '{:.0f}')} MAX={f(osd['max'])} "
           f"rouge={band['red_px']}px largeur={band['width_pct']}% "
@@ -828,6 +913,139 @@ def print_text(res):
 
 
 # ------------------------------------------------------------------- selftest
+
+def selftest_audit(tmp):
+    """Cas limites de l'audit (docs/perf/VERDICT-AUDIT.md), tous mesures.
+
+    Aucune console : journaux et PNG synthetiques.
+    """
+    ok = True
+
+    def bad(what, detail):
+        nonlocal ok
+        ok = False
+        print(f"selftest KO audit {what}: {detail}")
+
+    # --- 1. deux runs dans un seul fichier (log en append) ------------------
+    # run A : 200 s a 20 ms ; run B : 100 s a 30 ms, horodatages repartis a 0.
+    def blk(start, dur, gap_ms):
+        out, t = [], start
+        while t < start + dur:
+            out.append(f"I {t:12.6f} [ 1] wgpu: submit(frame): enter\n")
+            t += gap_ms / 1000.0
+        return "".join(out)
+
+    two = Path(tmp) / "two-runs.log"
+    two.write_text(f"I 0.100000 [ 1] build: id runA\n" + blk(3.0, 200.0, 20.0)
+                   + f"I 0.100000 [ 1] build: id runB\n" + blk(0.100, 100.0, 30.0))
+    m = measure_log(two, 180.0)
+    n_b = int(100.0 / 0.030) + 1
+    if m["runs"] != 2:
+        bad("runs", m["runs"])
+    if not (n_b - 2) <= m["n"] <= (n_b + 2):
+        bad("isolation des runs", f"n={m['n']} attendu ~{n_b} (pas {m['n'] + 10000})")
+    if m["p50"] is None or abs(m["p50"] - 30.0) > 1.0:
+        bad("p50 deux runs", f"{m['p50']} attendu 30,0")
+    if m["span_s"] > 101.0:
+        bad("span deux runs", m["span_s"])
+    fr, cv, _ = read_draw_stream(two)
+    if len(fr) != m["n"] or fr[-1] > 101.0:
+        bad("frames deux runs", f"{len(fr)} frames, fin {fr[-1] if fr else None}")
+    if cv and cv[-1][1] < 0:
+        bad("courbe deux runs", cv[-1])
+
+    # --- 2. formats de ligne : espaces, tid large, casse, sans espace ------
+    var = Path(tmp) / "var.log"
+    var.write_text(
+        "I  12.500000 [ 4824] wgpu: submit(frame): enter\n"
+        "I 13.500 [1] wgpu: submit( frame ): enter\n"
+        "D 14.500 [123456] wgpu:submit(frame):enter\n"
+        "I 15.500 [ 4824] WGPU:  SUBMIT (frame) :   ENTER\n"
+        "I 16.500 [ 4824] wgpu: submit(frame): exit\n"
+        "I 17.500 [ 4824] noise wgpu: submit(frame): enter\n")
+    mv = measure_log(var, 180.0)
+    if mv["n_lines"] != 5:
+        bad("variantes de format", f"{mv['n_lines']} lignes, 5 attendues")
+
+    # --- 3. bande de contenu : portee IMAGE, pas moyenne ------------------
+    band = DEFAULT_CONTENT_BAND
+    inband = fake_exact_log(Path(tmp) / "in.log", 1000, 400)
+    outband = fake_exact_log(Path(tmp) / "out.log", 1450, 400)
+    ci = measure_content(inband, 600.0, band)
+    co = measure_content(outband, 600.0, band)
+    if not ci["band_applied"] or ci["kept_pct"] != 100.0:
+        bad("scene dans la bande", f"applied={ci['band_applied']} kept={ci['kept_pct']}")
+    if co["kept_pct"] != 0.0 or co["p50"] is not None:
+        bad("scene hors bande", f"kept={co['kept_pct']} p50={co['p50']}")
+    if ci["band_scope"] != "image":
+        bad("portee publiee", ci["band_scope"])
+    if ci["kept"] != ci["n_images"] or ci["kept_pct"] != round(
+            100.0 * ci["kept"] / ci["n_images"], 1):
+        bad("kept_pct porte sur des images", f"{ci['kept']}/{ci['n_images']}")
+    # alternance 900/1300 : AUCUNE image n'est dans 950-1150. Une selection par
+    # moyenne de 8 intervalles rendait 1100 et retenait 100 % des fenetres ;
+    # par image, la retention doit tomber a 0.
+    alt = fake_exact_log(Path(tmp) / "alt.log",
+                         [900 if i % 2 == 0 else 1300 for i in range(200)])
+    ca = measure_content(alt, 600.0, band)
+    if not ca["band_applied"] or ca["kept_pct"] != 0.0 or ca["kept"] != 0:
+        bad("alternance hors bande", f"applied={ca['band_applied']} "
+            f"kept={ca['kept_pct']} ({ca['kept']}/{ca['n_images']})")
+    if ca["band_scope"] != "image":
+        bad("alternance portee", ca["band_scope"])
+    # limite de la sonde : a granularite 1200 draws, une scene reellement a
+    # 1000 draws/frame sort a 1200 sur des plages entieres et tombe hors bande.
+    # C'est la resolution de `drawprof2`, publiee ici pour ne pas la confondre
+    # avec un effet de decor.
+    probe = fake_scene_log(Path(tmp) / "probe.log", 1000, 1000, 0, n_images=400)
+    cp = measure_content(probe, 600.0, band)
+    if cp["draws_med"] != 1200:
+        bad("quantification 1200 de la sonde", cp["draws_med"])
+
+    # --- 4. `draws` absent : bande ignoree, pas de faux resultat -----------
+    nod = Path(tmp) / "nodraws.log"
+    nod.write_text(blk(1.0, 40.0, 40.0))
+    cn = measure_content(nod, 600.0, band)
+    if cn["band_applied"] or cn["kept_pct"] is not None or cn["kept"] != 0:
+        bad("draws absent", f"applied={cn['band_applied']} kept={cn['kept']}")
+    if cn["frames"] < 10:
+        bad("draws absent frames", cn["frames"])
+
+    # --- 5. per-image exact : une image = un intervalle -------------------
+    imgs = content_images([1.0, 2.0, 3.0, 4.0],
+                          [(0.0, 0), (4.0, 16000)])
+    if [i for (i, _d) in imgs] != [1, 2, 3]:
+        bad("indices par image", imgs)
+    if any(abs(d - 4000.0) > 1e-6 for (_i, d) in imgs):
+        bad("draws par image", imgs)
+    if content_images([0.0], [(0.0, 0), (1.0, 1200)]):
+        bad("une image n'a pas de draws", "il faut un intervalle")
+
+    # --- 6. capture sans OSD : la bande n'est PAS « vide » ----------------
+    black = Path(tmp) / "black.png"
+    write_png(black, 320, 200, bytearray(320 * 200 * 3))
+    w, h, rgb = read_png(black)
+    bband = measure_band(w, h, rgb)
+    good = {"n": 3000, "p50": 37.0, "p95": 40.0, "ge_50": 0, "ge_60": 0,
+            "ge_50_per_min": 0.0, "ge_60_per_min": 0.0}
+    v, checks, reasons = judge(good, {"fps": None, "decoded": []}, bband)
+    if v != "KO" or checks["osd_read"] or checks["band_empty"]:
+        bad("capture sans OSD", f"{v} {checks}")
+    # et un panneau lu avec SPIKE: NONE (blanc) reste OK
+    v2, checks2, _ = judge(good, {"fps": 25.0, "decoded": ["FPS 25", "MIN 34"]}, bband)
+    if v2 != "OK" or not checks2["band_empty"]:
+        bad("panneau lu sans spike", f"{v2} {checks2}")
+
+    # --- 7. selection du log : le plus recent, pas le premier -------------
+    arts = [{"id": 1, "name": "ps3base.log"}, {"id": 9, "name": "ps3base.log"}]
+    if newest_artifact(arts)["id"] != 9:
+        bad("newest_artifact", newest_artifact(arts))
+    if newest_artifact([{"name": "a"}] * 2) is None:
+        bad("newest_artifact sans id", None)
+
+    print("selftest audit OK" if ok else "selftest audit KO")
+    return ok
+
 
 def selftest():
     tmp = tempfile.mkdtemp(prefix="xbox-verdict-selftest-", dir="/tmp/opencode")
@@ -910,6 +1128,9 @@ def selftest():
         if not selftest_content(tmp):
             ok = False
 
+        if not selftest_audit(tmp):
+            ok = False
+
         if parse_band("950-1150") != (950.0, 1150.0):
             print("selftest KO parse_band 950-1150")
             ok = False
@@ -928,13 +1149,44 @@ BASE_MS = 8.0
 MS_PER_DRAW = 0.012
 
 
+def fake_exact_log(path, draws, n_images=None, us_per_draw=US_PER_DRAW):
+    """Journal a sonde EXACTE : le cumul est ecrit a chaque image.
+
+    `fake_scene_log` simule la vraie sonde (1200 draws), dont la quantification
+    biaise `draws_i` (une scene a 1000 draws/frame sort a 1200 sur des plages
+    entieres). Ce fixture-ci ecrit `cum_i` a chaque image, donc
+    `draws_i` vaut exactement la valeur demandee : il teste l'arithmetique de
+    la selection par image, pas la resolution de la sonde.
+
+    `draws` : int ou liste/iterable de draws par image.
+    """
+    if n_images is None:
+        n_images = len(draws) if not isinstance(draws, int) else 400
+    seq = [draws] * n_images if isinstance(draws, int) else list(draws)
+    lines, t, cum, nxt_ch = [], 0.0, 0, 400
+    for i, d in enumerate(seq):
+        t += (BASE_MS + MS_PER_DRAW * d) / 1000.0
+        cum += d
+        lines.append(f"I {t:12.6f} [ 1234] wgpu: submit(frame): enter\n")
+        ms = 400.0 * us_per_draw / 1000.0
+        while cum >= nxt_ch:
+            lines.append(f"I {t:12.6f} [ 1234] wgpu: chunk {nxt_ch // 400 - 1}: "
+                         f"400 draws in {ms:.3f} ms ({ms / 400.0:.3f} ms/draw)\n")
+            nxt_ch += 400
+        lines.append(f"I {t:12.6f} [ 1234] drawprof2: renderer draw: "
+                     f"before mirror 8 us, mirror 12 us "
+                     f"(per draw, {cum} draws)\n")
+    Path(path).write_text("".join(lines), encoding="utf-8")
+    return path
+
+
 def fake_scene_log(path, base_draws, accent_draws, accent_images,
                    n_images=1200, us_per_draw=US_PER_DRAW):
     """Journal synthetique : `accent_images` images a `accent_draws` en tete,
     le reste a `base_draws`. Meme code partout : duree d'image =
     BASE_MS + MS_PER_DRAW*draws, soit 20,0 ms a 1000 draws et 25,4 ms a 1450.
     `chunk` tous les 400 draws (8,0 ms / 400 = 20 us/draw), `drawprof2` tous
-    les 1200 draws. Les segments font plus que MIN_CONTENT_FRAMES images,
+    les 1200 draws. Les segments durent des centaines d'images,
     comme la derive de scene reelle (848 -> 1471 sur un run).
     """
     lines = []
@@ -971,8 +1223,8 @@ def selftest_content(tmp):
     """
     ok = True
     band = DEFAULT_CONTENT_BAND
-    light = fake_scene_log(Path(tmp) / "fake-1000.log", 1000, 1450, 200)
-    heavy = fake_scene_log(Path(tmp) / "fake-1450.log", 1450, 1000, 200)
+    light = fake_exact_log(Path(tmp) / "fake-1000.log", [1450] * 200 + [1000] * 1000)
+    heavy = fake_exact_log(Path(tmp) / "fake-1450.log", [1000] * 200 + [1450] * 1000)
     raw_light = measure_content(light, 600.0, None)
     raw_heavy = measure_content(heavy, 600.0, None)
     light = measure_content(light, 600.0, band)
@@ -1051,6 +1303,13 @@ def main(argv):
         print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print_text(res)
+    if (res.get("measure") or {}).get("n", 0) < 2:
+        # code 1 annonce par la docstring et jamais rendu jusqu'ici : un log
+        # sans `submit(frame)` sortait 0 avec un KO dont les raisons etaient
+        # des None.
+        print("xbox-verdict: erreur de mesure: aucun `submit(frame)` exploitable",
+              file=sys.stderr)
+        return 1
     return 0
 
 
