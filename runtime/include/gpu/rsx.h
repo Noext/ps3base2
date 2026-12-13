@@ -14,5 +14,10 @@ void frame_complete(bool all);
 uint32_t needs_full_wait();
 uint32_t zpass_value(uint32_t ea);
 void sync_decodes();
+/* mirrorwin: facteur effectif winlite (env PS3BASE_WINLITE, lu paresseusement
+ * au premier draw mirror == cache statique winlite_on du renderer), expose
+ * pour la ligne mirrorwin: du backend wgpu. Meme cache : aucune lecture d'env
+ * supplementaire. */
+bool winlite_on_for_stack();
 
 }

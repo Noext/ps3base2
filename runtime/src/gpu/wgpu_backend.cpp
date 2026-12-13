@@ -33,6 +33,7 @@
 #include "overlay.h"
 #include "gpu/presenter.h"
 #include "runtime/frametimeline.h"
+#include "gpu/rsx.h"  /* mirrorwin: winlite_on_for_stack() pour mirrorwin: */
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -5363,9 +5364,35 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
  * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
  * chargement du monde). */
+/* mirrorwin: ligne de pile, publiee 1/900 frontieres a la meme cadence que
+ * pipecache/stack4 (via pipeplan_tick). Facteurs effectifs 0/1 des deux
+ * leviers, relus a la publication : mirrorlite=PS3BASE_MIRROR_LITE
+ * (ml_lite_cached, _BGKEY/_BE/_STAGEU/_PROBES/_DUMMY/_CLOCKS/_MISC/_COUNTERS
+ * inclus), winlite=PS3BASE_WINLITE effectif (gpu::rsx::winlite_on_for_stack,
+ * meme cache statique que le prologue texture du renderer). Cumuls :
+ * mirror candidates/hash_hits/hash_miss/memo_hits + undef (+ draw us moyen).
+ * La preuve du levier winlite reste sa ligne "winlite:" (units/reg_reads/
+ * slots par 1200 draws, renderer) : reg_reads/units doit passer de ~2,0
+ * (OFF) a ~1,0 (ON) sinon le lot ne s'exerce pas. Kill-switches :
+ * PS3BASE_MIRROR_LITE=0 + PS3BASE_WINLITE=0 = 76ae9448 exact. */
+static void mirrorwin_log_counters() {
+    LOG_INFO("wgpu", "mirrorwin: mirrorlite=%llu winlite=%llu candidates=%llu hash_hits=%llu hash_miss=%llu memo_hits=%llu undef=%llu",
+             (unsigned long long)(ml_lite_cached() ? 1 : 0),
+             (unsigned long long)(gpu::rsx::winlite_on_for_stack() ? 1 : 0),
+             (unsigned long long)ml_candidates.load(std::memory_order_relaxed),
+             (unsigned long long)ml_hash_hits.load(std::memory_order_relaxed),
+             (unsigned long long)ml_hash_miss.load(std::memory_order_relaxed),
+             (unsigned long long)ml_memo_hits.load(std::memory_order_relaxed),
+             (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed));
+}
+static void mirrorwin_tick() {
+    static uint64_t ticks = 0;
+    if (++ticks % 900 == 0) mirrorwin_log_counters();
+}
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
+    mirrorwin_tick();
 }
 
 void present_frame() {

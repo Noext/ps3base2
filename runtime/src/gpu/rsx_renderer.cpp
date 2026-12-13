@@ -3364,6 +3364,19 @@ void draw_begin_dump() {
 }
 }  // namespace
 
+/* mirrorwin: cache statique unique du facteur winlite (env lu une fois,
+ * paresseusement au premier draw mirror). winlite_on_for_stack() expose ce
+ * meme cache a la ligne mirrorwin: du backend wgpu (patron fcull_on_for_stack
+ * de spikestack4) : aucune lecture d'env supplementaire par processus. */
+static bool winlite_on_cached() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_WINLITE");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+bool winlite_on_for_stack() { return winlite_on_cached(); }
+
 bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
@@ -4290,10 +4303,9 @@ bool draw() {
          * zero-initialization, two reads per unit (sampler + offset), and
          * the per-draw layout walk. Values passed to wgpu are identical in
          * both modes. */
-        static const bool winlite_on = [] {
-            const char* e = std::getenv("PS3BASE_WINLITE");
-            return !(e && e[0] == '0');
-        }();
+        /* mirrorwin: meme cache statique que winlite_on_for_stack() (scope
+         * gpu::rsx, ci-dessous) -- une seule lecture d'env par processus. */
+        const bool winlite_on = winlite_on_cached();
         /* Counters proving the read count fell (per 1200 draws, below). */
         static std::atomic<uint64_t> wl_units{0}, wl_reads{0}, wl_slots{0};
         wgpu::DrawInputs win;
