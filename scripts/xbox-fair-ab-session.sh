@@ -27,7 +27,8 @@
 # https://192.168.100.6:11443), nav cross@ jusqu'au monde
 # (draws > 1 000 000 ET flips > 2 000) avec build-id journalisé vérifié
 # (A=unversioned, B<precreate>), marche mesurée 20 s (captures t0/t20,
-# garde-charge dès ~10 s : hors bande ⇒ manche rejetée, abort propre),
+# garde-charge grossière dès ~10 s : avertissement seul, jamais de rejet —
+# aucun indicateur à 10 s ne sépare BAS/HAUT, tri post-manche sur le tardif),
 # récupération ps3base.log (requis ; frameprof.csv / critpath.bin doivent
 # être ABSENTS — DLL prod), arrêt du seul paquet unif, RESTAURATION
 # c36ba73b prouvée par md5 relu en flux, « aucun Grove » confirmé.
@@ -122,14 +123,16 @@
 #   WALK_SCHED_FIXE=1 : caméra fixe, AUCUNE entrée de marche (complément
 #                du trajet ly- pour isoler la charge ; même départ/nav)
 #   CHARGE_BAND=999|1000|1150|BAS|HAUT (défaut 999 = BAS, xbox-regime-check.py) :
-#                bande draws/image TARDIVE relue après manche (contrôle
-#                post-manche : hors bande ⇒ verdict invalide, jamais abort).
-#   CHARGE_DPF=1083 (défaut) : centre draws/flip aligné de la GARDE à ~10 s
-#                ±CHARGE_BAND_PCT % (défaut 15) ; hors bande ⇒
-#                « CHARGE HORS BANDE (draws/flip x,%) — manche rejetée »,
-#                abort propre (restauration c36ba73b prouvée + ligne free,
-#                budget rendu). Voir docs/perf/CHARGE-GUARD.md et
-#                CHARGE-GUARD-FIX.md (pourquoi draws/image à 10 s était muet).
+#                régime draws/image TARDIF visé, relu après manche : dans le
+#                domaine [950,1200] la manche est ajustée @1000 (avertissement
+#                si extrême vs ce régime) ; hors domaine ⇒ ajustement
+#                impossible ⇒ verdict invalide, jamais abort en manche.
+#   CHARGE_DPF=1050 (défaut) : centre draws/flip aligné de la GARDE GROSSIÈRE
+#                à ~10 s ±CHARGE_BAND_PCT % (défaut 25 = [788,1313]) ; hors
+#                bande ⇒ avertissement seul + charge-early-warn.txt, manche
+#                poursuivie (aucun indicateur à 10 s ne sépare BAS/HAUT,
+#                ρ=0,22 — CHARGE-CALIBRATION.md ; tri post-manche). Voir
+#                docs/perf/CHARGE-POLICY.md (historique : CHARGE-GUARD*.md).
 #   WITNESS=0|1 (--aa) : témoin A/A, B figé smb:_candidates/gta/witness-1950.dll
 #                md5 078a9bb5926204a7d0c6e8a62d18beab (63 578 112 o), ordre BA/ABA
 #   WALK_SCHED='ly-@0.20:25'  OUT=/root/Dev/ps3/xbox-proof/fair-session[-tag]
@@ -244,27 +247,28 @@ FAIR_VPAD_FILE="${FAIR_VPAD_FILE:-}" # vpad.txt figé local ; vide = WALK_SCHED
 FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
 AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
 WALK_SCHED="${WALK_SCHED:-ly-@0.20:25}"   # trajet par défaut 25 s (fenêtre [t_inj+5,20 ; t_inj+25,20] = 20 s, DETERMINISTIC-WINDOW 5a661b8e)
-# ---- garde-charge en début de manche (docs/perf/CHARGE-GUARD.md) --------------
+# ---- garde-charge grossière en début de manche (docs/perf/CHARGE-POLICY.md) --
 # À ~10 s (fetch du log partiel), draws/flip ALIGNÉ (compteurs
 # `counters: draws` × `rsx: flip` du log partiel — déjà relus par la nav)
-# est comparé à la bande attendant : centre CHARGE_DPF (défaut 1083,
-# médiane des manches archivées à l'instant de garde, voir CHARGE-GUARD.md)
-# ± CHARGE_BAND_PCT % (défaut 15 : [921, 1245]). Hors bande ⇒
-# « CHARGE HORS BANDE (draws/flip x,±%) — manche rejetée » puis die() :
-# abort propre (trap EXIT ⇒ arrêt Grove, restauration c36ba73b prouvée,
-# ligne free rendue) sans consommer le budget restant. CHARGE_GUARD=0
-# désactive (jamais en session opérateur sans motif journalisé).
-# CHARGE_BAND (999/1000/1150/1154, BAS/HAUT) n'est PLUS le centre de la
-# garde : c'est la bande de régime draws/image tardive (régime-check),
-# relue APRÈS manche par charge_post_check (invalidation du verdict si
-# hors bande, jamais d'abort à mi-manche — voir CHARGE-GUARD-FIX.md).
-CHARGE_DPF="${CHARGE_DPF:-1083}"
+# est comparé à la bande grossière : centre CHARGE_DPF (défaut 1050,
+# CHARGE-CALIBRATION.md baf51a23) ± CHARGE_BAND_PCT % (défaut 25 :
+# [788, 1313], 0/25 faux rejets sur archivées, court normal max 1167).
+# Hors bande ⇒ avertissement seul + charge-early-warn.txt, manche
+# poursuivie : aucun indicateur à ~10 s ne sépare BAS/HAUT (ρ=0,22,
+# bandes recouvrantes) — la garde ne sert qu'à signaler gel/casse.
+# CHARGE_GUARD=0 désactive (jamais en session opérateur sans motif
+# journalisé). CHARGE_BAND (999/1000/1150/1154, BAS/HAUT) = régime
+# draws/image tardif visé, relu APRÈS manche par charge_post_check :
+# domaine d'ajustement [950, 1200] (LOAD-CURVE) ⇒ manche ajustée @1000
+# (avertissement si extrême vs CHARGE_BAND) ; hors domaine ⇒ ajustement
+# impossible ⇒ verdict invalide, jamais d'abort à mi-manche.
+CHARGE_DPF="${CHARGE_DPF:-1050}"
 case "$CHARGE_DPF" in ''|*[!0-9.]*)
-    echo "CHARGE_DPF invalide: '$CHARGE_DPF' (nombre attendu, défaut 1083)" >&2; exit 2 ;;
+    echo "CHARGE_DPF invalide: '$CHARGE_DPF' (nombre attendu, défaut 1050)" >&2; exit 2 ;;
 esac
 case "$CHARGE_DPF" in 0|0.0) echo "CHARGE_DPF invalide: '$CHARGE_DPF' (> 0 attendu)" >&2; exit 2 ;; esac
 CHARGE_BAND="${CHARGE_BAND:-999}"
-CHARGE_BAND_PCT="${CHARGE_BAND_PCT:-15}"
+CHARGE_BAND_PCT="${CHARGE_BAND_PCT:-25}"
 CHARGE_GUARD="${CHARGE_GUARD:-1}"
 case "$CHARGE_BAND" in BAS) CHARGE_BAND=999 ;; HAUT) CHARGE_BAND=1154 ;; esac
 case "$CHARGE_BAND" in ''|*[!0-9.]*)
@@ -664,7 +668,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
     echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
     [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "               MODE A/A (même build-id autorisé) — variance de boot : build-id identiques acceptés (avec journal explicite)," || echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
-    echo "  CHARGE : garde-charge à ~10 s sur draws/flip aligné (counters×flip log partiel, centre CHARGE_DPF=$CHARGE_DPF ±${CHARGE_BAND_PCT} % = [$(python3 -c "print(round($CHARGE_DPF*(1-$CHARGE_BAND_PCT/100)))"),$(python3 -c "print(round($CHARGE_DPF*(1+$CHARGE_BAND_PCT/100)))")], CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ « CHARGE HORS BANDE (draws/flip x,%) — manche rejetée », abort propre (restauration c36ba73b + free, budget rendu) ; contrôle post-manche draws/image tardif vs CHARGE_BAND=$CHARGE_BAND ±10 % ⇒ verdict invalide si hors bande (jamais abort) — docs/perf/CHARGE-GUARD.md, CHARGE-GUARD-FIX.md"
+    echo "  CHARGE : garde grossière à ~10 s sur draws/flip aligné (counters×flip log partiel, centre CHARGE_DPF=$CHARGE_DPF ±${CHARGE_BAND_PCT} % = [$(python3 -c "print(round($CHARGE_DPF*(1-$CHARGE_BAND_PCT/100)))"),$(python3 -c "print(round($CHARGE_DPF*(1+$CHARGE_BAND_PCT/100)))")], CHARGE_GUARD=$CHARGE_GUARD) ; hors bande ⇒ avertissement seul (charge-early-warn.txt), manche poursuivie — aucun indicateur à 10 s ne sépare BAS/HAUT (ρ=0,22) ; post-manche draws/image tardif ∈ [950,1200] ⇒ manche ajustée @1000 (xbox-load-adjusted --reference-load 1000), avertissement si extrême vs CHARGE_BAND=$CHARGE_BAND ±10 % ; hors domaine / sans frames.bin / <300 images ⇒ ajustement impossible ⇒ verdict invalide (jamais abort) — docs/perf/CHARGE-POLICY.md"
     echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
     echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
@@ -1287,7 +1291,7 @@ PY
     say "extraction fair $label -> $out"
     cat "$out" | tee -a "$LOG"
 }
-# ---- garde-charge : rejet propre dès ~10 s (docs/perf/CHARGE-GUARD.md) --------
+# ---- garde-charge grossière : avertissement seul dès ~10 s (docs/perf/CHARGE-POLICY.md) ----
 # _charge_guard_eval LOG CENTRE PCT CUT_SPEC [CUT] :
 #   draws/flip ALIGNÉ sur la fenêtre disponible du log PARTIEL :
 #   flips `rsx: flip` dans [lo, hi], draws = compteur cumulatif
@@ -1366,9 +1370,10 @@ print("%.1f\t%+.1f\tcounters/flip" % (x, ec))
 sys.exit(0 if abs(ec) <= pct else 2)
 PY
 }
-# charge_guard_check RDIR LOG LABEL : hors bande ⇒ journal explicite puis
-# die() (abort propre : trap EXIT restaure c36ba73b + ligne free, budget
-# rendu immédiatement, la manche n'attend pas la fin de fenêtre).
+# charge_guard_check RDIR LOG LABEL : hors bande ⇒ avertissement seul
+# (charge-early-warn.txt) + continuation : aucun indicateur à ~10 s ne
+# sépare BAS/HAUT (ρ=0,22, CHARGE-CALIBRATION.md) — la garde signale le
+# grossier (gel/casse), le tri se fait post-manche sur le tardif.
 # Le cutoff « win+6.5 » (fenêtre + 6,5 s ≈ fetch à ~10 s) garantit ≥2 flips
 # sur 25/25 manches archivées (à +5,5 s : 24/25, un flip manquant).
 charge_guard_check() {
@@ -1381,33 +1386,23 @@ charge_guard_check() {
     fi
     x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2); src=$(printf '%s' "$out" | cut -f3)
     if [ "$guard_rc" = 2 ]; then
-        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" | tee -a "$LOG"
-        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — manche rejetée (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" > "$rdir/charge-reject.txt"
-        die "CHARGE HORS BANDE (draws/flip $x,$ec%) — manche rejetée (manche $lab forme non comparable, garde-charge ~10 s)"
+        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — avertissement, manche poursuivie (manche %s, centre %s ±%s%%, source %s ; charge non mesurable à ~10 s, tri post-manche sur draws/image tardif)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" | tee -a "$LOG"
+        printf 'CHARGE HORS BANDE (draws/flip %s,%s%%) — avertissement, manche poursuivie (manche %s, centre %s ±%s%%, source %s)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "$src" > "$rdir/charge-early-warn.txt"
+        return 0
     fi
     say "garde-charge manche $lab OK : draws/flip=$x (${ec}%, source $src, centre $CHARGE_DPF ±${CHARGE_BAND_PCT}%)"
 }
 # charge_post_check RDIR LABEL : contrôle APRÈS manche sur le log COMPLET
-# (docs/perf/CHARGE-GUARD-FIX.md §3) : draws/flip aligné pleine fenêtre vs
-# CHARGE_DPF ±15 % ET draws/image tardif (frames.bin sinon `game clear`
-# Δdraws/ΔN, parse xbox-regime-check.py --pre) vs CHARGE_BAND ±10 %.
-# Retourne 0 si conforme/incalculable (ALARME journalisée), 2 si hors
-# bande (le verdict est invalidé par l'appelant — jamais d'abort ici).
+# (docs/perf/CHARGE-POLICY.md) : draws/image tardif (frames.bin sinon
+# `game clear` Δdraws/ΔN, parse xbox-regime-check.py --pre). Dans le
+# domaine d'ajustement LOAD-CURVE [950, 1200] ⇒ manche ajustée @1000
+# (avertissement si extrême vs CHARGE_BAND ±10 %, jamais d'invalidation) ;
+# hors domaine / source ≠ frames.bin ⇒ ajustement impossible ⇒ marqueur
+# charge-post-warn.txt, invalide le verdict (jamais d'abort ici).
+# Retourne 0 si ajustable/incalculable (ALARME journalisée), 2 si
+# inajustable (le verdict est invalidé par l'appelant).
 charge_post_check() {
-    local rdir="$1" lab="$2" out x ec guard_rc=0 rc=0
-    out=$(_charge_guard_eval "$rdir/ps3base.log" "$CHARGE_DPF" "$CHARGE_BAND_PCT" "full" "") && guard_rc=0 || guard_rc=$?
-    if [ "$guard_rc" = 1 ]; then
-        alarm "charge post-manche $lab : draws/flip pleine fenêtre incalculable (counters/flip absents ?) — contrôle n/a"
-    else
-        x=$(printf '%s' "$out" | cut -f1); ec=$(printf '%s' "$out" | cut -f2)
-        if [ "$guard_rc" = 2 ]; then
-            printf 'CHARGE POST-MANCHE HORS BANDE (draws/flip %s,%s%%) — manche %s à invalider (centre %s ±%s%%)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" | tee -a "$LOG"
-            printf 'CHARGE POST-MANCHE HORS BANDE (draws/flip %s,%s%%) — manche %s à invalider (centre %s ±%s%%)\n' "$x" "$ec" "$lab" "$CHARGE_DPF" "$CHARGE_BAND_PCT" > "$rdir/charge-post-reject.txt"
-            rc=2
-        else
-            say "charge post-manche $lab OK : draws/flip pleine fenêtre=$x (${ec}%, centre $CHARGE_DPF ±${CHARGE_BAND_PCT}%)"
-        fi
-    fi
+    local rdir="$1" lab="$2" rc=0
     # draws/image tardif : même parse que regime-check (frames.bin sinon clears)
     if command -v python3 >/dev/null 2>&1; then
         local dpi_out dpi_rc=0
@@ -1466,21 +1461,37 @@ vals = [d for t, d in recs if t >= lo + 20.0 and d > 0]
 if len(vals) < 30 and src == "frames.bin": sys.exit(1)
 if not vals: sys.exit(1)
 x = sum(vals) / len(vals); ec = (x - centre) / centre * 100.0
-print("%.1f\t%+.1f\t%s" % (x, ec, src)); sys.exit(0 if abs(ec) <= 10.0 else 2)
+print("%.1f\t%+.1f\t%s\t%d" % (x, ec, src, len(vals)))
+# 0 = dans le domaine d'ajustement LOAD-CURVE [950,1200] ; 2 = hors domaine.
+sys.exit(0 if 950.0 <= x <= 1200.0 else 2)
 PY
 ) && dpi_rc=0 || dpi_rc=$?
         if [ "$dpi_rc" = 1 ]; then
-            alarm "charge post-manche $lab : draws/image tardif incalculable (frames.bin/log absents ou <20 s) — contrôle n/a"
+            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <20 s) — ajustement impossible, manche %s à invalider\n' "$lab" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif incalculable — frames.bin/log absents ou <20 s) — ajustement impossible, manche %s à invalider\n' "$lab" > "$rdir/charge-post-warn.txt"
+            rc=2
         elif [ "$dpi_rc" = 2 ]; then
-            local dx dec dsrc
-            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3)
-            printf 'CHARGE POST-MANCHE HORS BANDE (draws/image %s,%s%%) — manche %s à invalider (centre %s ±10%%, source %s)\n' "$dx" "$dec" "$lab" "$CHARGE_BAND" "$dsrc" | tee -a "$LOG"
-            printf 'CHARGE POST-MANCHE HORS BANDE (draws/image %s,%s%%) — manche %s à invalider (centre %s ±10%%, source %s)\n' "$dx" "$dec" "$lab" "$CHARGE_BAND" "$dsrc" > "$rdir/charge-post-reject.txt"
+            local dx dec dsrc dn
+            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3); dn=$(printf '%s' "$dpi_out" | cut -f4)
+            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [950, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" | tee -a "$LOG"
+            printf 'CHARGE POST-MANCHE HORS DOMAINE (draws/image tardif %s ∉ [950, 1200]) — ajustement impossible, manche %s à invalider (vs CHARGE_BAND %s (%s%%), source %s, n=%s)\n' "$dx" "$lab" "$CHARGE_BAND" "$dec" "$dsrc" "$dn" > "$rdir/charge-post-warn.txt"
             rc=2
         else
-            local dx dec dsrc
-            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3)
-            say "charge post-manche $lab OK : draws/image tardif=$dx (${dec}%, source $dsrc, centre $CHARGE_BAND ±10 %)"
+            local dx dec dsrc dn
+            dx=$(printf '%s' "$dpi_out" | cut -f1); dec=$(printf '%s' "$dpi_out" | cut -f2); dsrc=$(printf '%s' "$dpi_out" | cut -f3); dn=$(printf '%s' "$dpi_out" | cut -f4)
+            if [ "$dsrc" != "frames.bin" ]; then
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" | tee -a "$LOG"
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais source %s ≠ frames.bin) — ajustement impossible sans frames.bin, manche %s à invalider\n' "$dx" "$dsrc" "$lab" > "$rdir/charge-post-warn.txt"
+                rc=2
+            elif [ "${dn:-0}" -lt 300 ] 2>/dev/null; then
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais n=%s < 300 images) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" | tee -a "$LOG"
+                printf 'CHARGE POST-MANCHE INAJUSTABLE (draws/image tardif %s ∈ [950, 1200] mais n=%s < 300 images) — ajustement impossible, manche %s à invalider\n' "$dx" "$dn" "$lab" > "$rdir/charge-post-warn.txt"
+                rc=2
+            elif [ "$(python3 -c "print(1 if abs($dec) > 10 else 0)" 2>/dev/null)" = 1 ]; then
+                printf 'CHARGE POST-MANCHE EXTRÊME (draws/image tardif %s,%s%% vs CHARGE_BAND %s) — manche %s ajustée @1000 (dans [950, 1200], source %s, n=%s)\n' "$dx" "$dec" "$CHARGE_BAND" "$lab" "$dsrc" "$dn" | tee -a "$LOG"
+            else
+                say "charge post-manche $lab OK : draws/image tardif=$dx (${dec}%, source $dsrc, n=$dn) ∈ [950, 1200] — manche ajustée @1000"
+            fi
         fi
     fi
     return $rc
@@ -1766,7 +1777,7 @@ run_round() {
     check_build_id "$label" "$expect" "$seen_id" || die "build-id attendu jamais journalisé manche $label (vu: '${seen_id:-rien}', attendu: '${expect:-TOUT-SAUF-UNVERSIONED}') — manche invalide"
 
     # marche mesurée 20 s [t_inj+5,20 ; t_inj+25,20] : vpad redéposé et
-    # relu, capture t0, garde-charge à ~10 s (rejet propre si hors bande),
+    # relu, capture t0, garde-charge grossière à ~10 s (avertissement seul),
     # capture t20, puis logs. Mode fixe : dépôt VIDE (aucune entrée) ;
     # ancre de fenêtre $rdir/fixe-anchor.txt.
     printf '%s' "${WALK_SCHED_EFFECTIF:-}" > "$rdir/vpad.txt"
@@ -1777,11 +1788,11 @@ run_round() {
     fi
     sleep 1
     shoot "$rdir" t0 || say "WARNING capture t0 manche $label manquante"
-    # garde-charge à ~10 s : draws/flip aligné (counters×flip) du log
+    # garde-charge grossière à ~10 s : draws/flip aligné (counters×flip) du log
     # PARTIEL (source dispo dès la nav ; frames.bin n'existe qu'en fin de
-    # manche) ; hors bande ⇒ die() immédiat (trap EXIT : arrêt,
-    # restauration c36ba73b prouvée, ligne free — budget rendu plutôt
-    # qu'attendre la fin de fenêtre). Délai : sleep 10 (pas 9) pour
+    # manche) ; hors bande ⇒ avertissement seul (charge-early-warn.txt),
+    # manche poursuivie — aucun indicateur à 10 s ne sépare BAS/HAUT
+    # (docs/perf/CHARGE-POLICY.md). Délai : sleep 10 (pas 9) pour
     # garantir ≥2 flips dans [t_inj+5,20 ; +6,5] (25/25 archivées).
     sleep 10
     get_file ps3base.log "$rdir/charge-guard.log" 60
@@ -1838,11 +1849,12 @@ run_round() {
     extract_precreate "$rdir"
     # preuve équité de la manche (draws/flip fenêtre, slowframes, crash)
     extract_fair "$rdir"
-    # contrôle post-manche (CHARGE-GUARD-FIX.md §3) : draws/flip aligné
-    # pleine fenêtre + draws/image tardif vs CHARGE_BAND ; hors bande ⇒
-    # marqueur charge-post-reject.txt lu par le verdict équité (invalide,
-    # jamais d'abort à mi-manche). Incalculable ⇒ ALARME, manche conservée.
-    charge_post_check "$rdir" "$label" || say "charge post-manche $label HORS BANDE (voir charge-post-reject.txt) — verdict équité invalidera"
+    # contrôle post-manche (CHARGE-POLICY.md) : draws/image tardif vs
+    # domaine [950,1200] ; dans le domaine ⇒ manche ajustée @1000
+    # (avertissement si extrême vs CHARGE_BAND) ; hors domaine / sans
+    # frames.bin / <300 images ⇒ marqueur charge-post-warn.txt lu par le
+    # verdict équité (invalide, jamais d'abort à mi-manche).
+    charge_post_check "$rdir" "$label" || say "charge post-manche $label INAJUSTABLE (voir charge-post-warn.txt) — verdict équité invalidera"
     # mode sonde : histogramme log-averaged = INTERDIT comme preuve (moyennes
     # sur ~60 flips, pics lisses, total != flips). Refus de conclure.
     if [ "$FRAMES_HIST_PROBE" = 1 ] && { [ ! -s "$rdir/frames.bin" ] || grep -aq 'hist_source=log-averaged' "$rdir/precreate-extract.txt" 2>/dev/null; }; then
@@ -2153,12 +2165,13 @@ def mean(rows, k):
 for lab, r in A + B:
     if (fv(r, "device_lost") or 0) > 0: reasons.append("%s DEVICE LOST" % lab)
     if (fv(r, "crash") or 0) > 0: reasons.append("%s crash" % lab)
-# contrôle post-manche (CHARGE-GUARD-FIX.md §3) : marqueur posé par
-# charge_post_check si draws/flip aligné pleine fenêtre ou draws/image
-# tardif hors bande — invalide le verdict (jamais un abort en manche).
+# contrôle post-manche (CHARGE-POLICY.md) : marqueur posé par
+# charge_post_check si l'ajustement est impossible (hors domaine
+# [950,1200] / sans frames.bin / <300 images) — invalide le verdict
+# (jamais un abort en manche). Extrême dans le domaine = avertissement.
 for lab, r in A + B:
-    if os.path.exists(os.path.join(out, lab, "charge-post-reject.txt")):
-        reasons.append("%s charge post-manche hors bande (voir %s/charge-post-reject.txt)" % (lab, lab))
+    if os.path.exists(os.path.join(out, lab, "charge-post-warn.txt")):
+        reasons.append("%s charge post-manche inajustable (voir %s/charge-post-warn.txt)" % (lab, lab))
 dpf_a, dpf_b = mean(A, "draws_per_flip"), mean(B, "draws_per_flip")
 win_a, win_b = mean(A, "window_span_s"), mean(B, "window_span_s")
 d_dpf = pct(dpf_a, dpf_b); d_win = pct(win_a, win_b)

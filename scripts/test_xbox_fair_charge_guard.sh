@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # test_xbox_fair_charge_guard.sh — fenêtre 20 s ly-@0.20:25 + garde-charge
-# draws/flip aligné à ~10 s (docs/perf/CHARGE-GUARD.md, CHARGE-GUARD-FIX.md).
+# grossière draws/flip aligné à ~10 s (docs/perf/CHARGE-POLICY.md).
 # AUCUNE console, AUCUN SMB, AUCUN http.server, aucun fichier >50 Mo :
 # `bash -n`, `--dry-run`, et simulation d'un log PARTIEL à 10 s (fenêtre
 # [t_inj+5,20 ; +6,5] — compteurs `counters: draws` × flips `rsx: flip`)
-# qui doit produire rejet + restauration (forme) hors bande, continuation
-# sinon ; + contrôle post-manche (draws/flip plein + draws/image tardif).
+# qui doit produire avertissement seul (jamais de rejet) hors bande
+# 1050 ±25 %, continuation sinon ; + contrôle post-manche (draws/image
+# tardif : domaine [950,1200] ⇒ ajustée @1000, extrême vs CHARGE_BAND ⇒
+# avertissement, hors domaine/sans frames.bin/<300 ⇒ inajustable).
 # Fichiers sous /tmp/opencode/charge-guard-test-$$.
 set -uo pipefail
 export LC_ALL=C
@@ -36,7 +38,7 @@ grep -q 'CHARGE HORS BANDE' "$SCRIPT" && pass "journal CHARGE HORS BANDE présen
 grep -q 'counters/flip' "$SCRIPT" && pass "source counters/flip présente" || fail "source counters/flip absente"
 hasnt "span < 10.0" "$(cat "$SCRIPT")" "ancien garde-fou span>=10 s retiré (muet à 10 s)"
 
-# --- 2. dry-run : plan 20 s, garde draws/flip 1083 ±15 % par défaut ---
+# --- 2. dry-run : plan 20 s, garde draws/flip 1050 ±25 % par défaut ---
 # B local factice (le pré-vol exige une source B lisible ; aucun contact).
 printf 'charge-guard-b-stub' > "$TMPBASE/b.dll"
 B_MD5_STUB=$(md5sum "$TMPBASE/b.dll" | cut -d' ' -f1)
@@ -44,9 +46,10 @@ out=$(env XBOX_IMMUT=0 OUT="$TMPBASE/out" B_MD5="$B_MD5_STUB" bash "$SCRIPT" --d
 expect_rc "dry-run défaut" 0 "$rc"
 has "ly-@0.20:25" "$out" "dry-run affiche ly-@0.20:25"
 has "t_inj+5,20→t_inj+25,20" "$out" "dry-run affiche fenêtre +25,20"
-has "CHARGE_DPF=1083" "$out" "dry-run affiche CHARGE_DPF=1083"
+has "CHARGE_DPF=1050" "$out" "dry-run affiche CHARGE_DPF=1050"
 has "draws/flip" "$out" "dry-run affiche la garde draws/flip"
-has "CHARGE HORS BANDE" "$out" "dry-run documente le rejet"
+has "hors bande ⇒ avertissement seul" "$out" "dry-run documente l'avertissement (pas de rejet)"
+has "manche poursuivie" "$out" "dry-run : manche poursuivie (jamais de rejet précoce)"
 
 # --- 3. dry-run CHARGE_BAND=1150 : bande tardive HAUT (post-manche) ---
 out=$(env XBOX_IMMUT=0 CHARGE_BAND=1150 OUT="$TMPBASE/out" B_MD5="$B_MD5_STUB" bash "$SCRIPT" --dry-run "$TMPBASE/b.dll" guard 2>&1); rc=$?
@@ -63,9 +66,10 @@ has "CHARGE_BAND invalide" "$out" "refus cite CHARGE_BAND invalide"
 
 # --- 5. simulation garde-charge : log PARTIEL à 10 s ---
 # Extraction des fonctions _charge_guard_eval + charge_guard_check + charge_post_check
-# sur harness minimal (die reproduit la forme : exit 1 ; restore_ref/release_lock
-# remplacés par des marqueurs — la preuve réelle c36ba73b+free est le
-# trap EXIT du script complet, inchangé et vérifié statiquement ci-dessous).
+# sur harness minimal (die reproduit la forme : exit 1 si jamais appelé ;
+# restore_ref/release_lock remplacés par des marqueurs — la preuve réelle
+# c36ba73b+free est le trap EXIT du script complet, inchangé et vérifié
+# statiquement ci-dessous).
 # Log partiel réaliste (calibré sur les manches archivées) : injection ly- à
 # t=10 (fenêtre [15.20, ...]), compteurs `counters: draws` toutes les ~0,2 s,
 # flips `rsx: flip` toutes les 60 images (~2,9 s) : à 10 s de fetch
@@ -98,8 +102,11 @@ open(path, "w").write("\n".join(lines) + "\n")
 PYEOF
 }
 # Log COMPLET pour le contrôle post-manche : même injection, fenêtre pleine
-# 20 s (flips toutes les ~2,9 s jusqu'à 35,20), draws/image tardif via clears
-# (Δdraws/ΔN = draws/flip ici : N incrémente de 60/flip, draws de dpf*60).
+# 20 s (flips toutes les ~2,9 s jusqu'à 43 puis tardif ≥ lo+20 = 35,20 via
+# clears), draws/image tardif via clears (Δdraws/ΔN = draws/flip ici :
+# N incrémente de 60/flip, draws de dpf*60). Source = log (pas frames.bin)
+# ⇒ post-manche inajustable attendu (l'ajustement exige frames.bin) —
+# sauf le cas fullfb explicite ci-dessous (frames.bin synthétique).
 make_full_log() { # $1=chemin $2=draws/flip (entier)
     python3 - "$1" "$2" <<'PYEOF'
 import sys
@@ -111,7 +118,7 @@ for _ in range(16):
     lines.append("I  %.6f [ 1] wgpu: counters: draws %d textures 1 views 1 pipelines 1 (created 1) frame 1 | per draw: bind_for 0 us" % (t, draws))
     t += 0.2; draws += 5000
 ft = 17.0
-for k in range(7):  # flips 17,0 .. ~34,4 (fenêtre pleine [15,20 ; 35,20])
+for k in range(10):  # flips 17,0 .. ~43,1 : tardif ≥35,20 alimenté (clears ≥35,2)
     lines.append("I  %.6f [ 1] rsx: flip %d (buffer 0) worst 33.0 ms, >50ms 0, >100ms 0" % (ft, 2981 + 60 * k))
     lines.append("I  %.6f [ 1] wgpu: counters: draws %d textures 1 views 1 pipelines 1 (created 1) frame 1 | per draw: bind_for 0 us" % (ft - 0.1, draws))
     lines.append("I  %.6f [ 1] wgpu: game clear #%d mask 0xf1 (draws %d) tgt 0x0" % (ft + 0.1, n, draws))
@@ -119,11 +126,29 @@ for k in range(7):  # flips 17,0 .. ~34,4 (fenêtre pleine [15,20 ; 35,20])
 open(path, "w").write("\n".join(lines) + "\n")
 PYEOF
 }
-mkdir -p "$TMPBASE/ok" "$TMPBASE/bad" "$TMPBASE/fullok" "$TMPBASE/fullbad"
-make_log "$TMPBASE/ok/ps3base.log" 1083      # conforme centre 1083 ±15 % (0 %)
-make_log "$TMPBASE/bad/ps3base.log" 1400     # hors bande (+29,3 %)
-make_full_log "$TMPBASE/fullok/ps3base.log" 1000   # post : dpf aligné plein + dpi tardif vs 999
-make_full_log "$TMPBASE/fullbad/ps3base.log" 1400  # post : hors bande des deux métriques
+mkdir -p "$TMPBASE/ok" "$TMPBASE/bad" "$TMPBASE/fullok" "$TMPBASE/fullbad" "$TMPBASE/fullfb"
+make_log "$TMPBASE/ok/ps3base.log" 1050      # conforme centre 1050 ±25 % (0 %)
+make_log "$TMPBASE/bad/ps3base.log" 1400     # hors bande grossière (+33,3 % vs 1050)
+make_full_log "$TMPBASE/fullok/ps3base.log" 1000   # post log-only : tardif 1000, source ≠ frames.bin
+make_full_log "$TMPBASE/fullbad/ps3base.log" 1400  # post : tardif 1400 hors domaine [950,1200]
+# frames.bin GFRM1 synthétique (enregistrements REC "<d12f6I" : t + draws
+# en champ 13, seuls lus par le parseur post-manche) : 400 images à 1000
+# draws/image après lo+20=35,20 ⇒ branche ajustable réellement exercée.
+python3 - "$TMPBASE/fullfb" <<'PYEOF'
+import struct, sys
+rdir = sys.argv[1]
+REC = struct.Struct("<d12f6I")
+assert REC.size == 80, REC.size
+with open(rdir + "/frames.bin", "wb") as f:
+    f.write(b"GFRM1" + b"\0\0\0")
+    t = 36.0
+    for _ in range(400):
+        f.write(REC.pack(t, *([0.0] * 12), 1000, 0, 0, 0, 0, 0))
+        t += 0.05
+PYEOF
+fb_rc=$?
+[ "$fb_rc" = 0 ] && [ -s "$TMPBASE/fullfb/frames.bin" ] && pass "frames.bin synthétique généré (400 images à 1000 draws/image)" || fail "génération frames.bin synthétique échouée (rc=$fb_rc)"
+make_full_log "$TMPBASE/fullfb/ps3base.log" 1000
 
 extract_guard() {
     # Extraction par bornes de FONCTION (awk) : sed '/^charge_post_check() {/'
@@ -150,11 +175,11 @@ extract_guard() {
 extract_guard
 [ -s "$TMPBASE/eval.sh" ] && [ -s "$TMPBASE/check.sh" ] && [ -s "$TMPBASE/post.sh" ] && pass "fonctions garde-charge extraites (eval+check+post)" || fail "extraction garde-charge échouée"
 
-run_guard() { # $1=rdir $2=log $3=dpf $4=pct : rc = die (1) ou 0
+run_guard() { # $1=rdir $2=log $3=dpf $4=pct : rc = 0 (avertissement/OK) ou die (1, jamais)
     bash -c '
         set -uo pipefail
         LOG="$1/session.log"; : > "$LOG"
-        CHARGE_DPF="$3"; CHARGE_BAND=999; CHARGE_BAND_PCT="$4"; CHARGE_GUARD=1
+        CHARGE_DPF="$3"; CHARGE_BAND=999; CHARGE_BAND_PCT="$4"; CHARGE_GUARD=1  # défauts script : 1050/25
         say() { printf "%s\n" "$*"; }
         alarm() { printf "ALARME: %s\n" "$*" >&2; }
         die() { printf "ABORT: %s\n" "$*"; exit 1; }
@@ -165,11 +190,11 @@ run_guard() { # $1=rdir $2=log $3=dpf $4=pct : rc = die (1) ou 0
         charge_guard_check "$1" "$2" "SIM"
     ' _ "$1" "$2" "$3" "$4" "$TMPBASE/eval.sh" "$TMPBASE/check.sh" 2>&1
 }
-run_post() { # $1=rdir : rc de charge_post_check (0 conforme, 2 hors bande)
+run_post() { # $1=rdir : rc de charge_post_check (0 ajustable, 2 inajustable)
     bash -c '
         set -uo pipefail
         LOG="$1/session.log"; : > "$LOG"
-        CHARGE_DPF=1083; CHARGE_BAND="${2:-999}"; CHARGE_BAND_PCT=15; CHARGE_GUARD=1
+        CHARGE_DPF=1050; CHARGE_BAND="${2:-999}"; CHARGE_BAND_PCT=25; CHARGE_GUARD=1
         say() { printf "%s\n" "$*"; }
         alarm() { printf "ALARME: %s\n" "$*" >&2; }
         . "$3"; . "$4"
@@ -179,44 +204,55 @@ run_post() { # $1=rdir : rc de charge_post_check (0 conforme, 2 hors bande)
 }
 
 # conforme à 10 s : continuation, aucun rejet
-out=$(run_guard "$TMPBASE/ok" "$TMPBASE/ok/ps3base.log" 1083 15); rc=$?
-expect_rc "garde-charge conforme (1083 vs centre 1083)" 0 "$rc"
+out=$(run_guard "$TMPBASE/ok" "$TMPBASE/ok/ps3base.log" 1050 25); rc=$?
+expect_rc "garde-charge conforme (1050 vs centre 1050)" 0 "$rc"
 has "garde-charge manche SIM OK" "$out" "conforme journalisé OK (draws/flip)"
-hasnt "CHARGE HORS BANDE" "$out" "conforme: aucun rejet"
-[ ! -s "$TMPBASE/ok/charge-reject.txt" ] && pass "conforme: pas de charge-reject.txt" || fail "conforme: charge-reject.txt présent"
+hasnt "CHARGE HORS BANDE" "$out" "conforme: aucun avertissement"
+[ ! -s "$TMPBASE/ok/charge-early-warn.txt" ] && pass "conforme: pas de charge-early-warn.txt" || fail "conforme: charge-early-warn.txt présent"
 
-# hors bande à 10 s : rejet explicite + abort propre (restauration rejouée par trap)
-out=$(run_guard "$TMPBASE/bad" "$TMPBASE/bad/ps3base.log" 1083 15); rc=$?
-expect_rc "garde-charge hors bande (1400 vs 1083) abort" 1 "$rc"
-has "CHARGE HORS BANDE (draws/flip 1400.0,+29.3%) — manche rejetée" "$out" "journal explicite CHARGE HORS BANDE (draws/flip x,%)"
-has "manche rejetée" "$out" "rejet explicité"
-has "RESTORED c36ba73b" "$out" "restauration c36ba73b rejouée (trap simulation)"
-has "free" "$out" "ligne free rendue (trap simulation)"
-has "CHARGE HORS BANDE" "$(cat "$TMPBASE/bad/charge-reject.txt" 2>/dev/null)" "preuve durable charge-reject.txt"
+# hors bande grossière à 10 s : avertissement seul, manche poursuivie (jamais de rejet)
+out=$(run_guard "$TMPBASE/bad" "$TMPBASE/bad/ps3base.log" 1050 25); rc=$?
+expect_rc "garde-charge hors bande (1400 vs 1050) poursuivie" 0 "$rc"
+has "CHARGE HORS BANDE (draws/flip 1400.0,+33.3%) — avertissement, manche poursuivie" "$out" "journal explicite (avertissement, pas de rejet)"
+has "manche poursuivie" "$out" "continuation explicite"
+hasnt "manche rejetée" "$out" "aucun rejet précoce"
+hasnt "ABORT" "$out" "aucun die/abort sur la charge à 10 s"
+has "CHARGE HORS BANDE" "$(cat "$TMPBASE/bad/charge-early-warn.txt" 2>/dev/null)" "preuve durable charge-early-warn.txt"
 
-# bande relevée vers HAUT (centre 1150 ±15 % = [978,1323]) : 1400 toujours hors ;
+# bande relevée vers HAUT (centre 1150 ±25 % = [863,1438]) : 1400 dans la bande ;
 # log à 1150 doit passer avec centre 1150.
 make_log "$TMPBASE/bad/ps3base.log" 1150
-out=$(run_guard "$TMPBASE/bad" "$TMPBASE/bad/ps3base.log" 1150 15); rc=$?
+out=$(run_guard "$TMPBASE/bad" "$TMPBASE/bad/ps3base.log" 1150 25); rc=$?
 expect_rc "garde-charge 1150 vs CHARGE_DPF=1150" 0 "$rc"
 has "garde-charge manche SIM OK" "$out" "centre relevé 1150: conforme"
 
 # source absente à 10 s (log sans counters/flip) : pas de rejet, continuation
 : > "$TMPBASE/ok/empty.log"
-out=$(run_guard "$TMPBASE/ok" "$TMPBASE/ok/empty.log" 1083 15); rc=$?
+out=$(run_guard "$TMPBASE/ok" "$TMPBASE/ok/empty.log" 1050 25); rc=$?
 expect_rc "garde-charge source absente: continuation" 0 "$rc"
 has "pas de rejet" "$out" "source absente journalisée sans rejet"
 
 # --- 6. contrôle post-manche (log complet) ---
+# frames.bin 1000 ∈ [950,1200], n=400 ≥300 ⇒ ajustable, manche ajustée @1000.
+out=$(run_post "$TMPBASE/fullfb"); rc=$?
+expect_rc "post-manche conforme (frames.bin tardif 1000 ∈ [950,1200])" 0 "$rc"
+has "charge post-manche SIM OK" "$out" "post-manche conforme journalisé (dans le domaine)"
+has "manche ajustée @1000" "$out" "post-manche: manche ajustée dans le domaine"
+hasnt "INAJUSTABLE" "$out" "post-manche conforme: pas d'inajustable"
+[ ! -s "$TMPBASE/fullfb/charge-post-warn.txt" ] && pass "post conforme: pas de charge-post-warn.txt" || fail "post conforme: charge-post-warn.txt présent"
+
+# même tardif 1000 mais source log (pas de frames.bin) ⇒ ajustement impossible.
 out=$(run_post "$TMPBASE/fullok"); rc=$?
-expect_rc "post-manche conforme (1000 vs 1083/999)" 0 "$rc"
-has "charge post-manche SIM OK" "$out" "post-manche conforme journalisé"
-[ ! -s "$TMPBASE/fullok/charge-post-reject.txt" ] && pass "post conforme: pas de charge-post-reject.txt" || fail "post conforme: charge-post-reject.txt présent"
+expect_rc "post-manche sans frames.bin (tardif 1000) inajustable" 2 "$rc"
+has "CHARGE POST-MANCHE INAJUSTABLE" "$out" "post-manche sans frames.bin journalisé"
+has "ajustement impossible sans frames.bin" "$out" "post-manche: ajustement impossible explicite (sans frames.bin)"
+has "CHARGE POST-MANCHE INAJUSTABLE" "$(cat "$TMPBASE/fullok/charge-post-warn.txt" 2>/dev/null)" "preuve durable charge-post-warn.txt (sans frames.bin)"
 
 out=$(run_post "$TMPBASE/fullbad"); rc=$?
-expect_rc "post-manche hors bande (1400) invalide" 2 "$rc"
-has "CHARGE POST-MANCHE HORS BANDE" "$out" "post-manche hors bande journalisé"
-has "CHARGE POST-MANCHE HORS BANDE" "$(cat "$TMPBASE/fullbad/charge-post-reject.txt" 2>/dev/null)" "preuve durable charge-post-reject.txt"
+expect_rc "post-manche hors domaine (1400) inajustable" 2 "$rc"
+has "CHARGE POST-MANCHE HORS DOMAINE" "$out" "post-manche hors domaine journalisé"
+has "ajustement impossible" "$out" "post-manche: ajustement impossible explicite"
+has "CHARGE POST-MANCHE HORS DOMAINE" "$(cat "$TMPBASE/fullbad/charge-post-warn.txt" 2>/dev/null)" "preuve durable charge-post-warn.txt"
 
 # --- 7. formes inchangées (statique) ---
 grep -q 'trap cleanup EXIT' "$SCRIPT" && pass "trap EXIT présent (restauration + free)" || fail "trap EXIT absent"
@@ -226,7 +262,9 @@ case "$restore_body" in
     *) fail "restore_ref modifié" ;;
 esac
 grep -q "printf 'free " "$SCRIPT" && pass "ligne free dans release_lock" || fail "ligne free absente"
-grep -q 'charge-post-reject.txt' "$SCRIPT" && pass "verdict équité lit charge-post-reject.txt" || fail "invalidation post-manche absente du verdict"
+grep -q 'charge-post-warn.txt' "$SCRIPT" && pass "verdict équité lit charge-post-warn.txt" || fail "invalidation post-manche absente du verdict"
+grep -q 'charge-early-warn.txt' "$SCRIPT" && pass "garde précoce journalise charge-early-warn.txt (avertissement)" || fail "charge-early-warn.txt absent"
+grep -q 'avertissement, manche poursuivie' "$SCRIPT" && pass "message précoce = avertissement poursuivi (jamais de rejet)" || fail "message précoce ≠ avertissement"
 grep -q 'sleep 10' "$SCRIPT" && pass "délai garde 10 s (≥2 flips dans win+6.5)" || fail "délai garde absent"
 
 echo "--- $CASES cas, $FAILS échec(s)"
