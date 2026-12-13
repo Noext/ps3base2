@@ -33,7 +33,7 @@
 #include "overlay.h"
 #include "gpu/presenter.h"
 #include "runtime/frametimeline.h"
-#include "gpu/rsx.h"  /* spikestack4: fcull_on_for_stack() pour stack4: */
+#include "gpu/rsx.h"  /* spikestack5: fcull_on_for_stack() pour stack5: */
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -5839,7 +5839,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
  * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
  * chargement du monde). */
-/* spikestack4: ligne de pile, publiee 1/900 frontieres a la meme cadence que
+/* spikestack5: ligne de pile, publiee 1/900 frontieres a la meme cadence que
  * pipecache (via pipeplan_tick). Facteurs effectifs 0/1 des trois leviers,
  * relus a la publication : pipecache=PS3BASE_PIPE_CACHE_DISK
  * (pipecache_disk_enabled), mirror=PS3BASE_MIRROR_LITE (ml_lite_cached,
@@ -5848,8 +5848,8 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * pipecache loaded/created/missed/hits, mirror candidates/hash_hits/
  * hash_miss/memo_hits + undef. frustumcull reste publie par sa propre ligne
  * "frustumcull:" toutes les 60 presents. */
-static void stack4_log_counters() {
-    LOG_INFO("wgpu", "stack4: pipecache=%llu mirror=%llu frustumcull=%llu loaded=%llu created=%llu missed=%llu hits=%llu candidates=%llu hash_hits=%llu hash_miss=%llu memo_hits=%llu undef=%llu",
+static void stack5_log_counters() {
+    LOG_INFO("wgpu", "stack5: pipecache=%llu mirror=%llu frustumcull=%llu loaded=%llu created=%llu missed=%llu hits=%llu candidates=%llu hash_hits=%llu hash_miss=%llu memo_hits=%llu undef=%llu",
              (unsigned long long)(pipecache_disk_enabled() ? 1 : 0),
              (unsigned long long)(ml_lite_cached() ? 1 : 0),
              (unsigned long long)(gpu::rsx::fcull_on_for_stack() ? 1 : 0),
@@ -5863,15 +5863,15 @@ static void stack4_log_counters() {
              (unsigned long long)ml_memo_hits.load(std::memory_order_relaxed),
              (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed));
 }
-void stack4_tick() {
+void stack5_tick() {
     static uint64_t ticks = 0;
-    if (++ticks % 900 == 0) stack4_log_counters();
+    if (++ticks % 900 == 0) stack5_log_counters();
 }
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
     pipecache_disk_tick();
-    stack4_tick();
+    stack5_tick();
 }
 
 void present_frame() {
