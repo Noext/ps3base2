@@ -3342,10 +3342,10 @@ static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw
  *  (b) PS3BASE_SMALLCULL=16 dans l'environnement (valeur numerique lue une
  *      fois, cache static au premier draw, comme frustumcull).
  * Kill-switch : retirer LocalState\smallcull_on ET ne pas poser
- * PS3BASE_SMALLCULL avec une valeur positive -- PS3BASE_SMALLCULL=0 (ou
- * absent, ou tout non-numerique) = OFF strict, thresh=0, aucun compteur,
- * branche unique, chemin historique octet pour octet. Toute valeur env
- * positive autre que 16 retombe sur 16 (bornage defensif : jamais 32/64).
+ * PS3BASE_SMALLCULL=16 -- toute autre valeur (0, 32, absent, non-numerique)
+ * = OFF strict, thresh=0, aucun compteur, branche unique, chemin historique
+ * octet pour octet. Seule la valeur numerique exactement 16 arme le levier
+ * (jamais 32/64, jamais une autre valeur en dur).
  * Legacy : PS3BASE_SMALLCULL_MAX_VERTS n'existe plus comme source de seuil
  * dans ce build (le litteral reste seulement dans la journalisation de
  * l'ancienne sentinelle `smallcull` pour diagnostic du boot -- voir
@@ -3390,15 +3390,16 @@ SmallCull g_smallcull;
 
 /* Seuil FIXE 16 quand arme, 0 sinon : cf. commentaire ci-dessus. La cache
  * static se remplit au premier draw, apres la pose d'env par uwp_entry
- * (sentinelle presence), comme frustumcull. Toute valeur positive -> 16 ;
- * 0/absent/non-numerique -> 0 (OFF strict). */
+ * (sentinelle presence), comme frustumcull. Seule PS3BASE_SMALLCULL
+ * numeriquement egale a 16 arme le levier ; 0/absent/non-numerique/autre
+ * valeur -> 0 (OFF strict). */
 uint32_t smallcull_max_verts() {
     static const uint32_t v = [] {
         const char* e = std::getenv("PS3BASE_SMALLCULL");
         if (!e || !*e) return 0u;
         char* end = nullptr;
         const unsigned long n = std::strtoul(e, &end, 10);
-        if (end == e || n == 0ul) return 0u;
+        if (end == e || *end != '\0' || n != 16ul) return 0u;
         return 16u;
     }();
     return v;

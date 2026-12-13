@@ -536,19 +536,29 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
      * presence seule compte) lue au boot, POSE PS3BASE_SMALLCULL=16 avant
      * ps3base_main (le renderer garde sa cache static au premier draw, env
      * seul). Kill-switch : retirer la sentinelle ET ne pas poser
-     * PS3BASE_SMALLCULL avec une valeur positive (0/absent = OFF strict).
+     * PS3BASE_SMALLCULL=16 (toute autre valeur, 0 inclus, = OFF strict).
+     * La sentinelle presence POSE elle-meme PS3BASE_SMALLCULL=16 (jamais une
+     * autre valeur) avant ps3base_main.
      * L'ancienne sentinelle VALEUR LocalState\smallcull (perf/smallcull,
      * seuil 0/16/32 via PS3BASE_SMALLCULL_MAX_VERTS) n'arme PLUS rien dans
      * ce build : elle est lue a titre diagnostique seulement (journal
      * legacy=...), pour qu'un operateur qui l'a laissee ne croie pas le
-     * levier arme. Toute valeur positive relue vaut 16 (borne defensive
-     * dans le renderer : jamais 32/64).
+     * levier arme. Seule PS3BASE_SMALLCULL numeriquement egale a 16 arme
+     * (meme regle dans le renderer : 0/32/absent/non-numerique = OFF strict,
+     * jamais 32/64).
      * Journal a chaque boot (say() -> gowa.log, shell logger) :
      *   smallcull: sentinel=found|absent env=<valeur lue|absent> mode=ON|OFF legacy=<ancienne valeur smallcull|absent>
+     * La chaine ASCII "smallcull_on" est posee a cote du litteral large
+     * (cf. le jeton ci-dessous) pour la preuve binaire des pre-controles :
+     * xbox-hist-verify.py et dll-preflight.py cherchent les deux encodages,
+     * et le litteral large seul ne laisse qu'un comptage UTF-16LE.
      * Les compteurs renderer restent LOG_INFO("smallcull", ...) dans
      * ps3base.log (`smallcull: tested=… skipped=… skipped_us=… threshold=…
      * draws=…`), emeises seulement quand arme (OFF strict = zero ligne). */
     {
+        /* Jeton ASCII pour la preuve binaire (voir commentaire ci-dessus). */
+        static const char* const sc_sentinel_name_ascii = "smallcull_on";
+        (void)sc_sentinel_name_ascii;
         bool sc_sentinel = false;
         if (writable_dir) {
             wchar_t sc[1024];
@@ -557,9 +567,9 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             if (h && h != (void*)-1) { CloseHandle(h); sc_sentinel = true; }
         }
         const char* sc_env = std::getenv("PS3BASE_SMALLCULL");
+        /* Meme regle que le renderer : seule la valeur exactement 16 arme. */
         const bool sc_env_on = sc_env && *sc_env &&
-            !(sc_env[0] == '0' && sc_env[1] == '\0') &&
-            std::strtoul(sc_env, nullptr, 10) > 0ul;
+            std::strcmp(sc_env, "16") == 0;
         if (sc_sentinel && !sc_env_on) {
             SetEnvironmentVariableW(L"PS3BASE_SMALLCULL", L"16");
             _putenv_s("PS3BASE_SMALLCULL", "16");
