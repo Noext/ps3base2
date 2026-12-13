@@ -1596,6 +1596,15 @@ bool pipecache_disk_read_file(const std::string& path, Device::PipeKey& out_key,
  * scope courant. */
 void pipecache_disk_load_index() {
     if (g_pc_index_loaded) return;
+    if (!g_pc_scope_known) {
+        /* Defence en profondeur : hasher l'index sur le scope 0 figerait
+         * le cache entier comme missed pour la session. Mieux vaut
+         * detecter le scope adapter manquant (GetInfo en echec dans
+         * init()) et differer le scan : il sera tente a nouveau au
+         * prochain appel (le scope est fixe une fois capte). */
+        LOG_WARN("wgpu", "pipecache: scope unknown (adapter info not captured); deferring index load");
+        return;
+    }
     g_pc_index_loaded = true;
     if (!pipecache_disk_enabled()) return;
     std::error_code ec;
@@ -1656,10 +1665,18 @@ bool pipecache_disk_defer(const Device::PipeKey& k) {
  * encore en memoire : reads dans g_vs_words/g_fs_words. Un echec
  * d'ecriture laisse la cle en attente (reessayee a la frontiere suivante)
  * et est journalise par pipecache_disk_write_file : jamais silencieux.
- * created ne compte que les fichiers reellement ecrits. */
+ * created ne compte que les fichiers reellement ecrits. La borne est
+ * testee a CHAQUE iteration (succes, echec ou rien-a-faire) : une rafale
+ * d'echec ne peut pas transformer la frontiere en balayage non borne
+ * repete a chaque trame. */
 void pipecache_disk_flush(double budget_ms) {
     if (!pipecache_disk_enabled() || g_pc_pending_keys.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
+    const auto over_budget = [&]() {
+        return budget_ms > 0.0 &&
+               std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now() - t0).count() >= budget_ms;
+    };
     uint64_t written = 0;
     for (auto it = g_pc_pending_keys.begin(); it != g_pc_pending_keys.end();) {
         const Device::PipeKey& k = *it;
@@ -1667,25 +1684,25 @@ void pipecache_disk_flush(double budget_ms) {
         if (vw == g_vs_words.end() || fw == g_fs_words.end() || vw->second.empty() ||
             fw->second.empty()) {
             ++it;
+            if (over_budget()) break;
             continue;
         }
         if (g_pc_disk_keys.count(k)) {
             it = g_pc_pending_keys.erase(it);
+            if (over_budget()) break;
             continue;
         }
         const uint64_t hash = pipecache_disk_key_hash(k);
         if (!pipecache_disk_write_file(k, hash, vw->second, fw->second)) {
             ++it;
+            if (over_budget()) break;
             continue;
         }
         g_pc_disk_keys.insert(k);
         g_pc_created.fetch_add(1, std::memory_order_relaxed);
         it = g_pc_pending_keys.erase(it);
         written++;
-        if (budget_ms > 0.0 &&
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0).count() >= budget_ms)
-            break;
+        if (over_budget()) break;
     }
     const double ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t0).count();
