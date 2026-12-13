@@ -102,6 +102,10 @@
 #                exit 4). Voir docs/perf/AA-SAME-ID.md.
 #   AA_NOISE_FILE= (défaut : $OUT/aa-noise.json) REQUIRE_AA=0|1 (--require-aa)
 #   B_DLL B_MD5= B_SIZE= (vide = non exigé en local, OBLIGATOIRE si lien)
+#   MD5-AUTHORITY (docs/perf/MD5-AUTHORITY.md) : pour smb:, le md5 RELU EN
+#                FLUX sur la DLL NAS est la seule autorité (B_MD5/A_MD5 doivent
+#                l'égaler, sinon refus exit 2 avant tout contact console) ;
+#                le JSON compagnon est indicatif, jamais lu par ce script.
 #   A_SRC=local:<chemin>|smb:<chemin NAS> A_MD5= A_SIZE= (override bras A ;
 #                mêmes contrôles que B : md5 scellé exigé, relu en flux
 #                avant déploiement, build-id vérifié ; A_SIZE requis si smb:)
@@ -601,6 +605,46 @@ if [ -n "${SMB_AUTH:-}" ]; then
     [ -r "$SMB_AUTH" ] || preflight_fail "auth SMB illisible: $SMB_AUTH"
 else
     [ -r "${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}" ] || preflight_fail "auth SMB absente: ni $SMB_AUTH ni /root/.config/xbox-smb-rw.auth"
+fi
+
+# ---- MD5-AUTHORITY : relecture en flux NAS des bras smb: (AVANT déploiement) ----
+# Règle (docs/perf/MD5-AUTHORITY.md) : le md5 relu en flux sur la DLL NAS
+# (_candidates/gta/<id>.dll, jamais le JSON compagnon) est la seule
+# autorité. Pour chaque bras smb: (A override et/ou B), on relit la DLL en
+# flux smbclient get /dev/stdout | md5sum (aucune copie locale, aucun
+# serveur HTTP) et on exige B_MD5 == md5 relu (A_MD5 idem), taille == relu
+# si B_SIZE/A_SIZE fourni ; sinon refus exit 2 AVANT tout contact console
+# (le déploiement + la relecture sur le partage, run_round, restent la
+# seconde preuve). En --dry-run : aucun contact, contrôle sauté (les
+# tests factices smb: gardent leur comportement historique).
+if [ "$DRY_RUN" != 1 ]; then
+    _md5_auth_rel="" _md5_auth_want="" _md5_auth_wsz="" _md5_auth_tag=""
+    _md5_auth_stream() { # $1=chemin relatif NAS -> md5 relu en flux (stdout)
+        local _auth="${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}"
+        timeout 300 smbclient -A "$_auth" //192.168.100.100/xbox-dev -D _candidates/gta -c "get $1 /dev/stdout" 2>/dev/null | md5sum | cut -d' ' -f1
+    }
+    _md5_auth_check() { # $1=tag $2=rel $3=md5 attendu $4=taille attendue (vide=non exigée)
+        local _got
+        _got=$(_md5_auth_stream "$2")
+        case "${_got:-}" in *[!0-9a-f]*|'') preflight_fail "$1: md5 NAS illisible en flux pour $2 (relecture MD5-AUTHORITY impossible, refus)" ;; esac
+        [ "${#_got}" -eq 32 ] || preflight_fail "$1: md5 NAS illisible en flux pour $2 ('$_got'), refus"
+        [ "$_got" = "$3" ] || preflight_fail "$1: $3 attendu (scellé) != md5 relu en flux NAS $_got pour $2 — JSON indicatif, DLL relue seule autorité (MD5-AUTHORITY), refus"
+        [ -z "$4" ] || {
+            local _sz
+            _sz=$(timeout 60 smbclient -A "${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}" //192.168.100.100/xbox-dev -D _candidates/gta -c "ls $2" 2>/dev/null | awk -v f="$2" '$1==f { for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+$/) { print $i; exit } }')
+            case "${_sz:-}" in ''|*[!0-9]*) preflight_fail "$1: taille NAS illisible pour $2 (taille scellée $4), refus" ;; esac
+            [ "$_sz" = "$4" ] || preflight_fail "$1: taille NAS $_sz != scellée $4 pour $2, refus"
+        }
+        echo "MD5-AUTHORITY $1: md5 relu en flux NAS = $_got == scellé (pour $2)"
+    }
+    case "$B_SRC" in
+        smb:*) _md5_auth_rel="${B_SRC#smb:}"; _md5_auth_check "B (B_MD5)" "$_md5_auth_rel" "$B_MD5" "${B_SIZE:-}" ;;
+    esac
+    if [ "$A_OVERRIDE" = 1 ] && [ "$A_KIND" = smb ]; then
+        _md5_auth_rel="${A_SRC#smb:}"; _md5_auth_check "A (A_MD5)" "$_md5_auth_rel" "$A_MD5" "${A_SIZE:-}"
+    fi
+    unset _md5_auth_rel _md5_auth_want _md5_auth_wsz _md5_auth_tag
+    unset -f _md5_auth_stream _md5_auth_check 2>/dev/null || true
 fi
 
 # nombre de manches selon l'ordre (pour le plan et les réserves de budget)
