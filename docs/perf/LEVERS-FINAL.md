@@ -5,7 +5,7 @@ Deux leviers sont prouvés sur Xbox. La colonne « valeur Xbox » donne ce que c
 | Levier | État | Preuve / chiffre | Valeur réelle sur Xbox |
 |---|---|---|---|
 | `pipecache` | **Prouvé** | −1,83 ms de gap ; max 581→180 ms ; p99,9 172→139 | À conserver |
-| `mirror-lite` | **Prouvé** | −4,5 ms/image (`drawprof2 mirror`, même session, post-init) ; `hash_hit_pct` 99 %, `memo_hits` 11 % | Gain acquis : à conserver |
+| `mirror-lite` | **Prouvé (2 plans)** | Mécanisme −4,6 µs/draw, Δdraw −4,37 ms (`drawprof2 mirror`, même session, post-init) ; vb apparié ±10 % ≥3 vb 26,0 % → 12,7 %, Δ −13,3 pts [−17,6 ; −9,0] (attendu −14,4 = 3,3 pts/ms × −4,37 ms) ; `hash_hit_pct` 99 %, `memo_hits` 11 % ; ≥4 vb brut +1,7 pt, apparié neutre +0,5 [−1,3 ; +2,2] | Gain acquis : à conserver |
 | `unifone` | Mesuré nul | Δ nul en session | 0 ms |
 | `counterbatch` | Mesuré nul | ~15 M d'updates épargnées, Δdraw IC95 inclut 0, compteur actif | 0 ms |
 | `nopace` | Mesuré nul | +37 pts ≥3 vb brut, neutre une fois ajusté à charge égale | 0 ms ; la grille d'attente est disculpée |
@@ -26,8 +26,8 @@ Deux leviers sont prouvés sur Xbox. La colonne « valeur Xbox » donne ce que c
 
 ## Correction sur `mirror-lite`
 
-Le précédent verdict (« mesuré nul », 15,0 vs 14,3 µs/draw) comparait un cumul µs/draw contaminé par l'initialisation à une référence inter-sessions. La mesure valide est le `drawprof2 mirror` dans la même session, post-init : **−4,5 ms/image, prouvé**.
+L'erreur initiale comparait un **cumul** µs/draw contaminé par l'initialisation (15–16 vs 14,3) à une référence inter-sessions. La mesure valide est le **taux fenêtré** `drawprof2 mirror` dans la même session, post-init : **−4,6 µs/draw, Δdraw −4,37 ms, prouvé**. Le vb apparié ±10 % confirme : ≥3 vb 26,0 % → 12,7 %, Δ −13,3 pts [−17,6 ; −9,0], cohérent avec les −14,4 pts attendus (3,3 pts/ms × −4,37 ms). Le brut ≥3 vb (Δ −5,2 pts) sous-estime par composition (médianes draws 1004 vs 944) : seul l'apparié fait foi. ≥4 vb : +1,7 pt brut, neutre apparié (+0,5 [−1,3 ; +2,2]) — pas de dégradation de queue.
 
 ## Conclusion
 
-Prouvé : `pipecache` −1,8 + `mirror-lite` −4,5 = **−6,3 ms**. Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **8,3–10,3 ms**, dans le bas de la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb. Le jalon redevient atteignable si la pile `spikestack3` tient.
+Prouvé : `pipecache` −1,83 + `mirror-lite` −4,37 = **−6,2 ms**. Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **8,2–10,2 ms**, dans le bas de la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb. Le jalon redevient atteignable si la pile `spikestack3` tient.
