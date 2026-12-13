@@ -1,0 +1,271 @@
+diff --git a/runtime/src/lv2/lwcond.cpp b/runtime/src/lv2/lwcond.cpp
+index b848c391..3785e830 100644
+--- a/runtime/src/lv2/lwcond.cpp
++++ b/runtime/src/lv2/lwcond.cpp
+@@ -58,6 +58,9 @@ LV2_SYSCALL(113, _sys_lwcond_queue_wait) {
+     LwWaiter w{current_thread_id()};
+     c->waiters.push_back(&w);
+     m.lwcond_waiters++;
++    /* queue_wait releases the lwmutex on the caller's behalf: the hint must stop
++     * naming him, or a later trace would blame a thread that no longer holds. */
++    m.owner = 0;
+     m.release(CELL_OK);
+     bool ok = wait_for(lk, m.cv, timeout, [&] { return w.woken; });
+     m.lwcond_waiters--;
+diff --git a/runtime/src/lv2/lwmutex.cpp b/runtime/src/lv2/lwmutex.cpp
+index db1bbaa0..2fb80644 100644
+--- a/runtime/src/lv2/lwmutex.cpp
++++ b/runtime/src/lv2/lwmutex.cpp
+@@ -1,5 +1,6 @@
+ #include "lwsync.h"
+ 
++#include "runtime/host.h"
+ #include "runtime/syncwatch.h"
+ 
+ #include <atomic>
+@@ -183,7 +184,142 @@ void probe_report_impl(const char* where) {
+ 
+ }  // namespace
+ 
+-void lwmutex_probe_report(const char* where) { probe_report_impl(where); }
++/* PS3BASE_LWMUTEX_TRACE=1: how much of a _sys_lwmutex_lock call is the wait and
++ * how much is our own plumbing, and who was holding the mutex while it waited.
++ *
++ * "MainThread spends 92 % of its time inside syscall 97" is not by itself a
++ * finding: ppuprof decides with `t->in_syscall != 0` sampled at 1 ms
++ * (ppuprof.cpp:235), so a thread parked in cv.wait_for and a thread spinning
++ * both read as "in the syscall". This separates the two -- `slept=0` in the
++ * line means the call never blocked, so the duration is pure entry cost.
++ *
++ * The owner is sampled BEFORE the sleep, never after: a wake hands the mutex
++ * over, so after sleep() the field already names the waiter that just woke.
++ *
++ * Off by default; the env check is one static load and a branch. */
++namespace {
++
++constexpr uint64_t kLwSlowUs = 200;
++constexpr uint64_t kLwWindowUs = 100000;  /* one line per 100 ms at most */
++
++bool lwtrace_on() {
++    static const bool v = std::getenv("PS3BASE_LWMUTEX_TRACE") != nullptr;
++    return v;
++}
++
++/* Clock for the measurement, not the guest's: ppu::timebase() is scaled by
++ * GOWA_TURBO, which would shorten a measured wait by the same factor it
++ * shortens the guest's view of it. */
++uint64_t lwtrace_now_us() {
++    return static_cast<uint64_t>(static_cast<double>(host::qpc()) * 1e6 / static_cast<double>(host::qpf()));
++}
++
++struct LwTrace {
++    std::atomic<uint64_t> calls{0};
++    std::atomic<uint64_t> blocked{0};
++    std::atomic<uint64_t> slow{0};
++    std::atomic<uint64_t> printed{0};
++    std::atomic<uint64_t> sum_us{0};
++    std::atomic<uint64_t> blocked_us{0};
++    std::atomic<uint64_t> max_us{0};
++    std::atomic<uint64_t> last_line_us{0};
++};
++
++LwTrace& lwtrace() {
++    static LwTrace t;
++    return t;
++}
++
++/* Which mutex produces the slow calls. Eight entries, linear, touched only on a
++ * call that already exceeded 200 us -- so a measurement that is not happening
++ * costs nothing here. */
++struct LwHot {
++    uint32_t control;
++    uint64_t n;
++    uint64_t sum_us;
++};
++std::mutex g_hot_lock;
++LwHot g_hot[8] = {};
++
++void lwtrace_hot(uint32_t control, uint64_t dur) {
++    std::lock_guard lk(g_hot_lock);
++    LwHot* slot = nullptr;
++    LwHot* empty = nullptr;
++    for (auto& h : g_hot) {
++        if (h.n && h.control == control) { slot = &h; break; }
++        if (!h.n && !empty) empty = &h;
++    }
++    if (!slot) {
++        if (!empty) {
++            /* Full: keep the eight that matter and drop the rest. */
++            return;
++        }
++        slot = empty;
++        slot->control = control;
++        slot->n = 0;
++        slot->sum_us = 0;
++    }
++    slot->n++;
++    slot->sum_us += dur;
++}
++
++void lwtrace_summary(const char* where) {
++    if (!lwtrace_on()) return;
++    LwTrace& t = lwtrace();
++    const uint64_t calls = t.calls.load(std::memory_order_relaxed);
++    if (!calls) {
++        LOG_INFO("lwmutex", "trace at %s: no _sys_lwmutex_lock call seen", where);
++        return;
++    }
++    LOG_INFO("lwmutex", "trace at %s: calls=%llu blocked=%llu slow=%llu printed=%llu sum_us=%llu blocked_us=%llu max_us=%llu",
++             where, static_cast<unsigned long long>(calls),
++             static_cast<unsigned long long>(t.blocked.load(std::memory_order_relaxed)),
++             static_cast<unsigned long long>(t.slow.load(std::memory_order_relaxed)),
++             static_cast<unsigned long long>(t.printed.load(std::memory_order_relaxed)),
++             static_cast<unsigned long long>(t.sum_us.load(std::memory_order_relaxed)),
++             static_cast<unsigned long long>(t.blocked_us.load(std::memory_order_relaxed)),
++             static_cast<unsigned long long>(t.max_us.load(std::memory_order_relaxed)));
++    std::lock_guard lk(g_hot_lock);
++    for (auto& h : g_hot) {
++        if (!h.n) continue;
++        LOG_INFO("lwmutex", "  slow addr=0x%08x n=%llu avg_us=%llu", h.control,
++                 static_cast<unsigned long long>(h.n),
++                 static_cast<unsigned long long>(h.sum_us / h.n));
++    }
++}
++
++void lwtrace_lock(uint32_t id, uint32_t control, uint32_t owner, uint32_t waiters, uint64_t t0, bool slept, int64_t rc) {
++    LwTrace& t = lwtrace();
++    const uint64_t now = lwtrace_now_us();
++    const uint64_t dur = now > t0 ? now - t0 : uint64_t(0);
++    t.calls.fetch_add(1, std::memory_order_relaxed);
++    t.sum_us.fetch_add(dur, std::memory_order_relaxed);
++    if (slept) {
++        t.blocked.fetch_add(1, std::memory_order_relaxed);
++        t.blocked_us.fetch_add(dur, std::memory_order_relaxed);
++    }
++    uint64_t mx = t.max_us.load(std::memory_order_relaxed);
++    while (dur > mx && !t.max_us.compare_exchange_weak(mx, dur, std::memory_order_relaxed)) {
++    }
++    if (dur < kLwSlowUs) return;
++    t.slow.fetch_add(1, std::memory_order_relaxed);
++    lwtrace_hot(control, dur);
++    /* Sampled, not capped: every slow call is counted above, the line is what is
++     * rationed. An uncapped log at this rate measures the log, not the lock. */
++    const uint64_t last = t.last_line_us.exchange(now, std::memory_order_relaxed);
++    if (now - last < kLwWindowUs) return;
++    t.printed.fetch_add(1, std::memory_order_relaxed);
++    LOG_INFO("lwmutex", "wait_us=%llu addr=0x%08x tid=0x%x owner=0x%x waiters=%u id=0x%08x rc=0x%llx slept=%d",
++             static_cast<unsigned long long>(dur), control, current_thread_id(), owner, waiters, id,
++             static_cast<unsigned long long>(rc), slept ? 1 : 0);
++}
++
++}  // namespace
++
++void lwmutex_probe_report(const char* where) {
++    probe_report_impl(where);
++    lwtrace_summary(where);
++}
+ 
+ /* The dispatcher's ESRCH/EPERM tally, so the report covers every LV2 handler and
+  * not only this file. Name and number both, because the number alone is opaque
+@@ -247,7 +383,12 @@ void syscall_error_report(const char* where) {
+  * hitch/status dump also carries the counts. */
+ namespace {
+ struct ReportAtExit {
+-    ReportAtExit() { std::atexit([] { probe_report_impl("exit"); }); }
++    ReportAtExit() {
++        std::atexit([] {
++            probe_report_impl("exit");
++            lwtrace_summary("exit");
++        });
++    }
+ } g_report_at_exit;
+ }
+ 
+@@ -348,17 +489,40 @@ LV2_SYSCALL(96, _sys_lwmutex_destroy) {
+ 
+ LV2_SYSCALL(97, _sys_lwmutex_lock) {
+     const uint32_t id = u32arg(ctx, 0);
++    /* t0 before the lookup, so the measurement covers the whole call: the cost
++     * the task asks about (get<LwMutex> under the global mutex, the dynamic cast)
++     * is inside this window, and `slept=0` isolates it from the wait. */
++    const bool trace = lwtrace_on();
++    const uint64_t t0 = trace ? lwtrace_now_us() : uint64_t(0);
+     auto m = get<LwMutex>(id);
+-    if (!m) { probe_fail(LW_F_LOCK, id, CELL_ESRCH, ctx); return CELL_ESRCH; }
++    if (!m) {
++        probe_fail(LW_F_LOCK, id, CELL_ESRCH, ctx);
++        if (trace) lwtrace_lock(id, 0, 0, 0, t0, false, CELL_ESRCH);
++        return CELL_ESRCH;
++    }
+     std::unique_lock lk(m->m);
+     if (int s = m->signaled) {
+         m->signaled = 0;
+-        if (s & 1) syncwatch::push(syncwatch::K_LWMUTEX, id);
+-        return (s & 1) ? CELL_OK : CELL_EBUSY;
++        if (s & 1) {
++            syncwatch::push(syncwatch::K_LWMUTEX, id);
++            m->owner = current_thread_id();
++        }
++        const int64_t rc = (s & 1) ? CELL_OK : CELL_EBUSY;
++        if (trace) lwtrace_lock(id, m->control, 0, static_cast<uint32_t>(m->sleepers.size()), t0, false, rc);
++        return rc;
+     }
++    /* Sampled before the sleep, under the same lock the release takes: after the
++     * wake the field names the waiter, not whoever was holding it while we
++     * waited, which is the only reading that answers "who blocked me". */
++    const uint32_t owner_at_block = trace ? m->owner : 0u;
++    const uint32_t waiters_at_block = trace ? static_cast<uint32_t>(m->sleepers.size()) + 1u : 0u;
+     LwWaiter w{current_thread_id()};
+     int64_t rc = m->sleep(lk, w, u64arg(ctx, 1));
+-    if (rc == CELL_OK) syncwatch::push(syncwatch::K_LWMUTEX, id);
++    if (rc == CELL_OK) {
++        syncwatch::push(syncwatch::K_LWMUTEX, id);
++        m->owner = current_thread_id();
++    }
++    if (trace) lwtrace_lock(id, m->control, owner_at_block, waiters_at_block, t0, true, rc);
+     return rc;
+ }
+ 
+@@ -370,6 +534,7 @@ LV2_SYSCALL(99, _sys_lwmutex_trylock) {
+     if (m->signaled & 1) {
+         m->signaled = 0;
+         syncwatch::push(syncwatch::K_LWMUTEX, id);
++        m->owner = current_thread_id();
+         return CELL_OK;
+     }
+     return CELL_EBUSY;
+@@ -381,6 +546,7 @@ LV2_SYSCALL(98, _sys_lwmutex_unlock) {
+     if (!m) { probe_fail(LW_F_UNLOCK, id, CELL_ESRCH, ctx); return CELL_ESRCH; }
+     std::lock_guard lk(m->m);
+     syncwatch::pop(syncwatch::K_LWMUTEX, id);
++    m->owner = 0;
+     m->release(CELL_OK);
+     return CELL_OK;
+ }
+@@ -389,6 +555,9 @@ LV2_SYSCALL(117, _sys_lwmutex_unlock2) {
+     auto m = get<LwMutex>(u32arg(ctx, 0));
+     if (!m) { probe_fail(LW_F_UNLOCK2, u32arg(ctx, 0), CELL_ESRCH, ctx); return CELL_ESRCH; }
+     std::lock_guard lk(m->m);
++    /* unlock2 wakes the next locker with CELL_EBUSY: it is told the mutex is not
++     * his, so ownership does not transfer and the field must simply clear. */
++    m->owner = 0;
+     m->release(CELL_EBUSY);
+     return CELL_OK;
+ }
+diff --git a/runtime/src/lv2/lwsync.h b/runtime/src/lv2/lwsync.h
+index bfca2d69..3fe128d1 100644
+--- a/runtime/src/lv2/lwsync.h
++++ b/runtime/src/lv2/lwsync.h
+@@ -21,6 +21,12 @@ struct LwMutex : Object {
+     uint32_t control = 0;
+     uint32_t protocol = 0;
+     int32_t lwcond_waiters = 0;
++    /* The guest thread that last took this mutex. For PS3BASE_LWMUTEX_TRACE only,
++     * and a hint rather than a decision: written and read under `m`, 0 when the
++     * holder is unknown (released, or handed over by a path that does not track).
++     * A waiting thread must sample it BEFORE it sleeps, because the wake hands
++     * the mutex over and the field then names the waiter, not the holder. */
++    uint32_t owner = 0;
+ 
+     int64_t sleep(std::unique_lock<std::mutex>& lk, LwWaiter& w, uint64_t timeout);
+     void release(int64_t result);
