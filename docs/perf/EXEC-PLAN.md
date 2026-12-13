@@ -124,7 +124,7 @@ total (`spikes/min`, p99) ne sert qu'au verdict final de la pile, sur
 route déterministe et fenêtres longues. Les commandes S0–S6 ci-dessous
 sont inchangées ; seule la lecture du verdict change.
 
-### S1 — `statememo-2023` (record : bind group + VB/IB, poste 16,5 ms/img)
+### S1 — `statememo-2023` (**écarté (inopérant)** — voir `STATEMEMO-DEAD.md` ; ne pas lancer)
 
 ```sh
 AA_NOISE_FILE=/root/Dev/ps3/xbox-proof/fair-session-aa/aa-noise.json FAIR_VPAD_FILE=/root/Dev/ps3/xbox-proof/vpad-frozen.txt \

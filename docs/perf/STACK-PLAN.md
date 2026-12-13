@@ -30,8 +30,8 @@ recouvrement (double compte suspect), > 150 % = synergie à expliquer.
 
 | # | Étape | Ajout | Preuve d’additivité attendue | Risque d’interaction |
 |---|---|---|---|---|
-| 1 | `pollless` (`9487ca86`) | supprime les polls wgpu par draw ; gardes chunk/trame/readback | record ↓, draw médian ↓ ≈ Δ solo, 0 deadlock/fence | **vs `statememo`** : le mémo abaisse le coût CPU/draw, donc la part du poll — le gain solo peut fondre ; **vs `submitbatch2`** : les frontières de poll deviennent les frontières de batch |
-| 2 | `statememo` | mémo bind group + VB/IB (poste 16,5 ms/img) | `saved/emitted` croissant en scène, draw médian ↓ ≈ Δ solo sur pile1 | invalidation manquante = artefact visuel ; recouvrement avec `pollless` ci-dessus |
+| 1 | `pollless` (`9487ca86`) | supprime les polls wgpu par draw ; gardes chunk/trame/readback | record ↓, draw médian ↓ ≈ Δ solo, 0 deadlock/fence | **vs `submitbatch2`** : les frontières de poll deviennent les frontières de batch (~~`statememo`~~ écarté inopérant, cf. `STATEMEMO-DEAD.md`) |
+| 2 | ~~`statememo`~~ **écarté (inopérant)** | mémo bind group + VB/IB — offsets du ring strictement croissants par draw ⇒ `saved=0` par construction ; « poste 16,5 ms/img » = total du `record` base76 mal attribué (cf. `STATEMEMO-DEAD.md`) | — (pas de preuve d'additivité possible) | ne pas construire ; étape sautée dans la pile |
 | 3 | `clearless` | clear différé/sauté (gain borné ≤ 0,5 ms/img) | `cl_deferred`/`cl_skipped` > 0, record ↓ du même ordre | faible ; risque correctness (clear sauté à tort) sur captures t0/t30/t60 |
 | 4 | `submitbatch2` | 1 `QueueSubmit(N)`/trame, `stageu_flush`/`ring_note_submit` différés | submits/trame ↓, `submit_span` ↓ ≈ Δ solo, submit médian **non** dégradé | **submits vs chunks** : regrouper retarde les flushs intermédiaires — profil à surveiller = celui du rejet `chunk800` (submit médian ↑, histo ≥ 50 ms ↑) |
 
@@ -75,8 +75,9 @@ d’interaction en une seule mesure.
   delta seul (S6), ne pas empiler les deux.
 - **`chunk800`/`chunk1600`/`chunkbudget`** : un seul levier de taille de
   chunk à la fois ; `chunk800` est rejeté.
-- **`statememo` vs `texmemo2`** : recouvrement sur le bind — garder un
-  seul mémo, re-mesurer l’autre en solo s’il est scellé.
+- **`statememo` vs `texmemo2`** : **écarté (inopérant)** — `statememo` ne peut
+  rien partager entre draws consécutifs (offsets du ring croissants,
+  cf. `STATEMEMO-DEAD.md`) ; seul `texmemo2` reste candidat sur le bind.
 - **Doublons** : `vtxoffload-1916` = `interleave-1720` ; `pollless-2120`
   remplace `pollless-1927` (même `9487ca86`) ; `asyncpipe-1931` =
   `asyncpipe-posix-2043`.

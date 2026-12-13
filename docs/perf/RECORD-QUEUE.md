@@ -11,7 +11,7 @@ et `RECORD-BREAKDOWN` (`5ab4a3b4`, hors HEAD : bind_for 3,8 ms, flush `stageu` 5
 | Rang | build-id (branche@commit, base `76ae9448`) | md5 court / taille (o) | Sonde `sessionframes` (`xbox-hist-verify.py`) | Testable `--probe` ? |
 |---|---|---|---|---|
 | 1 | `pipememo-2128` (patch NAS `pipememo-2128.diff`, commit JSON `470d1268` absent du clone) | `ed57b31b` / 63579648 | **ABSENTE** 0/0/0, exit 2 | Non — rebuild hist ; gain attendu ≈0 (`SetPipeline` déjà élagué 0.8.262.0, BREAKDOWN) |
-| 1 | `bindmemo-2142` (`perf/bindmemo@cba98c07`) | `faf1af27` / 63580160 | **ABSENTE** 0/0/0, exit 2 (`bindmemo:` oui) | Non — rebuild hist (`bind:` rare, `dyn` change par draw) |
+| 1 | `bindmemo-2142` (`perf/bindmemo@cba98c07`) | `faf1af27` / 63580160 | **ABSENTE** 0/0/0, exit 2 (`bindmemo:` oui) | Non — rebuild hist (`bind:` rare, `dyn` change par draw) ; à distinguer de `statememo` **écarté (inopérant)** : offsets du ring croissants ⇒ `saved=0` par construction (cf. `STATEMEMO-DEAD.md`) |
 | 2 | `unifone-hist-2332` (`perf/unifone-hist@dc857a18` = `8eee2f81`+hist) | `ab65a9a4` / 63593984 | **ARMABLE** exit 0 (`sessionframes` 3/1, `armed` 2/0) | **Oui — seule prête maintenant** |
 | 2 | `texmemo2-2134` (`perf/texmemo2@aa8d7179`) | `a0e5b18b` / 63581184 | **ABSENTE** 0/0/0, exit 2 (`PS3BASE_TEX_MEMO` oui) | Non — rebuild (branche `texmemo2-hist` prête, §en cours) |
 | 3 | `vslots2-2156` (`perf/vslots2@e04b696b`) | `aaa60b32` / 63578624 | **ABSENTE** 0/0/0, exit 2 | Non — rebuild hist **+ préflight JSON absent à rejouer** |
