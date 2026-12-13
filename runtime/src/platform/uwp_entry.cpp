@@ -530,6 +530,16 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
         }
     }
+    /* Stall probe kill-switch: PS3BASE_STALLPROBE, default OFF. Nothing is
+     * armed here -- the probe reads the variable lazily at the first flip,
+     * so an operator sets it before launch and an unset variable means the
+     * historical path (one branch per hook, no clock). The literal stays in
+     * the binary so the pre-check can find it. */
+    {
+        const char* sp = std::getenv("PS3BASE_STALLPROBE");
+        if (sp && *sp && sp[0] != '0')
+            say("runtime: PS3BASE_STALLPROBE on, stall lines (gap>200 ms) in the log");
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");

@@ -177,6 +177,7 @@ void rsx_write32(uint32_t addr, uint32_t value) {
 
 void flip_done(uint32_t buffer) {
     frametimeline::flip_done(buffer);
+    frametimeline::stall_vblank_done();
     uint32_t h = head_addr(1);
     vm::write32(h + 8, vm::read32(h + 8) | 0x80000000u);
     vm::write64(h, ppu::timebase());
@@ -231,7 +232,9 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
          * is whether the difference is lost here or further down. */
         static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
         frametimeline::flip_requested(buffer);
+        frametimeline::stall_flip_begin();
         const bool presented = gpu::rsx::present(buffer);
+        frametimeline::stall_flip_end();
         frametimeline::present_done();
         /* A console calls the title's flip handler once per presented frame. The address is
          * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
@@ -640,11 +643,13 @@ void fifo_thread() {
         uint32_t get = vm::read32(ctrl + 0x44);
         if (get == put) {
             frametimeline::fifo_starved();
+            frametimeline::stall_fifo_starved();
             empty_n++;  /* 0.8.163.0 */
             idle_wait(256);
             continue;
         }
         frametimeline::packet_consumed(put);
+        frametimeline::stall_packet();
         if (idle_since) {
             idle_ticks += host::qpc() - idle_since;
             idle_since = 0;

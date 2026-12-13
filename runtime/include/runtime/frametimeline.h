@@ -61,4 +61,36 @@ void flip_done(uint32_t buffer);
 /* VBlank thread, one tick. */
 void vblank_tick();
 
+/* --- stall probe (PS3BASE_STALLPROBE, default OFF) -----------------------
+ * Answers "where does the engine freeze" in the LOG, not in a CSV: an
+ * inter-image interval above 200 ms is a stall, and one line names the
+ * phase the engine was in when the interval opened. Kill-switch
+ * PS3BASE_STALLPROBE=0 (default OFF) reads the variable lazily at the first
+ * flip, and while OFF no clock is taken anywhere: every hook below is one
+ * predictable branch on a function-local static const bool, the same shape
+ * the rest of this file uses. Independent of the sessionframes sentinel:
+ * the probe writes to the log only, so it needs no session dir. At most
+ * kStallMaxLines lines per run (a stall is rare; a log flood would cost the
+ * frames it measures). */
+inline constexpr const char* kEnvStall = "PS3BASE_STALLPROBE";
+inline constexpr int64_t kStallGapNs = 200000000; /* 200 ms */
+inline constexpr unsigned kStallMaxLines = 30;
+bool stall_on(); /* kill-switch only, lazily read */
+/* FIFO thread: the guest's flip request is about to be presented; closes the
+ * previous interval and opens this one with phase=present. */
+void stall_flip_begin();
+/* FIFO thread: present returned. */
+void stall_flip_end();
+/* FIFO thread: the guest's flip is complete (fps-unlock path). */
+void stall_flip_done();
+/* VBlank thread: the pending flip completed. */
+void stall_vblank_done();
+/* FIFO thread: one draw was executed (counts draws inside the interval). */
+void stall_draw();
+/* FIFO thread: the walker found get==put (the engine is waiting for the
+ * guest to record packets). */
+void stall_fifo_starved();
+/* FIFO thread: a packet was consumed (the engine is recording). */
+void stall_packet();
+
 }  // namespace frametimeline

@@ -331,4 +331,131 @@ void vblank_tick() {
     g_vb_seq.fetch_add(1, std::memory_order_release);
 }
 
+/* --- stall probe (see header) -------------------------------------------
+ * State is only touched when the kill-switch is ON, so OFF costs one branch
+ * per hook and no clock. The interval is opened at one of the three points
+ * the engine can be "in" (present, the vblank wait, the FIFO walk) and
+ * closed at the next flip request, which is where a new image starts. The
+ * phase reported is the one the interval opened in, so the line says where
+ * the engine was when it froze, not where it happened to be when it woke. */
+namespace {
+
+std::atomic<bool> g_stall_on{false};
+std::atomic<bool> g_stall_read{false};
+std::atomic<int64_t> g_stall_open_ns{0};   /* interval opened (0 = none) */
+std::atomic<int> g_stall_phase{0};         /* Phase of the open interval */
+std::atomic<uint64_t> g_stall_draws{0};    /* draws since the open interval */
+std::atomic<uint64_t> g_stall_events{0};   /* events since the open interval */
+std::atomic<unsigned> g_stall_lines{0};
+std::atomic<int64_t> g_stall_t0{0};        /* first flip, for t=<s> */
+
+const char* stall_phase_name(int p) {
+    switch (p) {
+    case 1: return "record";
+    case 2: return "submit";
+    case 3: return "present";
+    case 4: return "flip";
+    case 5: return "load";
+    default: return "idle";
+    }
+}
+
+void stall_open(int phase) {
+    g_stall_open_ns.store(now_ns(), std::memory_order_relaxed);
+    g_stall_phase.store(phase, std::memory_order_relaxed);
+    g_stall_draws.store(0, std::memory_order_relaxed);
+    g_stall_events.store(0, std::memory_order_relaxed);
+}
+
+/* Close the open interval if it is a stall, then open the next one. Called
+ * from the flip request, which runs once per image on the FIFO thread. */
+void stall_close_and_open(int phase) {
+    const int64_t now = now_ns();
+    const int64_t opened = g_stall_open_ns.exchange(now, std::memory_order_relaxed);
+    if (opened) {
+        const int64_t gap = now - opened;
+        const unsigned n = g_stall_lines.load(std::memory_order_relaxed);
+        if (gap > kStallGapNs && n < kStallMaxLines) {
+            g_stall_lines.store(n + 1, std::memory_order_relaxed);
+            int64_t t0 = g_stall_t0.load(std::memory_order_relaxed);
+            if (!t0) { t0 = opened; g_stall_t0.store(t0, std::memory_order_relaxed); }
+            LOG_WARN("stall", "stall: gap_ms=%lld t=%.3f phase=%s draws=%llu last_event=%s",
+                     (long long)(gap / 1000000), double(opened - t0) * 1e-9,
+                     stall_phase_name(g_stall_phase.load(std::memory_order_relaxed)),
+                     (unsigned long long)g_stall_draws.load(std::memory_order_relaxed),
+                     "flip_request");
+        }
+    }
+    g_stall_phase.store(phase, std::memory_order_relaxed);
+    g_stall_draws.store(0, std::memory_order_relaxed);
+    g_stall_events.store(0, std::memory_order_relaxed);
+}
+
+}  // namespace
+
+bool stall_on() {
+    if (!g_stall_read.load(std::memory_order_acquire)) {
+        const char* e = std::getenv(kEnvStall);
+        g_stall_on.store(e && *e && e[0] != '0', std::memory_order_relaxed);
+        g_stall_read.store(true, std::memory_order_release);
+    }
+    return g_stall_on.load(std::memory_order_relaxed);
+}
+
+void stall_flip_begin() {
+    if (!stall_on()) return;
+    stall_close_and_open(3); /* present */
+}
+
+void stall_flip_end() {
+    if (!stall_on()) return;
+    /* The present returned; the engine now waits for the vblank that
+     * completes the flip. Re-open so a freeze in that wait is named flip. */
+    g_stall_open_ns.store(now_ns(), std::memory_order_relaxed);
+    g_stall_phase.store(4, std::memory_order_relaxed);
+    g_stall_events.fetch_add(1, std::memory_order_relaxed);
+}
+
+void stall_flip_done() {
+    if (!stall_on()) return;
+    g_stall_open_ns.store(now_ns(), std::memory_order_relaxed);
+    g_stall_phase.store(0, std::memory_order_relaxed);
+    g_stall_events.fetch_add(1, std::memory_order_relaxed);
+}
+
+void stall_vblank_done() {
+    if (!stall_on()) return;
+    /* Same as stall_flip_done but on the vblank thread: only the atomics
+     * are touched, so no lock sits in the tick. */
+    g_stall_open_ns.store(now_ns(), std::memory_order_relaxed);
+    g_stall_phase.store(0, std::memory_order_relaxed);
+    g_stall_events.fetch_add(1, std::memory_order_relaxed);
+}
+
+void stall_draw() {
+    if (!stall_on()) return;
+    g_stall_draws.fetch_add(1, std::memory_order_relaxed);
+}
+
+void stall_fifo_starved() {
+    if (!stall_on()) return;
+    /* Only the first starvation of an interval sets the phase: once the
+     * walker has been idle, staying idle is the same freeze, not a new one. */
+    if (g_stall_phase.load(std::memory_order_relaxed) == 0) {
+        g_stall_phase.store(6, std::memory_order_relaxed); /* idle */
+        g_stall_events.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+void stall_packet() {
+    if (!stall_on()) return;
+    /* A packet arriving after a starvation means the engine is recording
+     * again; re-open so a freeze while recording is named record. */
+    if (g_stall_phase.load(std::memory_order_relaxed) == 6) {
+        g_stall_open_ns.store(now_ns(), std::memory_order_relaxed);
+        g_stall_phase.store(1, std::memory_order_relaxed); /* record */
+        g_stall_events.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 }  // namespace frametimeline
