@@ -1,4 +1,4 @@
-# XBOX-TEST-QUEUE — état à 19 h 45 (aucun run)
+# XBOX-TEST-QUEUE — état à 20 h 55 (aucun run)
 
 > **un build-id = un run ; `gta_walk` seulement ; aucune boucle automatique ; monde atteint + device_lost=0 avant toute lecture.**
 
@@ -8,15 +8,18 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 
 | build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
 |---|---|---|---|---|
-| `opt3b-2200` | `61564186d1f182e6a361cdc1fe158785` | 66 201 600 | 18:38 | Idem `opt3-2100` (-O3), build neuf pour la 2ᵉ session — **EN FILE, position 2, priorité 2** ; peut confirmer la médiane, **ne peut pas valider** : pics ≥60 ms inchangés |
-| `storefast2-2045` | `9b932bae69d10feb3391f68b1db5f27c` | 63 580 160 | 18:42 | `rsv::store_range` rapide, `mark_line` par CAS (`GOWA_RSV_FAST=0` restaure) ; le gel de `storefast-1810` n'est plus constructible — **EN FILE** (position non fournie) |
-| `ppureg2-2400` | `13fa13365c3258ce5be34e77f40a87f6` | 71 956 480 | 19:26 | GPR en variables locales (81,5 % des accès) + correctifs d'audit (appel terminal rend sa valeur, trap sous accolades, reload) — **EN FILE** (position non fournie) |
+| `ppureg2-2400` | `13fa13365c3258ce5be34e77f40a87f6` | 71 956 480 | 19:26 | GPR en variables locales (81,5 % des accès) + correctifs d'audit (appel terminal rend sa valeur, trap sous accolades, reload) — **EN MESURE** |
+
+## EN ATTENTE
+
+| build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
+|---|---|---|---|---|
+| `stackop-2600` | — | — | — | **PILE** -O3 + travail par instruction (GPR en locaux), **hors mémoire** — **EN ATTENTE**, après `ppureg2-2400` ; seul cumul image identique encore vivant |
 
 ## PRÊTE NON SOUMISE
 
 | build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
 |---|---|---|---|---|
-| `stackos-2500` | `f0b1d198253bdb6d1ce92620397f1e93` | 66 203 648 | 19:40 | **PILE** -O3 + chemin mémoire rapide CAS — **ne lancer qu'après confirmation de ses composants** (`opt3b-2200`, `storefast2-2045`) |
 | `censuson2-2330` | `001a0fcdb80b2f97554020a97c829bbb` | 63 602 799 | 19:22 | Mesure : census CPU par thread hôte (10 s, seuil 0,5 %), sans session/frames — **PRÊTE, non soumise** |
 | `ppuprof-1903` | `ca89c8afe03a9f3f666cb1c22ac10679` | 62 223 471 | 18:41 | Mesure : `emit` passe par `LOG_INFO`, top30/pairs visibles — **PRÊTE, non soumise** |
 | `fncount-2130` | `1aff5ffa18dd128aaa6c6dfcc62a86fe` | 64 999 424 | 18:29 | Mesure plan B : compteurs par fonction, paires appelant→appelé — **PRÊTE, non soumise** |
@@ -25,7 +28,9 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 
 | build-id | md5 relu | taille (o) | résultat |
 |---|---|---|---|
+| `storefast2-2045` | `9b932bae69d10feb3391f68b1db5f27c` | 63 580 160 | **REJETÉ — régression médiane et pics** : run #266, monde atteint, pas de gel ; n=3 561, 19,8 fps, p50 **49,9 ms**, p95 58,5, p99 70,2, ≤33,4 ms 0 %, ≥50 ms **587/min**, ≥60 ms **41/min**, max 129 ms — réf. base p50 42,6 / 48 / 11, `opt3b` 39,1 / 21 / 11 (`STOREFAST2-RESULT`) |
 | `opt3-2100` | `e55c432469319e4d91207449fc3eb92f` | 66 201 600 | -O3 runtime + PPU : **mesurée (médiane), pics inchangés, non validée** — p50 42,6 → 39,1 ms (≈3,5 ms, 8 %), ≥50 ms 48 → 21/min, **≥60 ms 11 → 11/min**, images identiques ; ne se relance pas tel quel (build-id consommé) |
+| `opt3b-2200` | `61564186d1f182e6a361cdc1fe158785` | 66 201 600 | Idem `opt3-2100` (-O3), seconde session : **p50 39,1 ms ; ≥50 ms 21/min ; ≥60 ms 11/min** — confirme la médiane, **ne valide pas** les pics |
 
 ## INTERDITES — ne jamais lancer
 
@@ -34,6 +39,9 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 | build-id | motif | statut |
 |---|---|---|
 | `storefast-1810` | Gel (`flips=1`) | **INTERDITE** |
+| `storefast2-2045` | **Régression** : p50 49,9 ms (base 42,6 / 39,1), pics ≥50/≥60 ms 587/41 par min (48/21 et 11/11) | **INTERDITE** |
+| `stackos-2500` | **Condamnée par construction** : O3 + chemin mémoire rapide clos (régressif) | **INTERDITE — ne jamais soumettre** |
+| `stack3-2700` | **Condamnée par construction** : O3 + GPR + chemin mémoire clos | **INTERDITE — ne jamais soumettre** |
 | `schedfix-1930` | Dégradé (pics 11,9 %), aucun gain | **INTERDITE** |
 | `fps30-1740` | Inerte (attente ajoutée) | **INTERDITE** |
 | `lwmux-wake1-1800` | Neutre, aucun gain | **INTERDITE** |
@@ -45,8 +53,8 @@ Familles closes (verdict à l'œil, aucun gain) : **mirror** (`mirror-lite-hist-
 
 ## BLOQUÉ
 
-La file forge est **saturée par LEGO** : **4 runs de priorité 2 devant**, à **~1 h/itération**. Aucune soumission possible depuis 19 h 45 ; `opt3b-2200` attend en position 2. On ne double pas la file et on ne resoumet aucun build-id consommé.
+La file forge est **saturée par LEGO** : **4 runs de priorité 2 devant**, à **~1 h/itération**. Aucune soumission possible depuis 19 h 45 ; `ppureg2-2400` est en mesure, `stackop-2600` attend. On ne double pas la file et on ne resoumet aucun build-id consommé.
 
 ## PROCHAINE ACTION
 
-Attendre la libération d'un créneau, puis lire le run d'`opt3b-2200` (médiane seule ; aucun verdict de validation possible tant que les pics ≥60 ms ne baissent pas) — rien d'autre en parallèle.
+Lire le run de `ppureg2-2400` (GPR en locaux, seul levier image identique vivant hors `-O3`) ; ne rien soumettre d'autre en parallèle. `stackos-2500` et `stack3-2700` ne seront **jamais** soumises (chemin mémoire clos).

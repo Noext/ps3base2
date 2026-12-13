@@ -1,5 +1,7 @@
 # PPU-OPS-HOT — coût par instruction des helpers (13/12)
 
+> **Historique.** Le chemin mémoire est clos : `storefast2-2045` rejeté (régression médiane et pics, `STOREFAST2-RESULT`). Aucun build de cette famille (`storefast*`, `stackos*`, `stack3*`) ne doit être soumis.
+
 Le lift n'appelle un helper hors ligne que pour les **stores**. `ld*`, CR, FPU et
 vecteurs sont `inline` ; il n'y a **aucun test de bornes** (`vm::ptr` =
 `g_base + ea`). Le seul coût par instruction est donc `st*` →
