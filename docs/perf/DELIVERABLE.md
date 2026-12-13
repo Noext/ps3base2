@@ -1,10 +1,9 @@
 # Livrable joueur — trois paliers, du sûr au conditionnel
 
-## Prouvé (mesuré séparément, pas encore ensemble)
+## Prouvé (seul acquis compté au budget)
 
-- `pipecache-disk` : −1,83 ms/image ; frame max 581→180 ms, p99.9 172→139 ms.
-- `mirror-lite` : −4,5 ms/image ; `% ≥3 vb` apparié 26,0→12,7 %.
-- Cumul attendu : **−6,3 ms**, non mesuré ensemble (`spikestack3` en build).
+- `mirror-lite` : draw −4,29 ms, gap −1,95 ms/image ; `% ≥3 vb` apparié 26,0→12,7 %. **Cumul prouvé = `mirror-lite` seul** (l'ancien −6,3 ms additionnait `pipecache`).
+- `pipecache-disk` : **à refaire** (`PIPECACHE-REVISED`, poolé ABBA) : Δgap apparié −0,25 ms [−1,27 ; +0,79] nul ; ajusté @1000 +3,2 pts (dégradation) à ≥20 s, neutre à mi-fenêtre. Fonctionne mécaniquement (préchargement, ~0 création de pipeline en jeu) mais aucun effet mesurable à charge égale : **0 ms compté**. L'ancien « −1,83 ms/image » et le « max 581→180 ms » (A poolé vs B1 seul ; B poolé 198 ms, pic A1 isolé) sont **non acquis**.
 
 ## Prêt, non prouvé
 
@@ -16,6 +15,6 @@ Aucun palier n'a été validé sur deux sessions à ce stade. Toute livraison ex
 
 | Palier | Gain joueur | Risque | Critère de sortie |
 |---|---|---|---|
-| (a) `pipecache` seul | Pics extrêmes supprimés (581→180 ms) ; gain modeste, livrable immédiatement | Nul : image inchangée | Prêt à livrer ; double vert exigé |
-| (b) `spikestack3` (`pipecache`+`mirror-lite`) | −6,3 ms visés ; ~13 pts de frames ≥30 fps en plus (26,0→12,7 % ≥3 vb) | Cumul jamais mesuré ensemble | Cumul apparié mesuré + vert ×2 sessions |
+| (a) `pipecache` seul | **0 ms compté au budget** (à refaire) : précharge les pipelines sans gain mesuré à charge égale ; livrable sans risque, image inchangée | Nul : image inchangée ; bénéfice joueur non démontré (le « 581→180 ms » publié = A poolé vs B1 seul, B poolé 198 ms) | Livrable sans risque ; double vert exigé ; **hors budget** tant que non prouvé |
+| (b) `spikestack3` (`pipecache`+`mirror-lite`) | Budget prouvé : `mirror-lite` seul (gap −1,95 ms ; ≥3 vb apparié 26,0→12,7 %) ; ancien cumul −6,3 ms **non acquis** (additionnait `pipecache`) | Cumul jamais mesuré ensemble ; `pipecache` n'apporte rien de prouvé | Cumul apparié mesuré + vert ×2 sessions pour tout gain au-delà de `mirror-lite` seul |
 | (c) `spikestack4` (+`frustumcull`) | Gain selon `skipped` (~0,12 ms/pt) | Image différente si preuve pixel KO | Manche ON : `skipped ≥10 %` + pixel identique + double vert |

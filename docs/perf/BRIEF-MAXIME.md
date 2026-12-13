@@ -6,7 +6,7 @@
 
 Les images lentes sont surtout des attentes. Sur mesures exactes, 61 % attendent l'affichage (39,1 ms au cas médian), 39 % travaillent trop. Ce sont des pics isolés (84 %), sans dérive. Le démarrage ne coûte presque rien.
 
-**Ce que ça veut dire pour toi.** On ne rattrapera pas les 30 fps stables avec des micro-optimisations du rendu. `mirror-lite` et `pipecache` restent bons — `pipecache` coupe les pires pics, de 581 à 180 ms — mais ils ne suffisent pas.
+**Ce que ça veut dire pour toi.** On ne rattrapera pas les 30 fps stables avec des micro-optimisations du rendu. `mirror-lite` reste le seul gain prouvé (dessin −4,29 ms, image −1,95 ms, images lentes appariées 26,0→12,7 %), et il ne suffit pas. `pipecache` fonctionne (il précharge les pipelines, ~0 création en jeu) mais, une fois les sessions combinées à charge égale, aucun effet mesurable : nul à mi-fenêtre, même une légère dégradation plus tard (`PIPECACHE-REVISED`, à refaire). Le « 581→180 ms » comparait la référence combinée à une seule session avec pipecache (198 ms en combiné) : il reste livrable sans risque, mais avec 0 ms compté au budget.
 
 **Il reste trois choix.**
 

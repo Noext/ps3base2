@@ -30,4 +30,4 @@ L'erreur initiale comparait un **cumul** µs/draw contaminé par l'initialisatio
 
 ## Conclusion
 
-Prouvé : `mirror-lite` seul = **−4,37 ms** (`pipecache` révisé à 0 ms prouvé en poolé, `PIPECACHE-REVISED` : ne plus compter ses anciens −1,83 ms). Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **6,4–8,4 ms**, sous la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb — le jalon exige un levier supplémentaire ou une cible révisée.
+Prouvé : `mirror-lite` seul = **draw −4,29 ms, gap −1,95 ms** (Δdraw −4,37 ms en taux fenêtré `drawprof2 mirror`), ≥3 vb apparié 26,0→12,7 % (`pipecache` révisé à 0 ms prouvé en poolé, `PIPECACHE-REVISED` : ne plus compter ses anciens −1,83 ms ; fonctionne mécaniquement, aucun effet démontré à charge égale — livrable sans risque, hors budget). Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **6,4–8,4 ms**, sous la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb — le jalon exige un levier supplémentaire ou une cible révisée.
