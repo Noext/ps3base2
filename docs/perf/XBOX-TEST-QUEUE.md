@@ -1,33 +1,42 @@
-# XBOX-TEST-QUEUE — file des variantes prêtes (aucun run)
+# XBOX-TEST-QUEUE — file des variantes réellement armables (aucun run)
 
-> **Règle : une variante = un seul changement vs `c36ba73b` ; le nom du fichier doit contenir le build-id exact ; md5 relu en flux = seule autorité.**
+> **Un levier n'entre dans la file qu'après `xbox-nas-verify` ARMABLE ; md5 relu en flux = seule autorité ; le nom du fichier contient le build-id.**
 
-`xbox-nas-verify.py` relu en flux SMB (`smbclient get … /dev/stdout`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12 ~07:47 CET sur les 10 DLL ci-dessous. **Correction 13/12 (après ce relevé)** : `spikestack4-0714` **est présent sur le NAS** — redéposé par `smbclient put` depuis le bac `sbx_bx3hujycrc` (le premier « dépôt » était un `curl` vers le lien Harbor, copie locale seulement), md5+taille relus en flux NAS = fiche (`4d77c528…`, 63 641 088 o), `xbox-nas-verify` **ARMABLE**. Reste absent : `stack-pdb-0721` (annoncé livré, copie locale seulement) et `ringmap-fix-0638`. Aucun autre écart : chaque md5/taille lu = md5 de fiche. Verdict : Δgap apparié ±10 % IC95<0 **et** Δ≥3 vb<0 **et** Δ≥4 vb non dégradé (IC95) ; pixel `diff=0` exigé sur tout levier visuel.
+`xbox-nas-verify.py` relu en flux SMB (`get … /dev/stdout`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12 ~08:14 CET. Seules les DLL **ARMABLE** figurent dans la file ordonnée ; les absentes sont hors file, en bas. Verdict : Δgap apparié ±10 % IC95<0 **et** Δ≥3 vb<0 **et** Δ≥4 vb non dégradé (IC95) ; pixel `diff=0` exigé sur tout levier visuel.
 
 ## File ordonnée
 
 | # | Variante | Build-id | md5 (flux relu) | Taille (o) | Ce qu'elle teste | Critère de verdict | Statut |
 |---|---|---|---|---|---|---|---|
-| 1 | frustumcull-guards | `frustumcull-guards-0723` | `74341685dc4152106e337a3716bcb62d` | 63597056 | Cull exact ON via sentinelle `frustumcull_on` (gardes viewport/flot/MV/topo, `why[11]`/`vpwhy[3]`) | Manche ON : `skipped/tested` ≥25 % = bascule jalon, ≥10 % = levier, <10 % = abandon ; `us/tested`<1 µs ; preuve pixel 200 paires `diff=0` ; Δgap apparié ±10 % IC95<0, Δ≥3 vb<0, Δ≥4 vb non dégradé ; divergent = rejet | **Prête — décide du jalon** (ARMABLE SF+ GOWA+ ARM+ cpt 3/3 ; `-0555` remplacée) |
-| 2 | mirror-lite | `mirror-lite-hist-0452` | `e9844786ee6b70f277859a64b62103d0` | 63610368 | Lots mirror-lite (`_BGKEY/_BE/_STAGEU/_PROBES/_DUMMY/_CLOCKS/_MISC/_COUNTERS`) | 2e session ABBA : Δgap apparié ±10 % ≤−1,5 ms IC95<0, Δ≥3 vb apparié <0 pt, Δ≥4 vb non dégradé, pixel identique (1re session : −4,37 ms prouvés) | **Prête — confirmation** (ARMABLE SF+ GOWA+ ARM+ cpt 3/3) |
-| 3 | spikestack3 | `spikestack3-0554` | `9ccd1043548d0f8531ce74cc7c1a6e49` | 63637504 | Pile `pipecache-disk` + `mirror-lite` + greffe `stageu-lite` (`_STAGEU` déjà dans mirror-lite) | Δgap apparié ±10 % IC95<0, Δ≥3 vb<0, Δ≥4 vb non dégradé, `stack3: pipecache=1 mirror=1 stageu=1`, pixel identique ; candidate jalon (2 sessions) | **Prête — ARMABLE** (SF+ GOWA+ ARM+ cpt 5/5) |
-| 4 | spikestack4 | `spikestack4-0714` | `4d77c528be5009f549afc9408c9b894b` | 63641088 | Pile `pipecache-disk` + `mirror-lite` + `frustumcull` sentinelle (cull exact, OFF par défaut) ; ligne `stack4:` | Seulement si frustum vivant (`skipped/tested` ≥10 % manche ON isolée #1 + preuve pixel 200 `diff=0`) ; Δgap apparié ±10 % IC95<0, Δ≥3 vb/Δ≥4 vb appariés, pixel `diff=0` | **Présente NAS — ARMABLE** (SF+ GOWA+ ARM+ cpt 1/1 ; ne pas lancer avant manche ON #1 ≥10 %) |
-| 4bis | spikestack5 | — (code seul, non livrée) | — | — | spikestack4 + frustumcull gardé (`1f0ebfc3`, ligne `stack5:`) | Idem #4, après manche ON isolée de #1 | **Bloquée — branche `perf/spikestack5`, aucune DLL NAS** |
-| 5a | ringmap-fix | `ringmap-fix-0638` | — (absente du NAS) | — (locale 63596032) | Rings mappés frais après Unmap, repli CopyDst prouvé | `mode=mapped`, `fallback=0`, `copy_saved_bytes=direct`, pixel identique, Δgap/Δ≥3/Δ≥4 appariés | **Bloquée — à déposer sur le NAS** |
-| 5b | mirrormap | `mirrormap-0714` | `04bca3f5a68be87d83f3bd3378d3bb77` | 63639040 | Pile `pipecache-disk` + `mirror-lite` + `ringmap-fix` (écriture directe prioritaire, repli `_STAGEU` unique) | Après `ringmap-fix` seul prouvé : `writes=mapped+fallback`, `fallback=0` en régime, `ringmap=mapped`, `remaps=segments`, Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb, pixel `diff=0` (+ contre-épreuve `PS3BASE_RING_MAP=0`) | **Prête — ARMABLE, après #5a seul** (SF+ GOWA+ ARM+ cpt 8/8) |
-| 6a | drawbatch-fix | `drawbatch-fix-0525` | `03e08663f5c976d2e0c74945a66a234a` | 63601664 | Fusion des draws (BG cache) | Monde 20 s atteint, `merged>0`, `emitted>0`, pixel identique, Δgap/Δ≥3/Δ≥4 appariés | **Prête — ARMABLE** (SF+ GOWA+ ARM+ ; JSON NAS absent : compteurs non vérifiés) |
-| 6b | stack-pdb | `stack-pdb-0721` | — (absente du NAS ; fiche `76d20386d79659fe6357faaf2c68c666`, copie locale seulement) | 63650304 (annoncée) | Pile `pipecache-disk` + `mirror-lite` + `drawbatch-fix` (ligne `stackpdb:`) | Après `drawbatch-fix` seul sans crash : `merged>0` exigé, `DEVICE_LOST=0`, Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb, pixel `diff=0` | **Bloquée — annoncée livrée, absente du NAS** |
+| 1 | frustumcull-guards | `frustumcull-guards-0723` | `74341685dc4152106e337a3716bcb62d` | 63597056 | Cull exact ON via sentinelle `frustumcull_on` (gardes viewport/flot/MV/topo, `why[11]`/`vpwhy[3]`) — **seul levier « nombre de draws »** | Manche ON : `skipped/tested` ≥25 % = bascule jalon, ≥10 % = levier, <10 % = abandon ; `us/tested`<1 µs ; preuve pixel 200 paires `diff=0` ; Δgap apparié ±10 % IC95<0, Δ≥3 vb<0, Δ≥4 vb non dégradé ; divergent = rejet | **Prête — décide du jalon** (ARMABLE SF+ GOWA+ ARM+ cpt 3/3) |
+| 2 | spikestack3 | `spikestack3-0554` | `9ccd1043548d0f8531ce74cc7c1a6e49` | 63637504 | Pile `pipecache-disk` + `mirror-lite` + greffe `stageu-lite` (`_STAGEU` déjà dans mirror-lite) — **pile en gap** | Δgap apparié ±10 % IC95<0, Δ≥3 vb<0, Δ≥4 vb non dégradé, `stack3: pipecache=1 mirror=1 stageu=1`, pixel identique ; candidate jalon (2 sessions) | **Prête — ARMABLE** (SF+ GOWA+ ARM+ cpt 5/5) |
+| 3 | mirror-lite | `mirror-lite-hist-0452` | `e9844786ee6b70f277859a64b62103d0` | 63610368 | Lots mirror-lite (`_BGKEY/_BE/_STAGEU/_PROBES/_DUMMY/_CLOCKS/_MISC/_COUNTERS`) — **seul acquis, à verrouiller** | 2e session ABBA : Δgap apparié ±10 % ≤−1,5 ms IC95<0, Δ≥3 vb apparié <0 pt, Δ≥4 vb non dégradé, pixel identique (1re session : −4,37 ms prouvés) | **Prête — confirmation** (ARMABLE SF+ GOWA+ ARM+ cpt 3/3) |
+| 4 | spikestack5 | `spikestack5-0750` | `c55e3e94dce0c0160d4dd33c438b8d17` | 63642112 | `spikestack4` + frustumcull gardé (`1f0ebfc3`, ligne `stack5:`) — **après manche ON #1** | Seulement si #1 `skipped/tested` ≥10 % + preuve pixel 200 `diff=0` ; Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb appariés, pixel `diff=0` | **Prête — ARMABLE, après #1** (SF+ GOWA+ ARM+ cpt 4/4) |
+| 5a | mirrormap | `mirrormap-0714` | `04bca3f5a68be87d83f3bd3378d3bb77` | 63639040 | Pile `pipecache-disk` + `mirror-lite` + `ringmap-fix` (écriture directe prioritaire, repli `_STAGEU` unique) — **après son levier seul** | Après `ringmap-fix` seul prouvé : `writes=mapped+fallback`, `fallback=0` en régime, `ringmap=mapped`, `remaps=segments`, Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb, pixel `diff=0` (+ contre-épreuve `PS3BASE_RING_MAP=0`) | **Prête — ARMABLE, conditionnée** (SF+ GOWA+ ARM+ cpt 8/8 ; `ringmap-fix-0638` seul absent du NAS) |
+| 5b | stack-pdb | `stack-pdb-0721` | `76d20386d79659fe6357faaf2c68c666` | 63650304 | Pile `pipecache-disk` + `mirror-lite` + `drawbatch-fix` (ligne `stackpdb:`) — **après son levier seul** | Après `drawbatch-fix` seul sans crash : `merged>0` exigé, `DEVICE_LOST=0`, Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb, pixel `diff=0` | **Prête — ARMABLE, conditionnée** (SF+ GOWA+ ARM+ cpt 5/5 ; redéposée, fiche corrigée) |
+| 6 | smallcull16 | `smallcull16-0745` | `8c24f8ad3769e60a031ab01fddb2d865` | 63595008 | Cull des petits draws (seuil fixe 16), armée par **présence** de `smallcull_on` — **accord Maxime requis** (divergent attendu) | `mode=ON|OFF` vérifié au boot, `smallcull: tested=… skipped>0 skipped_us>0 threshold=16` ; `xbox-pixel-proof --min 200` doit dire `divergent` ; usage réel hors périmètre sans accord explicite de Maxime ; Δgap/Δ≥3/Δ≥4 appariés | **Prête — ARMABLE, accord Maxime** (SF+ GOWA+ ARM+ cpt 3/3) |
 | 7a | winlite | `winlite-0651` | `41babff2462e7059e5eb7842fde6d753` | 63593984 | Relevé texture unique/unité, mips précalculés, `DrawInputs` sans memset | `reg_reads/units` ≈1,0 ON, Δgap apparié ±10 % IC95<0, Δ≥3/Δ≥4 vb, pixel identique obligatoire — après les autres (pixel lourd) | **Prête — ARMABLE** (SF+ GOWA+ ARM+ cpt 3/3) |
-| 7b | slowdraw2 | — (code seul, non livrée) | — | — | Sonde par draw opt-in (défaut OFF, seuil 3× médiane, max 20 lignes/img) | Mesure seule (`PS3BASE_SLOWDRAW` on) : lignes `slowdraw:` présentes, ≥300 img ; jamais un levier | **Bloquée — branche `perf/slowdraw2`, aucune DLL NAS** |
-| 7c | residprobes | `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résiduelles gatées (défaut OFF) | Mesure seule, `gated=off` par défaut | **Prête — jamais en prod** |
+| 7b | residprobes | `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résiduelles gatées (défaut OFF) | Mesure seule, `gated=off` par défaut ; relue ARMABLE par le même passage (SF+ GOWA+ ARM+ cpt 3/3) | **Prête — jamais en prod** |
 
-## Hors file (prêtes, usage borné)
+## Hors file (armables, usage borné ou conditionnés)
 
 | Variante | Build-id | md5 | Taille (o) | Rôle | Statut |
 |---|---|---|---|---|---|
-| stageu-lite | `stageu-lite-0617` | `0ca4aab49a515acb8aa750b37dcfe8fb` | 63591936 | Lot `_STAGEU` seul — **sous-ensemble de mirror-lite, ne pas empiler** | Prête, test isolé seulement |
-| drawgroups-fix | `drawgroups-fix-0514` | `ec7ef90dc73bd67834dde3caf1802612` | 63593472 | Mesure draws par tranche de taille (corrigée) | Prête, mesure seule |
-| frustumcull (env) | `frustumcull-0515` | `2f2982911176caf9d75465edd9cd7da7` | 63596032 | Même cull, activation par env (pas de sentinelle) | Doublon de #1, ne pas empiler |
+| spikestack4 | `spikestack4-0714` | `4d77c528be5009f549afc9408c9b894b` | 63641088 | `spikestack3` + frustumcull sentinelle (ancien, non gardé) | ARMABLE (cpt 1/1) — ne pas lancer avant manche ON #1 ≥10 % ; `spikestack5` le remplace |
+| drawbatch-fix | `drawbatch-fix-0525` | `03e08663f5c976d2e0c74945a66a234a` | 63601664 | Fusion des draws (BG cache) — **levier seul de `stack-pdb`** | ARMABLE ; JSON NAS absent : compteurs non vérifiés |
+| stageu-lite | `stageu-lite-0617` | `0ca4aab49a515acb8aa750b37dcfe8fb` | 63591936 | Lot `_STAGEU` seul — **sous-ensemble de mirror-lite, ne pas empiler** | ARMABLE, test isolé seulement |
+| drawgroups-fix | `drawgroups-fix-0514` | `ec7ef90dc73bd67834dde3caf1802612` | 63593472 | Mesure draws par tranche de taille (corrigée) | ARMABLE, mesure seule |
+| frustumcull (env) | `frustumcull-0515` | `2f2982911176caf9d75465edd9cd7da7` | 63596032 | Même cull, activation par env (pas de sentinelle) | ARMABLE — doublon de #1, ne pas empiler |
+| presentmode-hist | `presentmode-hist-0157` | `1bc80a0597e25654285b469fcd786066` | 63594496 | Référence `BufferCount=2`, kill-switch de `presentq3` | ARMABLE — mesure seule |
+
+## Non armables (hors file, motifs relus)
+
+| Candidat | Motif relu | Fiche précédente | Statut |
+|---|---|---|---|
+| `ringmap-fix-0638` | ABSENT du NAS (`ls` négatif) ; copie locale seule (63 596 032 o, md5 local `89d1978f…`) | « à déposer » | **Hors file** — bloque `mirrormap` seul (#5a) |
+| `slowdraw2-*` | Aucun build-id `slowdraw2-*` sur le NAS (`ls *slowdraw2*` négatif) ; seul `slowdraw-2324` présent, NON-ARMABLE (sentinelles SF/ARM/GOWA absentes, JSON `dll` vide) | « code seul, non livrée » | **Hors file** |
+| `presentq3-*` | Aucun `presentq3-*` sur le NAS (`ls *presentq3*` négatif) ; `presentmode-hist-0157` ARMABLE est la référence, pas le levier | absent (réfuté, `PRESENT-REFUTATION`) | **Hors file — pas de créneau** |
+| `pipepre-*` | Aucun `pipepre-*` sur le NAS (`ls *pipepre*` négatif) | absent (piste `UNEXPLORED-RECORD`) | **Hors file** |
 
 ## Obsolète
 
