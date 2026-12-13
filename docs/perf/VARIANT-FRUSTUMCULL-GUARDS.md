@@ -82,8 +82,32 @@ preuve, rien ne passe à ON par défaut — le build reste livré OFF par défau
 
 ## Artefact
 
-Voir la fiche JSON `_candidates/gta/frustumcull-guards-0723.json`
-(md5/taille relus en flux NAS après dépôt ; jamais déclaré livré avant
-relecture). Préflight `--profile gta` OK, 12 DLL, `KERNEL32=77`. Chaînes :
-`frustumcull:`, `frustumcullOn` (UTF-16LE, sentinelle), `sessionframes`,
-`GOWA_FRAMES_HIST`, `sessionframes armed`.
+`_candidates/gta/frustumcull-guards-0723.dll` (63 597 056 o, md5
+`74341685dc4152106e337a3716bcb62d`, relu en flux NAS = bac = local) +
+`frustumcull-guards-0723.json` (4542 o, md5 `0fcbb4bbca64d949b8b350e1f4b8e4f4`,
+relu en flux conforme). Build-id `frustumcull-guards-0723`,
+`PS3BASE_BUILD_ID=frustumcull-guards-0723` (commit `1f0ebfc3`).
+
+Bac neuf `gta-frustumcull-guards-0723` (`sbx_mapctu7xse`, xlarge, source
+clonée GitHub `origin` public `perf/frustumcull-guards` @ `1f0ebfc3`, code
+amené par `git push` direct — aucun bundle/archive > 50 Mo sur noext),
+recette POSIX (`toolchain-posix.cmake` md5 `8374f61c…`, `poll_wait.h`
+build-local md5 `d213cbd5…`, `out-gta` + wgpu repris du bac témoin
+`gta-frustumcull-0515` — archives `e040e649…`/`37a34661…`, wgpu
+`libwgpu_native.dll.a` `a456e069…` vérifiés —, `out-gta/ppu` +
+`out-gta/spu` + `out-gta/gen/spu`), cible unique `ps3base_uwp`,
+`RelWithDebInfo`, `EXPORT_GATE=OFF`, `-j8`, strip. Build `[317/318]`
+rc=0 en ~13,6 min. Dépôt DLL bac→NAS en flux (`smbclient put`), md5 relu
+en flux NAS = bac. Pré-contrôle binaire NAS :
+`xbox-hist-verify.py smb:_candidates/gta/frustumcull-guards-0723.dll
+--counters frustumcull:,frustumcull_on,PS3BASE_FRUSTUMCULL` → `ARMABLE`.
+
+Préflight `--profile gta` : `VERDICT: OK` (12 DLL importées == référence,
+`KERNEL32=77`, `WINMM=1`, exports 6/6, `wgpu_native=51`, build-id exact à
+l'ancre, delta PE = 0). Chaînes binaires : `frustumcull:` (2 ASCII),
+`frustumcull_on` (1 UTF-16LE, 0 ASCII — littéral large ; `frustumcullOn`
+= 0 occurrence, le littéral réel est `frustumcull_on`), `sentinel=`
+(1 ASCII), `PS3BASE_FRUSTUMCULL` (2 ASCII + 1 UTF-16LE), `sessionframes`
+(3 ASCII + 1 UTF-16LE), `GOWA_FRAMES_HIST` (3 ASCII + 1 UTF-16LE),
+`sessionframes armed` (2 ASCII), `frustumcull-guards-0723` (1 ASCII),
+`why=zpass` (1 ASCII).
