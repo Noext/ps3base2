@@ -118,7 +118,14 @@ static bool ml_env_on(const char* name) {
 static bool ml_lite_cached() { static const bool on = ml_env_on("PS3BASE_MIRROR_LITE"); return on; }
 static bool ml_bgkey_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_BGKEY"); return on; }
 static bool ml_be_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_BE"); return on; }
-static bool ml_stageu_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_STAGEU"); return on; }
+/* spikestack3: le lot _STAGEU de mirror-lite est DEJA le mecanisme
+ * stageu-lite (StageU manuel sans zero-fill + stageu_write double voie +
+ * bindings a taille exacte, e732ac37) : on ne l ajoute pas deux fois, on
+ * greffe seulement le kill-switch independant PS3BASE_STAGEU_LITE=0 de
+ * stageu-lite (1a7e9b80) sur le meme code, au niveau du lot. Les deux
+ * switches doivent etre a 1 (ou unset) pour la voie lite. */
+static bool sul_lite_cached() { static const bool on = ml_env_on("PS3BASE_STAGEU_LITE"); return on; }
+static bool ml_stageu_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_STAGEU") && sul_lite_cached(); return on; }
 static bool ml_probes_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_PROBES"); return on; }
 static bool ml_dummy_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_DUMMY"); return on; }
 static bool ml_clocks_cached() { static const bool on = ml_lite_cached() && ml_env_on("PS3BASE_MIRROR_LITE_CLOCKS"); return on; }
@@ -138,6 +145,15 @@ static bool ml_counters_cached() { static const bool on = ml_lite_cached() && ml
  * hash_hits = hits memo/cache haché. */
 std::atomic<uint64_t> ml_candidates{0}, ml_hash_hits{0}, ml_hash_miss{0}, ml_memo_hits{0};
 std::atomic<uint64_t> ml_draw_us_sum{0};
+/* stageulite compteurs (greffe de 1a7e9b80 sur le lot _STAGEU de mirror-lite :
+ * meme StageU manuel, compteurs de la voie lite nommes stageulite:).
+ * writes = octets copies par la voie lite, bytes = octets verses par
+ * stageu_flush en mode lite, zero_fill_saved = (kWindow-size) cumule sur
+ * les blocs uniformes en mode cache = octets que resize() zero-fillait.
+ * Actifs seulement quand ML_STAGEU est effectif (les atomiques restent a
+ * zero sinon, comme dans stageu-lite seul). */
+std::atomic<uint64_t> sul_writes{0}, sul_bytes{0}, sul_zero_fill_saved{0};
+static void sul_emit_window();  /* corps apres g_draw_count */
 
 /* Sondes diag par draw : gatées derrière mirror_probes_on (défaut off).
  * PS3BASE_WGPU_DRAW_PROBES=1 les réactive (diagnostic). Avec
@@ -484,6 +500,7 @@ inline void stageu_flush() {
         return;
     }
     const uint64_t total = g_stageu.msize;
+    sul_bytes.fetch_add(total, std::memory_order_relaxed);  /* stageulite (greffe 1a7e9b80) */
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.mbuf, size_t(total)); }
     gpu::overlay::stats::buf_upload(total);
     g_stageu.clear_lite();
@@ -507,6 +524,7 @@ inline bool stageu_write(uint64_t boff, uint64_t size, const uint8_t* srcp) {
     if (g_stageu.mbuf && need <= g_stageu.mcap) {
         if (need > g_stageu.msize) g_stageu.msize = need;
         std::memcpy(g_stageu.mbuf + rel, srcp, size_t(size));
+        sul_writes.fetch_add(size, std::memory_order_relaxed);  /* stageulite (greffe 1a7e9b80) */
         return true;
     }
     return false;
@@ -2535,6 +2553,22 @@ static void ml_emit_window() {
              (unsigned long long)((hh + hm) ? (hh * 100) / (hh + hm) : 0),
              (unsigned long long)mh, (unsigned long long)now);
 }
+/* stageulite compteurs (greffe 1a7e9b80) : ligne toutes les 5000 draws,
+ * meme fenetre sur g_draw_count que mirrorlite. Aucun emis quand le lot
+ * stageu lite est coupe (les atomiques restent a zero dans ce mode). */
+static uint64_t sul_last_draws = 0;
+static void sul_emit_window() {
+    const uint64_t now = g_draw_count.load(std::memory_order_relaxed);
+    const uint64_t delta = (now >= sul_last_draws) ? (now - sul_last_draws) : 0;
+    if (!delta || (delta % 5000) != 0) return;
+    sul_last_draws = now;
+    LOG_INFO("wgpu", "stageulite: writes=%llu bytes=%llu zero_fill_saved=%llu undef=%llu draws=%llu",
+             (unsigned long long)sul_writes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_bytes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_zero_fill_saved.load(std::memory_order_relaxed),
+             (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed),
+             (unsigned long long)now);
+}
 /* Where does a frame go? 0.3 images/s for ~1070 draws per frame says one stage
  * costs seconds; measuring the stages is the only way to name it instead of
  * blaming whichever code was touched last. Microseconds, summed. */
@@ -4242,6 +4276,7 @@ bool bind_for(const DrawInputs& in) {
             /* mirror-lite lot STAGEU (e732ac37): binding a taille exacte size,
              * jamais la fenetre kWindow. Avec _STAGEU=0, fenetre historique. */
             if (!ring_reserve(size, (bgc && !ML_STAGEU) ? kWindow : 0, b, boff)) return false;
+            if (ML_STAGEU && bgc && kWindow > size) sul_zero_fill_saved.fetch_add(kWindow - size, std::memory_order_relaxed);  /* stageulite (greffe 1a7e9b80) */
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
@@ -4935,6 +4970,7 @@ void draw(const DrawInputs& in) {
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
+    if (ML_STAGEU) sul_emit_window();  /* stageulite (greffe 1a7e9b80), fenetre 5000 draws */
     gpu::overlay::stats::draw();
     if (mirror_probes_on) {
         g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
@@ -5837,10 +5873,37 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
  * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
  * chargement du monde). */
+/* spikestack3: ligne de pile, publiee 1/900 frontieres a la meme cadence
+ * que pipecache (via pipeplan_tick). Facteurs effectifs 0/1 des trois
+ * leviers, relus a la publication : pipecache=PS3BASE_PIPE_CACHE_DISK
+ * (pipecache_disk_enabled), mirror=PS3BASE_MIRROR_LITE (ml_lite_cached),
+ * stageu=PS3BASE_STAGEU_LITE (sul_lite_cached). Cumuls : pipecache
+ * loaded/created/missed/hits, stageu writes/bytes/zero_fill_saved/undef.
+ * Compte ses propres frontieres : si pipecache est coupe,
+ * pipecache_disk_tick() sort tot mais stack3: continue (facteur 0). */
+static void stack3_log_counters() {
+    LOG_INFO("wgpu", "stack3: pipecache=%llu mirror=%llu stageu=%llu loaded=%llu created=%llu missed=%llu hits=%llu writes=%llu bytes=%llu zero_fill_saved=%llu undef=%llu",
+             (unsigned long long)(pipecache_disk_enabled() ? 1 : 0),
+             (unsigned long long)(ml_lite_cached() ? 1 : 0),
+             (unsigned long long)(sul_lite_cached() ? 1 : 0),
+             (unsigned long long)g_pc_loaded.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_created.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_missed.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed),
+             (unsigned long long)sul_writes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_bytes.load(std::memory_order_relaxed),
+             (unsigned long long)sul_zero_fill_saved.load(std::memory_order_relaxed),
+             (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed));
+}
+void stack3_tick() {
+    static uint64_t ticks = 0;
+    if (++ticks % 900 == 0) stack3_log_counters();
+}
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
     pipecache_disk_tick();
+    stack3_tick();
 }
 
 void present_frame() {
