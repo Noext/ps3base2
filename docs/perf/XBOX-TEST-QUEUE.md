@@ -2,17 +2,18 @@
 
 > **RÈGLE DURE — un build-id = un run, `gta_walk` seulement, aucune boucle automatique, un seul run en file à la fois. Jamais deux DLL du même nom ; un build-id déjà consommé ne se relance pas. `gta_drive` est INTERDIT.**
 
-Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 17:55–18:05 CET sur `//192.168.100.100/xbox-dev/_candidates/gta` (136 DLL). Tailles recoupées au `ls` SMB. `xbox-nas-verify.py` sur les 3 PRÊTES le 13/12 18:00 : **PRÊT**, exit 0 (`SF+ GOWA+ ARM+ cpt 3/3`).
+Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 17:55–18:45 CET sur `//192.168.100.100/xbox-dev/_candidates/gta` (137 DLL). Tailles recoupées au `ls` SMB. `xbox-nas-verify.py` le 13/12 18:00 sur `frustumcull-guards-0723`, `residprobes-0641`, `slowdraw2-0649` : **PRÊT**, exit 0 (`SF+ GOWA+ ARM+ cpt 3/3`). Le même outil sur `storefast2-2045` donne `NON-ARMABLE` (sentinelles de sonde absentes) : c'est un **levier**, comme `opt3-2100` — md5 et taille conformes, armement à vérifier sur pièce.
 
-## PRÊTES — ≥2 exigées, md5 relus au 13/12 18:00
+## PRÊTES — ≥2 exigées, md5 relus au 13/12 18:00–18:45
 
 | build-id | md5 relu (flux) | taille (o) | ce que ça teste | statut |
 |---|---|---|---|---|
 | `frustumcull-guards-0723` | `74341685dc4152106e337a3716bcb62d` | 63597056 | Cull exact ON par sentinelle `frustumcull_on` (gardes viewport/flot/MV/topo, `why[11]`/`vpwhy[3]`) — seul levier « nombre de draws » | **PRÊTE** — 1 run, décide du jalon |
 | `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résidus gatées OFF par défaut (`PS3BASE_RESID_PROBES=1` restaure l'historique), compteurs `residprobes:` | **PRÊTE** — 1 run de mesure |
 | `slowdraw2-0649` | `f4913be67bedb762d2f34d532757743d` | 63601152 | Top des draws lents par image (`slowdraw:` draw_us, rank, topo, vcount, upload) | **PRÊTE** — 1 run de mesure |
+| `storefast2-2045` | `9b932bae69d10feb3391f68b1db5f27c` | 63580160 | `rsv::store_range` rapide + `mark_line` par CAS (`GOWA_RSV_FAST=0` restaure) — corrige le gel `storefast-1810` | **PRÊTE** — levier, 1 run : d'abord `flips>2000`, puis p50/spikes ; `mark_cas_fail` non nul est normal |
 
-`storefast2-2045` (md5 annoncé `9b932bae69d10feb3391f68b1db5f27c`) : **absent du NAS** au 13/12 18:03 (ni `.dll` ni `.json` dans `_candidates/gta`), introuvable localement (aucune copie ; build UWP clang-cl/MSVC Windows, non reproductible ici ; `grep 9b932bae` sur les dépôts/docs : aucune occurrence). **Non déposée, md5 non relu → ne peut pas être PRÊTE.** Dès qu'un `.dll` apparaît : `python3 scripts/xbox-nas-verify.py storefast2-2045`.
+`storefast2-2045` a été **déposé le 13/12 18:42** (`.dll` + `.json`), puis relu en flux : md5 `9b932bae69d10feb3391f68b1db5f27c`, taille 63580160 — **conformes au JSON**. Anomalie antérieure notée : absent du NAS à 18:03, aucune trace du md5 dans les dépôts/docs. `xbox-nas-verify.py` : `NON-ARMABLE` pour sentinelles absentes (levier, pas sonde), md5/taille conformes.
 
 ## EN COURS DE RUN — ne pas relancer
 
