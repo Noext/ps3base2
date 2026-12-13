@@ -4,8 +4,8 @@
 
 Autrement dit, le moteur calcule ; il n'attend pas. Toute la famille « attente, flip, cadence, verrou » est donc hors sujet. Les échecs mesurés le confirment : `lwmux-wake1` n'apporte aucun gain, `finishgate` gagne 6,6 ms sur le dessin mais perd 4,1 ms sur l'écart entre images, `presentq3` est réfuté, `schedfix` dégrade.
 
-Ce qui marche, mesuré : compiler en `-O3` le runtime et le code PPU fait passer les images par seconde de 24,0 à **24,8**, la médiane de 41,4 à **39,5 ms**, les pics de ~3,3 % à **2,06 %**. Une seule session pour l'instant ; `opt3b-2200` doit confirmer.
+Ce qui gagne en partie, mesuré : compiler en `-O3` le runtime et le code PPU ramène l'intervalle entre soumissions de p50 42,6 à **39,1 ms** (≈3,5 ms, 8 %), images identiques, à 25,3 img/s ; les pics ≥50 ms passent de 48 à 21/min, mais les pics ≥60 ms restent à **11/min**, identiques à la base. Médiane seule : au sens de la règle de validation (OSD meilleur **et** pics en baisse), `-O3` n'est pas un levier validé.
 
 Ce qui reste à tenter, chiffré : `storefast2` (taxe mémoire, 2 à 4,5 ms estimés), `ppufast` (−1 à −3 ms), GPR/CR en locaux (−3 à −7 ms, le seul qui peut changer de classe), et la réduction du **nombre** de dessins (seule voie vers le jalon, mais elle change l'image).
 
-Pour atteindre 33,4 ms, il faut ≈5,5 ms de CPU PPU en moins ; `-O3` en donne ≈1,9 ms ; aucun levier image identique connu ne suffit seul.
+Pour atteindre 33,4 ms, il faut ≈5,7 ms de CPU PPU en moins ; `-O3` en donne ≈3,5 ms de médiane, sans effet sur les pics ≥60 ms ; aucun levier image identique connu ne suffit seul.

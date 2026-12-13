@@ -11,11 +11,11 @@ Une journée de mesures, aucune console. Ce qui est mesuré tient ; ce qui ne s'
 | `storefast2` | course corrigée (CAS par ligne), audit « sûr » | à juger en jeu |
 | `fps30` | porte `PS3BASE_GAME_HOOKS` fermée | inerte |
 | `MainThread` | 84–94 % d'un cœur | le moteur calcule |
-| `-O3` | p50 41,4 → 39,46 → **36,74 ms**, pics 3,3 → 2,06 → 2,28 %, 25,72 img/s (n=10 864) | **acquis**, image identique, deux sessions (`opt3-2100`, `opt3b-2200`) |
+| `-O3` | p50 42,6 → **39,1 ms** (≈3,5 ms, 8 %), ≥50 ms 48 → 21/min, **≥60 ms 11 → 11/min**, 25,3 img/s, images identiques | **conservé dans la base, non validé** : la médiane gagne 8 %, les pics ≥60 ms ne bougent pas |
 
 ## Ce que ça change
 
-La famille attente/flip/verrou/ordonnancement est éliminée par la mesure. Reste un seul chemin : réduire le travail par instruction (`storefast2`, GPR en locaux, inline mémoire). Cumul image identique : **`-O3` ≈ 4,7 ms de p50 (mesuré) + `storefast2` et GPR en locaux (en file)**. `-O3` est le premier levier image identique validé sur deux sessions depuis le début ; il reste ~2,7 ms à gagner pour p50 ≤ 33,4 ms.
+La famille attente/flip/verrou/ordonnancement est éliminée par la mesure. Reste un seul chemin : réduire le travail par instruction (`storefast2`, GPR en locaux, inline mémoire). `-O3` est mesuré : ≈3,5 ms de médiane (8 %), images identiques, mais pics ≥60 ms strictement inchangés — il reste dans la base, il n'est pas une victoire. Règle de validation : **un levier est validé quand l'OSD de fin de run est meilleur et que les pics baissent ; un écart de médiane seul ne valide rien** (intervalles entre `wgpu: submit(frame): enter`, 180 dernières secondes). Cumul validé : 0 ms ; il manque ≈5,7 ms pour p50 ≤ 33,4 ms.
 
 ## Bloqué
 
@@ -23,7 +23,7 @@ La forge est saturée par LEGO : 4 runs priorité 2 devant les nôtres. Chaque i
 
 ## Ensuite
 
-`opt3b` fait — `-O3` confirmé ; restent `storefast2` (monde atteint d'abord), `ppureg2` (après correctifs d'audit), `ppuprof-1903` (top 30 nommé).
+`opt3b` fait — `-O3` mesuré, non validé (pics ≥60 ms inchangés) ; restent `storefast2` (monde atteint d'abord), `ppureg2` (après correctifs d'audit), `ppuprof-1903` (top 30 nommé).
 
 ## Probabilité
 
