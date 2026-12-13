@@ -102,9 +102,10 @@ open(path, "w").write("\n".join(lines) + "\n")
 PYEOF
 }
 # Log COMPLET pour le contrôle post-manche : même injection, fenêtre pleine
-# 20 s (flips toutes les ~2,9 s jusqu'à 43 puis tardif ≥ lo+20 = 35,20 via
-# clears), draws/image tardif via clears (Δdraws/ΔN = draws/flip ici :
-# N incrémente de 60/flip, draws de dpf*60). Source = log (pas frames.bin)
+# 20 s (flips toutes les ~2,9 s jusqu'à 43,1 ; tardif = rel ≥15 s de la
+# fenêtre demandée [15,20 ; 35,20] via clears), draws/image tardif via
+# clears (Δdraws/ΔN = draws/flip ici : N incrémente de 60/flip, draws de
+# dpf*60). Source = log (pas frames.bin)
 # ⇒ post-manche inajustable attendu (l'ajustement exige frames.bin) —
 # sauf le cas fullfb explicite ci-dessous (frames.bin synthétique).
 make_full_log() { # $1=chemin $2=draws/flip (entier)
@@ -133,7 +134,9 @@ make_full_log "$TMPBASE/fullok/ps3base.log" 1000   # post log-only : tardif 1000
 make_full_log "$TMPBASE/fullbad/ps3base.log" 1400  # post : tardif 1400 hors domaine [950,1200]
 # frames.bin GFRM1 synthétique (enregistrements REC "<d12f6I" : t + draws
 # en champ 13, seuls lus par le parseur post-manche) : 400 images à 1000
-# draws/image après lo+20=35,20 ⇒ branche ajustable réellement exercée.
+# draws/image dans le tardif rel ≥15 s (t ≥ 30,20) ⇒ branche ajustable.
+# (L'ancien tardif rel ≥20 s = t ≥ 35,20 exigeait une sonde au-delà de la
+# fenêtre 20 s demandée — vide par construction, WINDOW-EQUITY-FIX.md.)
 python3 - "$TMPBASE/fullfb" <<'PYEOF'
 import struct, sys
 rdir = sys.argv[1]
@@ -141,10 +144,10 @@ REC = struct.Struct("<d12f6I")
 assert REC.size == 80, REC.size
 with open(rdir + "/frames.bin", "wb") as f:
     f.write(b"GFRM1" + b"\0\0\0")
-    t = 36.0
+    t = 31.0
     for _ in range(400):
         f.write(REC.pack(t, *([0.0] * 12), 1000, 0, 0, 0, 0, 0))
-        t += 0.05
+        t += 0.01
 PYEOF
 fb_rc=$?
 [ "$fb_rc" = 0 ] && [ -s "$TMPBASE/fullfb/frames.bin" ] && pass "frames.bin synthétique généré (400 images à 1000 draws/image)" || fail "génération frames.bin synthétique échouée (rc=$fb_rc)"
@@ -254,7 +257,69 @@ has "CHARGE POST-MANCHE HORS DOMAINE" "$out" "post-manche hors domaine journalis
 has "ajustement impossible" "$out" "post-manche: ajustement impossible explicite"
 has "CHARGE POST-MANCHE HORS DOMAINE" "$(cat "$TMPBASE/fullbad/charge-post-warn.txt" 2>/dev/null)" "preuve durable charge-post-warn.txt"
 
-# --- 7. formes inchangées (statique) ---
+# --- 7. équité fenêtre demandée (WINDOW-EQUITY-FIX.md) ---
+# L'équité compare la fenêtre DEMANDÉE [t_inj+5,20 ; t_inj+25,20], pas le
+# span observé : ≥300 images (Δflip) par manche exigées, écart de span
+# signalé seulement. Rejeu du bloc verdict sur extraits synthétiques.
+mkdir -p "$TMPBASE/eq/A" "$TMPBASE/eq/B"
+cat > "$TMPBASE/eq/A/fair-extract.txt" <<'EOF'
+t_inj=10.000000
+window_start=15.200000
+window_end=35.200000
+window_req_s=20.0
+window_span_s=14.87
+win_draws=420000 win_flips=360 draws_source=counters
+draws_per_flip=1166.7
+device_lost=0
+crash=0
+EOF
+cat > "$TMPBASE/eq/B/fair-extract.txt" <<'EOF'
+t_inj=20.000000
+window_start=25.200000
+window_end=45.200000
+window_req_s=20.0
+window_span_s=17.92
+win_draws=460000 win_flips=420 draws_source=counters
+draws_per_flip=1095.2
+device_lost=0
+crash=0
+EOF
+python3 - "$SCRIPT" "$TMPBASE/eq" <<'PYEOF'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read().splitlines(True)
+pystart = pyend = None
+for i, l in enumerate(src):
+    if "verdict équité (inline" in l:
+        start = i
+    if "pystart" not in dir():
+        pass
+    if l.strip().startswith("if python3 -") and "FAIR_MIN_WIN_IMAGES" in l:
+        pystart = i + 1
+    if pystart is not None and pyend is None and l.rstrip() == "PYEOF":
+        pyend = i
+        break
+body = "".join(src[pystart:pyend])
+open(sys.argv[2] + "/equity_body.py", "w", encoding="utf-8").write(body)
+PYEOF
+[ -s "$TMPBASE/eq/equity_body.py" ] && pass "bloc verdict équité extrait (fenêtre demandée)" || fail "extraction bloc équité échouée"
+python3 "$TMPBASE/eq/equity_body.py" "$TMPBASE/eq" 25 300 2 src md5 expect 0 > "$TMPBASE/eq/out.txt" 2>&1; eq_rc=$?
+expect_rc "équité fenêtre demandée couverte (spans 14,87/17,92 s)" 0 "$eq_rc"
+has "comparable" "$(cat "$TMPBASE/eq/fair-verdict.json" 2>/dev/null; cat "$TMPBASE/eq/out.txt")" "verdict comparable malgré écart de span 20,5 %"
+has "span observé" "$(cat "$TMPBASE/eq/out.txt")" "écart de span signalé, non rejetant"
+has "images fenêtre demandée" "$(cat "$TMPBASE/eq/out.txt")" "images fenêtre demandée affichées"
+# manche <300 images dans la fenêtre demandée ⇒ invalide explicite
+sed -i 's/win_flips=360/win_flips=120/' "$TMPBASE/eq/A/fair-extract.txt"
+python3 "$TMPBASE/eq/equity_body.py" "$TMPBASE/eq" 25 300 2 src md5 expect 0 > "$TMPBASE/eq/out2.txt" 2>&1
+has "images fenêtre demandée 120 < 300" "$(cat "$TMPBASE/eq/out2.txt")" "rejet explicite si <300 images dans la fenêtre demandée"
+has "invalide" "$(cat "$TMPBASE/eq/fair-verdict.json" 2>/dev/null)" "verdict invalide si fenêtre demandée non couverte"
+# copie sonde : APRÈS l'arrêt (frames.bin ne doit pas être copié avant)
+awk '/^\s*pid=\$\(ours_pid\)/{s=NR} /get_session_file "\$_sf"/{g=NR} END{print s, g}' "$SCRIPT" > "$TMPBASE/order.txt"
+ord_stop=$(cut -d' ' -f1 "$TMPBASE/order.txt"); ord_get=$(cut -d' ' -f2 "$TMPBASE/order.txt")
+[ -n "$ord_stop" ] && [ -n "$ord_get" ] && [ "$ord_stop" -lt "$ord_get" ] && pass "sonde copiée après l'arrêt (stop Grove < copie frames.bin)" || fail "ordre arrêt/copie sonde incorrect ($ord_stop/$ord_get)"
+grep -q 'relu après arrêt' "$SCRIPT" && pass "copie sonde journalisée « relu après arrêt »" || fail "journal copie après arrêt absent"
+grep -q 'FAIR_MIN_WIN_IMAGES' "$SCRIPT" && pass "seuil images fenêtre présent (FAIR_MIN_WIN_IMAGES)" || fail "FAIR_MIN_WIN_IMAGES absent"
+grep -q 'window_req_s' "$SCRIPT" && pass "extract écrit window_req_s (fenêtre demandée)" || fail "window_req_s absent"
+# --- 8. formes inchangées (statique) ---
 grep -q 'trap cleanup EXIT' "$SCRIPT" && pass "trap EXIT présent (restauration + free)" || fail "trap EXIT absent"
 restore_body=$(sed -n '/^restore_ref() {/,/^}/p' "$SCRIPT")
 case "$restore_body" in
