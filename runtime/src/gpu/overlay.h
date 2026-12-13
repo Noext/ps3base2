@@ -7,7 +7,8 @@
  * time and writes it back.
  *
  *   0  nothing at all, and nothing is collected
- *   1  FPS and milliseconds
+ *   1  FPS and milliseconds (the build identity is the first line at every
+ *      level above 0, so a screenshot names the DLL being tested)
  *   2  + frame min/avg/max over one second, a frame-time graph, CPU and memory
  *   3  + what the runtime did on this frame: draws, pipelines and shaders
  *        created (this frame and total), texture and buffer uploads (count and

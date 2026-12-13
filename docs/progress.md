@@ -1830,3 +1830,10 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+- Overlay diagnostic : le build-id (`PS3BASE_BUILD_ID`, celui du journal
+  `build: id ...`) est dessine en PREMIERE ligne du panneau a tous les niveaux
+  > 0 (`BUILD <id>`), majuscules (rasteriseur 3x5 A-Z/chiffres/`-+`), tronquee
+  a la largeur du cadre. Runtime commun, aucun draw de jeu ajoute (seule la
+  passe overlay existante dans la copie BGRA). Preuve : tests fps_overlay
+  (18 checks) + overlay_levels (29) verts ; capture Harbor a venir.

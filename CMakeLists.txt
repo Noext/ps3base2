@@ -1741,7 +1741,7 @@ add_test(NAME guest_range COMMAND guest_range)
 # a device-free test.
 add_executable(overlay_levels tests/overlay_levels.cpp runtime/src/gpu/overlay.cpp)
 target_compile_options(overlay_levels PRIVATE ${PS3BASE_ARCH_FLAGS})
-target_include_directories(overlay_levels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+target_include_directories(overlay_levels PRIVATE runtime/include "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 add_test(NAME overlay_levels COMMAND overlay_levels)
 
 # Le rasteriseur de l'overlay : le niveau 0 n'ecrit pas un octet, le niveau 1
@@ -1751,7 +1751,7 @@ add_test(NAME overlay_levels COMMAND overlay_levels)
 # les dupliquer.
 add_executable(fps_overlay tests/fps_overlay.cpp runtime/src/gpu/overlay.cpp)
 target_compile_options(fps_overlay PRIVATE ${PS3BASE_ARCH_FLAGS})
-target_include_directories(fps_overlay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+target_include_directories(fps_overlay PRIVATE runtime/include "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 add_test(NAME fps_overlay COMMAND fps_overlay)
 
 # The SPU segment table: `base + i * 0x18` in uint32_t wrapped to low, mapped
