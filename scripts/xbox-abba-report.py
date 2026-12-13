@@ -4,6 +4,12 @@
 Usage : xbox-abba-report.py DOSSIER_ABBA [--json] [--reference-ref FPS]
         DOSSIER_ABBA contient A1/ B1/ B2/ A2/ (tolère aussi A/ B/ seul).
 
+En tête : les 3 lignes standard vb (`% ≥3 vb` puis `% ≥4 vb` par bras,
+Δ B−A en points avec IC95 de Newcombe, verdict vb ;
+docs/perf/VERDICT-VB.md), sources par manche : log `framebudget: vb=N`
+(exact), GVBS1 apparié (exact), sinon `round(gap/16,6667 ms)` estimé.
+Δ refusé si les sources diffèrent entre bras ou si n poolé < 100/bras.
+
 Par manche (fenêtre `ly-`+5,20..+62,20, sinon span des flips) :
   build-id, md5, flips, fps, images ≥50 ms et % (somme des compteurs
   `>50ms` PAR BLOC de 60 flips — pas cumulatifs), images ≥100 ms,
@@ -21,18 +27,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import re
+import struct
 import sys
 
 NA = "n/a"
 LEGS = ("A1", "B1", "B2", "A2")
 VB_MS = 1000.0 / 59.94
+VB_MS60 = 1000.0 / 60.0   # période de référence des vb estimés (round)
 MIN_FLIPS = 300          # manche inexploitable < 300 flips fenêtre
 MIN_BLOCKS = 8           # IC bootstrap : blocs appariés minimum
 DRIFT_MAX_PCT = 4.0      # dérive fps invalide au-delà (%)
 REF_ALERT_PCT = 5.0      # référence anormale au-delà (%)
+Z95 = 1.959963984540054
+MIN_POOL_VB = 100         # effectif poolé minimal/bras pour un Δ vb
+
+GFRM_MAGIC = b"GFRM1\x00\x00\x00"
+GFRM_REC = struct.Struct("<d12f6I")
+GVBS_REC = struct.Struct("<4q3q2Q2I")
+REC_SIZE = 80
 
 RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
 RE_BUILD = re.compile(r"\bbuild:\s*id\s+(\S+)")
@@ -47,6 +63,7 @@ RE_SLOW = re.compile(r"slowframe:.*?present gap\s+([0-9]+(?:\.[0-9]+)?)\s*ms", r
 RE_LOST = re.compile(r"DEVICE\s+LOST|device lost|crash:\s*signal|segfault", re.I)
 RE_MD5 = re.compile(r"\b[0-9a-f]{32}\b")
 RE_COUNTERS = re.compile(r"counters:\s*draws\s+(\d+).*?\bframe\s+(\d+)")
+RE_FB_VB = re.compile(r"framebudget:\s*f=(\d+).*?\bvb=(\d+)\s+total_ms=")
 
 
 def read_text(path):
@@ -87,9 +104,9 @@ def quantile(vals, q):
 
 
 def scan_log(path):
-    """Mono-passe tolérante : flips-blocs, sondes, compteurs, erreurs."""
+    """Mono-passe tolérante : flips-blocs, sondes, compteurs, erreurs, vb=."""
     s = {"build_id": None, "flips": [], "sondes": [], "counters": [],
-         "slow": [], "lost": 0, "ly": []}
+         "slow": [], "lost": 0, "ly": [], "fb_vb": []}
     if not path or not os.path.isfile(path):
         return s
     try:
@@ -130,9 +147,55 @@ def scan_log(path):
             msw = RE_SLOW.search(line)
             if msw:
                 s["slow"].append((t, float(msw.group(1))))
+            mf2 = RE_FB_VB.search(line)
+            if mf2:
+                s["fb_vb"].append((t, int(mf2.group(1)), int(mf2.group(2))))
             if RE_LOST.search(line):
                 s["lost"] += 1
     return s
+
+
+def parse_frames_vb(path):
+    """[(t, gap, nb_vb|None)] + paired depuis frames.bin GFRM1 (+GVBS1 si cohérent).
+
+    Même logique d'appariement que xbox-spike-verdict.py.
+    """
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except Exception:
+        return [], False
+    if len(data) < 8 or data[:8] != GFRM_MAGIC:
+        return [], False
+    body = data[8:]
+    nblocks = len(body) // REC_SIZE
+    if nblocks < 2:
+        return [], False
+    blocks = [body[i * REC_SIZE:(i + 1) * REC_SIZE] for i in range(nblocks)]
+    paired, gvbs = False, []
+    ok, cand, seqs = True, [], []
+    for i in range(0, nblocks - 1, 2):
+        v = GVBS_REC.unpack(blocks[i + 1])
+        t_now, t_flip, nb_vb, vb_seq = v[0], v[3], v[7], v[8]
+        if t_now <= 0 or (t_flip != -1 and t_flip < t_now) or nb_vb > 10000:
+            ok = False
+            break
+        cand.append((nb_vb, vb_seq, t_flip))
+        seqs.append(vb_seq)
+    if ok and cand and all(seqs[i] <= seqs[i + 1] for i in range(len(seqs) - 1)):
+        paired, gvbs = True, cand
+    g_blocks = blocks[0::2] if paired else blocks
+    recs = []
+    for idx, blk in enumerate(g_blocks):
+        row = GFRM_REC.unpack(blk)
+        t, gap = float(row[0]), float(row[1])
+        if not (math.isfinite(t) and math.isfinite(gap)) or gap < 0:
+            continue
+        nb_vb = None
+        if paired and idx < len(gvbs) and gvbs[idx][2] != -1:
+            nb_vb = gvbs[idx][0]
+        recs.append((t, gap, nb_vb))
+    return recs, paired
 
 
 def leg_findings(root, leg):
@@ -142,7 +205,9 @@ def leg_findings(root, leg):
          "build_id": None, "md5": None, "flips": None, "fps": None,
          "ge50": None, "ge50_pct": None, "ge100": None, "worst_ms": None,
          "vblanks_per_flip": None, "pct_3vb": None, "draws_per_flip": None,
-         "device_lost": 0, "blocks": []}
+         "device_lost": 0, "blocks": [],
+         "vb_source": None, "vb_exact": False, "vb_n": None,
+         "vb_ge3": None, "vb_ge4": None, "vb_window": None}
     if not d["present"]:
         return d
     # md5 déployé
@@ -222,6 +287,31 @@ def leg_findings(root, leg):
     ctr = [(t, c) for t, c in s["counters"] if lo <= t <= hi]
     if len(ctr) >= 2 and total_flips:
         d["draws_per_flip"] = round((ctr[-1][1] - ctr[0][1]) / total_flips, 1)
+    # --- vb par image (fenêtre de la manche) : log > GVBS1 > gap estimé
+    d["vb_window"] = [round(lo, 3), round(hi, 3)]
+    fb_rows = [(t, vb) for (t, _f, vb) in sorted(s.get("fb_vb", []))
+               if lo <= t <= hi]
+    fpath = os.path.join(legdir, "frames.bin")
+    frec, fpaired = ([], False)
+    if os.path.isfile(fpath):
+        frec, fpaired = parse_frames_vb(fpath)
+    vb_rows = None
+    if fb_rows:
+        vb_rows, d["vb_source"], d["vb_exact"] = fb_rows, "log", True
+    elif fpaired and frec:
+        r = [(t, nb) for (t, _g, nb) in frec
+             if nb is not None and lo <= t <= hi]
+        if r:
+            vb_rows, d["vb_source"], d["vb_exact"] = r, "gvbs", True
+    if vb_rows is None and frec:
+        r = [(t, int(round(g / VB_MS60))) for (t, g, _nb) in frec
+             if lo <= t <= hi]
+        if r:
+            vb_rows, d["vb_source"], d["vb_exact"] = r, "gap", False
+    if vb_rows:
+        d["vb_n"] = len(vb_rows)
+        d["vb_ge3"] = sum(1 for _t, vb in vb_rows if vb >= 3)
+        d["vb_ge4"] = sum(1 for _t, vb in vb_rows if vb >= 4)
     return d
 
 
@@ -352,6 +442,111 @@ def fmt(v, nd=2):
     return NA if v is None else ("%%.%df" % nd) % float(v)
 
 
+# --- lignes vb standard (docs/perf/VERDICT-VB.md) -------------------------
+
+def _wilson(k, n, z=Z95):
+    if not n:
+        return None
+    p = k / n
+    denom = 1.0 + z * z / n
+    centre = (p + z * z / (2.0 * n)) / denom
+    half = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n)) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def _newcombe(k_a, n_a, k_b, n_b, z=Z95):
+    if not n_a or not n_b:
+        return None
+    pa, pb = k_a / n_a, k_b / n_b
+    wa, wb = _wilson(k_a, n_a, z), _wilson(k_b, n_b, z)
+    d = pb - pa
+    lo = d - math.sqrt((pb - wb[0]) ** 2 + (wa[1] - pa) ** 2)
+    hi = d + math.sqrt((wb[1] - pb) ** 2 + (pa - wa[0]) ** 2)
+    return (d, lo, hi)
+
+
+def _rnd4(v):
+    return None if v is None else round(float(v), 4)
+
+
+def vb_pool_leg(legs, names):
+    used = [legs[n] for n in names if legs.get(n) and legs[n].get("vb_n")]
+    if not used:
+        return {"n": 0, "ge3": 0, "ge4": 0, "srcs": [], "exact": False,
+                "source_id": None, "legs_used": []}
+    srcs = [d["vb_source"] for d in used]
+    exacts = [bool(d["vb_exact"]) for d in used]
+    sid = srcs[0] if len(set(srcs)) == 1 else (
+        "mixte-exact" if all(exacts) else "mixte")
+    return {"n": sum(d["vb_n"] for d in used),
+            "ge3": sum(d["vb_ge3"] for d in used),
+            "ge4": sum(d["vb_ge4"] for d in used),
+            "srcs": srcs, "exact": all(exacts), "source_id": sid,
+            "legs_used": [d["leg"] for d in used]}
+
+
+def vb_compare_pools(pa, pb):
+    if not pa["n"] or not pb["n"]:
+        return False, "bras sans vb exploitable", None, None
+    if not ((pa["exact"] and pb["exact"]) or pa["source_id"] == pb["source_id"]):
+        return False, ("sources incomparables (%s vs %s) — Δ refusé"
+                       % (pa["source_id"], pb["source_id"])), None, None
+    if pa["n"] < MIN_POOL_VB or pb["n"] < MIN_POOL_VB:
+        return True, ("effectif poolé insuffisant (%d vs %d < %d/bras)"
+                      % (pa["n"], pb["n"], MIN_POOL_VB)), None, None
+
+    def blk(ka, kb):
+        d, lo, hi = _newcombe(ka, pa["n"], kb, pb["n"])
+        return {"delta_pct": _rnd4(100.0 * d),
+                "ic95_pct": [_rnd4(100.0 * lo), _rnd4(100.0 * hi)]}
+
+    return True, "", blk(pa["ge3"], pb["ge3"]), blk(pa["ge4"], pb["ge4"])
+
+
+def _vpct(k, n):
+    return NA if not n else "%.1f%% (%d/%d)" % (100.0 * k / n, k, n)
+
+
+def _vdiff_txt(diff):
+    if diff is None:
+        return " — Δ refusé (sources incomparables/n)"
+    lo, hi = diff["ic95_pct"]
+    return " — Δ=%s pts IC95 [%s ; %s]" % (fmt(diff["delta_pct"], 1), fmt(lo, 1), fmt(hi, 1))
+
+
+def vb_head_lines_abba(legs):
+    """3 lignes vb standard depuis les legs A1/B1/B2/A2 ; (None, None) si aucun vb."""
+    pa = vb_pool_leg(legs, ("A1", "A2"))
+    pb = vb_pool_leg(legs, ("B1", "B2"))
+    if not pa["n"] and not pb["n"]:
+        return None, None
+    wins = [legs[n].get("vb_window") for n in LEGS if legs.get(n) and legs[n].get("vb_n")]
+    wtxt = ("fenêtre marche [%s..%s] (par manche)" % (fmt(wins[0][0], 2), fmt(wins[0][1], 2))
+            if wins and wins[0] else "fenêtre marche (par manche)")
+    sa = "source=%s" % (pa["source_id"] or "n/a") if pa["exact"] else "source=estimée"
+    sb = "source=%s" % (pb["source_id"] or "n/a") if pb["exact"] else "source=estimée"
+    _c, raison, d3, d4 = vb_compare_pools(pa, pb)
+    l1 = ("vb : ≥3 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+          % (_vpct(pa["ge3"], pa["n"]), _vpct(pb["ge3"], pb["n"]),
+             _vdiff_txt(d3), sa, sb, wtxt, pa["n"], pb["n"]))
+    l2 = ("vb : ≥4 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+          % (_vpct(pa["ge4"], pa["n"]), _vpct(pb["ge4"], pb["n"]),
+             _vdiff_txt(d4), sa, sb, wtxt, pa["n"], pb["n"]))
+    if d3 is None:
+        verdict = "indéterminée"
+        l3 = "verdict : indéterminée — Δ refusé : %s" % raison if raison else "verdict : indéterminée"
+    else:
+        lo, hi = d3["ic95_pct"]
+        verdict = "amélioration" if hi < 0 else ("dégradation" if lo > 0 else "neutre")
+        l3 = "verdict : %s" % verdict
+    l3 += (" — objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté "
+           "comme objectif atteint")
+    detail = {"A": pa, "B": pb, "comparable": _c, "raison": raison or None,
+              "diff_ge3": d3, "diff_ge4": d4, "verdict_vb": verdict,
+              "window": wtxt}
+    return [l1, l2, l3], detail
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Rapport ABBA une page (lecture seule, tolérant).")
@@ -423,8 +618,11 @@ def main(argv=None):
                            % (fmt(delta_fps_pct), "[%.2f, %.2f]" % tuple(ic_fps)
                               if ic_fps else NA))
 
+    vb_head, vb_detail = vb_head_lines_abba(legs)
+
     result = {
         "root": os.path.basename(os.path.abspath(root)), "legs": legs,
+        "vb_lines": vb_head, "vb": vb_detail,
         "aggregation": {"A_fps": agg_a_fps, "B_fps": agg_b_fps,
                         "A_ge50_pct": agg_a_ge50, "B_ge50_pct": agg_b_ge50,
                         "delta_fps_pct": delta_fps_pct, "delta_ge50_pct_rel": ge50_rel,
@@ -448,18 +646,26 @@ def main(argv=None):
         return c
 
     lines = ["# Rapport ABBA — `%s`" % result["root"], ""]
+    if vb_head:
+        lines.extend(vb_head)
+        lines.append("")
     lines.append("| Manche | build-id | md5 | flips | fps | ≥50 ms (n, %) | "
-                 "≥100 ms | worst (ms) | vblanks/flip | % 3 vb | draws/flip* |")
-    lines.append("|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|")
+                 "≥100 ms | worst (ms) | vblanks/flip | % 3 vb | % ≥3 vb | % ≥4 vb | draws/flip* |")
+    lines.append("|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|")
     for leg in LEGS:
         d = legs[leg]
-        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        def _vbcell(key):
+            if d.get("vb_n") and d.get(key) is not None:
+                return "%.1f%% (%d/%d)" % (100.0 * d[key] / d["vb_n"], d[key], d["vb_n"])
+            return NA
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             leg, d["build_id"] or NA,
             (d["md5"][:8] if d["md5"] else NA), d["flips"] if d["flips"] is not None else NA,
             fmt(d["fps"]), ge50s(leg),
             d["ge100"] if d["ge100"] is not None else NA,
             fmt(d["worst_ms"], 1), fmt(d["vblanks_per_flip"], 2),
-            fmt(d["pct_3vb"], 1), fmt(d["draws_per_flip"], 0)))
+            fmt(d["pct_3vb"], 1), _vbcell("vb_ge3"), _vbcell("vb_ge4"),
+            fmt(d["draws_per_flip"], 0)))
     lines.append("")
     lines.append("- A=(A1+A2)/2 fps **%s**, %%≥50 **%s** ; B=(B1+B2)/2 fps **%s**, %%≥50 **%s**"
                  % (fmt(agg_a_fps), fmt(agg_a_ge50), fmt(agg_b_fps), fmt(agg_b_ge50)))

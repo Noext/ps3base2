@@ -31,8 +31,16 @@ exploitable : span complet, signalé. La source `csv` ignore la fenêtre
 
 Statistiques (stdlib uniquement) :
   - fractions 2 vb / 3 vb / ≥4 vb / ≥3 vb avec IC95 de Wilson (z=1,959964) ;
-  - comparaison A/B sur la fraction ≥3 vb : différence B−A, IC95 de Newcombe
-    (score hybride) et test z à deux proportions (SE poolée, p bilatéral).
+  - comparaison A/B sur les fractions ≥3 vb et ≥4 vb : différence B−A, IC95
+    de Newcombe (score hybride) et test z à deux proportions (SE poolée,
+    p bilatéral, sur ≥3 vb).
+  - En tête de sortie (--json : champ `vb_lines`), trois lignes standard
+    (docs/perf/VERDICT-VB.md) : `% ≥3 vb` puis `% ≥4 vb` par bras (k/n,
+    fenêtre), Δ B−A en points avec IC95 de Newcombe, puis le verdict vb
+    (objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté comme
+    objectif atteint). Δ refusé si les sources diffèrent entre bras ;
+    la source est étiquetée sur la ligne (`source=estimée` si non exacte).
+    `--markdown` ajoute un tableau seuils A/B.
   - Verdict : `amélioration` si l'IC95 Newcombe de Δ(≥3 vb) est < 0,
     `dégradation` s'il est > 0, `neutre` s'il contient 0 — le seuil est
     l'exclusion de 0 par l'IC95, calculé des effectifs et de p̂ (à
@@ -526,10 +534,26 @@ def comparable(pool_a, pool_b):
                    % (pool_a["source_id"], pool_b["source_id"]))
 
 
+def _diff_block(pool_a, pool_b, key):
+    """Delta Newcombe (B−A, points) d'une fraction + IC95 ; None si n nul."""
+    ga, gb = pool_a["dist"][key], pool_b["dist"][key]
+    if not ga["n"] or not gb["n"]:
+        return None
+    d, lo, hi = newcombe_diff(ga["k"], ga["n"], gb["k"], gb["n"])
+    return {"delta_pct": rnd(100.0 * d),
+            "ic95_pct": [rnd(100.0 * lo), rnd(100.0 * hi)],
+            "seuil_pts": rnd(100.0 * min(abs(lo), abs(hi))) if lo * hi > 0
+             else 0.0}
+
+
 def compare_arms(pool_a, pool_b):
-    """Test A/B sur ≥3 vb : Δ Newcombe + z. Verdict par exclusion de 0."""
-    out = {"comparable": False, "raison": None, "diff": None, "z": None,
-           "p_value": None, "verdict": "indéterminée"}
+    """Test A/B sur ≥3 vb (verdict) et ≥4 vb : Δ Newcombe + z (≥3 vb).
+
+    Verdict par exclusion de 0 de l'IC95 de Δ(≥3 vb). Δ refusé si les
+    sources des bras diffèrent (exact vs estimé, ids hors classe exacte).
+    """
+    out = {"comparable": False, "raison": None, "diff": None, "diff_ge4": None,
+           "z": None, "p_value": None, "verdict": "indéterminée"}
     ok, raison = comparable(pool_a, pool_b)
     if not ok:
         out["raison"] = raison
@@ -540,13 +564,11 @@ def compare_arms(pool_a, pool_b):
         out["raison"] = ("effectif poolé insuffisant (%d vs %d < %d/bras)"
                          % (ga["n"], gb["n"], MIN_POOL))
         return out
-    diff = newcombe_diff(ga["k"], ga["n"], gb["k"], gb["n"])
+    diff = _diff_block(pool_a, pool_b, "ge3vb")
     zt = two_prop_z(ga["k"], ga["n"], gb["k"], gb["n"])
-    d, lo, hi = diff
-    out["diff"] = {"delta_pct": rnd(100.0 * d),
-                   "ic95_pct": [rnd(100.0 * lo), rnd(100.0 * hi)],
-                   "seuil_pts": rnd(100.0 * min(abs(lo), abs(hi))) if lo * hi > 0
-                    else 0.0}
+    _d, lo, hi = newcombe_diff(ga["k"], ga["n"], gb["k"], gb["n"])
+    out["diff"] = diff
+    out["diff_ge4"] = _diff_block(pool_a, pool_b, "ge4vb")
     if zt:
         out["z"], out["p_value"] = rnd(zt[0]), rnd(zt[1], 6)
     if hi < 0:
@@ -559,6 +581,100 @@ def compare_arms(pool_a, pool_b):
 
 
 # --------------------------------------------------------------------- rendu
+
+def src_tag(pool, leg=None):
+    """Étiquette de source d'un bras poolé (ou d'une manche si pool absent)."""
+    if pool is not None and pool.get("dist") is not None:
+        if not pool["exact"]:
+            return "source=estimée"
+        return "source=%s" % (pool["source_id"] or "exacte")
+    if leg is not None and leg.get("dist") is not None:
+        return "source=estimée" if not leg["exact"] else "source=%s" % (leg["source"] or "exacte")
+    return "source=n/a"
+
+
+def win_txt(legs, pools, window_kind):
+    """Fenêtre affichée (1re manche du bras ayant une fenêtre) ; sinon span."""
+    for leg in legs.values():
+        w = leg.get("window")
+        if w:
+            return "fenêtre %s [%s..%s]" % (w["kind"], fmt(w["lo"], 2), fmt(w["hi"], 2))
+    if window_kind == "all":
+        return "span complet"
+    return "span complet (fenêtre %s indéterminée)" % window_kind
+
+
+def _pct1(fr):
+    return NA if fr is None or fr["pct"] is None else "%.1f%% (%d/%d)" % (fr["pct"], fr["k"], fr["n"])
+
+
+def _delta_txt(diff):
+    if diff is None:
+        return " — Δ refusé (sources incomparables/n)"
+    lo, hi = diff["ic95_pct"]
+    return " — Δ=%s pts IC95 [%s ; %s]" % (fmt(diff["delta_pct"], 1), fmt(lo, 1), fmt(hi, 1))
+
+
+def vb_head_lines(legs, pools, comp, window_kind):
+    """3 lignes standard (docs/perf/VERDICT-VB.md) : ≥3 vb, ≥4 vb, verdict."""
+    wtxt = win_txt(legs, pools, window_kind)
+    pa, pb = pools.get("A"), pools.get("B")
+    da = pa["dist"] if pa and pa["dist"] else None
+    db = pb["dist"] if pb and pb["dist"] else None
+    lines = []
+    if da is None and db is None:
+        # manche unique : chiffres du bras disponible, sans Δ
+        leg = next((legs[n] for n in legs if legs[n].get("dist")), None)
+        if leg is None:
+            return ["vb : ≥3 vb A=n/a vs B=n/a — Δ=refusé (source=n/a) ; %s, n=0" % wtxt,
+                    "vb : ≥4 vb A=n/a vs B=n/a — Δ=refusé (source=n/a) ; %s, n=0" % wtxt,
+                    "verdict : indéterminée — aucun vb exploitable (objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté comme objectif atteint)"]
+        dist, tag = leg["dist"], src_tag(None, leg)
+        lines.append("vb : ≥3 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d"
+                     % (tag, _pct1(dist["ge3vb"]), wtxt, dist["n"]))
+        lines.append("vb : ≥4 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d"
+                     % (tag, _pct1(dist["ge4vb"]), wtxt, dist["n"]))
+        lines.append("verdict : indéterminée (bras unique, pas de comparaison) — objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté comme objectif atteint")
+        return lines
+    diff3 = comp["diff"] if comp and comp.get("diff") else None
+    diff4 = comp["diff_ge4"] if comp and comp.get("diff_ge4") else None
+    ga3 = da["ge3vb"] if da else None
+    gb3 = db["ge3vb"] if db else None
+    ga4 = da["ge4vb"] if da else None
+    gb4 = db["ge4vb"] if db else None
+    na = ga3["n"] if ga3 else 0
+    nb = gb3["n"] if gb3 else 0
+    lines.append("vb : ≥3 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+                 % (_pct1(ga3), _pct1(gb3), _delta_txt(diff3),
+                    src_tag(pa), src_tag(pb), wtxt, na, nb))
+    lines.append("vb : ≥4 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+                 % (_pct1(ga4), _pct1(gb4), _delta_txt(diff4),
+                    src_tag(pa), src_tag(pb), wtxt, na, nb))
+    verdict_txt = (comp or {}).get("verdict", "indéterminée")
+    if comp and comp.get("diff") is None and comp.get("raison"):
+        extra = " — Δ refusé : %s" % comp["raison"]
+    else:
+        extra = ""
+    lines.append("verdict : %s%s — objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, "
+                 "jamais présenté comme objectif atteint" % (verdict_txt, extra))
+    return lines
+
+
+def markdown_table(pools, window_kind):
+    """Tableau markdown des seuils ≥3 vb / ≥4 vb par bras."""
+    pa, pb = pools.get("A"), pools.get("B")
+    da = pa["dist"] if pa and pa["dist"] else None
+    db = pb["dist"] if pb and pb["dist"] else None
+    def cell(fr):
+        return NA if fr is None or fr["pct"] is None else "%.1f%% (%d/%d)" % (fr["pct"], fr["k"], fr["n"])
+    lines = ["| seuil | A | B | source A | source B | fenêtre |",
+             "|---|---|---|---|---|---|"]
+    for label, key in (("≥3 vb", "ge3vb"), ("≥4 vb", "ge4vb")):
+        lines.append("| %s | %s | %s | %s | %s | %s |"
+                     % (label, cell(da[key] if da else None), cell(db[key] if db else None),
+                        src_tag(pa), src_tag(pb), window_kind))
+    return "\n".join(lines)
+
 
 def fmt_frac(fr):
     if fr is None or fr["pct"] is None:
@@ -616,8 +732,9 @@ def leg_lines(d):
     return lines
 
 
-def render_text(legs, pools, comp, expected):
+def render_text(legs, pools, comp, expected, window_kind="marche"):
     lines = ["xbox-vb-dist — distribution des vblanks/image"]
+    lines.extend(vb_head_lines(legs, pools, comp, window_kind))
     for nm in expected:
         lines.extend(leg_lines(legs[nm]))
     for arm in ("A", "B"):
@@ -640,6 +757,7 @@ def render_text(legs, pools, comp, expected):
                             fmt(dd["ic95_pct"][1], 1), fmt(comp["z"]), 
                             fmt(comp["p_value"], 4), fmt(dd["seuil_pts"], 1)))
         elif comp["raison"]:
+            lines.append("Δ≥4 vb (B−A) : refusé — %s" % comp["raison"])
             lines.append("comparaison A/B : %s" % comp["raison"])
         lines.append("verdict : %s" % comp["verdict"])
     return "\n".join(lines)
@@ -686,6 +804,8 @@ def main(argv=None):
     ap.add_argument("--source", choices=("auto", "gvbs", "log", "gap", "csv"),
                     default="auto", help="source des vb (défaut auto)")
     ap.add_argument("--json", action="store_true", help="sortie JSON")
+    ap.add_argument("--markdown", action="store_true",
+                    help="ajouter un tableau markdown des seuils ≥3 vb/≥4 vb")
     args = ap.parse_args(argv)
 
     if not args.paths:
@@ -733,6 +853,7 @@ def main(argv=None):
         payload = {"tool": "xbox-vb-dist", "mode": mode,
                    "window_kind": args.window, "source_want": args.source,
                    "verdict": verdict_txt,
+                   "vb_lines": vb_head_lines(legs, pools, comp, args.window),
                    "legs": {n: leg_json(legs[n]) for n in expected},
                    "bras": {a: {"source_id": pools[a]["source_id"],
                                 "exact": pools[a]["exact"],
@@ -742,7 +863,9 @@ def main(argv=None):
                    "comparaison": comp}
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        print(render_text(legs, pools, comp, expected))
+        print(render_text(legs, pools, comp, expected, args.window))
+        if args.markdown and pools:
+            print("\n" + markdown_table(pools, args.window))
     return code
 
 

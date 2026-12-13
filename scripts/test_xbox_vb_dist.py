@@ -275,6 +275,27 @@ def main():
             ok = False
         check("csv seul -> source=csv estimé, 2vb=70 %", ok, out)
 
+        # --- Format standard en tête : ≥3 vb, ≥4 vb, verdict (VERDICT-VB.md)
+        rc, out = run_tool([root])
+        lines = out.splitlines()
+        ok_head = (len(lines) >= 4 and lines[1].startswith("vb : ≥3 vb")
+                   and lines[2].startswith("vb : ≥4 vb")
+                   and lines[3].startswith("verdict :")
+                   and "objectif final ≥3 vb ≈ 0" in lines[3]
+                   and "jamais présenté comme objectif atteint" in lines[3])
+        check("tête standard 3 lignes (≥3 vb / ≥4 vb / verdict)", ok_head, out)
+        rc, out = run_tool([root, "--json"])
+        try:
+            doc = json.loads(out)
+            ok_json = (len(doc["vb_lines"]) == 3
+                       and doc["comparaison"]["diff_ge4"] is not None)
+        except Exception:
+            ok_json = False
+        check("--json vb_lines (3 lignes) + diff_ge4", ok_json, out)
+        rc, out = run_tool([root4])
+        check("sources différentes -> Δ refusé sur les lignes vb",
+              "Δ refusé" in out and "source=" in out, out)
+
         # --- Usage / manche absente
         rc, out = run_tool([])
         check("aucun argument -> exit 1", rc == 1, out)
