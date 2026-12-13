@@ -302,8 +302,8 @@ réfutés, pas les spikes mesurés.
 
 `pollless`, `pollonce`, `putspin`, `statememo`, `bindlayout`,
 `clearless`, `ringbatch`, `submitbatch2`, `unifone`, `constmemo`,
-`bindmemo`, `pipememo`, `finishgate` (hors `finishgate-fix` instrumenté,
-ordre 2), `fifospin`, `vslots2`, `texmemo2`,
+`bindmemo`, `pipememo`, `finishgate` (**rejetée**, `FINISHGATE-REJECTED.md`),
+`fifospin`, `vslots2`, `texmemo2`,
 `guestprio`, `procprio`, `fifoaffinity`, `interleave`, `vtxoffload`,
 `chunk*` (chunk0, chunk800 rejeté, chunk1600, chunkbudget, chunks).
 
@@ -322,8 +322,9 @@ Motifs consignés (une ligne chacun, preuves existantes) :
   exigeait P2 avant fps — hors objectif spikes.
 - `pipememo` : doublon du cache pipelines déjà en base (`PIPE` 10c907f1 :
   fold 64b + mémo 2 entrées) ; le coût est la création, pas la recherche.
-- `finishgate`, `fifospin` : verrous/spin de frontière, famille 2 non
-  identifiée — interdits avant B1–B3.
+- `finishgate` : **rejetée** (Δgap +4,06 ms, spikes +81 % à équité
+  comparable) ; `fifospin` : verrou/spin de frontière, famille 2 non
+  identifiée — interdit avant B1–B3.
 - `guestprio`, `procprio`, `fifoaffinity` : famine hôte non prouvée
   (`CPU-FAMINE` : threads PPU en attente, pas le chemin) ; masqueraient la
   cause B au lieu de la mesurer.
@@ -346,8 +347,12 @@ par B1–B3 ci-dessus).
    −1,83 ms/image, IC excluant 0) puis **`precreate-walk-0030`** (~30/41
    paires) — warmcache, `PIPECACHE-MISSES.md` + `PIPECACHE-PERSISTENCE.md`.
    `precreate-probe`/`asyncpipe` : seulement en appoint si rejet.
-2. **`finishgate-fix` instrumenté** (`waits50`, `wait_ms_max`) — ancien gel
-   levé par l'instrumentation ; sans compteurs, ne pas lancer.
+2. ~~`finishgate-fix`~~ **REJETÉE** (`FINISHGATE-REJECTED.md`, session
+   01:35–01:42 BA équité `comparable` : Δgap **+4,06 ms/image** IC95
+   [3,05 ; 5,02], spikes/min 77,9→141,3, p99 66,85→69,65 ms ; compteurs
+   `finishgate-mech` absents de la DLL `988f1ec2`). Retirée de la pile ;
+   variante « `Finish` tous les N chunks » = étude seule, avec sonde
+   buckets vérifiée dans le binaire avant toute session.
 3. **`gridanchor`/`timeres`** (dérive de grille vblank ; `timeres-2345`,
    compteur `wake_err_us`).
 4. **`vblanksync`** pour nommer la cause de la famille 2 (sonde GVBS1 ≤10 min).
@@ -355,9 +360,16 @@ par B1–B3 ci-dessus).
    écartés (`WTEX-CORRELATION.md`) ; `texbudget-2145` gelée hors preuve `evict`.
 
 Retirés de l'ordre actif : tout réfuté (uploads, GC/alloc/I/O, chunk — voir
-`SPIKE-FAMILIES-ALL.md` §Réfutations) ou gelé (section GELÉ). Re-mesure A de
+`SPIKE-FAMILIES-ALL.md` §Réfutations), gelé (section GELÉ) ou rejeté
+(`finishgate-fix-0038`). Re-mesure A de
 référence ; adoption candidate par candidate sur le verdict nuit. Aucun
 empilement avant verdict propre par levier.
+
+**Pile restante (image identique)** : `pipecache` + coût CPU par draw.
+`DRAWS-MODEL` : insuffisant pour 100 % ≤33,4 ms (a≈16 ms, σ≈12,5 ms,
+xmax≈700 draws vs médiane 966–1071 ; b÷2 ne suffit pas). Retirer des
+draws (culling/LOD/fréquence) changerait le rendu : **étude seule sans
+accord de Maxime** (`STRATEGY-DRAWS.md`), jamais un réglage runtime.
 
 ## À l'exécution (rappels)
 
@@ -377,3 +389,6 @@ empilement avant verdict propre par levier.
   dans l'en-tête du script) et ne pas relancer.
 - Aucun fichier >50 Mo dans `/tmp`, aucun serveur HTTP : tout passe en flux
   (`smbclient`/`curl` du script).
+- **Fidélité (superviseur)** : on optimise le runtime, jamais le rendu —
+  image identique exigée. Toute piste qui retire des draws (LOD, culling,
+  fréquence réduite) est **étude seule** sans accord de Maxime.
