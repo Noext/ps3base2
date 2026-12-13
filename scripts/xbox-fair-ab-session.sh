@@ -119,7 +119,7 @@
 #   EXPECT_A_ID=unversioned (défaut = bras A ; requis si override, ex.
 #       frames-hist-2155)  EXPECT_B_ID= (vide = tout sauf bras A ;
 #       à fixer dès le build scellé, ex. precreate-XXXX, sinon refus si = A)
-#   ORDER=ABBA|ABA|AB|BA  NAV_SECONDS=120 (plafond nav par manche)
+#   ORDER=ABBA|ABA|AB|BA  NAV_SECONDS=120 (plafond nav par manche ; +NAV_STEP_SLEEP=12)
 #                BUDGET= (défaut : selon ORDER ; ABBA = 960 s = 16 min,
 #                une seule session, réserve ~240 s/manche restante)
 #   WALK_SCHED_FIXE=1 : caméra fixe, AUCUNE entrée de marche (complément
@@ -261,6 +261,7 @@ AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
 WALK_SCHED="${WALK_SCHED:-ly-@0.20:62}"   # trajet par défaut (mêmes entrées, mêmes timings)
 WALK_SCHED_FIXE="${WALK_SCHED_FIXE:-0}"    # 1 = caméra fixe, aucune entrée de marche (complément)
 NAV_SECONDS="${NAV_SECONDS:-120}"          # plafond nav/manche (mesuré 91–104 s)
+NAV_STEP_SLEEP="${NAV_STEP_SLEEP:-12}"       # pause par étape nav (test : 0)
 # Mode fixe (WALK_SCHED_FIXE=1) : caméra fixe, AUCUNE entrée de marche :
 # le vpad.txt déposé en manche de mesure est VIDE (aucune entrée du
 # tout), complément du trajet ly-@0.20:62 pour isoler la charge. Sans
@@ -625,6 +626,8 @@ if [ "$DRY_RUN" = 1 ]; then
         first)  echo "               PURGE prouvée avant la PREMIÈRE manche ($PURGE_FIRST_LABEL) seule (--purge-first-only), puis PURGE SAUTEE (amorce→mesure : manche 1 froide mesurée, suivantes chaudes à cache conservé) ; verdict refuse tout melange froid/chaud," ;;
     esac
     echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
+    echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
+    echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
         echo "  SONDE frames-hist (--probe frames-hist) : sentinelle LocalState\\sessionframes (vide) +"
         echo "      env.txt GOWA_FRAMES_HIST=1 déposés et relus AVANT lancement (même mécanisme que fps_overlay) ;"
@@ -1351,6 +1354,7 @@ run_round() {
         "$PURGE_MODE" \
         "$([ "$label" = "$PURGE_FIRST_LABEL" ] && echo 1 || echo 0)" \
         "$([ "$purge_this" = 1 ] && echo 1 || echo 0)" > "$rdir/purge-state.txt"
+    NAV_RESTART_MD5=""
     if [ "$purge_this" = 1 ]; then
         purge_cache "$rdir"
     else
@@ -1382,6 +1386,7 @@ run_round() {
     [ "$verified" = 1 ] || die "md5 manche $label non vérifié sur le partage"
     say "DLL manche $label vérifiée sur le partage: md5=$SHARE_MD5 size=${SHARE_SIZE:-?}"
     printf '%s\n' "$SHARE_MD5" > "$rdir/share-md5.txt"
+    NAV_RESTART_MD5="$SHARE_MD5"   # relecture attendue au nav retry 2 (restart)
 
     # fps_overlay + vpad, prouvés par relecture (aucune sentinelle de sonde)
     printf '3' > "$rdir/fps_overlay"
@@ -1420,9 +1425,41 @@ run_round() {
     [ -n "${APP_PID:-}" ] || die "aucun Grove.exe après le lancement manche $label"
     say "en cours manche $label pid=$APP_PID"
 
-    # nav jusqu'au monde : draws > 1 000 000 ET flips > 2 000, build-id vérifié
+    # nav jusqu'au monde : draws > 1 000 000 ET flips > 2 000, build-id vérifié.
+    # Robustesse (NAV-ROBUST.md) : 3 étapes draws/flips FIGÉES sur deux lectures
+    # non vides (app restée au menu / dialogue attendant un cross) =>
+    #   nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8), boucle relancée ;
+    #   nav retry 2: restart app (stop+launch, md5 partage + build-id revérifiés),
+    #   boucle relancée depuis l'étape 1 ; deadline NAV_SECONDS réarmée par tentative,
+    #   garde-budget de manche inchangée. Échec persistant => ABORT monde non atteint.
     local nav_deadline=$(( $(date +%s) + NAV_SECONDS )) WORLD=no step=0 S D F seen_id=""
-    while [ "$(date +%s)" -lt "$nav_deadline" ]; do
+    local _prevD="" _prevF="" _seenDF=0 _stall=0
+    # arme la détection : les deux compteurs sont présents/non vides
+    _navn() { # $1=D $2=F : imprimer 1 si non vides, numériques et présents
+        case "${1:-}" in ''|*[!0-9]*) echo 0 ;; *) case "${2:-}" in ''|*[!0-9]*) echo 0 ;; *) echo 1 ;; esac ;; esac
+    }
+    # une tentative = dépôt vpad + lecture log + vérifs build-id ; WORLD=yes si monde.
+    # $1=label $2=expect $3=schedule $4=numéro d'étape (pour le vpad) ; lit/pose D F seen_id.
+    _nav_one() {
+        local _lab="$1" _exp="$2" _sched="$3" _n="$4" code
+        printf '%s\n#n%s' "$_sched" "$_n" > "$rdir/vpad.txt"
+        code=$(put_file "$rdir/vpad.txt" vpad.txt '%5CLocalState')
+        say "nav $_lab $_n vpad http=$code schedule=$_sched"
+        sleep "$NAV_STEP_SLEEP"; get_file ps3base.log "$rdir/nav.log"
+        seen_id=$(build_id_of "$rdir/nav.log")
+        if [ -n "$seen_id" ] && ! check_build_id "$_lab" "$_exp" "$seen_id"; then
+            die "build-id manche $_lab = '$seen_id' != attendu '${_exp:-TOUT-SAUF-UNVERSIONED}' — mauvaise DLL déployée, manche invalide"
+        fi
+        D=$(max_counter "$rdir/nav.log" 'counters: draws [0-9]+')
+        F=$(max_counter "$rdir/nav.log" 'rsx: flip [0-9]+')
+        say "nav $_lab $_n draws=${D:-?} flips=${F:-?} build_id=${seen_id:-?}"
+        if [ -n "${D:-}" ] && [ -n "${F:-}" ] && [ "$D" -gt 1000000 ] 2>/dev/null && [ "$F" -gt 2000 ] 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    }
+    # tentative 0 : séquence historique (étapes 1..4 puis cross@1 répété)
+    while [ "$(date +%s)" -lt "$nav_deadline" ] && [ "$WORLD" != yes ]; do
         [ "$(budget_left)" -lt "$reserve" ] && die "budget insuffisant pour finir la manche $label (reste $(budget_left)s, réserve ${reserve}s)"
         step=$(( step + 1 ))
         case $step in
@@ -1432,22 +1469,110 @@ run_round() {
             4) S='cross@1:0.8,cross@4:0.8,cross@7:0.8,cross@10:0.8' ;;
             *) S='cross@1:0.8' ;;
         esac
-        printf '%s\n#n%d' "$S" "$step" > "$rdir/vpad.txt"
-        code=$(put_file "$rdir/vpad.txt" vpad.txt '%5CLocalState')
-        say "nav $label $step vpad http=$code schedule=$S"
-        sleep 12; get_file ps3base.log "$rdir/nav.log"
-        seen_id=$(build_id_of "$rdir/nav.log")
-        if [ -n "$seen_id" ] && ! check_build_id "$label" "$expect" "$seen_id"; then
-            die "build-id manche $label = '$seen_id' != attendu '${expect:-TOUT-SAUF-UNVERSIONED}' — mauvaise DLL déployée, manche invalide"
+        if _nav_one "$label" "$expect" "$S" "$step"; then WORLD=yes; break; fi
+        # stagnation : 3 lectures (D,F présents) identiques à la précédente
+        if [ "$(_navn "${D:-}" "${F:-}")" = 1 ]; then
+            if [ "$_seenDF" = 1 ] && [ "${D:-}" = "$_prevD" ] && [ "${F:-}" = "$_prevF" ]; then
+                _stall=$(( _stall + 1 ))
+            else
+                _stall=1
+            fi
+            _prevD="${D:-}"; _prevF="${F:-}"; _seenDF=1
+        else
+            _stall=0
         fi
-        D=$(max_counter "$rdir/nav.log" 'counters: draws [0-9]+')
-        F=$(max_counter "$rdir/nav.log" 'rsx: flip [0-9]+')
-        say "nav $label $step draws=${D:-?} flips=${F:-?} build_id=${seen_id:-?}"
-        if [ -n "${D:-}" ] && [ -n "${F:-}" ] && [ "$D" -gt 1000000 ] 2>/dev/null && [ "$F" -gt 2000 ] 2>/dev/null; then
-            WORLD="yes"; break
-        fi
+        if [ "$_stall" -ge 3 ]; then break; fi
         [ -z "$(ours_pid)" ] && { say "l'app s'est arrêtée pendant la nav $label"; break; }
     done
+    # tentative 1 : séquence de déblocage (2 cross espacés de 0,8 s, puis start), boucle relancée
+    if [ "$WORLD" != yes ] && [ -n "$(ours_pid)" ]; then
+        say "nav retry 1: extra cross (manche $label, draws=${D:-?} flips=${F:-?} figés)"
+        nav_deadline=$(( $(date +%s) + NAV_SECONDS )); step=0; _prevD=""; _prevF=""; _seenDF=0; _stall=0
+        while [ "$(date +%s)" -lt "$nav_deadline" ] && [ "$WORLD" != yes ]; do
+            [ "$(budget_left)" -lt "$reserve" ] && die "budget insuffisant pour finir la manche $label (reste $(budget_left)s, réserve ${reserve}s)"
+            step=$(( step + 1 ))
+            if [ "$step" = 1 ]; then S='cross@1:0.8,cross@2:0.8,start@3:0.8'; else S='cross@1:0.8'; fi
+            if _nav_one "$label" "$expect" "$S" "$step"; then WORLD=yes; break; fi
+            if [ "$(_navn "${D:-}" "${F:-}")" = 1 ]; then
+                if [ "$_seenDF" = 1 ] && [ "${D:-}" = "$_prevD" ] && [ "${F:-}" = "$_prevF" ]; then
+                    _stall=$(( _stall + 1 ))
+                else
+                    _stall=1
+                fi
+                _prevD="${D:-}"; _prevF="${F:-}"; _seenDF=1
+            else
+                _stall=0
+            fi
+            if [ "$_stall" -ge 3 ]; then break; fi
+            [ -z "$(ours_pid)" ] && { say "l'app s'est arrêtée pendant la nav $label (retry 1)"; break; }
+        done
+        say "nav retry 1 terminé manche $label: monde=$WORLD (draws=${D:-?} flips=${F:-?})"
+    fi
+    # tentative 2 : redémarrage propre UNE fois (stop+launch), md5+build-id revérifiés
+    if [ "$WORLD" != yes ]; then
+        say "nav retry 2: restart app (manche $label, draws=${D:-?} flips=${F:-?} figés)"
+        case "$NAV_RESTART_MD5" in
+            ''|*[!0-9a-fA-F]*) : ;;  # md5 attendu non posé : la relecture partage ci-dessous fait foi
+            *)
+                if ! share_md5 || [ "$SHARE_MD5" != "$NAV_RESTART_MD5" ]; then
+                    die "nav retry 2 manche $label : md5 partage revérifié != attendu ($NAV_RESTART_MD5) — mauvaise DLL déployée, restart refusé"
+                else
+                    say "nav retry 2 manche $label : md5 partage revérifié ok ($SHARE_MD5)"
+                fi ;;
+        esac
+        _oldpid=$(ours_pid)
+        if [ -n "$_oldpid" ]; then
+            if ! stop_ours "$_oldpid"; then
+                say "nav retry 2 manche $label : arrêt non confirmé"
+                APP_PID=""
+            fi
+        fi
+        sleep 2
+        rows=$(grove_rows) || die "liste des processus illisible avant relance manche $label"
+        while IFS=$'\t' read -r pid pkg pstate; do
+            [ -n "${pid:-}" ] || continue
+            [ "$pkg" = "$PFN" ] || die "Grove étranger avant relance manche $label ($pid, $pkg)"
+        done <<< "$rows"
+        APPID=$(python3 -c 'import base64,sys; print(base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip("="))' "$AUMID")
+        launch=$(curl -sS -k --http1.1 -H 'Expect:' --connect-timeout 10 --max-time 40 -b "$JAR" \
+            -H "X-CSRF-Token: $TOK" -H "Cookie: CSRF-Token=$TOK" \
+            -X POST "$BASE/api/taskmanager/app?appid=$APPID" -d '' -o "$rdir/launch-retry.out" -w '%{http_code}') || launch=000
+        say "nav retry 2 manche $label launch http=$launch (aumid=$AUMID)"
+        [ "$launch" = 200 ] || die "relance manche $label refusée (nav retry 2)"
+        LAUNCHED=1
+        APP_PID=""
+        for i in $(seq 1 30); do
+            pid=$(ours_pid); [ -n "$pid" ] && { APP_PID="$pid"; break; }; sleep 2
+        done
+        [ -n "${APP_PID:-}" ] || die "aucun Grove.exe après relance manche $label (nav retry 2)"
+        say "nav retry 2 manche $label en cours pid=$APP_PID"
+        nav_deadline=$(( $(date +%s) + NAV_SECONDS )); step=0; _prevD=""; _prevF=""; _seenDF=0; _stall=0; D=""; F=""; seen_id=""
+        while [ "$(date +%s)" -lt "$nav_deadline" ] && [ "$WORLD" != yes ]; do
+            [ "$(budget_left)" -lt "$reserve" ] && die "budget insuffisant pour finir la manche $label (reste $(budget_left)s, réserve ${reserve}s)"
+            step=$(( step + 1 ))
+            case $step in
+                1) S='cross@1:0.6' ;;
+                2) S='cross@1:0.8,cross@3:0.8' ;;
+                3) S='cross@1:0.8,cross@3:0.8,cross@5:0.8' ;;
+                4) S='cross@1:0.8,cross@4:0.8,cross@7:0.8,cross@10:0.8' ;;
+                *) S='cross@1:0.8' ;;
+            esac
+            if _nav_one "$label" "$expect" "$S" "$step"; then WORLD=yes; break; fi
+            if [ "$(_navn "${D:-}" "${F:-}")" = 1 ]; then
+                if [ "$_seenDF" = 1 ] && [ "${D:-}" = "$_prevD" ] && [ "${F:-}" = "$_prevF" ]; then
+                    _stall=$(( _stall + 1 ))
+                else
+                    _stall=1
+                fi
+                _prevD="${D:-}"; _prevF="${F:-}"; _seenDF=1
+            else
+                _stall=0
+            fi
+            if [ "$_stall" -ge 3 ]; then break; fi
+            [ -z "$(ours_pid)" ] && { say "l'app s'est arrêtée pendant la nav $label (retry 2)"; break; }
+        done
+        say "nav retry 2 terminé manche $label: monde=$WORLD (draws=${D:-?} flips=${F:-?})"
+    fi
     say "monde atteint manche $label: $WORLD (draws=${D:-?} flips=${F:-?} build_id=${seen_id:-?})"
     [ "$WORLD" = "yes" ] || die "monde non atteint manche $label (draws<=1M ou flips<=2000)"
     check_build_id "$label" "$expect" "$seen_id" || die "build-id attendu jamais journalisé manche $label (vu: '${seen_id:-rien}', attendu: '${expect:-TOUT-SAUF-UNVERSIONED}') — manche invalide"
