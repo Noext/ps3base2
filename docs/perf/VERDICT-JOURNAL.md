@@ -16,7 +16,11 @@ Méthode finale (`METHOD-V3`, `REPLAY-FIXED-EQUITY` 05:33) : fenêtre 20 s `ly-@
 | `gridanchor` | attente | 13/12 02:24 BA | 42,2→38,0 % (−4,1) | 36,4→31,5 % (−4,9) | **invalide** | `k_resync` 27,8 % >10 %, GVBS1 absent ; grille précise <1 ms en régime normal, cause écartée. |
 | `fifospin` | attente | 13/12 02:36 BA | B seul 31,4 % | B seul 30,5 % | **invalide** | A abortée au menu ; B `spins=sleeps=0` ×71 : code mort sous fps-unlock, aucun A/B. |
 | `spikestack2` | pile (a/e) | 13/12 02:48 BA | B seul 44,8 % | B seul 52,0 % | **invalide** | A abortée au menu, aucun A/B ; la pile inclut `unifone` (nul) : ne relancer qu'en ABBA complet. |
-| `drawbatch` | draw | 13/12 05:00 BA | n/a | n/a | **invalide** | Abort nav ×2, monde non atteint, `merged` non prouvé : interdite jusqu'au fix (build). |
+| `drawbatch` (`drawbatch-0329`) | draw | 13/12 05:00 BA | n/a | n/a | **invalide** | Crash (manche B avortée avant le monde), `merged` non prouvé : interdite ; `drawbatch-fix-0525` à valider. |
 | `drawgroups` | sonde | 13/12 04:31 BA | n/a (sans `frames.bin`) | n/a | **invalide** | Mesure seule : v1+v2 59,6 % (7,35 ms/img projeté), distance `d_unk` 100 % non concluante ; refaire avec `drawgroups-fix`. |
+| `ringmap` (`ringmap-0455`) | record | — (non lancé) | n/a | n/a | **invalide** | Code corrompu (re-map impossible, repli invalide), non lancé : hors jeu jusqu'à `ringmap-fix`. |
+| `mirror-lite` | draw/record | — (à mesurer) | n/a | n/a | **à mesurer (attente révisée)** | Attente révisée 1–2 ms (`_STAGEU` seul probable), plus 7,7–8,5 ms (banc RADV, `EXPECTATIONS-0620`). |
+| `frustumcull` | cull | — (à mesurer) | n/a | n/a | **à mesurer (campagne pixel)** | En attente de campagne pixel ON/OFF ≥200 paires identiques avant tout verdict vb. |
+| `stageu-lite` | draw | — (en build) | n/a | n/a | **en build** | Piste ouverte sans verdict, md5/taille à compléter au dépôt. |
 
-**Encore à mesurer, dans l'ordre** (espérance solo, `SESSIONS-PLAN-0600`) : 1. `mirror-lite-hist-0452` (7,7–8,5 ms) ; 2. `ringmap-0455` (1,5–2,5 ms) ; 3. `frustumcull` (3,7–6,2 ms ; DLL à déposer, pixel ≥200 paires avant verdict vb) ; 4. `smallcull-0502` (pixel strict seul juge : arbitrage visuel) ; 5. `texmemo2-hist-0322` (~1,24 ms). Ensuite : `vslots2` (ABBA), `ringbatch-hist-0428`, `bindmemo-hist-0327`.
+**Encore à mesurer, dans l'ordre** (révision `QUEUE-0620`/`EXPECTATIONS-0620`, aucun levier gelé listé) : 1. `mirror-lite` (attente révisée 1–2 ms) ; 2. `frustumcull` (campagne pixel ≥200 paires avant verdict vb) ; 3. `drawbatch-fix-0525` (à valider après crash de `drawbatch-0329`) ; 4. `stageu-lite` (en build) ; 5. `drawgroups-fix` (mesure seule) ; 6. `ringmap-fix` (quand livré ; `ringmap-0455` corrompu non relancé).

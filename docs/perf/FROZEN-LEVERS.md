@@ -20,7 +20,7 @@
 | `smallcull` | Gelé/décision | visuel, hors périmètre sans accord |
 | `drawbatch` | Gelé/décision | crash, fix à valider |
 | `mirror-lite` | Actif | — |
-| `ringmap` | Actif | — |
+| `ringmap` | Gelé/décision | `ringmap-0455` corrompu (re-map impossible), `ringmap-fix` à livrer |
 | `frustumcull` | Actif | — |
 | `pipecache` | Actif | à confirmer deux-boots |
 | `texmemo2`/`bindmemo`/`ringbatch` | Actifs | compléments sous le seuil |
