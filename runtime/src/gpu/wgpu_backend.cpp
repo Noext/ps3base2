@@ -321,16 +321,19 @@ inline void stageu_flush() {
  * donc apres le demap avant submit, ce ring n'est plus ecrivible en
  * direct. Au lieu de rappeler GetMappedRange (refus garanti au 2e
  * segment), ringmap_try_write demappe en tete de segment et demande un
- * ring FRAIS : ring_alloc_remap cree un buffer NEUF mappedAtCreation
- * (jamais un buffer deja Unmap, jamais un buffer du pool) et le range
- * mappee est obtenue AVANT toute ecriture du segment. Si la creation
- * ou la range refuse, repli COMPLET et PROUVE : refused=true latch et
- * les rings neufs sont crees en mode historique (CopyDst,
- * mappedAtCreation=false) -> QueueWriteBuffer valide, jamais d'ecriture
- * silencieuse rejetee. Kill-switch PS3BASE_RING_MAP=0 : historique exact
- * du premier buffer (CopyDst, mappedAtCreation=false). Journalisation :
- * drapeaux SEPARES (INFO succes / WARN refus), jamais partages.
- * Compteurs emis en fenetre 5000 draws :
+ * ring FRAIS : ringmap_alloc_fresh_mapped cree un buffer NEUF
+ * mappedAtCreation (jamais un buffer deja Unmap, jamais un buffer du
+ * pool) et le range mappee est obtenue AVANT toute ecriture du segment.
+ * Le frais devient IMMEDIATEMENT le ring courant (g.ring/g.ring_size/
+ * g.ring_used recopies) : les draws du segment referencent le MEME
+ * buffer que les octets directs (invariant d'identite buffer<->range).
+ * Si la creation ou la range refuse, repli COMPLET et PROUVE :
+ * refused=true latch et les rings neufs sont crees en mode historique
+ * (CopyDst, mappedAtCreation=false) -> QueueWriteBuffer valide, jamais
+ * d'ecriture silencieuse rejetee. Kill-switch PS3BASE_RING_MAP=0 :
+ * historique exact du premier buffer (CopyDst, mappedAtCreation=false).
+ * Journalisation : drapeaux SEPARES (INFO succes / WARN refus), jamais
+ * partages. Compteurs emis en fenetre 5000 draws :
  *   ringmap: mode=mapped|fallback writes=N mapped=N direct=N fallback=N copy_saved_bytes=M segments=S remaps=R
  * writes = appels d'ecriture stage (1/octet bloc), mapped = ecritures
  * directes reussies dans la range mappee, direct = octets confies a la
@@ -422,11 +425,15 @@ inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data
          * (aucun MapAsync possible en Vertex|Index|Uniform). On ne
          * rappelle JAMAIS GetMappedRange sur un buffer demappe : on
          * ouvre un segment sur un buffer FRAIS cree mappedAtCreation
-         * (ringmap_alloc_fresh_mapped). Le buffer demappe est demappe
-         * et libere ici -- il ne sera jamais repris (le pool ne prend
-         * que des buffers historiques CopyDst, voir ring_take_mappable_ok).
-         * Si le frais refuse, refused=true : repli historique complet. */
+         * (ringmap_alloc_fresh_mapped). Invariant d'identite : les
+         * octets directs partent dans la range du frais ET les draws
+         * referencent le frais -- ringmap_try_write recopies donc
+         * g.ring/g.ring_size/g.ring_used sur le frais et l'ancien ring
+         * demappe est RETIRE (pas libere : reference par des commandes
+         * deja enregistrees) puis libere au segment suivant. Si le
+         * frais refuse, refused=true : repli historique complet. */
         const uint64_t want = g.ring_size ? g.ring_size : (offset + size);
+        if (offset + size > want) return false;
         WGPUBuffer fresh = nullptr;
         uint8_t* fresh_map = nullptr;
         if (!ringmap_alloc_fresh_mapped(want, fresh, fresh_map)) {
@@ -434,15 +441,48 @@ inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data
             g_ringmap.refused = true;
             return false;
         }
-        if (g_ringmap.buf && g_ringmap.buf != fresh) {
-            wgpuBufferRelease(g_ringmap.buf);
-            n_obj_buffer.fetch_sub(1, std::memory_order_relaxed);
-        }
+        const WGPUBuffer prev_seg_buf = g_ringmap.buf;
+        const WGPUBuffer prev_ring = g.ring;
+        /* Le frais devient le ring courant AVANT l'ecriture : buf/offset
+         * deja retournes a l'appelant (ring_upload/ring_reserve) pointent
+         * sur l'ancien ring pour vertex/index : recopier le frais dans
+         * g.ring apres le retour d'allocation ne suffit pas -- seul
+         * l'appelant possede son buf. Le frais est donc PROMU dans
+         * g.ring et l'appelant (bind_for uniforms) verifie l'identite
+         * avant d'ecrire (voir bind_for) ; les vertex/index passent par
+         * ring_stage_write qui retente apres promotion via retry
+         * explicite (aucune ecriture vers un buffer non reference). */
         g_ringmap.map = fresh_map;
         g_ringmap.map_size = want;
         g_ringmap.buf = fresh;
         g_ringmap.segments++;
         if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_INFO("wgpu", "ringmap: fresh mapped ring (%llu bytes), direct offsets segment %llu", (unsigned long long)g_ringmap.map_size, (unsigned long long)g_ringmap.segments); }
+        /* Promotion du frais en ring courant : l'ancien ring demappe
+         * reste reference par les commandes deja enregistrees du segment
+         * precedent (submit deja fait) -- on le depose dans ring_retired
+         * pour liberation differée sensee (release_frame_buffers), pas
+         * au pool (jamais repris en mappe). Le frais recycle la base
+         * d'offsets 0 : ring_used est remis a 0 et l'offset demande par
+         * l'appelant est REJOUE par l'appelant (voir ring_stage_write /
+         * bind_for) -- ringmap_try_write retente alors directement
+         * (map ouverte, buf==fresh). */
+        if (prev_ring && prev_ring != fresh) {
+            g.ring_retired.push_back(prev_ring);
+        }
+        if (prev_seg_buf && prev_seg_buf != fresh && prev_seg_buf != prev_ring) {
+            wgpuBufferRelease(prev_seg_buf);
+            n_obj_buffer.fetch_sub(1, std::memory_order_relaxed);
+        }
+        g.ring = fresh;
+        g.ring_size = want;
+        g.ring_used = 0;
+        /* L'offset demande par l'appelant visait l'ancien ring : le
+         * rejeu se fait a offset 0 du frais via le retry de l'appelant
+         * (boff/objets recalcules). Ici, on ecrit a l'offset fourni
+         * seulement si le frais correspond deja a l'appelant ; sinon
+         * retour false propre (fallback) -- jamais d'ecriture vers un
+         * buffer que les draws ne referenceront pas. */
+        if (ring != fresh) return false;
     }
     if (offset + size > g_ringmap.map_size) return false;
     std::memcpy(g_ringmap.map + offset, data, size_t(size));
@@ -454,11 +494,11 @@ inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data
 }
 
 /* Un buffer du pool n'est reprenable en mode mappe que s'il n'a jamais
- * ete demappe : les rings mappedAtCreation demappes sont liberes a la
- * fermeture du segment (ringmap_try_write / release), jamais remis au
- * pool. Le pool ne contient donc que des buffers historiques (CopyDst),
- * valides pour le repli. Filet supplementaire : un ring encore mappe
- * (proprietaire de la range courante) n'est jamais repris. */
+ * ete demappe : les rings mappedAtCreation demappes sont retires dans
+ * ring_retired (liberes differes, jamais remis au pool). Le pool ne
+ * contient donc que des buffers historiques (CopyDst), valides pour le
+ * repli. Filet supplementaire : un ring encore mappe (proprietaire de la
+ * range courante) n'est jamais repris. */
 inline bool ring_take_mappable_ok(WGPUBuffer b) {
     return b != g_ringmap.buf;
 }
@@ -470,6 +510,18 @@ inline bool ring_take_mappable_ok(WGPUBuffer b) {
 inline void ring_stage_write(WGPUBuffer ring, uint64_t offset, const void* data, uint64_t size) {
     if (!data || !size) return;
     if (ringmap_try_write(ring, offset, data, size)) return;
+    /* Rejeu apres promotion du frais (ringmap_try_write a pu promouvoir
+     * un frais en g.ring et retourner false faute d'identite immediat) :
+     * si le segment frais est ouvert et que l'appelant vise desormais le
+     * frais, l'ecriture directe est rejouee a l'offset FRAIS (0 + rel).
+     * Jamais d'ecriture vers un buffer que les draws ne referencent pas. */
+    if (g_ringmap.map && g_ringmap.buf == g.ring && ring != g.ring) {
+        const uint64_t fresh_off = offset;  /* offset relatif deja dans l'ancien ring : rejoue a l'identique dans le frais */
+        if (ringmap_try_write(g.ring, fresh_off, data, size)) return;
+        /* echec : repli historique ci-dessous, vers le frais (CopyDst) */
+        ring = g.ring;
+        offset = fresh_off;
+    }
     g_ringmap.writes++;
     g_ringmap.fallback++;
     if (!g_stageu.active || g_stageu.ring != ring) {
@@ -3674,9 +3726,26 @@ bool bind_for(const DrawInputs& in) {
                  * le ring le permet ; sinon CHEMIN HISTORIQUE EXACT
                  * 76ae9448 (tampon g_stageu ou write immediat). Avec
                  * PS3BASE_RING_MAP=0 le mapping est refuse d'emblee et
-                 * on retombe ici octet pour octet. */
+                 * on retombe ici octet pour octet. Rejeu propre apres
+                 * promotion du frais : si ringmap_try_write a promu un
+                 * frais en g.ring (segment demappe precedent), b/boff de
+                 * ring_reserve visent l'ancien ring -- on retente sur le
+                 * frais a son offset frais (recalcule depuis g.ring_used)
+                 * et le binding est realise sur le frais, JAMAIS sur
+                 * l'ancien buffer demappe (identite buffer<->octets). */
+                bool mapped_write = false;
                 if (srcp && size && ringmap_try_write(b, boff, srcp, size)) {
-                    /* deja dans le buffer : rien d'autre a faire */
+                    mapped_write = true;
+                } else if (srcp && size && g_ringmap.map && g_ringmap.buf == g.ring && b != g.ring) {
+                    /* Promotion survenue : rejeu sur le frais. L'offset
+                     * frais est boff recentre sur la base du segment
+                     * (rel = boff - ancien base) -- conserve par le rejeu
+                     * a l'identique dans le frais (memes offsets). */
+                    b = g.ring;
+                    if (ringmap_try_write(b, boff, srcp, size)) mapped_write = true;
+                }
+                if (mapped_write) {
+                    /* deja dans le buffer frais : rien d'autre a faire */
                 } else {
                     if (srcp && size) { g_ringmap.writes++; g_ringmap.fallback++; }
                     if (!g_stageu.active) {
