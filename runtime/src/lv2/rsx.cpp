@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -522,13 +523,95 @@ void fifo_thread() {
      * (boucle, lectures, classement) et boucles sans paquet. Permet de
      * nommer le residu slowframe ~=36 ms/trame hors draw/fence/present. */
     uint64_t loop_tsc = 0, loop_n = 0, empty_n = 0;
+    /* fifoprobe (perf/fifoprobe, mesure seule, aucun levier): par iteration de
+     * la boucle fifo_thread, releve t_entree / t_fin_travail / t_debut_sommeil
+     * / t_reveil (µs, compteur monotone host::qpc converti par qpf) et calcule
+     * temps de travail (t_fin_travail - t_entree), temps de sommeil demande
+     * (idle_us passe a sleep_us, 0 sur un yield), temps de sommeil reel
+     * (t_reveil - t_debut_sommeil) et retard de reveil (reel - demande, >= 0).
+     * Aggrege par fenetre de 60 iterations et journalise :
+     *   fifoprobe: work_us p50/p95/max, sleep_req_us, sleep_real_us,
+     *              wake_late_us p50/p95/max, iters=n
+     * Interpretation (fiche VARIANT-FIFOPROBE) : retard de reveil eleve =
+     * reveil/ordonnanceur ; sommeil reel >> demande = descheduling ; travail
+     * long = charge. Kill-switch PS3BASE_FIFOPROBE=0 : sonde eteinte, chemin
+     * historique octet pour octet (aucune lecture d'horloge ajoutee). Le
+     * compteur est lu aussi sur les iterations sans paquet (idle) : sans cela
+     * les fenetres denombrees ne verraient que le travail utile et le retard
+     * de reveil apres les 256 yields + sleep_us(idle_us) resterait invisible.
+     * Cout par iteration : 3 lectures steady_clock (entree, fin de travail,
+     * debut de sommeil) contre 1 historique tous les 4096 tours ; insertion
+     * triee dans 60 entrees par fenetre, 1 LOG_INFO par fenetre. */
+    struct FifoProbeWindow {
+        int64_t work[60];
+        int64_t late[60];
+        int64_t req = 0, real = 0;
+        int n = 0;
+        void add(int64_t work_us, int64_t req_us, int64_t real_us) {
+            req += req_us;
+            real += real_us;
+            if (n >= 60) return;
+            int64_t late_us = real_us - req_us;
+            if (late_us < 0) late_us = 0;
+            int i = n++;
+            while (i > 0 && work[i - 1] > work_us) { work[i] = work[i - 1]; late[i] = late[i - 1]; --i; }
+            work[i] = work_us;
+            late[i] = late_us;
+            /* re-tri du retard seul (tri par insertion sur work ne l'ordonne pas) */
+            int j = i;
+            while (j > 0 && late[j - 1] > late[j]) { std::swap(late[j - 1], late[j]); --j; }
+        }
+        void flush() {
+            if (n == 0) return;
+            std::sort(work, work + n);
+            std::sort(late, late + n);
+            LOG_INFO("fifoprobe", "fifoprobe: work_us p50=%lld p95=%lld max=%lld, sleep_req_us=%lld, sleep_real_us=%lld, wake_late_us p50=%lld p95=%lld max=%lld, iters=%d",
+                     static_cast<long long>(work[(n - 1) / 2]),
+                     static_cast<long long>(work[static_cast<int>((n - 1) * 0.95)]),
+                     static_cast<long long>(work[n - 1]),
+                     static_cast<long long>(req), static_cast<long long>(real),
+                     static_cast<long long>(late[(n - 1) / 2]),
+                     static_cast<long long>(late[static_cast<int>((n - 1) * 0.95)]),
+                     static_cast<long long>(late[n - 1]), n);
+            n = 0;
+            req = real = 0;
+        }
+    };
+    static const bool fifoprobe_on = [] {
+        const char* e = std::getenv("PS3BASE_FIFOPROBE");
+        return !(e && e[0] == '0');
+    }();
+    FifoProbeWindow fifoprobe;
+    uint64_t probe_t_entree = 0, probe_t_fin_travail = 0;
+    auto probe_now_us = [] {
+        return static_cast<int64_t>(host::qpc() * 1000000ULL / host::qpf());
+    };
     auto idle_wait = [&](uint32_t spins) {
         if (!idle_since) idle_since = host::qpc();
         if (++idle < spins) {
             std::this_thread::yield();
+            if (fifoprobe_on) {
+                const int64_t t_reveil = probe_now_us();
+                const int64_t t_debut = probe_t_fin_travail ? static_cast<int64_t>(probe_t_fin_travail) : probe_t_entree;
+                fifoprobe.add(static_cast<int64_t>(probe_t_fin_travail) - static_cast<int64_t>(probe_t_entree), 0, t_reveil - t_debut);
+                probe_t_entree = static_cast<uint64_t>(t_reveil);
+                probe_t_fin_travail = static_cast<uint64_t>(t_reveil);
+                if (fifoprobe.n >= 60) fifoprobe.flush();
+            }
         } else {
             sleeps++;
-            host::sleep_us(idle_us);
+            if (fifoprobe_on) {
+                const int64_t t_debut = probe_now_us();
+                host::sleep_us(idle_us);
+                const int64_t t_reveil = probe_now_us();
+                fifoprobe.add(static_cast<int64_t>(probe_t_fin_travail) - static_cast<int64_t>(probe_t_entree),
+                              static_cast<int64_t>(idle_us), t_reveil - t_debut);
+                probe_t_entree = static_cast<uint64_t>(t_reveil);
+                probe_t_fin_travail = static_cast<uint64_t>(t_reveil);
+                if (fifoprobe.n >= 60) fifoprobe.flush();
+            } else {
+                host::sleep_us(idle_us);
+            }
         }
     };
     static const auto special = [] {
@@ -564,6 +647,7 @@ void fifo_thread() {
     };
     uint32_t loops = 0;
     while (g_rsx.running) {
+        if (fifoprobe_on) probe_t_entree = static_cast<uint64_t>(probe_now_us()); /* t_entree */
         uint64_t now = (++loops & 4095) == 0 ? host::qpc() : window_start;
         if (now - window_start >= 5 * host::qpf()) {
             double span = double(now - window_start);
@@ -846,6 +930,13 @@ void fifo_thread() {
         kind_tsc[kind] += dx;
         kind_n[kind] += count;
         vm::write32(ctrl + 0x44, get + 4 + count * 4);
+        if (fifoprobe_on) {
+            /* t_fin_travail : les iterations paquet ne dorment pas (sommeil
+             * demande 0), le reveil est lu a l'entree de la suivante. */
+            probe_t_fin_travail = static_cast<uint64_t>(probe_now_us());
+            fifoprobe.add(static_cast<int64_t>(probe_t_fin_travail) - static_cast<int64_t>(probe_t_entree), 0, 0);
+            if (fifoprobe.n >= 60) fifoprobe.flush();
+        }
     }
 }
 
