@@ -421,7 +421,7 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
                     continue;
                 }
                 any_digit = true;
-                v = v * 10 + unsigned long(txt[i] - '0');
+                v = v * 10 + (unsigned long)(txt[i] - '0');
                 if (v > 1000000ul) v = 1000000ul;
             }
             if (any_digit && v >= 1 && v <= 100000) {
