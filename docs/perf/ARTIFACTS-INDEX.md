@@ -1,11 +1,11 @@
 # ARTIFACTS-INDEX — `_candidates/gta/` (flux SMB, aucun run)
 
 Inventaire relu en flux (`smbclient dir` + `get <id>.json -`,
-`//192.168.100.100/xbox-dev/_candidates/gta`, 13/12 nuit) : **68 DLL, 68 JSON,
-9 autres fichiers**. Aucune DLL copiée sur noext, aucun serveur HTTP.
+`//192.168.100.100/xbox-dev/_candidates/gta`, 13/12 nuit) : **75 DLL, 75 JSON,
+10 autres fichiers** (relu 13/12 02:30, flux SMB). Aucune DLL copiée sur noext, aucun serveur HTTP.
 `md5 court` = 8 hex du JSON NAS (complet dans le JSON, à relire en flux avant
 lancement) ; taille = `dir` NAS (conforme au champ JSON quand il existe).
-Statuts : `officielle` / `remplacée` / `inutilisable` / `sonde` / `en réserve`.
+Statuts : `officielle` / `remplacée` / `inutilisable` / `sonde` / `en réserve` / `prête` / `en build` / `étude seule` (relu 13/12).
 Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 (réfutée), (e) mixte draw+attente/record, (f) résiduel.
 
@@ -13,14 +13,19 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 
 - `frames-hist-2155` **remplacée** par `frames-hist-2332` (2155 sans la chaîne
   `GOWA_FRAMES_HIST` : le pré-contrôle `--probe frames-hist` refuse).
-- `finishgate-2242` **remplacée** par `finishgate-fix-0038` (instrumentée :
-  `finishgate-mech` expose `waits50`/`wait_ms_max`, absents de 2242).
+- `finishgate-fix-0038` **REJETÉE** (session 01:35–01:42 BA, équité `comparable` :
+  Δgap +4,06 ms IC95 [3,05 ; 5,02], spikes/min 77,9→141,3, p99 66,85→69,65 ms) —
+  retirée de la pile ; voir `FINISHGATE-REJECTED.md`. `finishgate-2242` remplacée
+  (et également écartée avec elle).
 - `pipecache-nofs-0039` **inutilisable** (flush jamais atteint : seul appelant
   `shutdown()` sans appelant, arrêt par `ExitProcess` ; `NOFS-TWO-BOOT`).
   `pipecache-disk-2350` reste valide (voir §Prêt).
 - `async-20261212` **remplacée** par `asyncpipe-posix-2357` (même levier
   `698af0d8`, mais 2357 ajoute file bornée 16 + compteurs
   `created_async/created_sync/queue` ; 20261212 n'expose aucun compteur).
+- `gridanchor-0011` **remplacée** par `gridanchor-hist-0025` (`ddb5ff56…`, 63593472 o, commit `fc0d1624` sur `a41410d6` : même grille t0+k·P + hist portable ; `-0025` relu en flux porte `sessionframes`×2 + `GOWA_FRAMES_HIST`×3, `-0011` 0/0 — ne pas lancer `-0011` en `--probe`).
+- `presentmode-0012` **remplacée** par `presentmode-hist-0157` (`1bc80a05…`, 63594496 o, commit `d1860322` sur `b2c2b742` : même levier present + hist portable, EXE coquille `Grove-presentmode-0012.exe` réutilisé ; `-0157` relu en flux porte `sessionframes`×2 + `GOWA_FRAMES_HIST`×3, `-0012` 0/0 — ne pas lancer `-0012` en `--probe`).
+- `nopace-2342` **remplacée** par `nopace-hist-*` **à livrer** (aucune DLL `nopace-hist` sur le NAS au relu 02:30 ; branche `perf/nopace-hist` `10569925` poussée sur origin = `de0ac661` + hist portable `10569925`, aucun paquet déposé — ne pas lancer `nopace-2342` en `--probe`, voir §Ce qui manque encore).
 - Les `-live` **gelées/absentes** du NAS (sauf `finishgate-live-0040`) :
   `texmemo2-live`, `ringbatch-live`, `pollless-live`, `unifone-live`,
   `putspin-live` — ne pas les lancer en Live A/B.
@@ -40,23 +45,27 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `chunkbudget-2056` | `ed7c509e` | 63578624 | (e) submit/chunk | officielle (S4) | oui : lignes `chunk [budget_us]` | S4 fair ABBA |
 | `clearless-2011` | `8439c557` | 63580672 | (e) record clear | officielle (S3) | oui : `cl_deferred/cl_skipped` | S3 fair ABBA |
 | `constmemo-2228` | `f315dd43` | 63581184 | (e) record VP | en réserve | oui : `constmemo saved/emitted` | fair ABBA |
+| `drawgroups-0152` | `1714f975` | 63580160 | sonde draws (taille/distance) | sonde (mesure seule) | oui : `drawgroups: v1..v5/d_lt1..d_gt100/total_us` (0 chaîne sonde hist) | session mesure bras unique (aucune `--probe` appariée) |
 | `e458dfb0-2026-12-12` | `64877ba5` | 64480768 | (e) prio PPU | inutilisable (win32, crash boot) | indirect (`gap_prod_to_draw`) | aucune |
 | `earlypresent-2040` | `8a398524` | 63579648 | (b) tail/flip | en réserve | partiel : `flip_wait` (sonde) | fair ABBA classe d/P3 |
 | `fifoaffinity-1918` | `e1b2c015` | 63580160 | (b/e) affinité FIFO RSX | en réserve | indirect (trous FIFO) | fair ABBA |
-| `fifospin-2304` | `f3d51dbf` | 63580160 | (b) attente flip | en réserve ⚠ préflight absent du JSON | oui : `fifospin spins/sleeps` | fair ABBA après rejeu préflight |
+| `fifospin-2304` | `f3d51dbf` | 63580160 | (b) attente flip | en réserve ⚠ préflight absent du JSON (0 chaîne sonde hist) | oui : `fifospin spins/sleeps` | fair ABBA mécanisme seul après rejeu préflight ; `fifospin-hist-*` à livrer (branche `54dfd82e` poussée, aucun paquet NAS) |
 | `finishgate-2242` | `214ede3f` | 63580160 | (b) finish chunk | remplacée (→`finishgate-fix-0038`) | partiel : `waits/chunk/frame` seuls | aucune |
-| `finishgate-fix-0038` | `988f1ec2` | 63595008 | (b) finish/attente | officielle (instrumentée) | oui : `finishgate-mech waits5/10/20/50, wait_ms_avg/max` | mécanisme finishgate `--probe` (A=`frames-hist-2332`) |
-| `finishgate-live-0040` | `bf429821` | 63594496 | (b) finish (live) | officielle (seule `-live`) | oui : `finishgate live: mode=` + hist | Live A/B phases off/on |
+| `finishgate-fix-0038` | `988f1ec2` | 63595008 | (b) finish/attente | **REJETÉE** (perte mesurée, hors pile) | **absent du binaire** (`finishgate-mech` : 0 hit vérifié) | aucune — session 01:35–01:42 close, `FINISHGATE-REJECTED.md` |
+| `finishgate-live-0040` | `bf429821` | 63594496 | (b) finish (live) | en réserve (même levier rejeté en `--probe`) | oui : `finishgate live: mode=` + hist | Live A/B phases off/on seulement si variante N chunks relancée |
 | `framebudget-0014` | `3f1aaa07` | 64438272 | (e)/(f) sonde draw/wait/submit | sonde | oui : `framebudget: draw_ms/top1/top5/submit_ms/wait_ms/vb/total_ms` + `-win` | sonde #1 (bras unique, sans `--probe`) |
 | `framebudget-wtex-0054` | `619da73a` | 64441856 | (c) sonde uploads | sonde | oui : idem + `wtex/wbytes/texcrea/evict` | sonde uploads (réserve) |
+| `framebudget-hist-0117` | `56dd9a18` | 63599616 | (e)/(f) sonde + hist | **prête** (combiné livré) | oui : `framebudget:` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) | fair ABBA `--probe` (A=`frames-hist-2332`) |
 | `frames-hist-2155` | `95c30d24` | 63591936 | sonde hist | remplacée (→`frames-hist-2332`) | oui : `hist_*` (mais non armable en `--probe`) | aucune |
 | `frames-hist-2332` | `fbb1c43f` | 63591936 | sonde hist | officielle (bras A) | oui : `hist_*` + `frames.bin` GFRM1 | bras A de toute session `--probe frames-hist` |
 | `frames-timeline-2050` | `a30f2e6c` | 63591936 | sonde timeline | sonde | oui : `frametimeline.csv/frames.bin/summary` | session T timeline |
 | `gpustamp-2212` | `6c728c38` | 63592960 | sonde fence GPU | sonde | oui : `gpu_ms/gpu_done_ns/gpu_submit` | session sonde (réserve) |
-| `gridanchor-0011` | `afdfe955` | 63580672 | (b) grille flip | en réserve | oui : `err_us p95/max` (attendu JSON) | fair mécanisme (b) |
+| `gridanchor-0011` | `afdfe955` | 63580672 | (b) grille flip | remplacée (→`gridanchor-hist-0025`) | oui : `err_us p95/max` (0 chaîne sonde hist) | aucune en `--probe` |
+| `gridanchor-hist-0025` | `ddb5ff56` | 63593472 | (b) grille flip + hist | **prête** | oui : `gridanchor: err_us p50/p95/max k_resync` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) | fair ABBA `--probe frames-hist` (A=`frames-hist-2332`) |
 | `guestprio-2220` | `4e0140d6` | 63579136 | (e) production put | en réserve | partiel : trous/`gap` (sentinelle `guestprio_off`) | fair ABBA (surveiller audio) |
 | `interleave-1720` | `5edcf7f7` | 63587840 | (e) vertex decode | en réserve (rejet provisoire, doublon vtxoffload) | oui : `vtxinterleave hits/miss` | aucune sauf retest motivé |
-| `nopace-2342` | `b4da5549` | 68606719 | (b) attente flip | en réserve | partiel : ≥50 ms/p99 (pas de ligne dédiée) | fair ABBA (tearing à documenter) |
+| `lodcull-0145` | `8faca39b` | 63579648 | étude LOD (retrait draws) | **étude seule** (hors pile, accord Maxime requis) | oui : `PS3BASE_LODCULL_MIN_VERTS` éteint par défaut (0 chaîne sonde hist) | aucune sans accord — prototype figé |
+| `nopace-2342` | `b4da5549` | 68606719 | (b) attente flip | remplacée (→`nopace-hist-*` à livrer) | partiel : ≥50 ms/p99 (0 chaîne sonde hist) | aucune en `--probe` (à livrer en `-hist`) |
 | `pipecache-disk-2350` | `57a253e2` | 63619072 | (a) pipelines | officielle | oui : `loaded/created/missed/hits` | deux-boots ≤960 s (`--probe frames-hist`) |
 | `pipecache-nofs-0039` | `baecc3a1` | 63619584 | (a) pipelines | inutilisable (flush jamais atteint) | exposé mais jamais atteint (`flush`/`deferred_writes`) | aucune — ne pas utiliser |
 | `pipememo-2128` | `ed57b31b` | 63579648 | (e) record pipeline | en réserve | oui : `pipememo skipped/emitted` | fair ABBA |
@@ -69,14 +78,17 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `precreate-1711d` | `e1e2d768` | 63588864 | (a) pipelines | remplacée (→`precreate-posix-2350`) | oui : `created at load` (1 ligne) | aucune |
 | `precreate-posix-2350` | `353d5b26` | 63588864 | (a) pipelines | en réserve | oui : `pipelines created at load` | deux-boots/l1+l2 sans purge (mécanisme seul) |
 | `precreate-probe-2021` | `3395c736` | 63601664 | (a) pipelines + sonde | remplacée (→`-posix-2350`/`-walk-0030`) | oui : `created at load` + `sessionframes` | aucune |
-| `precreate-walk-0030` | `b571bc27` | 63608832 | (a) pipelines | officielle | oui : `listed/created/missed/async/sync` | mécanisme precreate-walk (sans `--probe`, cf. §Prêt) |
-| `presentmode-0012` | `fb2680f6` | 67834391 | (b) present FIFO | en réserve | oui : `presentmode requested/got/images`, `present_wait_us p50/p95/max` | fair ABBA + captures t0/t30/t60 |
+| `precreate-walk-0030` | `b571bc27` | 63608832 | (a) pipelines | remplacée en `--probe` (→`precreate-walk-hist-0126`) | oui : `listed/created/missed/async/sync` (0 chaîne sonde hist) | mécanisme seul sans `--probe` ; en `--probe` préférer `-hist-0126` |
+| `precreate-walk-hist-0126` | `e6714984` | 63621632 | (a) pipelines + hist | **prête** | oui : `listed/created/missed/async/sync` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) | deux-boots `--probe` / fair ABBA (A=`frames-hist-2332`) |
+| `presentmode-0012` | `fb2680f6` | 67834391 | (b) present FIFO | remplacée (→`presentmode-hist-0157`) | oui : `presentmode requested/got/images`, `present_wait_us p50/p95/max` (0 chaîne sonde hist) | aucune en `--probe` |
+| `presentmode-hist-0157` | `1bc80a05` | 63594496 | (b) present FIFO + hist | **prête** | oui : `present_wait_us p50/p95/max` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) ; EXE coquille réutilisé | fair ABBA `--probe` (A=`frames-hist-2332`) + déploiement EXE manuel `GROVE-EXE-REF`, captures t0/t30/t60 |
 | `procprio-2117` | `0d3dcac1` | 63579136 | (e) prio processus | en réserve | indirect (trous) | fair ABBA (surveiller audio) |
 | `putspin-2015` | `53f762bc` | 63579648 | (b) put FIFO | en réserve | partiel : fenêtre `fifo` idle + `gap_prod_to_draw` | fair ABBA |
 | `ringbatch-2137` | `dfbdea2c` | 63579648 | (c) ring uploads | en réserve | oui : `ringbatch` emits/wrap | fair ABBA P2 |
 | `ringsize-2144` | `106ab596` | 63578624 | (c) ring upload 128 Mo | en réserve | partiel : attentes fence/rings recréés | fair ABBA (risque mémoire) |
 | `slowdraw-2324` | `2b39a882` | 63587328 | sonde draw lent | sonde | oui : `slowdraw:` top10 + p50/p95/p99/max | session sonde lenteurs |
 | `statememo-2023` | `bec0359f` | 63579648 | (e) record état | officielle (S1) | oui : `statememo saved/emitted` | S1 fair ABBA |
+| `spikestack1-0120` | `fc79fd09` | 63630336 | pile spike + hist | **prête** (v1 ; v2 en build) | oui : piles `precreate`/`finishgate`/`unifone`/`texmemo2` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) | fair ABBA `--probe` (A=`frames-hist-2332`) ; préférer `spikestack2-*` quand livrée |
 | `sublock-2140` | `bab27c60` | 63579136 | (b) verrou 2 vb | en réserve (reportée) | indirect : vblanks/flip | aucune sauf requalification gigue/P3 |
 | `submitbatch2-2126` | `8784aeb0` | 63579648 | (e) submit | en réserve | oui : submits/trame, `submit_span` | fair ABBA (P2 avant) |
 | `texbatch-2050` | `ec613397` | 63580160 | (c) uploads file | officielle (S5) | partiel : `upload_bytes` inchangé, pics wtex | S5 fair ABBA (P2 avant) |
@@ -86,7 +98,7 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `texprewarm-2305` | `e0e8a7f9` | 63581184 | (c) prewarm uploads | en réserve | oui : `preloaded/bytes/skipped` + log `texprewarm` | fair mécanisme (1 session) |
 | `texthreads-1811` | `fdb55195` | 63621120 | (c) threads tex | inutilisable (win32, crash boot) | indirect (uploads/draw) | aucune |
 | `texthreads-1919` | `c4aa47fc` | 63579136 | (c) threads tex | en réserve (posix, garde) | indirect | fair ABBA P2 |
-| `timeres-2345` | `991bc91e` | 63579648 | timer réveil | officielle | oui : `wake_err_us p50/p95/max` | fair mécanisme timer |
+| `timeres-2345` | `991bc91e` | 63579648 | timer réveil | officielle (mécanisme seul) | oui : `wake_err_us p50/p95/max` (0 chaîne sonde hist) | fair mécanisme timer sans `--probe` ; `timeres-hist-*` à livrer (branche `5c73182c` poussée, aucun paquet NAS) |
 | `timers-2205` | `5b9533f0` | 63588352 | sonde postes | sonde | oui : `timers agg` médiane/p95 par poste | session sonde postes |
 | `unifone-2206` | `7fef010b` | 63579136 | (e) uniform ring | en réserve (mesure via `-hist`) | oui : ligne `unifone:` reserves/directes | fair ABBA (préférer `unifone-hist-2332`) |
 | `unifone-hist-2332` | `ab65a9a4` | 63593984 | (e) uniform + sonde | officielle | oui : `unifone:` + `hist_*` | UNIFONE-HIST ABBA `--probe` |
@@ -128,7 +140,7 @@ pas le md5. Le md5 JSON/NAS de `pipecache-disk-2350` est `57a253e2…`
   avant lancement) ; champ `commit` absent : `chunk1600-1812`,
   `pipecache-disk-2350`, `pipecache-nofs-0039`, `precreate-1711d`,
   `precreate-posix-2350` (traçabilité manquante, md5/taille présents).
-- **Hors candidats** (9 autres fichiers) : `Grove-presentmode-0012.exe`,
+- **Hors candidats** (10 autres fichiers) : `Grove-presentmode-0012.exe`, `fifoprio-outgta-0206.tgz`,
   `clearless-tree.tgz`, `guestprio-wgpu.tgz`, `guestprio-out-gta.tgz`,
   `pipememo-2128-wgpu_backend.cpp`, `pipememo-2128.diff`,
   `guestprio-2220-preflight.txt`, `ppuprio-posix-2041-preflight.txt`,
@@ -167,13 +179,13 @@ B_MD5=3f1aaa07d1573496eae1a34c2c133093 B_SIZE=64438272 EXPECT_B_ID=framebudget-0
 scripts/xbox-fair-ab-session.sh --order BA \
   smb:_candidates/gta/framebudget-0014.dll framebudget-probe
 
-# finishgate-fix instrumenté (--probe, A officiel 2332 ; la commande du JSON
-# finishgate-fix-0038 cite encore A=2155 : ne pas la recopier) :
-A_SRC=smb:_candidates/gta/frames-hist-2332.dll A_MD5=fbb1c43f067fded4ce823aa051a0584a \
-A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 \
-B_MD5=988f1ec267bfdf1e77a479de5449e7b6 B_SIZE=63595008 EXPECT_B_ID=finishgate-fix-0038 \
-scripts/xbox-fair-ab-session.sh --probe frames-hist --order BA \
-  smb:_candidates/gta/finishgate-fix-0038.dll finishgate-fix
+# finishgate-fix-0038 : REJETÉE — ne plus lancer (session 01:35–01:42 close,
+# voir FINISHGATE-REJECTED.md). Commande historique, à titre d'archive :
+# A_SRC=smb:_candidates/gta/frames-hist-2332.dll A_MD5=fbb1c43f067fded4ce823aa051a0584a \
+# A_SIZE=63591936 EXPECT_A_ID=frames-hist-2332 \
+# B_MD5=988f1ec267bfdf1e77a479de5449e7b6 B_SIZE=63595008 EXPECT_B_ID=finishgate-fix-0038 \
+# scripts/xbox-fair-ab-session.sh --probe frames-hist --order BA \
+#   smb:_candidates/gta/finishgate-fix-0038.dll finishgate-fix
 
 # finishgate-live, une session en phases (seule -live livrée) :
 LIVE_MD5=bf4298216749cd69ff129b7187c8892f LIVE_SIZE=63594496 EXPECT_ID=finishgate-live-0040 \
@@ -219,8 +231,9 @@ S4 `chunkbudget-2056`, S5 `texbatch-2050`, S6 `pollonce-2110`
   sentinelle `sessionframes`/`GOWA_FRAMES_HIST` → pas de session `--probe`
   appariée possible avant un rebuild combiné scellé.
 - **Combinés hist** : `precreate-walk-0030` et `precreate-posix-2350` sans
-  sonde portable → `--probe` impossible (mécanisme seul) ; `gridanchor-hist`
-  non livrée (fiche non produite, voir JSON `gridanchor-0011`).
+  sonde portable → `--probe` impossible (mécanisme seul ; `-hist-0126` livrée
+  pour walk). `gridanchor-hist-0025` et `presentmode-hist-0157` désormais
+  livrées et prêtes (voir tableau).
 - **JSON** : `vtxcache2-1839.json` absent ; préflights à rejouer
   (`fifospin-2304`, `vslots2-2156`) ; champ `commit` absent sur 5 JSON
   (voir §Doublons) ; commande du JSON `finishgate-fix-0038` encore en
@@ -228,3 +241,13 @@ S4 `chunkbudget-2056`, S5 `texbatch-2050`, S6 `pollonce-2110`
 - **Prérequis session** : un `aa-noise.json` valide (session 0) est exigé par
   `--require-aa` ; sans lui, seules les sessions sans `--require-aa`
   (deux-boots, bras unique, live) sont lançables.
+
+## Ce qui manque encore (relu 13/12 02:30)
+
+- **`fifoprio` sans paquet** : seule trace NAS `fifoprio-outgta-0206.tgz` (10351300 o, arbre `out-gta/` seul, **aucune DLL**, aucun JSON). Branche `perf/fifoprio` `5c58350c` poussée sur origin — build + dépôt NAS restants (statut : **en build** côté code, **inutilisable** côté NAS tant qu'aucune DLL).
+- **`chunksmall` en build** : branche `perf/chunksmall` `404da0f7` (corrections namespace 02:26–02:27) poussée sur `dev` uniquement (absente d'`origin` au relu) ; aucune DLL/JSON `chunksmall-*` sur le NAS — **en build**, ne pas lancer.
+- **`spikestack2` en build** : branche `perf/spikestack2` `b5e64425` poussée sur `dev` uniquement ; aucune DLL/JSON `spikestack2-*` sur le NAS. `spikestack1-0120` (`fc79fd09…`) est la seule pile livrée et **prête** en `--probe` — **en build** pour v2.
+- **`timeres-hist-*`, `fifospin-hist-*`, `nopace-hist-*` sans paquet** : branches `5c73182c` / `54dfd82e` / `10569925` poussées sur origin, hist portable committé, mais **aucune DLL sur le NAS** au relu 02:30. En attendant, `timeres-2345`, `fifospin-2304` (⚠ préflight à rejouer) et `nopace-2342` restent lançables en mécanisme seul sans `--probe` ; `nopace-2342` est marquée remplacée ci-dessus dès que `nopace-hist-*` sera déposée.
+- **Chaînes de sonde absentes (flux relu)** : `drawgroups-0152`, `lodcull-0145`, `timeres-2345`, `fifospin-2304`, `nopace-2342`, `presentmode-0012`, `gridanchor-0011` ne portent ni `sessionframes` ni `GOWA_FRAMES_HIST` (0 hit) → aucune session `--probe frames-hist` ; `gridanchor-hist-0025`, `presentmode-hist-0157`, `spikestack1-0120`, `framebudget-hist-0117`, `precreate-walk-hist-0126` les portent (×2/×3 en ASCII/UTF16) et sont prêtes.
+
+**Fidélité (superviseur)** : runtime seulement, jamais le rendu ; retirer des draws (LOD/culling/fréquence) = étude seule sans accord de Maxime. Pile restante (image identique) : `pipecache` + coût CPU par draw (`DRAWS-MODEL` : insuffisant pour 100 % ≤33,4 ms).
