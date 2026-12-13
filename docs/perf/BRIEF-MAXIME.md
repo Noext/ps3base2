@@ -1,14 +1,15 @@
 # Brief performance — pour le réveil
 
-**Objectif.** 30 images par seconde stables sur Xbox, sans à-coup ; jalon : au plus 5 % d'images trop lentes (≥3 vb). Aujourd'hui, environ 45 images par seconde en moyenne, mais irrégulières.
+**Objectif.** 30 images par seconde stables, sans à-coups. Jalon : au plus 5 % d'images trop lentes. Aujourd'hui, environ 45 images par seconde en moyenne, mais irrégulières.
 
-**Ce qui vient de changer.**
+**Ce que deux analyses changent.** Rendre chaque dessin moins cher ne suffit plus. `mirror-lite` fait gagner 4,29 ms de dessin, mais seulement 1,95 ms par image. Le jalon demande 11,6 ms par image : il faudrait enlever environ 25 ms de dessin, plus que le dessin moyen (23,5 ms). Impossible.
 
-- `mirror-lite` est **confirmé sur les deux plans** : mécanisme −4,6 µs/draw (Δdraw −4,37 ms) et vb apparié ±10 % : ≥3 vb 26,0 % → 12,7 %, Δ −13,3 pts [−17,6 ; −9,0], cohérent avec les −14,4 pts attendus (3,3 pts/ms × −4,37 ms). L'erreur initiale comparait un cumul µs/draw contaminé par l'initialisation à une référence d'une autre session ; le taux fenêtré post-init dans la même session (`drawprof2 mirror`) donne le vrai gain. La clé marchait (`hash_hit_pct` 99, `memo_hits` 11 %). ≥4 vb : +1,7 pt brut, neutre apparié (+0,5 [−1,3 ; +2,2]) — pas de dégradation de queue.
-- `pipecache` reste prouvé (−1,83 ms). Restent à confirmer : `stageu-lite` (1–2 ms espérés) et `frustumcull` (1–2 ms nets).
+Les images lentes sont surtout des attentes. Sur mesures exactes, 61 % attendent l'affichage (39,1 ms au cas médian), 39 % travaillent trop. Ce sont des pics isolés (84 %), sans dérive. Le démarrage ne coûte presque rien.
 
-**Le calcul.** Prouvé à ce jour : `pipecache` −1,83 + `mirror-lite` −4,37 = **−6,2 ms**. Avec `stageu-lite` et `frustumcull` : **8,2–10,2 ms**, dans le bas de la fourchette 9–16 ms requise. Le jalon est **à portée si `frustumcull` confirme et si la pile `spikestack3` tient** en mesure ABBA.
+**Ce que ça veut dire pour toi.** On ne rattrapera pas les 30 fps stables avec des micro-optimisations du rendu. `mirror-lite` et `pipecache` restent bons — `pipecache` coupe les pires pics, de 581 à 180 ms — mais ils ne suffisent pas.
 
-**Leçon méthodologique.** Le brut ≥3 vb (Δ −5,2 pts) est contaminé par la composition (médianes draws 1004 vs 944) ; seul l'apparié ±10 % fait foi — et un cumul ne se compare jamais à un taux fenêtré autre-session.
+**Il reste trois choix.**
 
-**Décision attendue.** Autoriser la validation complète de la pile `spikestack3` — et trancher jusqu'où la livrer. Retirer des dessins visibles ou réviser la cible ne sont plus que des plans B, si la pile ne tient pas.
+1. Attaquer les attentes d'affichage et les pics isolés : piste nouvelle, espoir réel mais non prouvé.
+2. Retirer des éléments visibles : gain possible, écart visuel à assumer.
+3. Réviser la cible.
