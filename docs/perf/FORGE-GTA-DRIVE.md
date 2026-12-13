@@ -1,6 +1,6 @@
 # Forge `gta_drive` — chronologie et fenêtre
 
-Schedule (`spec.rs`, `vpad.txt` relu) :
+Schedule (`spec.rs`) :
 `ly-@0.20:62,triangle@63:1,r2@64:62`. `t_inj` = push (après launch, garde-fou build-id).
 
 | t_inj+ | Événement |
@@ -13,10 +13,9 @@ Schedule (`spec.rs`, `vpad.txt` relu) :
 
 **Fenêtre métriques** (défaut `last=60`, `explicit=false`) : dernières 60 s
 avant le dernier flip du log. Ni fixe, ni ancrée `vpad` (`walk_window` =
-simple rapport), ni détection de monde. Bornes stockées :
+rapport), ni détection de monde. Bornes stockées :
 `forge_metrics.window.requested_start_s/_end_s`. Non déterministe (glisse
-avec les flips tardifs) ; sur `gta_drive` elle mélange marche, transition
-et début de conduite.
+avec flips tardifs) ; elle mélange marche, transition et début de conduite.
 
 **Comparabilité** : une manche maison de 20 s (conduite pure) n'est pas
 comparable au verdict par défaut. Recalcul : `forge-metrics ps3base.log
