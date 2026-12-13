@@ -3,6 +3,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
 #include "runtime/session.h"
+#include "runtime/frametimeline.h"
 #if defined(__wasm__)
 /* wasm32 has no x86 intrinsics and none are needed: the four uses in this file
  * are a TSC read (for the perf probe only), a spin pause, and two unaligned
@@ -3323,6 +3324,103 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
+/* smallcull (perf/smallcull, LEVIER VISUEL DESACTIVE PAR DEFAUT) : les draws
+ * de moins de 64 sommets pesent ~50 % du temps de draw (7,3 ms/image,
+ * DRAWGROUPS-RESULT) mais rien ne prouve qu'ils soient invisibles (hors
+ * frustum ou degeneres) : la distance n'a jamais ete mesuree (d_unk=100 %).
+ * Ce filtre est donc un levier VISUEL derriere drapeau, jamais un culling
+ * image-identique : tout ecart de capture = rejet immediat. Seuil =
+ * PS3BASE_SMALLCULL_MAX_VERTS (defaut 0 = aucun filtrage), borné [0,64] ;
+ * PS3BASE_SMALLCULL est le kill-switch/alias prioritaire (0 = desactive,
+ * sinon meme valeur). Sur Xbox la variable se pose par sentinelle
+ * LocalState\smallcull (uwp_entry.cpp), sans rebuild entre 0/16/32.
+ * Conditions de surete (TOUTES requises, sinon draw garde) : cible
+ * principale unique (colors.size()==1 && main), blend trivial opaque
+ * (BLEND_ENABLE=0 et MRT masque nul, pas de logic-op), masque couleur
+ * plein (pas de prepass depth-only ni de passe masquee), pas d'alpha-test,
+ * pas de stencil, pas de query occlusion (zcount), primitives triangle
+ * uniquement (points/lignes/quads prim 8 exclus), pas d'immediate-mode,
+ * pas de plein-ecran (scissor couvrant tout le clip = composite/passe),
+ * programmes fullscreen/UI en blacklist (fp composite/copie/NDC, vp copie),
+ * aucun atlas glyphe en texture (UI texte). Compteurs par fenetre de
+ * 60 presents, ligne unique "smallcull:" : skipped/kept, verts_max (plus
+ * grand vcount parmi les sautes), skipped_us (CPU entree->decision des
+ * sautes), kept_us (CPU entree->retour des gardes, si actif), thresh. */
+struct SmallCull {
+    uint64_t skipped = 0;
+    uint64_t kept = 0;
+    uint32_t verts_max = 0;
+    uint64_t skipped_us = 0;
+    uint64_t kept_us = 0;
+};
+SmallCull g_smallcull;
+
+uint32_t smallcull_max_verts() {
+    static const uint32_t v = [] {
+        const char* e = std::getenv("PS3BASE_SMALLCULL");
+        if (!e) e = std::getenv("PS3BASE_SMALLCULL_MAX_VERTS");
+        if (!e || !*e) return 0u;
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(e, &end, 10);
+        if (end == e) return 0u;
+        return n > 64ul ? 64u : uint32_t(n);
+    }();
+    return v;
+}
+
+bool smallcull_enabled() { return smallcull_max_verts() > 0; }
+
+bool smallcull_safety_ok(const std::vector<Surface*>& colors, uint32_t w, uint32_t h,
+                         uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1,
+                         uint32_t prim, bool imv_draw, uint64_t fp_hash,
+                         uint64_t vp_hash, uint32_t fp_textures) {
+    /* Cible principale uniquement : jamais une surface locale (shadow,
+     * reflexion, post-process), jamais depth-only (prepass Z), jamais MRT. */
+    if (colors.size() != 1 || !colors[0] || !colors[0]->main) return false;
+    /* Blend trivial opaque : aucun blend, aucun MRT blend, aucun logic-op. */
+    if (R(BLEND_ENABLE) || (R(BLEND_ENABLE_MRT) & 0xE)) return false;
+    if (R(LOGIC_OP_ENABLE)) return false;
+    /* Masque couleur plein : une passe masquee (depth-only/prepass) ecrit
+     * ailleurs que dans la couleur principale et ne doit jamais etre sautee
+     * pour cette raison ; un masque partiel non plus. */
+    if (color_write_mask(0) != 0xFu) return false;
+    /* Alpha-test et stencil peuvent rejeter ou ecrire hors couleur : gardes. */
+    if (R(ALPHA_TEST_ENABLE)) return false;
+    if (R(STENCIL_TEST_ENABLE)) return false;
+    /* Query d'occlusion : sauter changerait le compte rendu au titre. */
+    static const bool zpass_real = std::getenv("GOWA_ZPASS_REAL") != nullptr;
+    if (zpass_real && R(0x17CC) != 0) return false;
+    /* Triangles seulement (5 list, 6/9 strip, 7/10 fan) : points, lignes et
+     * quads d'immediate-mode (prim 8) sont le vocabulaire UI/HUD. */
+    if (prim == 8 || prim < 5 || prim > 10) return false;
+    if (imv_draw) return false;
+    /* Plein ecran : composite, copie et passes de presentation couvrent tout
+     * le clip ; ne jamais les confondre avec de petits draws de scene. */
+    if (x0 == 0 && y0 == 0 && x1 >= w && y1 >= h) return false;
+    /* Blacklist UI/composite mesuree dans ce fichier : fp composite
+     * (nonexistent texture, magenta historique), fp copie fullscreen, fp
+     * quad NDC, vp de la passe copie. */
+    if (fp_hash == 0xd962a5a2efcab5cduLL || fp_hash == 0x88f36af86d95d527ull ||
+        fp_hash == 0x9db5d20f92f6796cull) return false;
+    if (vp_hash == 0x1123da4b4ae7dbe3ull) return false;
+    /* Atlas glyphe = texte/UI : jamais filtre, quel que soit l'unit. */
+    for (uint32_t u = 0; u < 16; u++) {
+        if (!(fp_textures & (1u << u))) continue;
+        const uint32_t off = texture_regs(u).offset;
+        if (off == kAtlasLo || off == 0x3dbfc00u) return false;
+    }
+    return true;
+}
+
+void smallcull_dump_and_reset() {
+    LOG_INFO("smallcull",
+             "smallcull: skipped=%llu kept=%llu verts_max=%u skipped_us=%llu kept_us=%llu thresh=%u",
+             (unsigned long long)g_smallcull.skipped, (unsigned long long)g_smallcull.kept,
+             g_smallcull.verts_max, (unsigned long long)g_smallcull.skipped_us,
+             (unsigned long long)g_smallcull.kept_us, smallcull_max_verts());
+    g_smallcull = SmallCull{};
+}
+
 /* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
 namespace {
 uint32_t g_begin_reg_hist[0x2000] = {};
@@ -3360,6 +3458,15 @@ void draw_begin_dump() {
 
 bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
+    const uint64_t sc_t0 = ticks();
+    bool sc_counted = false;
+    auto sc_finish_kept = [&]() {
+        if (sc_counted) return;
+        sc_counted = true;
+        if (!smallcull_enabled()) return;
+        g_smallcull.kept++;
+        g_smallcull.kept_us += uint64_t(double(ticks() - sc_t0) * 1e6 / tick_hz());
+    };
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
      * other question answered first. */
@@ -3505,6 +3612,20 @@ bool draw() {
     uint32_t sy = R(SCISSOR_VERTICAL) & 0xFFFF, sh = R(SCISSOR_VERTICAL) >> 16;
     uint32_t x0 = std::min(sx, w), y0 = std::min(sy, h), x1 = std::min(sx + sw, w), y1 = std::min(sy + sh, h);
     if (x1 <= x0 || y1 <= y0) return skip(__LINE__);
+
+    /* smallcull : decision AVANT binds/decode (le gain est le draw evite
+     * entier). vcount < seuil STRICT (seuil 16 saute 1..15 sommets, garde
+     * 16) et toutes les conditions de surete : sinon le draw suit le chemin
+     * historique octet pour octet. Desactive (seuil 0) = branche unique,
+     * aucun compteur, aucun temps attribue. */
+    if (smallcull_enabled() && vcount < smallcull_max_verts() &&
+        smallcull_safety_ok(colors, w, h, x0, y0, x1, y1, g_prim, imv_draw,
+                            fp->hash, vp->hash, fp->textures)) {
+        g_smallcull.skipped++;
+        if (vcount > g_smallcull.verts_max) g_smallcull.verts_max = vcount;
+        g_smallcull.skipped_us += uint64_t(double(ticks() - sc_t0) * 1e6 / tick_hz());
+        return skip(__LINE__);
+    }
 
     g_stats.phase[1] += ticks() - ph;
     ph = ticks();
@@ -4713,6 +4834,7 @@ bool draw() {
     if (g_pass.depth) g_pass.depth->generation++;
     g_stats.draws++;
     g_stats.vertices += vcount;
+    sc_finish_kept();
     if (g_trace) {
         static const uint32_t dump_at = std::getenv("GOWA_TRACE_DUMP_DRAW") ? std::atoi(std::getenv("GOWA_TRACE_DUMP_DRAW")) : 0;
         static const uint32_t dump_target = std::getenv("GOWA_TRACE_DUMP_TARGET") ? static_cast<uint32_t>(std::strtoul(std::getenv("GOWA_TRACE_DUMP_TARGET"), nullptr, 16)) : ~0u;
@@ -5369,7 +5491,13 @@ uint32_t zpass_value(uint32_t ea) {
 
 void frame_complete_body();
 
-void sync_decodes() { g_texture_pool.sync(); }
+/* Per-image timeline (frametimeline.cpp): timed even when no job is pending
+ * (~0), so the distribution is real. One branch when unarmed. */
+void sync_decodes() {
+    const int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+    g_texture_pool.sync();
+    if (t0) frametimeline::add_sync_wait_us((frametimeline::now_ns() - t0) / 1000);
+}
 
 /* One line per run saying what the WebGPU mirror actually did. Printed from the
  * RSX stats path because the process does not return from main, so an atexit
@@ -5553,9 +5681,11 @@ void method(uint32_t reg, uint32_t arg) {
             g_in_begin = false;
             g_begin_counting = false;
             imm_vertex_finish();
+            frametimeline::draw_begin();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
             g_stats.draw_ticks += ticks() - t0;
+            frametimeline::draw_end();
         }
         break;
     default: break;
@@ -5828,6 +5958,7 @@ bool present(uint32_t buffer_id) {
     if (g_trace) g_trace_serial++;
     if (g_trace) g_trace_draws = 0;
     if (presents % 60 == 0) {
+        smallcull_dump_and_reset();
         double ms = 1000.0 / tick_hz() / 60.0;
         LOG_INFO("rsx", "renderer per frame: draw %.2f ms (textures %.2f ms), present %.2f ms, frame complete %.2f ms, copy engine %.2f ms", g_stats.draw_ticks * ms, g_stats.tex_ticks * ms,
                  g_stats.present_ticks * ms, g_stats.complete_ticks * ms, g_stats.copy_ticks * ms);
