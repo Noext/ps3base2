@@ -1,9 +1,11 @@
 # WAIT-ROADMAP — ≥4 vb en marche (26,8 %) : discriminateurs ordonnés
 
+**Objectif (Maxime, non reformulé)** : **≥3 vb ≈ 0 en marche** (aujourd'hui **56,0 %** = 29,2 % à 3 vb + 26,8 % à ≥4 vb). Ce roadmap vise le **jalon intermédiaire autorisé : 0 image ≥4 vb** — un jalon, jamais l'objectif atteint (à 0 ≥4 vb, les 3 vb restent des spikes visibles). Reporting : chaque verdict donne les deux chiffres, `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n.
+
 Prémisse `STALL-TIMING` (`ly-`, n=1 187) : 37,0 % à 2 vb, 29,2 % à
-3 vb (draw), **26,8 % à ≥4 vb** ; sur les ≥4 vb, draw/submit/top1 =
+3 vb (draw), **26,8 % à ≥4 vb** — soit 56,0 % à ≥3 vb ; sur les ≥4 vb, draw/submit/top1 =
 ceux des 3 vb : image prête, tick manqué. Prédiction falsifiable =
-distribution des vb, jamais le fps.
+les deux chiffres `% ≥3 vb` et `% ≥4 vb` (fenêtre et n), jamais le fps.
 
 | Test | Teste | Prédiction si vraie | Si échec |
 |---|---|---|---|
@@ -35,7 +37,9 @@ distribution des vb, jamais le fps.
 Aucun test ne compte sans `frames.bin` GFRM1 de sa manche :
 **max, p99.9, distribution des vb**, paire A contemporaine. Sans
 `frames.bin` : session invalide. `fifoprio` sans patch hist ne
-compte donc pas.
+compte donc pas. Chaque verdict donne les deux chiffres, `% ≥3 vb` et
+`% ≥4 vb`, avec la fenêtre et le n : ce roadmap vise le jalon 0 ≥4 vb,
+jamais l objectif final (≥3 vb ≈ 0).
 
 ## Si aucun discriminateur ne bouge
 
@@ -45,4 +49,4 @@ Si `gpu_done` suit le tick manqué, la file est dans la
 swapchain/fence. Si `gpustamp` est propre : trace par paquet du
 thread FIFO (`put`→lecture→flip corrélé aux ≥4 vb) et
 `vblanksync-2316` (GVBS1 : le tick vblank est-il émis à l'heure ?).
-Ne pas rouvrir l'arbre `wait` avant ces deux mesures.
+Ne pas rouvrir l'arbre `wait` avant ces deux mesures. Et garder la fin en vue : l'objectif final ≥3 vb ≈ 0 exigera de couper le corps du `draw` (24,6 ms dont 17,7 de `record`) — **`RECORD-BREAKDOWN` est la priorité**, ce roadmap n'est que le jalon ≥4 vb.

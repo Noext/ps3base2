@@ -1,5 +1,7 @@
 # Point de situation — 03:00
 
+**Objectif (Maxime, non reformulé)** : 30 fps sans spike — **≥3 vb ≈ 0 en marche** (aujourd'hui 56,0 %). **Jalon intermédiaire autorisé** : 0 image ≥4 vb (aujourd'hui 26,8 %), jamais objectif atteint. Reporting : chaque verdict donne `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n.
+
 ## Établi depuis la nuit précédente
 
 - La trame est **invitée-bornée** : grille exacte à 0,24–0,42 ms,
@@ -29,6 +31,5 @@ no-op), `finishgate-nth-0211`.
 
 ## Questions pour Maxime
 
-1. Objectif mesurable : viser `0 image ≥3 vb` plutôt que
-   `100 % ≤33,4 ms` (impossible à 2 vb) — confirmé ?
-2. Quel budget visuel est acceptable (qualité/résolution/effets) ?
+1. Quel budget visuel est acceptable (qualité/résolution/effets) ?
+2. Priorité : couper le corps du `draw` (24,6 ms dont 17,7 de `record`) — **`RECORD-BREAKDOWN` est la priorité** pour l'objectif final ≥3 vb ≈ 0.

@@ -2,6 +2,8 @@
 
 Δgap = B−A apparié, fenêtre marche `ly-` +5,2→+62,2 s. Décision : IC95 excluant 0 et |Δ| ≥ 1 ms/image (`MECHANISM-VERDICT.md`). Mesure : 📏 `frames.bin` GFRM1 par image · 📋 compteurs log · 📐 analyse fenêtrée · — aucune session. Sources : `FAMILY-STATUS.md`, `REPORT-NIGHT-20261213.md`, `ARTIFACTS-INDEX.md`.
 
+**Objectif (Maxime, non reformulé)** : 30 fps sans spike — **≥3 vb ≈ 0 en marche** (aujourd'hui 56,0 %). **Jalon intermédiaire autorisé : 0 image ≥4 vb** (aujourd'hui 26,8 %), jamais présenté comme objectif atteint. Reporting : chaque verdict donne `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n (`OBJECTIVE-FORMULATION.md`).
+
 | Levier | Famille | Statut | Preuve chiffrée | Reste à faire |
 |---|---|---|---|---|
 | `pipecache` | pipelines | prouvé | Δgap −1,83 ms [−3,19 ; −0,66] ; max 581→180 ms ; p99.9 172→139 ms 📏 | deux-boots `pipecache-disk-2350` : boot2 `loaded>0` exigé |
@@ -27,12 +29,11 @@ Fenêtre de marche corrigée (n=1 187) : 37,0 % à 2 vb, 29,2 % à 3 vb (draw : 
 
 Bruit : |Δmoy| ≤ 4,6 ms sur le gap moyen = bande de référence (n=4). Cette fenêtre : 48,0 ms contre 42,12 ± 1,67 ms → +5,88 ms, hors bande (scène ou build, non tranché). Tout verdict le rappelle.
 
-Critères : Δgap moyen + IC95 décide ; `spikes/min` secondaire (CV 35–55 % ; pipecache +5,5 %/min neutre malgré Δgap confirmé) ; max/p99.9 garde-fou de non-régression, jamais critère seul. Sans `frames.bin` apparié : session invalide.
+Critères : Δgap moyen + IC95 décide ; `spikes/min` secondaire (CV 35–55 % ; pipecache +5,5 %/min neutre malgré Δgap confirmé) ; max/p99.9 garde-fou de non-régression, jamais critère seul. Sans `frames.bin` apparié : session invalide. **Reporting : chaque verdict donne les deux chiffres, `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n** — le jalon (0 ≥4 vb) ne conclut jamais à objectif atteint : l'objectif reste ≥3 vb ≈ 0.
 
 Fond : médiane ≈1049 draws/image vs ≈700 tenables à 33,4 ms ; leviers coût/draw cumulés 11,4 ms contre 122–500 ms requis. « 100 % ≤33,4 ms » infaisable sans retirer des draws.
 
 ## Questions ouvertes pour Maxime
 
-1. **Objectif mesurable** — adoptes-tu (d) « 0 image ≥50 ms » sans « 100 % ≤33,4 ms », ou « 0 image ≥3 vb » / « ≤2 vb + X ms » ?
-2. **Budget visuel** — autorises-tu le pop visible d'un culling/LOD (queue : −44…−51 % de draws) ? Captures t0/t30/t60 avant tout run `lodcull`.
-3. **Priorité** — attente (26,8 %, la plus visible) ou draw (29,2 %) d'abord ? `nopace-hist` est le test de famille en tête de la file attente (`WAIT-ROADMAP.md`).
+1. **Budget visuel** — autorises-tu le pop visible d'un culling/LOD (queue : −44…−51 % de draws) ? Captures t0/t30/t60 avant tout run `lodcull`.
+2. **Priorité** — jalon attente (0 ≥4 vb) d'abord, mais l'objectif final ≥3 vb ≈ 0 exige de couper le corps du `draw` (24,6 ms dont 17,7 de `record`) : **`RECORD-BREAKDOWN` est la priorité**.

@@ -1,7 +1,7 @@
-# OBJECTIVE-GAP — « 0 ≥50 ms, 100 % ≤33,4 ms » : écart (analyse, aucun run)
+# OBJECTIVE-GAP — objectif Maxime (≥3 vb ≈ 0) et jalon (0 ≥4 vb) : écart (analyse, aucun run)
 
 Référence `frames-hist-2155`, session `20261213-0016` A1 (`frames.bin`, fenêtre
-`ly-` +5,2→+62,2 s, 57 s). Cible : 2 vblanks (33,4 ms) pour toutes les images.
+`ly-` +5,2→+62,2 s, 57 s). **Objectif final (Maxime, non reformulé)** : 30 fps sans spike = chaque image à 2 vb ; **≥3 vb ≈ 0 en marche**. **Jalon intermédiaire autorisé : 0 image ≥4 vb**, jamais objectif atteint. Règle de reporting : chaque verdict donne `% ≥3 vb` et `% ≥4 vb`, avec la fenêtre et le n.
 
 | État A1 (référence) | Valeur |
 |---|---|
@@ -30,7 +30,9 @@ la queue baisse, le corps non.
 Total moyen de la fenêtre : **48,0 ms**. Répartition relue : 29,2 % de
 franchissements par le draw (3 vb), 26,8 % de stalls d'attente (≥4 vb),
 37 % seulement à 2 vb — attente et draw pèsent autant, et l'attente donne les
-images les plus visibles.
+images les plus visibles. Les deux chiffres de reporting (fenêtre `ly-`
++5,2→+62,2 s, n=1 187) : **% ≥3 vb = 56,0 %, % ≥4 vb = 26,8 %** — l'écart à
+l'objectif final est 56,0 %→≈0 ; 26,8 %→0 n'est que le jalon intermédiaire.
 
 **Seuil de référence (`REFERENCE-BAND` `190e3368`, n=4 frames).** 1 paire :
 |Δmoy| ≤4,6 ms = bruit. Le gap moyen de cette fenêtre (48,0 ms) dépasse la
@@ -51,4 +53,5 @@ ne touche pas les 85,6 % entre 33,4 et 50 ms. D'abord `framebudget-0014`
 
 Cible 2 vblanks : déficit médian 41,07−33,4 = **+7,67 ms** ; déficit max
 581−33,4 = **+547 ms** (après pipecache : +147 ms). Rabaisser le corps, pas
-seulement la queue.
+seulement la queue : l'objectif final ≥3 vb ≈ 0 exige de couper le corps du
+`draw` (**24,6 ms dont 17,7 de `record`**) — **`RECORD-BREAKDOWN` est la priorité**.
