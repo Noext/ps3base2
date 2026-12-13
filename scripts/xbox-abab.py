@@ -384,6 +384,12 @@ def print_report(base_ids, var_ids, base_runs, var_runs, table, verdict,
                   f"!= intervalles {fmt(d['intervals_p50'])}")
     builds_b = {r.get("build_id") for r in base_runs if r.get("build_id")}
     builds_v = {r.get("build_id") for r in var_runs if r.get("build_id")}
+    for tag, runs in (("base", base_runs), ("variante", var_runs)):
+        ids = [r["run_id"] for r in runs]
+        dups = {i for i in ids if ids.count(i) > 1}
+        if dups:
+            print(f"ATTENTION bras {tag}: run id repete ({', '.join(sorted(dups))}) "
+                  f"— un id repete n'est pas une replique, son ecart-type est faux")
     if len(builds_b) > 1:
         print(f"ATTENTION bras base sur {len(builds_b)} builds distincts : "
               + ", ".join(sorted(builds_b)))
