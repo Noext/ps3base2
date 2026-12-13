@@ -1,8 +1,9 @@
 # CONTENT NORMALIZED V2 — sélection par image
 
-**BILAN-0030 est invalide** : la bande 950–1 150 portait sur la moyenne de 8
-intervalles — 900/1 300 alternés donnaient 1 100, donc tout était retenu alors
-qu'aucune ne l'était. Corrigé (`scripts/xbox-verdict.py`, 39 cas de test).
+**Le tableau initial de BILAN-0030 était invalide** : la bande 950–1 150 portait
+sur la moyenne de 8 intervalles — 900/1 300 alternés donnaient 1 100, donc tout
+était retenu alors qu'aucune ne l'était. Corrigé (`scripts/xbox-verdict.py`,
+39 cas de test) ; BILAN-0030 porte désormais ce tableau-ci.
 
 `draws_i = cum(t_i) − cum(t_{i−1})`, courbe `drawprof2` interpolée à chaque
 `submit(frame)` ; p50, p95 et ≥50/≥60 par minute sur les seules images
