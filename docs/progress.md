@@ -1830,3 +1830,28 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## Milestone: `smallcull16-0745` prêt — seuil fixe 16, OFF par défaut, aucun run
+
+**Criterion:** le binaire porte le levier restreint, les preuves binaires
+passent, le dépôt NAS relu en flux est identique au bac — sans aucun run.
+
+```
+$ python3 tools/dll-preflight.py --profile gta smallcull16-0745.dll
+VERDICT: OK — DLL admissible pour une session console
+  valeur : smallcull16-0745 (ancre exacte) ; KERNEL32=77 ; 12 DLL == référence
+$ python3 scripts/xbox-hist-verify.py smb:_candidates/gta/smallcull16-0745.dll --counters smallcull:,smallcull_on,PS3BASE_SMALLCULL
+Verdict : ARMABLE (exit 0)
+$ smbclient get smallcull16-0745.dll /dev/stdout | md5sum
+8c24f8ad3769e60a031ab01fddb2d865  (= bac, 63 595 008 o)
+```
+
+Branche `perf/smallcull16` depuis `76ae9448` : seuil **16 vertices fixe**
+(`vcount < 16` strict), armé uniquement si `LocalState\smallcull_on`
+(présence) ou `PS3BASE_SMALLCULL` numériquement 16 exact — toute autre
+valeur (0/32/absent) = OFF strict, zéro ligne de compteur. Compteurs
+`smallcull: tested/skipped/skipped_us/threshold/draws` par fenêtre de 60
+presents. Fiche : `docs/perf/VARIANT-SMALLCULL16.md`. Gain modèle
+≈19–21 % des draws, ≈2,5 ms/img @512. **Jamais présentable comme image
+identique** : écart visuel attendu (`divergent`), usage réel hors périmètre
+sans l'accord explicite de Maxime. Aucun run, aucune console.
