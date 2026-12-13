@@ -7,7 +7,9 @@
 **Lecture.** `rM ≥ 0,8` → A. `rM ≤ 0,5` et MainThread `running` (pc, pas `sys=`)
 → B, `rS ≥ 7,5` confirmant la saturation. `rM ≤ 0,5` avec `sys=N`/`since` →
 sommeil demandé (141/240 déjà mesurés) : ni A ni B. Entre 0,5 et 0,8 → mixte,
-`sample=1` sur 20 images, trancher sur l'IQR. Invalide si `rM > 1` ou n < 20.
+`sample=1` sur 20 images, trancher sur l'IQR. Conversion cycles→ms calibrée
+une fois (`thread_cycles` vs `qpc`, 10 ms) ; une granularité 15,6 ms invalide le
+run. Invalide si `rM > 1` ou n < 20.
 
 **A.** Ni JIT ni cache de blocs : le titre est déjà AOT. Le coût est par
 instruction : `rsv::store_range` prend un CAS de groupe, 3 sondes et un memcpy
