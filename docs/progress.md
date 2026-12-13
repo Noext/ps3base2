@@ -1861,3 +1861,19 @@ sentinelle retirée = `76ae9448` exact). Artefact `spikestack5-0750.dll`
 (md5 `c55e3e94…`, relu flux NAS = bac ; preflight OK 12 DLL `KERNEL32=77` ;
 ARMABLE). Fiche : `docs/perf/VARIANT-SPIKESTACK5.md`. Ne pas lancer avant la
 manche ON `frustumcull-guards` (`skipped/tested ≥ 10 %`).
+
+## Mirrorfrustum (branche `perf/mirrorfrustum` depuis `perf/spikestack5`, aucun run)
+
+Pile **deux leviers seulement** : `mirror-lite` + `frustumcull` **gardé**, sans
+`pipecache-disk` (retiré dans `141e90f2` : bloc `f9b5c89c` supprimé de
+`wgpu_backend.cpp`, `poll_wait.h` et correctifs pipeplan conservés car hors
+levier — requis par la base `76ae9448`). Ligne `stack5:` renommée
+`mirrorfrustum:` (1/900 frontières, facteurs `mirror`/`frustumcull` + cumuls
+mirror ; `frustumcull:` par fenêtre de 60 presents inchangée avec
+`why=`/`vpwhy=`), sentinelle `frustumcull_on` conservée, kill-switches
+`PS3BASE_MIRROR_LITE=0`, `PS3BASE_FRUSTUMCULL=0` + sentinelle retirée =
+`76ae9448` exact. Artefact `mirrorfrustum-0835.dll` (md5 `ba671bc6…`, relu
+flux NAS = bac ; preflight OK 12 DLL `KERNEL32=77` ; ARMABLE).
+Fiche : `docs/perf/VARIANT-MIRRORFRUSTUM.md`. Question posée : le cull
+ajoute-t-il quelque chose par-dessus le seul acquis ? Ne pas lancer avant la
+manche ON `frustumcull-guards` (`skipped/tested ≥ 10 %`).
