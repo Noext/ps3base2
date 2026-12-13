@@ -513,19 +513,31 @@ inline bool stageu_write(uint64_t boff, uint64_t size, const uint8_t* srcp) {
     return false;
 }
 
-/* ringmap (depuis 76ae9448, RECORD-BREAKDOWN 5ab4a3b4) : le ring courant
- * est cree mappedAtCreation (utilisation SANS CopyDst) et les ecritures
- * stage (uniform/vertex/index) vont DIRECTEMENT a leurs offsets dans la
- * vue mappee ; stageu_flush demappe avant tout submit. Kill-switch
- * PS3BASE_RING_MAP=0 : creation historique + tampon g_stageu + write
- * exactement comme 76ae9448. Compteurs emis en fenetre 5000 draws :
- *   ringmap: writes=N mapped=N direct=N fallback=N copy_saved_bytes=M
+/* ringmap-fix (corrige cc4c0ed2, cf. RINGMAP-CODE-REVIEW.md db047fd9) :
+ * le mapping est par SEGMENT, jamais repris apres un Unmap. Un buffer
+ * mappedAtCreation (usage Vertex|Index|Uniform, sans CopyDst) ne peut
+ * etre re-map que par MapAsync -- impossible hors thread proprietaire --
+ * donc apres le demap avant submit, ce ring n'est plus ecrivible en
+ * direct. Au lieu de rappeler GetMappedRange (refus garanti au 2e
+ * segment), ringmap_try_write demappe en tete de segment et demande un
+ * ring FRAIS : ring_alloc_remap cree un buffer NEUF mappedAtCreation
+ * (jamais un buffer deja Unmap, jamais un buffer du pool) et le range
+ * mappee est obtenue AVANT toute ecriture du segment. Si la creation
+ * ou la range refuse, repli COMPLET et PROUVE : refused=true latch et
+ * les rings neufs sont crees en mode historique (CopyDst,
+ * mappedAtCreation=false) -> QueueWriteBuffer valide, jamais d'ecriture
+ * silencieuse rejetee. Kill-switch PS3BASE_RING_MAP=0 : historique exact
+ * du premier buffer (CopyDst, mappedAtCreation=false). Journalisation :
+ * drapeaux SEPARES (INFO succes / WARN refus), jamais partages.
+ * Compteurs emis en fenetre 5000 draws :
+ *   ringmap: mode=mapped|fallback writes=N mapped=N direct=N fallback=N copy_saved_bytes=M segments=S remaps=R
  * writes = appels d'ecriture stage (1/octet bloc), mapped = ecritures
  * directes reussies dans la range mappee, direct = octets confies a la
- * range (mapped==direct par construction, cf. fiche), fallback =
- * ecritures retombees sur g_stageu/QueueWriteBuffer (ring non mappe,
- * range nulle, desactive), copy_saved_bytes = octets NON copies via
- * g_stageu (saved==direct tant que fallback==0). */
+ * range (mapped==direct par construction), fallback = ecritures retombees
+ * sur g_stageu/QueueWriteBuffer (historique seulement), copy_saved_bytes =
+ * octets NON copies via g_stageu (saved==direct tant que fallback==0),
+ * segments = segments ouverts par ringmap_try_write (un par demap),
+ * remaps = buffers frais crees pour re-ouvrir un segment. */
 static const bool ringmap_enabled = [] {
     const char* e = std::getenv("PS3BASE_RING_MAP");
     return !(e && e[0] == '0');
@@ -533,17 +545,23 @@ static const bool ringmap_enabled = [] {
 struct RingMapState {
     uint8_t* map = nullptr;       /* debut de la range mappee du ring courant */
     uint64_t map_size = 0;        /* taille de la range (= ring_size) */
-    WGPUBuffer buf = nullptr;     /* ring proprietaire de map */
-    bool refused = false;         /* range nulle / erreurs : repli definitif */
+    WGPUBuffer buf = nullptr;     /* ring proprietaire de map (buffer frais du segment) */
+    bool refused = false;         /* range refusee : repli definitif historique */
+    bool logged_ok = false;       /* INFO succes (drapeau separe) */
+    bool logged_refused = false;  /* WARN refus (drapeau separe) */
     uint64_t writes = 0, mapped = 0, direct = 0, fallback = 0, copy_saved = 0;
+    uint64_t segments = 0, remaps = 0;
 };
 static RingMapState g_ringmap;
-static bool g_ringmap_logged = false;
+static bool g_ringmap_logged;
+static bool g_ringmap_logged_refused;
 
 /* A appeler avant TOUT wgpuQueueSubmit qui peut referencer le ring
- * (chunk, fin de trame, readback) ET avant la reutilisation du ring.
- * En mode mappe les octets sont deja dans le buffer : aucun write.
- * En mode fallback historique, verse le tampon g_stageu comme avant. */
+ * (chunk, fin de trame, readback) ET avant toute reutilisation/retrait
+ * du ring (release_frame_buffers). En mode mappe les octets sont deja
+ * dans le buffer : aucun write. En mode fallback historique, verse le
+ * tampon g_stageu comme avant. Le demap ferme le segment : le buffer
+ * demappe n'est JAMAIS re-map (voir ringmap_try_write). */
 inline void ringmap_unmap_before_submit() {
     if (g_ringmap.map) {
         wgpuBufferUnmap(g_ringmap.buf);
@@ -554,22 +572,76 @@ inline void ringmap_unmap_before_submit() {
     stageu_flush();
 }
 
+/* Defaut bloquant (2) corrige : le repli historique exige CopyDst. Au
+ * premier refus, tous les rings neufs sont crees avec CopyDst +
+ * mappedAtCreation=false, et refused=true interdit desormais toute
+ * ecriture directe. Sans cela, QueueWriteBuffer vers un ring cree sans
+ * CopyDst est rejete en silence (corruption sans crash). */
+inline bool ringmap_use_historic_creation() {
+    return !ringmap_enabled || g_ringmap.refused;
+}
+
+/* Cree un ring FRAIS mappable (mappedAtCreation, sans CopyDst) et ouvre
+ * sa range AVANT toute ecriture. Retourne false (range nulle ou erreur)
+ * si le backend refuse : l'appelant latch alors refused=true et les
+ * rings suivants seront historiques (CopyDst) -- repli prouve, jamais
+ * d'ecriture vers un buffer incapable de la recevoir. Compte remaps. */
+inline bool ringmap_alloc_fresh_mapped(uint64_t want, WGPUBuffer& out_buf, uint8_t*& out_map) {
+    WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
+    d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform;
+    d.size = want;
+    d.mappedAtCreation = true;
+    const int before = g.errors;
+    WGPUBuffer nb = wgpuDeviceCreateBuffer(g.device, &d);
+    if (!nb || g.errors != before) {
+        if (nb) wgpuBufferRelease(nb);
+        return false;
+    }
+    g.ring_created_total++;
+    n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
+    const int before2 = g.errors;
+    void* p = wgpuBufferGetMappedRange(nb, 0, size_t(want));
+    if (!p || g.errors != before2) {
+        if (p) wgpuBufferUnmap(nb);
+        wgpuBufferRelease(nb);
+        return false;
+    }
+    out_buf = nb;
+    out_map = static_cast<uint8_t*>(p);
+    g_ringmap.remaps++;
+    return true;
+}
+
 inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data, uint64_t size) {
     if (!ringmap_enabled || g_ringmap.refused || !data || !size) return false;
     if (g_ringmap.map && g_ringmap.buf != ring) return false;
     if (!g_ringmap.map) {
-        const int before = g.errors;
-        void* p = wgpuBufferGetMappedRange(ring, 0, size_t(g.ring_size));
-        if (!p || g.errors != before) {
-            if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_WARN("wgpu", "ringmap: mapped range refused, fallback to stageu+QueueWriteBuffer"); }
+        /* Defaut bloquant (1) corrige : apres le demap du segment
+         * precedent, GetMappedRange sur l'ancien ring est invalide
+         * (aucun MapAsync possible en Vertex|Index|Uniform). On ne
+         * rappelle JAMAIS GetMappedRange sur un buffer demappe : on
+         * ouvre un segment sur un buffer FRAIS cree mappedAtCreation
+         * (ringmap_alloc_fresh_mapped). Le buffer demappe est demappe
+         * et libere ici -- il ne sera jamais repris (le pool ne prend
+         * que des buffers historiques CopyDst, voir ring_take_mappable_ok).
+         * Si le frais refuse, refused=true : repli historique complet. */
+        const uint64_t want = g.ring_size ? g.ring_size : (offset + size);
+        WGPUBuffer fresh = nullptr;
+        uint8_t* fresh_map = nullptr;
+        if (!ringmap_alloc_fresh_mapped(want, fresh, fresh_map)) {
+            if (!g_ringmap_logged_refused) { g_ringmap_logged_refused = true; LOG_WARN("wgpu", "ringmap: fresh mapped segment refused (creation/range), fallback history CopyDst"); }
             g_ringmap.refused = true;
-            if (p) wgpuBufferUnmap(ring);
             return false;
         }
-        g_ringmap.map = static_cast<uint8_t*>(p);
-        g_ringmap.map_size = g.ring_size;
-        g_ringmap.buf = ring;
-        if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_INFO("wgpu", "ringmap: ring mapped at creation (%llu bytes), direct offsets", (unsigned long long)g_ringmap.map_size); }
+        if (g_ringmap.buf && g_ringmap.buf != fresh) {
+            wgpuBufferRelease(g_ringmap.buf);
+            n_obj_buffer.fetch_sub(1, std::memory_order_relaxed);
+        }
+        g_ringmap.map = fresh_map;
+        g_ringmap.map_size = want;
+        g_ringmap.buf = fresh;
+        g_ringmap.segments++;
+        if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_INFO("wgpu", "ringmap: fresh mapped ring (%llu bytes), direct offsets segment %llu", (unsigned long long)g_ringmap.map_size, (unsigned long long)g_ringmap.segments); }
     }
     if (offset + size > g_ringmap.map_size) return false;
     std::memcpy(g_ringmap.map + offset, data, size_t(size));
@@ -578,6 +650,16 @@ inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data
     g_ringmap.direct += size;
     g_ringmap.copy_saved += size;
     return true;
+}
+
+/* Un buffer du pool n'est reprenable en mode mappe que s'il n'a jamais
+ * ete demappe : les rings mappedAtCreation demappes sont liberes a la
+ * fermeture du segment (ringmap_try_write / release), jamais remis au
+ * pool. Le pool ne contient donc que des buffers historiques (CopyDst),
+ * valides pour le repli. Filet supplementaire : un ring encore mappe
+ * (proprietaire de la range courante) n'est jamais repris. */
+inline bool ring_take_mappable_ok(WGPUBuffer b) {
+    return b != g_ringmap.buf;
 }
 
 /* Equivalence octet a octet avec le chemin stageu : en fallback on
@@ -837,6 +919,10 @@ WGPUBuffer ring_take_pooled() {
     for (size_t i = 0; i < g.ring_pool.size(); i++) {
         Device::RingSlot& slot = g.ring_pool[i];
         if (slot.last_submit && slot.last_submit > done) continue;
+        /* ringmap-fix: un buffer encore proprietaire de la range mappee
+         * courante n'est jamais repris (il est demappe/libere a la
+         * fermeture du segment, puis retire du pool). Filet defensif. */
+        if (!ring_take_mappable_ok(slot.buf)) continue;
         WGPUBuffer b = slot.buf;
         g.ring_pool.erase(g.ring_pool.begin() + i);
         return b;
@@ -876,13 +962,17 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }();
         const uint64_t want = aligned > ring_min ? aligned : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
-        /* ringmap: buffer mappe a la creation => pas de CopyDst (la spec
-         * interdit CopyDst sur un buffer mappe hors creation). Le chemin
-         * historique le garde ; le flush n'a plus rien a verser en mappe. */
+        /* ringmap-fix: buffer mappe a la creation => pas de CopyDst (la spec
+         * interdit CopyDst sur un buffer mappe hors creation). Au premier
+         * refus (refused=true) ou avec PS3BASE_RING_MAP=0, creation
+         * HISTORIQUE obligatoire (CopyDst, mappedAtCreation=false) pour
+         * rendre le repli QueueWriteBuffer valide -- jamais d'ecriture
+         * vers un buffer sans CopyDst. */
+        const bool hist_create = ringmap_use_historic_creation();
         d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform |
-                  (ringmap_enabled ? WGPUBufferUsage_None : WGPUBufferUsage_CopyDst);
+                  (hist_create ? WGPUBufferUsage_CopyDst : WGPUBufferUsage_None);
         d.size = want;
-        d.mappedAtCreation = ringmap_enabled;
+        d.mappedAtCreation = !hist_create;
         const int before = g.errors;
         /* 0.8.117.0: reprise d un ring livre par le GPU; sinon creation
          * (pool qui grandit, plafond 6 -- au-dela on cree quand meme plutot
@@ -940,10 +1030,13 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
         }();
         const uint64_t want = aligned > ring_min ? aligned : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
+        /* ringmap-fix: meme regle que ring_upload -- historique force
+         * (CopyDst, mappedAtCreation=false) des le refus ou le kill-switch. */
+        const bool hist_create = ringmap_use_historic_creation();
         d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform |
-                  (ringmap_enabled ? WGPUBufferUsage_None : WGPUBufferUsage_CopyDst);
+                  (hist_create ? WGPUBufferUsage_CopyDst : WGPUBufferUsage_None);
         d.size = want;
-        d.mappedAtCreation = ringmap_enabled;
+        d.mappedAtCreation = !hist_create;
         const int before = g.errors;
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0 */
@@ -1009,6 +1102,11 @@ void bind_cache_evict() {
 }
 
 void release_frame_buffers() {
+    /* ringmap-fix: demap OBLIGATOIRE avant de retirer le ring courant
+     * au pool / de liberer les retired -- un ring encore mappe ne doit
+     * jamais etre poule ni libere. ringmap_unmap_before_submit demappe
+     * le frais du segment (jamais re-map) puis verse g_stageu. */
+    ringmap_unmap_before_submit();
     const auto rb_begin = std::chrono::steady_clock::now();
     for (WGPUBuffer r : g.ring_retired) { wgpuBufferRelease(r); n_obj_buffer.fetch_sub(1, std::memory_order_relaxed); g.m_ring_destroyed.fetch_add(1, std::memory_order_relaxed); }
     g.ring_retired.clear();
@@ -4192,10 +4290,12 @@ bool bind_for(const DrawInputs& in) {
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
                 }
-                LOG_INFO("wgpu", "ringmap: writes=%llu mapped=%llu direct=%llu fallback=%llu copy_saved_bytes=%llu",
+                LOG_INFO("wgpu", "ringmap: mode=%s writes=%llu mapped=%llu direct=%llu fallback=%llu copy_saved_bytes=%llu segments=%llu remaps=%llu",
+                         ringmap_enabled && !g_ringmap.refused ? "mapped" : "fallback",
                          (unsigned long long)g_ringmap.writes, (unsigned long long)g_ringmap.mapped,
                          (unsigned long long)g_ringmap.direct, (unsigned long long)g_ringmap.fallback,
-                         (unsigned long long)g_ringmap.copy_saved);
+                         (unsigned long long)g_ringmap.copy_saved,
+                         (unsigned long long)g_ringmap.segments, (unsigned long long)g_ringmap.remaps);
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
                          (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
