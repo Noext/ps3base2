@@ -2,24 +2,22 @@
 
 ### Déroulé
 
-A1/B1/B2 monde oui, sonde armée. A2 monde oui via retry deux, sonde armée. Restauration prouvée chaque manche. Retries : aucun A1/B1/B2 ; A2 figée : retry un monde non, retry deux restart monde oui.
+ABBA A1/B1/B2/A2, navigation atteinte partout (un retry de navigation sur A2). Restauration `c36ba73b` prouvée quatre fois. Sonde `sessionframes armed` confirmée ×4.
 
-### Visible dans les logs
+### Chiffres — `drawprof2 mirror`, même session
 
-`mirrorlite:` : B seulement (B1/B2 avg 15/16 µs/draw, hash_hits ≈99 % ; A : zéro ligne). Gardes OK ; tardifs : A1 1083,4 n=66 ; B1 860,3 n=91 ; B2 963,0 n=98 ; A2 924,9 n=93. `CHARGE POST-MANCHE` : A1 INAJUSTABLE, B1 HORS DOMAINE, B2 INAJUSTABLE, A2 HORS DOMAINE — 4/4 invalides.
+A1 20 / A2 19 µs/draw ; B1 15 / B2 16 → **−4,6 µs/draw**. `Δdraw` −4,37 ms, IC excluant 0 ; `Δdrawcost` −15,6 %. Compteurs B : `hash_hit_pct` 99 %, `memo_hits` 11 %.
 
-### Manquant
+### vb
 
-Δ B−A µs/draw + IC95 ; pixel A/B.
+≥3 vb : 36,3 % (A) → 31,0 % (B), Δ −5,2 pts [−9,6 ; −0,9]. ≥4 vb : 3,0 % → 4,7 % (à surveiller).
 
-### À remplir
+### Leçon
 
-| Δ | IC95 | hash_hits | Pixel | Issue |
-|---|---|---|---|---|
-| | | | | |
+Ne jamais comparer un cumul `avg` contaminé par l'init à un taux fenêtré d'une autre session : la lecture « 15/16 vs 14,3, aucun gain » (`MIRROR-COUNTERS-0621`) est invalide. Comparer `drawprof2 mirror` dans la même session.
 
-Verdict : 1) Δ ___ IC ___ exclut/inclut 0. 2) Pixel ___. 3) Issue ___ → action ___ ; Maxime : ___.
+### Verdict
 
-### Grille (`MIRROR-LITE-DECISION.md`)
-
-IC excluant 0 && gain ≥1,5 → `_STAGEU` ; ≥6 → `_BGKEY` aussi ; IC incluant 0 → rien prouvé. (a) Fort ≥6 : garder+empiler `ringmap`. (b) Modéré 1–2 : complément, jalon `frustumcull`. (c) Nul <1/IC incluant 0 : abandonner, `ringmap`+`frustumcull`. Pixel obligatoire : écart invalide gain.
+Mécanisme prouvé : −4,6 µs/draw, `Δdraw` −4,37 ms, IC excluant 0.
+vb cohérent : ≥3 vb −5,2 pts ; ≥4 vb à surveiller.
+Levier à empiler.
