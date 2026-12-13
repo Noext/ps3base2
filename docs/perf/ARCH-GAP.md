@@ -12,6 +12,6 @@ Somme : acquis −3,1 ms de gap ; lag/MT/rejeu attaquent le même `record` (17,7
 |---|---|---|---|
 | MT N=2/N=3 | draw (copies CPU, FFI ≈3 %) | 1–3 / 2–4 | 0,5–1,4 / 0,9–1,8 |
 | Lag-1 | attente (masquage) | 0–7 masqués | ≈0 attendu ; 7 max théorique |
-| Découplage submit/présent | attente ≥4 vb | submit 0,1–0,8 | ≤0,8 direct ; `presentq3` non prouvé |
+| Découplage submit/présent | attente ≥4 vb | 0,1–0,8 | ≤0,8 direct ; `presentq3` non prouvé |
 | Bundles / `drawbatch` | draw | <0,05 / 0,5–2 | <0,03 / 0,2–0,9 |
 | **Somme + acquis** | — | — | **4–8 < 11,6 : ≤5 % hors portée archi** |
