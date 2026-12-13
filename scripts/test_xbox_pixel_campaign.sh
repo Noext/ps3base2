@@ -154,6 +154,61 @@ case "$out" in
     *) fail "fixtures 199 paires sans insuffisante — sortie: $out" ;;
 esac
 
+# 11 — dry-run presence (frustumcull-sentinel-0555) : sentinelle frustumcull_on
+#      fichier vide = ON / absent = OFF, mode vérifié avant captures
+out=$(env OUT="$TMPBASE/out-pres" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --sentinel frustumcull_on --mode presence "$TMPBASE/with-frustum.dll" testpres 2>&1); rc=$?
+expect_rc "dry-run --mode presence frustumcull_on accepte" 0 "$rc"
+case "$out" in
+    *"frustumcull_on"*presence*) pass "dry-run presence documente frustumcull_on+presence" ;;
+    *) fail "dry-run presence sans frustumcull_on/presence — sortie: $out" ;;
+esac
+case "$out" in
+    *"AVANT captures"*) pass "dry-run presence documente la verification avant captures" ;;
+    *) fail "dry-run presence sans verification avant captures — sortie: $out" ;;
+esac
+
+# 12 — refus : --mode invalide / --values incoherent / --sentinel avec chemin
+out=$(env OUT="$TMPBASE/out-mb" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --mode nope "$TMPBASE/with-frustum.dll" testmb 2>&1); rc=$?
+expect_rc "dry-run refuse --mode nope" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-vb" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier smallcull --values 0,99 "$TMPBASE/with-frustum.dll" testvb 2>&1); rc=$?
+expect_rc "dry-run refuse --values sans VAL_ON" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-sp" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --sentinel 'LocalState/frustumcull_on' "$TMPBASE/with-frustum.dll" testsp 2>&1); rc=$?
+expect_rc "dry-run refuse --sentinel avec chemin" 2 "$rc"
+
+# 13 — cas simulé : sentinelle non prise (presence mismatch avant captures).
+#      Extraction de check_sentinel_log du script (même code que la manche) :
+#      manche ON attendue, log de boot « sentinel=absent … mode=OFF » => refus.
+#      Et manche ON conforme (« sentinel=found env=1 mode=ON ») => acceptée.
+SIM_LOG="$TMPBASE/sim-boot.log"
+printf 'frustumcull: sentinel=found env=1 mode=ON\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=frustumcull; VAL_ON=1; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé presence ON conforme acceptee" 0 "$rc"
+printf 'frustumcull: sentinel=absent env=absent mode=OFF\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=frustumcull; VAL_ON=1; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé presence ON non prise refusee" 1 "$rc"
+case "$out" in
+    *"MISMATCH"*) pass "simulé ON-non-prise : mismatch journalise (manche invalide code 4 en vrai run)" ;;
+    *) fail "simulé ON-non-prise sans mismatch — sortie: $out" ;;
+esac
+printf 'frustumcull: sentinel=found env=1 mode=ON\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=presence; LEVIER=frustumcull; VAL_ON=1; VAL_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" OFF
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé presence OFF avec mode=ON refusee" 1 "$rc"
+
 echo
 printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"
 [ "$FAILS" = 0 ]

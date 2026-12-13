@@ -5,11 +5,17 @@
 #
 # Séquence par manche (même DLL, même build-id, même vpad, même timing) :
 #   1. deployer l'unique DLL candidate (md5 relu en flux) ;
-#   2. poser la valeur du levier AVANT le boot par sentinelle LocalState
-#      (frustumcull : `frustumcull` = 0/1 -> pose PS3BASE_FRUSTUMCULL au
-#      boot, uwp_entry.cpp du build frustumcull ; smallcull :
-#      `LocalState\smallcull` = 0/16/32, arithmétique existante) ;
+#   2. poser le levier AVANT le boot par sentinelle LocalState, deux modes :
+#      presence (frustumcull-sentinel-0555 : `LocalState\frustumcull_on`
+#      fichier vide = ON, absent = OFF ; au boot le build journalise
+#      `frustumcull: sentinel=found|absent env=… mode=ON|OFF`) ; value
+#      (smallcull `LocalState\smallcull` = 0/16/32 ; frustumcull legacy
+#      `frustumcull` = 0/1). --sentinel/--mode/--values généralisent.
 #   3. nav par vpad jusqu'au monde ≥ seuils (draws>1M, flips>2000) ;
+#   3b. AVANT toute capture : ligne sentinelle du log de boot relue et
+#      comparée à la manche (mode=ON|OFF en presence, valeur smallcull en
+#      value) — mismatch ou ligne absente => manche abandonnée code 4,
+#      aucune capture (une ON silencieusement OFF serait une fausse preuve) ;
 #   4. marche mesurée : INTERV=0.2s x N=200 captures (40 s) nommees
 #      img-0001.png … img-0200.png dans <OUT>/<on|off>/, ordonnancees par
 #      l'instant de capture (ancre vpad) — jamais par rang de retry ;
@@ -42,11 +48,22 @@
 #
 # Usage : xbox-pixel-campaign.sh [--dry-run] [--reverse]
 #           [--levier frustumcull|smallcull] [--val-on N]
+#           [--sentinel NOM] [--mode presence|value] [--values A,B,C]
 #           [--count N] [--interval SEC] [candidate-source] [tag]
 #   --dry-run          plan affiche, aucun contact console/SMB, aucun verrou
 #   --reverse          manche ON d'abord, OFF ensuite (defaut OFF->ON)
 #   --levier NAME      frustumcull (defaut) | smallcull
 #   --val-on N         valeur ON : 1 (frustumcull) | 16 (smallcull, defaut)
+#   --sentinel NOM     nom du fichier LocalState (defaut deduit du levier :
+#                      frustumcull_on ; smallcull : smallcull)
+#   --mode presence|value
+#                      presence : ficher vide = ON / absent = OFF
+#                      (defaut frustumcull) ; value : entier relue put+get
+#                      (defaut smallcull ; frustumcull-legacy : --sentinel
+#                      frustumcull --mode value --values 0,1)
+#   --values A,B,C     valeurs acceptees en mode value (defaut deduit :
+#                      frustumcull 0,1 ; smallcull 0,16,32) ; le ON doit y
+#                      figurer, le OFF est 0 ou la 1re valeur
 #   --count N          captures par manche (defaut 200, minimum 200)
 #   --interval SEC     pas entre captures (defaut 0.2, fenetre 40 s a 200)
 #   source : smb:_candidates/gta/<id>.dll | lien http(s) (CAND_MD5 requis)
@@ -65,6 +82,7 @@ export LC_ALL=C
 
 # ---- arguments / options ------------------------------------------------------
 DRY_RUN=0; REVERSE=0; LEVIER="${LEVIER:-frustumcull}"; VAL_ON="${VAL_ON:-}"
+SENTINELLE_ARG="${SENTINELLE_ARG:-}"; SENT_MODE_ARG="${SENT_MODE_ARG:-}"; SENT_VALUES_ARG="${SENT_VALUES_ARG:-}"
 COUNT="${COUNT:-200}"; INTERVAL="${INTERVAL:-0.2}"
 CAND_SRC_ARG=""; TAG=""
 while [ $# -gt 0 ]; do
@@ -75,6 +93,12 @@ while [ $# -gt 0 ]; do
         --levier=*) LEVIER="${1#--levier=}" ;;
         --val-on)   VAL_ON="${2:?--val-on attend une valeur entiere}"; shift ;;
         --val-on=*) VAL_ON="${1#--val-on=}" ;;
+        --sentinel)   SENTINELLE_ARG="${2:?--sentinel attend un nom de fichier LocalState}"; shift ;;
+        --sentinel=*) SENTINELLE_ARG="${1#--sentinel=}" ;;
+        --mode)   SENT_MODE_ARG="${2:?--mode attend presence|value}"; shift ;;
+        --mode=*) SENT_MODE_ARG="${1#--mode=}" ;;
+        --values)   SENT_VALUES_ARG="${2:?--values attend une liste A,B,C}"; shift ;;
+        --values=*) SENT_VALUES_ARG="${1#--values=}" ;;
         --count)    COUNT="${2:?--count attend un entier >= 200}"; shift ;;
         --count=*)  COUNT="${1#--count=}" ;;
         --interval)   INTERVAL="${2:?--interval attend des secondes (ex. 0.2)}"; shift ;;
@@ -89,15 +113,53 @@ while [ $# -gt 0 ]; do
 done
 
 # ---- valeurs par levier -------------------------------------------------------
-# frustumcull : sentinelle `frustumcull` (0/1) lue par uwp_entry.cpp du build
-#   frustumcull (PS3BASE_FRUSTUMCULL, initialise une fois au boot).
-# smallcull : sentinelle `LocalState\smallcull` (seuil 0/16/32) deja lue par
-#   uwp_entry.cpp du build smallcull (PS3BASE_SMALLCULL_MAX_VERTS).
+# frustumcull (build frustumcull-sentinel-0555, md5 2833144e…) : sentinelle
+#   PRESENCE `LocalState\frustumcull_on` (fichier vide = ON, absent = OFF),
+#   lue une fois au boot par uwp_entry.cpp qui journalise
+#   `frustumcull: sentinel=found|absent env=… mode=ON|OFF` (say() -> logger
+#   coquille -> LocalState\grove-start.log ; les compteurs restent dans
+#   ps3base.log). Legacy frustumcull-0515 : `--sentinel frustumcull --mode
+#   value --values 0,1` (PS3BASE_FRUSTUMCULL).
+# smallcull : sentinelle VALEUR `LocalState\smallcull` (seuil 0/16/32) lue
+#   au boot par uwp_entry.cpp du build smallcull (PS3BASE_SMALLCULL_MAX_VERTS,
+#   ligne `runtime: LocalState smallcull -> …=%lu` dans grove-start.log).
+# --sentinel/--mode/--values surchargent les défauts du levier et
+# généralisent (toute sentinelle presence|value à ligne de boot vérifiable).
 case "$LEVIER" in
-    frustumcull) [ -n "$VAL_ON" ] || VAL_ON=1; SENTINELLE=frustumcull ;;
-    smallcull)   [ -n "$VAL_ON" ] || VAL_ON=16; SENTINELLE=smallcull ;;
+    frustumcull) [ -n "$VAL_ON" ] || VAL_ON=1 ;;
+    smallcull)   [ -n "$VAL_ON" ] || VAL_ON=16 ;;
     *) echo "LEVIER invalide: '$LEVIER' (frustumcull ou smallcull attendu)" >&2; exit 2 ;;
 esac
+# défauts du levier (surchargés par --sentinel/--mode/--values si fournis)
+case "$LEVIER" in
+    frustumcull) DEF_SENT=frustumcull_on; DEF_MODE=presence; DEF_VALLIST=0,1 ;;
+    smallcull)   DEF_SENT=smallcull; DEF_MODE=value; DEF_VALLIST=0,16,32 ;;
+esac
+SENTINELLE="${SENTINELLE_ARG:-$DEF_SENT}"
+SENT_MODE="${SENT_MODE_ARG:-$DEF_MODE}"
+SENT_VALUES="${SENT_VALUES_ARG:-$DEF_VALLIST}"
+case "$SENT_MODE" in
+    presence|value) ;;
+    *) echo "MODE invalide: '$SENT_MODE' (presence ou value attendu)" >&2; exit 2 ;;
+esac
+case "$SENTINELLE" in
+    ''|*/*|*\\*|*..*) echo "SENTINELLE invalide: '$SENTINELLE' (nom de fichier LocalState nu attendu)" >&2; exit 2 ;;
+esac
+# liste des valeurs acceptees (mode value) : entiers, VAL_ON dedans, OFF=0
+VAL_OFF=0
+case "$SENT_MODE" in value)
+    _rest="$SENT_VALUES"; _vals_ok=1
+    while [ -n "$_rest" ]; do
+        _v="${_rest%%,*}"; case "$_rest" in *,*) _rest="${_rest#*,}" ;; *) _rest="" ;; esac
+        case "$_v" in ''|*[!0-9]*) _vals_ok=0 ;; esac
+    done
+    [ "$_vals_ok" = 1 ] || { echo "--values malformé: '$SENT_VALUES' (entiers séparés par des virgules)" >&2; exit 2; }
+    case ",$SENT_VALUES," in *",$VAL_ON,"*) ;; *) echo "--values '$SENT_VALUES' ne contient pas VAL_ON=$VAL_ON" >&2; exit 2 ;; esac
+    case ",$SENT_VALUES," in *,0,*) ;; *) echo "--values '$SENT_VALUES' sans 0 (valeur OFF)" >&2; exit 2 ;; esac
+    VAL_OFF=0
+esac
+# valeur lue pour le log : presence n'a pas de valeur numérique (ON=present)
+case "$SENT_MODE" in presence) SENT_VAL_ON=present ;; value) SENT_VAL_ON="$VAL_ON" ;; esac
 case "$COUNT" in
     ''|*[!0-9]*) echo "COUNT malformé: $COUNT" >&2; exit 2 ;;
 esac
@@ -291,7 +353,13 @@ if [ "$DRY_RUN" = 1 ]; then
         echo "  candidate : $CAND_SRC md5=$CAND_MD5 size=${CAND_SIZE:-$cand_size_now}"
     fi
     echo "  référence : $A_DLL md5=$A_MD5 size=$A_SIZE (= c36ba73b, restaurée et prouvée en fin de session)"
-    echo "  séquence : déploiement unique (md5 flux) -> manche $WP1 (sentinelle $SENTINELLE=$([ "$WP1" = ON ] && echo "$VAL_ON" || echo 0), nav≤${NAV_SECONDS}s, $COUNT captures × ${INTERVAL}s = ${DUR}s) -> manche $WP2 (sentinelle inversée) -> xbox-pixel-proof.py --pairs <ON> <OFF> --min $MIN_PAIRS"
+    if [ "$SENT_MODE" = presence ]; then
+        _d1_desc="sentinelle $SENTINELLE=present (fichier vide)"; _d2_desc="sentinelle $SENTINELLE=absent (retirée)"
+    else
+        _d1_desc="sentinelle $SENTINELLE=$([ "$WP1" = ON ] && echo "$VAL_ON" || echo "$VAL_OFF")"; _d2_desc="sentinelle $SENTINELLE inversée"
+    fi
+    echo "  séquence : déploiement unique (md5 flux) -> manche $WP1 ($_d1_desc, mode $SENT_MODE, nav≤${NAV_SECONDS}s, $COUNT captures × ${INTERVAL}s = ${DUR}s) -> manche $WP2 ($_d2_desc) -> xbox-pixel-proof.py --pairs <ON> <OFF> --min $MIN_PAIRS"
+    echo "             vérification sentinelle AVANT captures (grove-start.log relu au boot : mode/valeur du build contre manche attendue ; mismatch ou ligne absente => manche abandonnée code 4, 0 capture)"
     echo "             captures nommées img-0001.png…img-$(printf '%04d' "$COUNT").png par manche, appariées par nom (img-XXXX.png) ; même vpad ($WALK_SCHED), même seed, mêmes intervalles"
     echo "  preuve exigée : '$LEVIER_ARM_DESC' dans ps3base.log manche ON ; OFF doit journaliser le levier désactivé/absent"
     echo "  déterminisme : la preuve ON/OFF elle-même le vérifie — scène divergente ⇒ 'divergent' (signal, pas un OK)"
@@ -306,8 +374,8 @@ fi
 mkdir -p "$OUT/on" "$OUT/off" || exit 4
 JAR="$OUT/jar"; HDR="$OUT/hdr"; LOG="$OUT/session.log"
 : > "$LOG"
-{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\ncount=%s\ninterval=%s\nreverse=%s\n' \
-    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$COUNT" "$INTERVAL" "$REVERSE" > "$OUT/session-meta.txt"; }
+{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\ncount=%s\ninterval=%s\nreverse=%s\n' \
+    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "$COUNT" "$INTERVAL" "$REVERSE" > "$OUT/session-meta.txt"; }
 { printf 'candidate_src=%s\ncandidate_kind=%s\ncandidate_md5=%s\ncandidate_size=%s\n' \
     "$CAND_SRC" "$CAND_KIND" "$CAND_MD5" "${CAND_SIZE:-$cand_size_now}" >> "$OUT/session-meta.txt"; }
 
@@ -464,6 +532,65 @@ seed() { # $1=dossier hôte $2=fichier local $3=nom distant $4=contenu attendu (
     rb=$(cat "$host/$name.readback" 2>/dev/null | tr -d '\r\n')
     [ "$rb" = "$expect" ] || { say "relecture $name = '$rb' (attendu '$expect')"; return 1; }
     say "$SENTINELLE déposé et relu = '$expect'"; return 0
+}
+sentinel_listed_size() { # taille listee de $SENTINELLE dans \LocalState, ou vide si absentee
+    list_dir '\LocalState' 2>/dev/null | awk -F'\t' -v n="$SENTINELLE" '$1 == n { print $2; exit }'
+}
+seed_presence() { # $1=manche (ON|OFF) : presence -> fichier vide déposé+relu ; OFF -> retiree+prouvee absente
+    local want="$1" code sz
+    if [ "$want" = ON ]; then
+        : > "$OUT/.sentinel-spot"
+        code=$(put_file "$OUT/.sentinel-spot" "$SENTINELLE" '%5CLocalState'); say "put $SENTINELLE (presence ON, fichier vide) http=$code"
+        rm -f "$OUT/.sentinel-spot"
+        [ "$code" = 200 ] || return 1
+        sleep 1; sz=$(sentinel_listed_size)
+        # preuve : le nom figure au listage, taille 0 (fichier vide déposé)
+        [ -n "$sz" ] && [ "$sz" = 0 ] || { say "relecture presence $SENTINELLE non prouvee (liste LocalState: '${sz:-absent}')"; return 1; }
+        say "sentinelle presence $SENTINELLE déposé (fichier vide, relu au listage)"; return 0
+    else
+        del_file "$SENTINELLE" >/dev/null 2>&1 || true
+        sleep 1; sz=$(sentinel_listed_size)
+        [ -z "$sz" ] || { say "presence OFF non prouvee : $SENTINELLE encore listee (taille=$sz) apres retrait"; return 1; }
+        say "sentinelle presence $SENTINELLE retiree (absence prouvee au listage)"; return 0
+    fi
+}
+check_sentinel_log() { # $1=fichier log relu $2=manche (ON|OFF) -> 0 si la ligne de boot correspond
+    # presence (frustumcull-on) : `frustumcull: sentinel=found|absent env=… mode=ON|OFF`
+    # value frustumcull legacy : pas de ligne dédiée -> repli sur les compteurs
+    #   (tested= en ON, aucune ligne en OFF) vérifiés ailleurs ; ici : rien à exiger.
+    # value smallcull : `runtime: LocalState smallcull -> PS3BASE_SMALLCULL_MAX_VERTS=%lu`
+    local f="$1" want="$2" line mode env_v exp_sentinel=found
+    [ "$want" = ON ] || exp_sentinel=absent
+    case "$SENT_MODE:$LEVIER" in
+        presence:*)
+            line=$(grep -a 'sentinel=' "$f" 2>/dev/null | tail -n1 || true)
+            [ -n "$line" ] || { say "sentinelle presence : ligne 'sentinel=' absente de $f (boot sans journal du levier)"; return 1; }
+            mode=$(printf '%s' "$line" | sed -n 's/.*mode=\(ON\|OFF\).*/\1/p')
+            env_v=$(printf '%s' "$line" | sed -n 's/.*sentinel=\([a-z]*\).*/\1/p')
+            if [ "$mode" != "$want" ] || [ "$env_v" != "$exp_sentinel" ]; then
+                say "sentinelle presence MISMATCH manche $want : lu '$line' (attendu sentinel=$exp_sentinel … mode=$want)"; return 1
+            fi
+            say "sentinelle presence OK manche $want : '$line'"; return 0 ;;
+        value:smallcull)
+            line=$(grep -a 'LocalState smallcull' "$f" 2>/dev/null | tail -n1 || true)
+            if [ "$want" = ON ]; then
+                [ -n "$line" ] || { say "sentinelle value smallcull : ligne 'LocalState smallcull' absente (manche ON attendue VAL_ON=$VAL_ON)"; return 1; }
+                env_v=$(printf '%s' "$line" | sed -n 's/.*PS3BASE_SMALLCULL_MAX_VERTS=\([0-9]*\).*/\1/p')
+                [ "$env_v" = "$VAL_ON" ] || { say "sentinelle value smallcull MISMATCH manche ON : lu '$line' (attendu PS3BASE_SMALLCULL_MAX_VERTS=$VAL_ON)"; return 1; }
+            else
+                if [ -n "$line" ] && [ "$line" != "${line/PS3BASE_SMALLCULL_MAX_VERTS=0}" ]; then :; fi
+                if [ -n "$line" ]; then
+                    env_v=$(printf '%s' "$line" | sed -n 's/.*PS3BASE_SMALLCULL_MAX_VERTS=\([0-9]*\).*/\1/p')
+                    if [ -n "$env_v" ] && [ "$env_v" != "$VAL_OFF" ]; then
+                        say "sentinelle value smallcull MISMATCH manche OFF : lu '$line' (attendu PS3BASE_SMALLCULL_MAX_VERTS=$VAL_OFF ou aucune ligne)"; return 1
+                    fi
+                fi
+            fi
+            say "sentinelle value smallcull OK manche $want : '${line:-<aucune ligne, OFF par défaut>}'"; return 0 ;;
+        value:frustumcull)
+            say "sentinelle value frustumcull-legacy : pas de ligne dedicated — armement prouve par les compteurs tested/skipped/us (fin de manche)"; return 0 ;;
+    esac
+    return 0
 }
 t_inj_of() {
     python3 - "$1" <<'PY'
@@ -731,8 +858,12 @@ run_manche() {
     for f in chunk150 ledger frameprof.csv critpath.bin frametimeline.csv frames.bin; do
         del_file "$f" >/dev/null 2>&1 || true
     done
-    printf '%s\n' "$val" > "$ldir/$SENTINELLE.txt"
-    seed "$ldir" "$ldir/$SENTINELLE.txt" "$SENTINELLE" "$val" || die "sentinelle $SENTINELLE=$val $MANCHE_LABEL non déposée"
+    if [ "$SENT_MODE" = presence ]; then
+        seed_presence "$MANCHE_LABEL" || die "sentinelle presence $SENTINELLE $MANCHE_LABEL non prouvee (dépot/retrait+relecture listage)"
+    else
+        printf '%s\n' "$val" > "$ldir/$SENTINELLE.txt"
+        seed "$ldir" "$ldir/$SENTINELLE.txt" "$SENTINELLE" "$val" || die "sentinelle $SENTINELLE=$val $MANCHE_LABEL non déposée"
+    fi
 
     printf '0' > "$ldir/fps_overlay"
     seed "$ldir" "$ldir/fps_overlay" fps_overlay '0' || die "fps_overlay $MANCHE_LABEL non déposé"
@@ -789,6 +920,23 @@ run_manche() {
     say "monde atteint $MANCHE_LABEL: $WORLD (draws=${D:-?} flips=${F:-?} build_id=${seen_id:-?})"
     [ "$WORLD" = "yes" ] || die "monde non atteint $MANCHE_LABEL (draws<=1M ou flips<=2000, ou nav bornée par le budget)"
     check_build_id "$EXPECT_ID" "$seen_id" || die "build-id attendu jamais journalisé $MANCHE_LABEL (vu: '${seen_id:-rien}')"
+
+    # ★ sentinelle vérifiée AVANT captures : la ligne de boot journalise le
+    #   mode réellement pris par le build (grove-start.log = say() coquille ;
+    #   repli ps3base.log si la coquille y miroite). Mismatch ou ligne absente
+    #   (manche ON sans mode=ON) => manche abandonnée code 4, 0 capture :
+    #   une ON silencieusement OFF ne doit jamais produire de « preuve ».
+    rm -f "$ldir/grove-start.log" "$ldir/nav-sentinel.log"
+    get_file grove-start.log "$ldir/grove-start.log" 60 || true
+    if [ -s "$ldir/grove-start.log" ] && grep -aq 'sentinel=\|LocalState smallcull' "$ldir/grove-start.log"; then
+        sentinel_src="$ldir/grove-start.log"
+    else
+        get_file ps3base.log "$ldir/nav-sentinel.log" 60 || true
+        sentinel_src="$ldir/nav-sentinel.log"
+        say "sentinelle $MANCHE_LABEL : grove-start.log sans ligne levier — repli ps3base.log ($sentinel_src)"
+    fi
+    check_sentinel_log "$sentinel_src" "$MANCHE_LABEL" \
+        || invalid "sentinelle $SENTINELLE ($SENT_MODE) non prise manche $MANCHE_LABEL avant captures (mode/valeur lus != attendus) — manche abandonnée, aucune capture"
 
     # marche mesurée + captures à intervalles fixes (même vpad, même timing)
     printf '%s\n' "$WALK_SCHED" > "$ldir/vpad.txt"
@@ -965,6 +1113,16 @@ case "$armed" in ''|*[!0-9]*) armed=0 ;; esac
 [ "$armed" -ge 1 ] \
     || invalid "levier $LEVIER non armé dans la marche ON (levier_arme_walk=${armed:-?}, preuve exigée: $LEVIER_ARM_DESC) — manche sans effet, preuve impossible"
 
+# OFF doit journaliser le levier désactivé (presence : sentinel=absent …
+# mode=OFF, aucune ligne compteurs ; value frustumcull legacy idem par les
+# compteurs) — une ligne ON en OFF invalide la paire avant toute preuve.
+if [ "$SENT_MODE" = presence ]; then
+    off_line=$(grep -a 'sentinel=' "$off_dir/grove-start.log" "$off_dir/ps3base.log" 2>/dev/null | tail -n1 || true)
+    [ -n "$off_line" ] || invalid "sentinelle presence : ligne 'sentinel=' absente manche OFF — mode non prouve, preuve impossible"
+    case "$off_line" in *mode=OFF*) ;; *) invalid "sentinelle presence en OFF non conforme : '$off_line' (attendu sentinel=absent … mode=OFF)" ;; esac
+    say "sentinelle OFF prouvée : $off_line"
+fi
+
 n_on=$(find "$on_dir" -maxdepth 1 -name 'img-*.png' -type f | wc -l)
 n_off=$(find "$off_dir" -maxdepth 1 -name 'img-*.png' -type f | wc -l)
 say "captures par manche : ON=$n_on OFF=$n_off (exige >= $MIN_PAIRS chacun)"
@@ -994,7 +1152,7 @@ say "verdict pixel-campaign ($LEVIER) : $RESULT (proof exit $proof_rc)"
     printf 'candidate_md5=%s\n' "$CAND_MD5"
     printf 'referencia_md5=%s\n' "$A_MD5"
     printf 'build_id_on=%s\nbuild_id_off=%s\n' "$BID1" "$BID2"
-    printf 'levier=%s val_on=%s sentinelle=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE"
+    printf 'levier=%s val_on=%s sentinelle=%s sent_mode=%s sent_values=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES"
     printf 'marche1=%s manche2=%s\n' "$WP1" "$WP2"
     printf 'vpad=%s\n' "$WALK_SCHED"
     printf 'captures_on=%s captures_off=%s interval=%s count=%s min=%s\n' "$n_on" "$n_off" "$INTERVAL" "$COUNT" "$MIN_PAIRS"
