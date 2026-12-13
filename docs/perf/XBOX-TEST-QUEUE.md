@@ -2,7 +2,7 @@
 
 > **Règle : une variante = un seul changement vs `c36ba73b` ; le nom du fichier doit contenir le build-id exact ; md5 relu en flux = seule autorité.**
 
-Relu en flux SMB (`get … /dev/stdout | md5sum`, `wc -c`) le 13/12 ~07:10 CET, sans copie locale ni serveur HTTP. Toute DLL absente du NAS est marquée bloquée, jamais supposée livrée.
+Relu en flux SMB (`get … /dev/stdout | md5sum`, `wc -c`) le 13/12 ~07:10 CET, sans copie locale ni serveur HTTP. Toute DLL absente du NAS est marquée bloquée, jamais supposée livrée. Correction spikestack3 ~07:35 : première « livraison » = copie locale seulement (absente du partage, vérifié `xbox-nas-verify`/`smbclient ls`) ; redéposée sur `xbox-dev` et relue en flux (md5 `9ccd1043…`, ARMABLE).
 
 ## File ordonnée
 
@@ -10,7 +10,7 @@ Relu en flux SMB (`get … /dev/stdout | md5sum`, `wc -c`) le 13/12 ~07:10 CET, 
 |---|---|---|---|---|---|---|---|
 | 1 | frustumcull (sentinelle) | `frustumcull-sentinel-0555` | `2833144e6ba611cd5991b4d891470203` | 63596032 | Cull exact ON via sentinelle présence `frustumcull_on` | Manche ON : `skipped/tested` ≥25 % = bascule jalon, ≥10 % = levier, <10 % = abandon ; preuve pixel 200 paires OK ; divergent = rejet | **Prête — décide du jalon** |
 | 2 | mirror-lite | `mirror-lite-hist-0452` | `e9844786ee6b70f277859a64b62103d0` | 63610368 | Lots mirror-lite (`_BGKEY/_BE/_STAGEU/_PROBES/_DUMMY/_CLOCKS/_MISC/_COUNTERS`) | 2e session ABBA : Δdraw IC95<0, % ≥3/≥4 vb ajustés @1000, pixel identique (1re session : −4,37 ms prouvés) | **Prête — confirmation** |
-| 3 | spikestack3 | — (non livrée) | — | — | Pile `pipecache-disk` + `mirror-lite` | Additivité : Δ ≈ −6,3 ms, vb ajustés cohérents, pixel identique | **Bloquée — absente du NAS** |
+| 3 | spikestack3 | `spikestack3-0554` | `9ccd1043548d0f8531ce74cc7c1a6e49` | 63637504 | Pile `pipecache-disk` + `mirror-lite` + greffe `stageu-lite` (`_STAGEU` déjà dans mirror-lite) | % ≥3/≥4 vb ajustés @1000, Δ draw ms, Δ µs/draw, pixel identique ; candidate jalon | **Prête — relue flux NAS 07:35, ARMABLE** |
 | 4 | spikestack4 | — (non livrée) | — | — | spikestack3 + frustumcull | Seulement si frustum vivant (`skipped` ≥10 % + preuve OK) | **Bloquée — absente du NAS** |
 | 5 | ringmap-fix | `ringmap-fix-0638` | — (absente du NAS ; copie locale `_candidates/gta/` : `89d1978fc249a6ee450e80888886cf65`) | 63596032 (locale) | Rings mappés frais après Unmap, repli CopyDst prouvé | `mode=mapped`, `fallback=0`, `copy_saved_bytes=direct`, pixel identique, Δdraw<0 | **Bloquée — à déposer sur le NAS** |
 | 6 | drawbatch-fix | `drawbatch-fix-0525` | `03e08663f5c976d2e0c74945a66a234a` | 63601664 | Fusion des draws (BG cache) | Monde 20 s atteint, `merged>0`, `emitted>0`, pixel identique | **Prête** (JSON NAS absent : DLL seule) |
