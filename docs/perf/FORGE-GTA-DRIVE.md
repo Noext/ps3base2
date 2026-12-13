@@ -1,6 +1,6 @@
 # Forge `gta_drive` — chronologie et fenêtre
 
-Schedule (`spec.rs`, poussé en `vpad.txt` relu) :
+Schedule (`spec.rs`, `vpad.txt` relu) :
 `ly-@0.20:62,triangle@63:1,r2@64:62`. `t_inj` = push (après launch, garde-fou build-id).
 
 | t_inj+ | Événement |
@@ -18,13 +18,13 @@ simple rapport), ni détection de monde. Bornes stockées :
 avec les flips tardifs) ; sur `gta_drive` elle mélange marche, transition
 et début de conduite.
 
-**Comparabilité** : une manche maison de 20 s en conduite pure n'est pas
-comparable au verdict par défaut. Recalculer : `forge-metrics ps3base.log
+**Comparabilité** : une manche maison de 20 s (conduite pure) n'est pas
+comparable au verdict par défaut. Recalcul : `forge-metrics ps3base.log
 --start S --end E`, fenêtre conduite `[t_r2+5,7 ; t_r2+62,5]` (r2 loggé à
 t_inj+64), ou les `requested_*` du résumé pour reproduire le verdict forge.
 
 **Captures** : 5 PNG (0/30/60/90/120 s), `ps3base.log`, `frametimeline.csv`
 si présent. `frames.bin` : copié best-effort (`collect_aux_files`) mais
-non enregistré par `step_collect` → absent des artefacts téléchargeables.
+non enregistré (`step_collect`) → absent des artefacts téléchargeables.
 Sentinelle `sessionframes` : jamais poussée (seul `vpad.txt`) → pas de
 miroir `\LocalState\session`.
