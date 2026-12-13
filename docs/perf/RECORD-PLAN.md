@@ -1,15 +1,15 @@
-# RECORD-PLAN — couper le `record` (17,7/24,6 ms de `draw`)
+# RECORD-PLAN — couper le `record` (17,7/24,6 ms de `draw` ; médianes `frames.bin` sur `76ae9448`, `GUEST-TIME-LEDGER@b8bc7f92` — cf. `RECORD-CLAIMS-AUDIT.md`)
 
 **Objectif** : **≥3 vb ≈ 0 en marche** (56,0 % = 29,2 % à 3 vb + 26,8 % à ≥4 vb). **Jalon** : 0 ≥4 vb (26,8 %) — pas l'objectif : à 0 ≥4 vb, les 29,2 % à 3 vb restent des spikes visibles ; **30 fps sans spike exige ≥3 vb ≈ 0**. `RECORD-BREAKDOWN` en cours ; ce plan cadre la campagne (image identique, un changement/variante). Verdict par variante : `% ≥3 vb`, `% ≥4 vb` (fenêtre, n) + `Δ draw ms` mécanisme.
 
 | Poste `record` | Levier existant (gain attendu) | Sans levier : variante à construire (1 phrase) |
 |---|---|---|
-| `SetPipeline` | `pipememo-2128` : sauter l'appel si pipeline inchangé (à chiffrer) | — |
-| `SetBindGroup` | `bindmemo-2142` ; `texmemo2-2134` (slot tex) ; `statememo-2023` (poste 16,5 ms/img) — un seul mémo en pile | — |
-| `SetVertexBuffer`/`IndexBuffer` | `vslots2-2156` : 1 buffer entrelacé/draw | — |
+| `SetPipeline` | `pipememo-2128` : sauter l'appel si pipeline inchangé (**non sourcé, à chiffrer** ; `SetPipeline` déjà élagué en base `76ae9448` 0.8.262.0 `g_cur_pipeline` — gain attendu ≈0, cf. `RECORD-CLAIMS-AUDIT.md`) | — |
+| `SetBindGroup` | `bindmemo-2142` (borne 0,36 µs/draw ≈0,38 ms/img, `DRAW-COST@ec0b1939` sur `76ae9448`) ; `texmemo2-2134` (borne 1,18 µs/draw ≈1,24 ms/img, idem) ; `statememo-2023` (**non sourcé** : les 16,5 ms/img cités sont le total du `record` `precreate-session` A/B non comparable, `RECORD-COMPOSITION@8bac65ae` base76 — pas le poste du levier ; borne réelle ≤0,4 µs/draw ≈0,44 ms/img, idem `DRAW-COST`) — un seul mémo en pile | — |
+| `SetVertexBuffer`/`IndexBuffer` | `vslots2-2156` : 1 buffer entrelacé/draw (borne ~1,40 µs/draw ≈1,47 ms/img, `DRAW-COST@ec0b1939` sur `76ae9448`) | — |
 | `DrawIndexed` | — | `drawbatch` : coalescer les draws contigus de même état en un `DrawIndexed` à offset index recalé (aucun state change entre eux ⇒ dessin identique). |
-| Uniforms / uploads ring | `unifone-2206` (ring unique ≈1 reserve/draw) ; `ringbatch-2137` (batch emits) | — |
-| Clear | `clearless-2011` : ≤0,5 ms/img | — |
+| Uniforms / uploads ring | `unifone-2206` (ring unique ≈1 reserve/draw ; borne 2,30 µs/draw ≈2,41 ms/img, `DRAW-COST@ec0b1939` sur `76ae9448`) ; `ringbatch-2137` (batch emits, poste non isolé — **non sourcé**) | — |
+| Clear | `clearless-2011` : ≤0,5 ms/img (borne 0,3–0,5 ms/img, `RECORD-COMPOSITION@8bac65ae` **base76** — à re-mesurer sur `76ae9448`) | — |
 | Compteurs, verrous, poll | — (`pollless-2120` rejeté : 226 vs 48 spikes/min) | `counterbatch` : émettre compteurs/verrous en fin de chunk seulement (aucun poll retiré). |
 
 | Ordre | Variante | Gain/risque | Verdict exigé |
