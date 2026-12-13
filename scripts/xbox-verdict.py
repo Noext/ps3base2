@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verdict unique d'un run xbox/gta : cadence canonique + OSD de fin de run.
 
-    xbox-verdict.py <run_id> [--window 180] [--json]
+    xbox-verdict.py <run_id> [--window 180] [--content-band 950-1150] [--json]
     xbox-verdict.py --selftest
 
 La cadence est mesuree sur les intervalles `wgpu: submit(frame): enter` des
@@ -9,6 +9,21 @@ La cadence est mesuree sur les intervalles `wgpu: submit(frame): enter` des
 L'OSD est lu par tesseract sur la derniere capture `shot-*.png` (plus grand
 indice), et la bande rouge (ligne SPIKE, y ~336-365) est comptee pixel par
 pixel : R>150 et R>G+B.
+
+**Normalisation par contenu.** `gta_walk` ne rejoue pas la meme scene : a DLL
+identique, `draws/image` va de 848 a 1471 et la dispersion intra-build depasse
+l'inter-builds de 3,6x (docs/perf/SCENARIO-CONTENT.md). Le p50 brut compare donc
+surtout des decors. Deux mesures normalisees sont ajoutees :
+
+  - `--content-band LOW-HIGH` (defaut 950-1150, `off` pour couper) : la courbe
+    cumulee de draws (`drawprof2 ... per draw, N draws`, completee par `chunk N:
+    400 draws`) est interpolee a chaque `submit(frame)` pour donner la serie
+    `draws/image` ; p50/p95/>=50/min/>=60/min sont recalcules sur les seules
+    images dont `draws` tombe dans la bande, avec le pourcentage retenu. Les
+    debits par minute sont ramenes au temps reellement passe sur ces images
+    (sinon la retention les sous-estime mecaniquement).
+  - cout par draw : median des `chunk`: ms pour 400 draws, et µs/draw. Insensible
+    au decor, c'est la metrique la plus robuste entre runs.
 
 Seule cette sortie fait foi pour un run : les compteurs forge (`fps_presented`,
 histogrammes) ne remplacent ni les intervalles ni la capture.
@@ -20,6 +35,7 @@ attendus sont justes.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import os
@@ -40,7 +56,14 @@ DEFAULT_LOG_DIR = "/tmp/opencode/logs"
 DEFAULT_SHOT_DIR = "/tmp/opencode/shots"
 DEFAULT_WINDOW = 180.0
 DEFAULT_BAND_MIN_PX = 500
+DEFAULT_CONTENT_BAND = (950.0, 1150.0)
+# drawprof2 n'emet que tous les 1200 draws : une image seule n'a pas de
+# `draws` fiable. La bande s'applique donc a des fenetres de 8 images.
+MIN_CONTENT_FRAMES = 8
 ENTER_RE = re.compile(r"wgpu:\s*submit\s*\(\s*frame\s*\)\s*:\s*enter", re.IGNORECASE)
+DRAWPROF2_RE = re.compile(r"per draw,\s*(\d+)\s+draws\)")
+CHUNK_RE = re.compile(
+    r"chunk\s+(\d+):\s*(\d+)\s+draws in ([0-9.]+)\s*ms\s*\(([0-9.]+)\s*ms/draw\)")
 NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 BRACKET_RE = re.compile(r"^\[[^\]]*\]$")
 LEVELS = {"V", "D", "I", "W", "E", "F", "T", "TRACE", "DEBUG", "INFO", "WARN", "ERROR"}
@@ -146,6 +169,195 @@ def measure_log(path, window=DEFAULT_WINDOW):
         ge_60_per_min=round(ge60 / minutes, 1) if minutes > 0 else None,
         max=round(gaps[-1], 1),
     )
+    return res
+
+
+# ------------------------------------------------------------------- contenu
+
+def parse_band(text):
+    """`LOW-HIGH` -> (low, high) ; `off`/`none` -> None. Leve ValueError sinon."""
+    s = (text or "").strip().lower()
+    if s in ("off", "none", "non", ""):
+        return None
+    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*[-:]\s*([0-9]+(?:\.[0-9]+)?)$", s)
+    if not m:
+        raise ValueError(f"bande de contenu invalide: {text!r} (attendu LOW-HIGH)")
+    lo, hi = float(m.group(1)), float(m.group(2))
+    if lo > hi:
+        lo, hi = hi, lo
+    return (lo, hi)
+
+
+def _band_arg(text):
+    """Type argparse : parse_band, ArgumentTypeError pour un message propre."""
+    try:
+        return parse_band(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def read_draw_stream(path):
+    """(frames, courbe cumulee, chunks) lus en une passe sur ps3base.log.
+
+    frames : timestamps des `submit(frame): enter` (images presentees).
+    courbe : [(t, draws cumules)] des `drawprof2 ... per draw, N draws`
+             (N est cumulatif depuis le boot). Completee par les `chunk` si
+             le profil est absent : `chunk N: C draws` finit a (N+1)*C.
+    chunks : [(t, index, n_draws, ms)] des `chunk N: C draws in M ms (m ms/draw)`.
+    """
+    frames, curve, chunks = [], [], []
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if "submit" in line:
+                if ENTER_RE.search(line):
+                    ts = parse_ts(line)
+                    if ts is not None:
+                        frames.append(ts)
+                continue
+            if "drawprof2" in line:
+                m = DRAWPROF2_RE.search(line)
+                if m:
+                    ts = parse_ts(line)
+                    if ts is not None:
+                        curve.append((ts, int(m.group(1))))
+                continue
+            if "chunk" in line:
+                m = CHUNK_RE.search(line)
+                if m:
+                    ts = parse_ts(line)
+                    if ts is not None:
+                        chunks.append((ts, int(m.group(1)), int(m.group(2)),
+                                       float(m.group(3))))
+    if not curve and chunks:
+        # repli : drawprof2 absent, les index de chunk donnent le cumul
+        curve = [(t, (idx + 1) * n) for (t, idx, n, _ms) in chunks]
+    return frames, curve, chunks
+
+
+def cum_at(curve):
+    """Fonction t -> draws cumules, interpolation lineaire entre deux points."""
+    ct = [c[0] for c in curve]
+    cv = [c[1] for c in curve]
+
+    def cum(t):
+        i = bisect.bisect_left(ct, t)
+        if i <= 0 or i >= len(ct):
+            return None
+        t0, t1 = ct[i - 1], ct[i]
+        c0, c1 = cv[i - 1], cv[i]
+        if t1 <= t0:
+            return None
+        return c0 + (c1 - c0) * (t - t0) / (t1 - t0)
+
+    return cum
+
+
+def content_windows(frames, curve, min_frames=MIN_CONTENT_FRAMES):
+    """[(i0, i1, draws/image)] : paquets de `min_frames` images consecutives.
+
+    Une image seule n'a pas de `draws` fiable : `drawprof2` n'emet que tous les
+    1200 draws (0,8 a 1,7 echantillon par image selon la scene), donc differer
+    le cumul image par image alterne 600/1200 sans rien dire du decor. Sur un
+    paquet, (cum[t_i1] - cum[t_i0]) / (i1 - i0) est exact en moyenne, et la
+    bande s'applique a ces fenetres. Resolution = min_frames images (~0,3 s a
+    25 fps), bien plus fine que la derive de scene observee (848 -> 1471 sur un
+    run).
+    """
+    if len(frames) < 2 or len(curve) < 2:
+        return []
+    cum = cum_at(curve)
+    marks = [cum(t) for t in frames]
+    step = max(2, int(min_frames))
+    out = []
+    for a in range(0, len(frames) - step, step):
+        c0, c1 = marks[a], marks[a + step]
+        if c0 is None or c1 is None or c1 < c0:
+            continue
+        out.append((a, a + step, (c1 - c0) / float(step)))
+    return out
+
+
+def measure_content(path, window=DEFAULT_WINDOW, band=DEFAULT_CONTENT_BAND):
+    """Contenu sur la fenetre `window` + cout par draw (`chunk`).
+
+    `draws` par fenetre de MIN_CONTENT_FRAMES images, bande de contenu, et
+    cadence des images retenues. Les debits par minute sont rapportes au temps
+    reellement passe sur ces images : sinon la retention (11 % sur une scene
+    lourde) sous-estime mecaniquement le nombre d'images lentes.
+    """
+    frames, curve, chunks = read_draw_stream(path)
+    res = {
+        "band": list(band) if band else None, "frames": len(frames),
+        "min_frames": MIN_CONTENT_FRAMES,
+        "n_images": 0, "n_windows": 0, "span_s": 0.0,
+        "draws_med": None, "draws_mean": None,
+        "kept": 0, "kept_pct": None, "kept_windows": 0, "kept_span_s": 0.0,
+        "p50": None, "p95": None, "ge_50": 0, "ge_60": 0,
+        "ge_50_pct": None, "ge_60_pct": None,
+        "ge_50_per_min": None, "ge_60_per_min": None,
+        "per_400_ms": None, "us_per_draw": None, "chunks": 0,
+        "per_400_ms_all": None,
+    }
+    if not frames:
+        return res
+    last = frames[-1]
+    sel = [t for t in frames if t >= last - window]
+    res["n_images"] = len(sel)
+    wins = content_windows(sel, curve)
+    res["n_windows"] = len(wins)
+    if not wins:
+        return res
+    res["span_s"] = round(sel[wins[-1][1]] - sel[wins[0][0]], 3)
+    dr = sorted(w[2] for w in wins)
+    res["draws_med"] = round(percentile(dr, 0.50), 0)
+    res["draws_mean"] = round(sum(dr) / len(dr), 0)
+    kept = [w for w in wins if band is None or band[0] <= w[2] <= band[1]]
+    res["kept_windows"] = len(kept)
+    if band is not None:
+        res["kept_pct"] = round(100.0 * len(kept) / len(wins), 1)
+    idx = set()
+    for (i0, i1, _d) in kept:
+        idx.update(range(i0, i1 + 1))
+    res["kept"] = len(idx)
+    if kept:
+        # les images retenues ne sont pas contigues entre fenetres : l'ecart
+        # entre la fin d'une fenetre et le debut de la suivante traverse des
+        # images exclues et n'est pas une duree d'image. Chaque fenetre ne
+        # fournit donc que ses ecarts internes.
+        gaps = []
+        span = 0.0
+        for (i0, i1, _d) in kept:
+            win_ts = sel[i0:i1 + 1]
+            gaps.extend((b - a) * 1000.0 for a, b in zip(win_ts, win_ts[1:]))
+            span += win_ts[-1] - win_ts[0]
+        gaps.sort()
+        mins = span / 60.0
+        ge50 = sum(1 for g in gaps if g >= 50.0)
+        ge60 = sum(1 for g in gaps if g >= 60.0)
+        res.update(
+            kept_span_s=round(span, 3),
+            p50=round(percentile(gaps, 0.50), 1),
+            p95=round(percentile(gaps, 0.95), 1),
+            ge_50=ge50, ge_60=ge60,
+            ge_50_pct=round(100.0 * ge50 / len(gaps), 1),
+            ge_60_pct=round(100.0 * ge60 / len(gaps), 1),
+            ge_50_per_min=round(ge50 / mins, 1) if mins > 0 else None,
+            ge_60_per_min=round(ge60 / mins, 1) if mins > 0 else None,
+        )
+    # cout par draw : median des chunks de la fenetre (ms pour 400 draws)
+    def med400(rows):
+        vals = sorted(ms * 400.0 / n for (_t, _i, n, ms) in rows if n > 0)
+        return (round(percentile(vals, 0.50), 2) if vals else None, len(vals))
+
+    res["chunks"] = len(chunks)
+    res["per_400_ms_all"] = med400(chunks)[0]
+    if chunks:
+        tmax = chunks[-1][0]
+        win = [c for c in chunks if c[0] >= tmax - window]
+        val, n = med400(win)
+        res["per_400_ms"] = val
+        res["us_per_draw"] = round(val * 1000.0 / 400.0, 1) if val is not None else None
+        res["chunks_window"] = n
     return res
 
 
@@ -559,6 +771,7 @@ def run(run_id, args):
     meta, metrics, log_path, shot_path = prepare(
         run_id, base, args.log_dir, args.shot_dir, args.log, args.shot)
     m = measure_log(log_path, args.window)
+    content = measure_content(log_path, args.window, args.content_band)
     tmpdir = tempfile.mkdtemp(prefix="xbox-verdict-", dir="/tmp/opencode")
     try:
         w, h, rgb = read_png(shot_path)
@@ -574,19 +787,36 @@ def run(run_id, args):
         "forge_fps": (metrics.get("forge_metrics") or {}).get("fps", {}).get("presented")
         if metrics else None,
         "log": str(log_path), "shot": str(shot_path),
-        "measure": m, "osd": osd, "band": band,
+        "measure": m, "content": content, "osd": osd, "band": band,
         "verdict": verdict, "checks": checks, "reasons": reasons,
     }
 
 
 def print_text(res):
     m, osd, band = res["measure"], res["osd"], res["band"]
+    c = res.get("content") or {}
     def f(v, fmt="{:.1f}"):
         return "n/a" if v is None else fmt.format(v)
     print(f"MESURE n={m['n']} fps={f(m['fps'])} p50={f(m['p50'])} "
           f"p95={f(m['p95'])} p99={f(m['p99'])} ms "
           f"<=33.4={f(m['le_33_4_pct'])}% >=50/min={f(m['ge_50_per_min'])} "
           f">=60/min={f(m['ge_60_per_min'])} max={f(m['max'])}")
+    if c.get("band"):
+        tag = f"bande {c['band'][0]:.0f}-{c['band'][1]:.0f} draws"
+        kept = f"retenu {f(c.get('kept_pct'))}% ({c['kept']}/{c['n_images']})"
+        if c.get("kept_pct") is None:
+            kept = f"retenu n/a ({c['kept']}/{c['n_images']})"
+        p50 = f(c.get("p50"))
+        if c.get("n_images") and c.get("p50") is None:
+            p50 = "n/a"
+        print(f"CONTENU draws/img med={f(c.get('draws_med'), '{:.0f}')} "
+              f"moy={f(c.get('draws_mean'), '{:.0f}')} | {tag} : {kept} "
+              f"p50={p50} p95={f(c.get('p95'))} "
+              f">=50/min={f(c.get('ge_50_per_min'))} "
+              f">=60/min={f(c.get('ge_60_per_min'))}")
+    print(f"COUT {f(c.get('per_400_ms'), '{:.2f}')} ms/400 draws = "
+          f"{f(c.get('us_per_draw'))} us/draw "
+          f"(median {c.get('chunks_window', 0)}/{c.get('chunks', 0)} chunks)")
     band_txt = "VIDE" if band["empty"] else "NON VIDE"
     where = f"y{band['y0']}-{band['y1']}" if band.get("present") else "absente"
     print(f"OSD FPS={f(osd['fps'], '{:.0f}')} MIN={f(osd['min'], '{:.0f}')} "
@@ -671,10 +901,113 @@ def selftest():
                 if osd.get(k) != v:
                     print(f"selftest KO ocr {k}: {osd.get(k)} != {v} ({osd['tesseract']})")
                     ok = False
+
+        # --- normalisation par contenu : meme code, scenes differentes -----
+        # Deux journaux synthetiques de MEME code (20 us/draw) : l'un pese
+        # 1 000 draws/image, l'autre 1 450. Le p50 brut doit differer, la
+        # bande 950-1150 doit les ramener au meme p50, et le cout par draw
+        # (ms/400 draws) doit etre identique.
+        if not selftest_content(tmp):
+            ok = False
+
+        if parse_band("950-1150") != (950.0, 1150.0):
+            print("selftest KO parse_band 950-1150")
+            ok = False
+        if parse_band("off") is not None or parse_band("1150:950") != (950.0, 1150.0):
+            print("selftest KO parse_band off/inverse")
+            ok = False
+
         print("selftest OK" if ok else "selftest KO")
         return 0 if ok else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+US_PER_DRAW = 20.0
+BASE_MS = 8.0
+MS_PER_DRAW = 0.012
+
+
+def fake_scene_log(path, base_draws, accent_draws, accent_images,
+                   n_images=1200, us_per_draw=US_PER_DRAW):
+    """Journal synthetique : `accent_images` images a `accent_draws` en tete,
+    le reste a `base_draws`. Meme code partout : duree d'image =
+    BASE_MS + MS_PER_DRAW*draws, soit 20,0 ms a 1000 draws et 25,4 ms a 1450.
+    `chunk` tous les 400 draws (8,0 ms / 400 = 20 us/draw), `drawprof2` tous
+    les 1200 draws. Les segments font plus que MIN_CONTENT_FRAMES images,
+    comme la derive de scene reelle (848 -> 1471 sur un run).
+    """
+    lines = []
+    t, cum, nxt_dp, nxt_ch = 0.0, 0, 1200, 400
+    for i in range(n_images):
+        draws = accent_draws if i < accent_images else base_draws
+        t += (BASE_MS + MS_PER_DRAW * draws) / 1000.0
+        lines.append(f"I {t:12.6f} [ 1234] wgpu: submit(frame): enter\n")
+        cum += draws
+        while cum >= nxt_ch:
+            ms = 400.0 * us_per_draw / 1000.0
+            lines.append(f"I {t:12.6f} [ 1234] wgpu: chunk {nxt_ch // 400 - 1}: "
+                         f"400 draws in {ms:.3f} ms "
+                         f"({ms / 400.0:.3f} ms/draw)\n")
+            nxt_ch += 400
+        while cum >= nxt_dp:
+            lines.append(f"I {t:12.6f} [ 1234] drawprof2: renderer draw: "
+                         f"before mirror 8 us, mirror 12 us "
+                         f"(per draw, {nxt_dp} draws)\n")
+            nxt_dp += 1200
+    Path(path).write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def selftest_content(tmp):
+    """Selftest de la normalisation : p50 brut ecarte, p50 bande et cout egaux.
+
+    Deux journaux de MEME code (20 us/draw), scene differente : le premier
+    passe 200 images a 1450 draws puis 1000 a 1000 ; le second l'inverse
+    (1000 a 1000 puis 200 a 1450). Le premier est donc leger 83 % du temps,
+    le second lourd 83 %. p50 brut doit differer de plusieurs ms ; restreint a
+    la bande 950-1150, les deux doivent revenir a ~20,0 ms (le cout d'une image
+    a 1000 draws) ; le cout par draw doit etre identique.
+    """
+    ok = True
+    band = DEFAULT_CONTENT_BAND
+    light = fake_scene_log(Path(tmp) / "fake-1000.log", 1000, 1450, 200)
+    heavy = fake_scene_log(Path(tmp) / "fake-1450.log", 1450, 1000, 200)
+    raw_light = measure_content(light, 600.0, None)
+    raw_heavy = measure_content(heavy, 600.0, None)
+    light = measure_content(light, 600.0, band)
+    heavy = measure_content(heavy, 600.0, band)
+    if raw_light["p50"] is None or raw_heavy["p50"] is None or \
+            abs(raw_light["p50"] - raw_heavy["p50"]) < 3.0:
+        print(f"selftest KO p50 brut: {raw_light['p50']} / "
+              f"{raw_heavy['p50']} (deux scenes differentes)")
+        ok = False
+    if light["per_400_ms"] is None or light["per_400_ms"] != heavy["per_400_ms"]:
+        print(f"selftest KO cout/draw: {light['per_400_ms']} != "
+              f"{heavy['per_400_ms']}")
+        ok = False
+    if abs((light["per_400_ms"] or 0) - 8.0) > 0.01:
+        print(f"selftest KO cout/draw attendu 8,0 ms/400 : {light['per_400_ms']}")
+        ok = False
+    if light["p50"] is None or heavy["p50"] is None:
+        print(f"selftest KO bande vide: light={light['p50']} heavy={heavy['p50']}")
+        return False
+    if abs(light["p50"] - heavy["p50"]) > 0.5:
+        print(f"selftest KO bande: p50 {light['p50']} != {heavy['p50']}")
+        ok = False
+    if abs(light["p50"] - 20.0) > 0.5 or abs(heavy["p50"] - 20.0) > 0.5:
+        print(f"selftest KO bande attendu 20,0 ms : light={light['p50']} "
+              f"heavy={heavy['p50']}")
+        ok = False
+    if not light["kept_pct"] or not heavy["kept_pct"]:
+        print(f"selftest KO retention: light={light['kept_pct']} "
+              f"heavy={heavy['kept_pct']}")
+        ok = False
+    print(f"selftest contenu: p50 brut {raw_light['p50']} / {raw_heavy['p50']} ms"
+          f" -> bande {light['p50']} / {heavy['p50']} ms, "
+          f"retenu {light['kept_pct']}% / {heavy['kept_pct']}%, "
+          f"cout {light['per_400_ms']} ms/400 draws")
+    return ok
 
 
 # ----------------------------------------------------------------------- main
@@ -692,6 +1025,11 @@ def main(argv):
     ap.add_argument("--shot-dir", default=DEFAULT_SHOT_DIR)
     ap.add_argument("--band-min-px", type=int, default=DEFAULT_BAND_MIN_PX,
                     help="seuil « bande vide » en pixels rouges (defaut 500)")
+    ap.add_argument("--content-band", type=_band_arg,
+                    default=DEFAULT_CONTENT_BAND,
+                    metavar="LOW-HIGH",
+                    help="bande de contenu en draws/image (defaut 950-1150, "
+                         "« off » pour couper la normalisation)")
     ap.add_argument("--json", action="store_true", help="sortie JSON")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
