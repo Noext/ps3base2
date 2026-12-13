@@ -21,10 +21,11 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 foreach(lang C CXX)
     string(REPLACE "/Ob1" "/Ob2" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+    string(REPLACE "-O2" "-O3" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
 endforeach()
 
 set(PS3BASE_GENERATED_DIR "${CMAKE_SOURCE_DIR}/out/ppu" CACHE PATH "Directory with generated PPU sources")
-set(PS3BASE_GENERATED_OPT "-O2" CACHE STRING "Optimization level for generated code")
+set(PS3BASE_GENERATED_OPT "-O3" CACHE STRING "Optimization level for generated code")
 set(PS3BASE_SPU_OPT "-O2" CACHE STRING "Optimization level for generated SPU code")
 set(PS3BASE_BUILD_ID "" CACHE STRING "Build identity string; tools/gen_build_id.py prints one. Empty uses the header's 'unversioned'.")
 
@@ -38,6 +39,9 @@ else()
     set(PS3BASE_NOEH -fno-rtti -fno-exceptions)
 endif()
 set(PS3BASE_ARCH_FLAGS ${PS3BASE_CLANG}-march=x86-64-v3 ${PS3BASE_CLANG}-ffp-contract=off ${PS3BASE_CLANG}-fno-strict-aliasing)
+if(NOT MSVC)
+    set(PS3BASE_ARCH_FLAGS ${PS3BASE_ARCH_FLAGS} -fno-semantic-interposition -fno-plt)
+endif()
 
 # codewatch.cpp is the write-side guard that rsv::store_range calls into. It has
 # to live in the same library: the small test binaries link reservation.cpp and

@@ -5,6 +5,9 @@ import sys
 from analysis import ALL_RULES, Image, discover, islands, looks_like_function, branch_target, bo_always, sext, load_switch_tables, profile_for
 from isa import mnemonic
 
+# Guest GPRs in locals instead of ctx.gpr[]; PS3BASE_PPUREG=0 disables it.
+import ppureg
+
 
 def G(n):
     return f"ctx.gpr[{n}]"
@@ -747,14 +750,17 @@ class Emitter:
         for jt in f.jump_tables.values():
             labels.update(t for t in jt["targets"] if t in f.insns)
         name = self.fname(f.entry)
-        out = [f"static void {name}_body(ppu::Context& ctx, uint8_t* base) {{"]
+        # The body is built as its own text so that ppureg can turn its
+        # ctx.gpr[] traffic into locals (recomp/ppu/ppureg.py). With
+        # PS3BASE_PPUREG=0 the text comes back unchanged, byte for byte.
+        lines = []
         if insns and insns[0] != f.entry:
-            out.append(f"    goto L_{f.entry:x};")
+            lines.append(f"    goto L_{f.entry:x};")
         for n, pc in enumerate(insns):
             w = self.img.word(pc)
             m = mnemonic(w)
             if pc in labels:
-                out.append(f"L_{pc:x}:")
+                lines.append(f"L_{pc:x}:")
             if pc in self.inline_hooks:
                 # A flag test before this instruction, so a caller can intervene
                 # mid-function. Same index formula as the entry test, so the
@@ -764,7 +770,7 @@ class Emitter:
                 # first execution of this instruction, so a hook armed later
                 # would never fire -- the same class of bug as hooking an
                 # address no generated code reads, one layer down.
-                out.append(f"        if (ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
+                lines.append(f"        if (ppu::hook_flags[{self.image_index}][0x{pc - self.text_lo >> 2:x}] && ppu::hook_inline(ctx, base, 0x{pc:x})) {{}}")
             body = self.control(pc, w, m, f)
             if body is None:
                 body = gen_insn(m, w)
@@ -775,13 +781,15 @@ class Emitter:
                 falls = True
             else:
                 falls = self.falls_through(w, m)
-            out.append(f"    {body}")
+            lines.append(f"    {body}")
             nxt = pc + 4
             if falls and (n + 1 >= len(insns) or insns[n + 1] != nxt):
                 if nxt in f.insns:
-                    out.append(f"    goto L_{nxt:x};")
+                    lines.append(f"    goto L_{nxt:x};")
                 else:
-                    out.append(f"    {self.jump_out(nxt, f)}")
+                    lines.append(f"    {self.jump_out(nxt, f)}")
+        out = [f"static void {name}_body(ppu::Context& ctx, uint8_t* base) {{"]
+        out.append(ppureg.rewrite("\n".join(lines)))
         out.append("}")
         out.append(f"void {name}(ppu::Context& ctx, uint8_t* base) {{")
         # One flag array per image, indexed from that image's own text start.
