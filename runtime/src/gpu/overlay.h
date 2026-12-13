@@ -58,6 +58,14 @@ void tex_upload(uint64_t bytes);
 void buf_upload(uint64_t bytes);
 void file_read(uint64_t bytes, double ms);
 void syscall_slow(uint32_t number, uint64_t us);
+/* perf/counterbatch: batched feeders, published once per chunk with the
+ * same totals (append-only counters; level gating is sampled at flush
+ * time, so a mid-chunk level change applies from the next flush --
+ * identical totals, at most one chunk of latency). */
+void add_draws(uint64_t n);
+void add_shaders(uint64_t n, uint64_t words);
+void add_tex(uint64_t bytes, uint64_t n);
+void add_buf(uint64_t bytes, uint64_t n);
 }  // namespace stats
 
 /* Draw the overlay into the BGRA frame the host presents. Cheap when off. */

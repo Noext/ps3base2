@@ -90,6 +90,8 @@ std::atomic<uint64_t> n_obj_bindgroup{0}, n_obj_buffer{0}, n_obj_sampler{0}, n_o
  * wgpu devient un appel D3D12 paravirtualise; compter AVANT de
  * regrouper). Incrementes aux sites d emission reels seulement. */
 std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcrea{0}, c_bufcrea{0}, c_samplercrea{0}, c_submit{0}, c_poll{0}, c_enccrea{0}, c_passcrea{0};
+/* perf/counterbatch: the batched-counter machinery lives after the
+ * Stats store and the late atomics it publishes to (see cb_flush). */
 /* 0.8.213.0: drapeau des compteurs d appels (0.8.151). Non pose en
  * production UWP: les increments chauds (wbuf a chaque stage flush,
  * poll/submit par chunk) sont sautes; les polls et submits reels
@@ -299,7 +301,8 @@ inline void stageu_flush() {
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
-    gpu::overlay::stats::buf_upload(total);
+    if (counter_batch_off) gpu::overlay::stats::buf_upload(total);
+    else { g_cb.buf_bytes += total; ++g_cb.buf_n; ++g_cb.saved; }
     g_stageu.buf.clear();
     g_stageu.active = false;
 }
@@ -307,6 +310,78 @@ inline void stageu_flush() {
 /* Set by the host before init(); see set_panel(). */
 void* g_host_panel = nullptr;
 StatsStore s;
+
+/* perf/counterbatch (RECORD-PLAN): per-draw counter increments are
+ * accumulated in plain locals and published ONCE per chunk (the
+ * PS3BASE_WGPU_CHUNK_DRAWS boundary inside draw(), and at frame
+ * boundaries). No poll is removed (pollless was rejected:
+ * 226 vs 48 spikes/min); only the atomic updates leave the hot path.
+ * Final published values are identical: every batched counter is
+ * append-only (fetch_add) with no mid-chunk reader. Counters whose
+ * value is READ back mid-chunk (event counters, cache keys, budgets,
+ * ring lifetime, object counts, gated ledger timers) stay per-draw.
+ * PS3BASE_COUNTER_BATCH=0 restores the historical per-draw updates
+ * exactly. Proof of activity: "counterbatch: flushed=N
+ * saved_updates=M per_draw=0|1" every 32 flushes. */
+static const bool counter_batch_off = [] {
+    const char* e = std::getenv("PS3BASE_COUNTER_BATCH");
+    return e && e[0] == '0' && e[1] == '\0';
+}();
+struct CounterBatch {
+    uint64_t draws = 0, overlay_draws = 0, upload_bytes = 0;
+    uint64_t c_wtex = 0, c_bgcrea = 0, c_texcrea = 0, c_samplercrea = 0;
+    uint64_t pipes = 0, pipe_created = 0, skipped = 0, shaders = 0, shader_words = 0;
+    uint64_t tex_bytes = 0, tex_n = 0, buf_bytes = 0, buf_n = 0;
+    uint64_t textures = 0, texture_count = 0, view_count = 0, views = 0;
+    uint64_t bg_created = 0, bg_hits = 0, bg_miss = 0, fallback = 0;
+    uint64_t tex_upload_ms = 0, tex_upload_n = 0;
+    uint64_t flushed = 0, saved = 0;
+};
+static CounterBatch g_cb;
+/* Atomics declared further down; forward-declared for cb_flush(). */
+extern std::atomic<uint64_t> g_draw_count;
+extern std::atomic<uint64_t> g_texture_count, g_view_count;
+extern std::atomic<uint64_t> g_fallback_uses;
+extern std::atomic<uint64_t> g_tex_upload_ms, g_tex_upload_n;
+extern std::atomic<uint64_t> n_bf_hits, n_bf_miss;
+inline void cb_add_draw() {
+    if (counter_batch_off) { g_draw_count.fetch_add(1, std::memory_order_relaxed); gpu::overlay::stats::draw(); }
+    else { ++g_cb.draws; ++g_cb.overlay_draws; g_cb.saved += 2; }
+}
+inline void cb_add_upload(uint64_t bytes) {
+    if (counter_batch_off) { s.upload_bytes += bytes; }
+    else { g_cb.upload_bytes += bytes; ++g_cb.saved; }
+}
+inline void cb_flush() {
+    if (counter_batch_off) return;
+    if (g_cb.draws) { g_draw_count.fetch_add(g_cb.draws, std::memory_order_relaxed); g_cb.draws = 0; }
+    if (g_cb.overlay_draws) { gpu::overlay::stats::add_draws(g_cb.overlay_draws); g_cb.overlay_draws = 0; }
+    if (g_cb.upload_bytes) { s.upload_bytes += g_cb.upload_bytes; g_cb.upload_bytes = 0; }
+    if (g_cb.c_wtex) { c_wtex.fetch_add(g_cb.c_wtex, std::memory_order_relaxed); g_cb.c_wtex = 0; }
+    if (g_cb.c_bgcrea) { c_bgcrea.fetch_add(g_cb.c_bgcrea, std::memory_order_relaxed); g_cb.c_bgcrea = 0; }
+    if (g_cb.c_texcrea) { c_texcrea.fetch_add(g_cb.c_texcrea, std::memory_order_relaxed); g_cb.c_texcrea = 0; }
+    if (g_cb.c_samplercrea) { c_samplercrea.fetch_add(g_cb.c_samplercrea, std::memory_order_relaxed); g_cb.c_samplercrea = 0; }
+    if (g_cb.pipes) { s.pipelines += g_cb.pipes; g_cb.pipes = 0; }
+    if (g_cb.skipped) { s.skipped += g_cb.skipped; g_cb.skipped = 0; }
+    if (g_cb.pipe_created) { g_pipe_created.fetch_add(g_cb.pipe_created, std::memory_order_relaxed); g_cb.pipe_created = 0; }
+    if (g_cb.shaders) { gpu::overlay::stats::add_shaders(g_cb.shaders, g_cb.shader_words); g_cb.shaders = 0; g_cb.shader_words = 0; }
+    if (g_cb.tex_bytes || g_cb.tex_n) { gpu::overlay::stats::add_tex(g_cb.tex_bytes, g_cb.tex_n); g_cb.tex_bytes = 0; g_cb.tex_n = 0; }
+    if (g_cb.buf_bytes || g_cb.buf_n) { gpu::overlay::stats::add_buf(g_cb.buf_bytes, g_cb.buf_n); g_cb.buf_bytes = 0; g_cb.buf_n = 0; }
+    if (g_cb.textures) { s.textures += g_cb.textures; g_cb.textures = 0; }
+    if (g_cb.texture_count) { g_texture_count.fetch_add(g_cb.texture_count, std::memory_order_relaxed); g_cb.texture_count = 0; }
+    if (g_cb.view_count) { g_view_count.fetch_add(g_cb.view_count, std::memory_order_relaxed); g_cb.view_count = 0; }
+    if (g_cb.views) { c_viewcrea.fetch_add(g_cb.views, std::memory_order_relaxed); g_cb.views = 0; }
+    if (g_cb.bg_created) { g_bg_created_total.fetch_add(g_cb.bg_created, std::memory_order_relaxed); g_cb.bg_created = 0; }
+    if (g_cb.bg_hits) { n_bf_hits.fetch_add(g_cb.bg_hits, std::memory_order_relaxed); g_cb.bg_hits = 0; }
+    if (g_cb.bg_miss) { n_bf_miss.fetch_add(g_cb.bg_miss, std::memory_order_relaxed); g_cb.bg_miss = 0; }
+    if (g_cb.fallback) { g_fallback_uses.fetch_add(g_cb.fallback, std::memory_order_relaxed); g_cb.fallback = 0; }
+    if (g_cb.tex_upload_ms) { g_tex_upload_ms.fetch_add(g_cb.tex_upload_ms, std::memory_order_relaxed); g_cb.tex_upload_ms = 0; }
+    if (g_cb.tex_upload_n) { g_tex_upload_n.fetch_add(g_cb.tex_upload_n, std::memory_order_relaxed); g_cb.tex_upload_n = 0; }
+    ++g_cb.flushed;
+    if ((g_cb.flushed % 32) == 0)
+        LOG_INFO("counterbatch", "counterbatch: flushed=%llu saved_updates=%llu per_draw=%d",
+                 (unsigned long long)g_cb.flushed, (unsigned long long)g_cb.saved, counter_batch_off ? 1 : 0);
+}
 
 void on_device_lost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView msg, void*, void*) {
     const int len = int(msg.length < 1500 ? msg.length : 1500);
@@ -468,7 +543,10 @@ WGPUShaderModule module_from_spirv(const uint32_t* words, size_t count) {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_create).count();
     /* A module that failed is not a creation: counting it would turn a title
      * that recompiles one bad shader every draw into "900000 shaders created". */
-    if (m && g.errors == errs_before) gpu::overlay::stats::shader_created(count);
+    if (m && g.errors == errs_before) {
+        if (counter_batch_off) gpu::overlay::stats::shader_created(count);
+        else { ++g_cb.shaders; g_cb.shader_words += count; ++g_cb.saved; }
+    }
     if (create_ms > slow_create_ms()) {
         static std::atomic<uint32_t> slow_n{0};
         if (slow_n.fetch_add(1, std::memory_order_relaxed) < 16)
@@ -1378,7 +1456,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         vs = module_from_spirv(in.vs_spirv, in.vs_words);
         { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
         if (!vs || g.errors != before) {
-            s.skipped++;
+            if (counter_batch_off) s.skipped++; else { ++g_cb.skipped; ++g_cb.saved; }
             return nullptr;
         }
         g.vs_modules[in.vp_hash] = vs;
@@ -1426,7 +1504,7 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
                              (void*)fs, before, g.errors,
                              s.first_error.empty() ? g.first_error : s.first_error.c_str());
                 }
-                s.skipped++;
+                if (counter_batch_off) s.skipped++; else { ++g_cb.skipped; ++g_cb.saved; }
                 return nullptr;
             }
             g.fs_modules[in.fp_hash] = fs;
@@ -1660,15 +1738,17 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
     if (p && g.errors == before) {
         g.pipelines[k] = p;
         g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
-        g_pipe_created.fetch_add(1, std::memory_order_relaxed);
-        gpu::overlay::stats::pipeline_created();
+        if (counter_batch_off) {
+            g_pipe_created.fetch_add(1, std::memory_order_relaxed);
+            gpu::overlay::stats::pipeline_created();
+            s.pipelines++;
+        } else { ++g_cb.pipe_created; ++g_cb.pipes; g_cb.saved += 2; }
         pipeplan_add(k);
         precreate_planned(k.vs, k.fs);
-        s.pipelines++;
         static std::atomic<uint32_t> nok{0};
-        if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)s.pipelines);
+        if (nok.fetch_add(1, std::memory_order_relaxed) < 3) LOG_INFO("wgpu", "pipeline created and cached (total %llu)", (unsigned long long)(s.pipelines + g_cb.pipes));
     } else {
-        s.skipped++;
+        if (counter_batch_off) s.skipped++; else { ++g_cb.skipped; ++g_cb.saved; }
         static int logged = 0;
         if (logged++ < 5) std::fprintf(stderr, "wgpu: pipeline rejected: %s\n", s.first_error.empty() ? g.first_error : s.first_error.c_str());
         return nullptr;
@@ -1923,7 +2003,7 @@ WGPUTextureView dummy_view(WGPUTextureViewDimension dim, int unit = -1) {
     layout.bytesPerRow = 4;
     layout.rowsPerImage = 1;
     WGPUExtent3D size = {1, 1, 1};
-    { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0 */
+    { if (counter_batch_off) c_wtex.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_wtex; ++g_cb.saved; } wgpuQueueWriteTexture(g.queue, &dst, magenta, 4, &layout, &size); }  /* 0.8.151.0, counterbatch */
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = WGPUTextureFormat_RGBA8Unorm;
     vd.dimension = dim;
@@ -2163,7 +2243,7 @@ WGPUSampler sampler_for(const DrawInputs::Texture::RsxSampler& rs, uint32_t unit
         return m.s;
     }
     const SamplerDesc d = derive_sampler(rs);
-    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd); c_samplercrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+    WGPUSampler s = wgpuDeviceCreateSampler(g.device, &d.sd); if (counter_batch_off) c_samplercrea.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_samplercrea; ++g_cb.saved; }  /* 0.8.151.0, counterbatch */
     if (s) n_obj_sampler.fetch_add(1, std::memory_order_relaxed);
     if (!s) {
         std::fprintf(stderr, "wgpu: sampler rejected for unit %u (addr 0x%x c0 0x%x filter 0x%x levels %u shadow %d)\n", unit, rs.address, rs.control0, rs.filter, rs.levels,
@@ -2430,7 +2510,7 @@ WGPUTexture g_fallback_tex = nullptr;
 std::atomic<uint64_t> g_fallback_uses{0};
 
 WGPUTexture fallback_texture(const char* why) {
-    g_fallback_uses.fetch_add(1, std::memory_order_relaxed);
+    if (counter_batch_off) g_fallback_uses.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.fallback; ++g_cb.saved; }
     /* Every magenta return says WHY, once, with the pass and the frame: a uniform
      * magenta world with the UI on top is either this stand-in or a broken pipeline,
      * and guessing between them has already cost several runs. */
@@ -2458,7 +2538,7 @@ WGPUTexture fallback_texture(const char* why) {
         lay.bytesPerRow = 4;
         lay.rowsPerImage = 1;
         WGPUExtent3D sz = {1, 1, 1};
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0 */
+        { if (counter_batch_off) c_wtex.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_wtex; ++g_cb.saved; } wgpuQueueWriteTexture(g.queue, &dst, white, 4, &lay, &sz); }  /* 0.8.151.0, counterbatch */
     }
     return t;
 }
@@ -2777,7 +2857,7 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
      * image worse than the dummy it replaced. */
     td.mipLevelCount = levels;
     td.sampleCount = 1;
-    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); c_texcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+    WGPUTexture tex = wgpuDeviceCreateTexture(g.device, &td); if (counter_batch_off) c_texcrea.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_texcrea; ++g_cb.saved; }  /* 0.8.151.0, counterbatch */
     if (!tex) {
         /* The device refused another texture (measured on the console: a Dev Mode
          * UWP APP gets 1 GB of memory and a share of the GPU, and
@@ -2806,11 +2886,11 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
         layout.rowsPerImage = one_d ? 1 : lh;
         WGPUExtent3D size = {one_d ? lw * lh : lw, one_d ? 1u : lh, 1};
         const size_t bytes = size_t(lw) * lh * 4;
-        { c_wtex.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0 */
+        { if (counter_batch_off) c_wtex.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_wtex; ++g_cb.saved; } wgpuQueueWriteTexture(g.queue, &dst, &rgba[level_off], bytes, &layout, &size); }  /* 0.8.151.0, counterbatch */
         level_off += bytes;
     }
-    s.upload_bytes += rgba.size();
-    s.textures++;
+    if (counter_batch_off) { s.upload_bytes += rgba.size(); s.textures++; }
+    else { g_cb.upload_bytes += rgba.size(); ++g_cb.textures; g_cb.saved += 2; }
     /* Evict what this frame does not use, oldest first, before inserting. */
     if (cached_bytes + rgba.size() > budget) {
         const uint64_t now_frame = g_frame_no.load();
@@ -2842,14 +2922,14 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
     {
         const auto tu1 = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(tu1 - tu0).count();
-        g_tex_upload_ms.fetch_add(uint64_t(ms * 1000.0));
-        g_tex_upload_n.fetch_add(1);
+        if (counter_batch_off) { g_tex_upload_ms.fetch_add(uint64_t(ms * 1000.0)); g_tex_upload_n.fetch_add(1); }
+        else { g_cb.tex_upload_ms += uint64_t(ms * 1000.0); ++g_cb.tex_upload_n; g_cb.saved += 2; }
     }
     cache[key] = Entry{tex, uint64_t(rgba.size()), g_frame_no.load()};
     cached_bytes += rgba.size();
-    gpu::overlay::stats::tex_upload(uint64_t(rgba.size()));
+    if (counter_batch_off) { gpu::overlay::stats::tex_upload(uint64_t(rgba.size())); g_texture_count.fetch_add(1); }
+    else { g_cb.tex_bytes += rgba.size(); ++g_cb.tex_n; ++g_cb.texture_count; g_cb.saved += 3; }
     g_texture_cache_bytes.store(cached_bytes);
-    g_texture_count.fetch_add(1);
     (void)unit;
     return tex;
 }
@@ -3606,7 +3686,7 @@ bool bind_for(const DrawInputs& in) {
                         if (vit2 != g_views.end()) view = vit2->second;
                         else {
                             view = wgpuTextureCreateView(t, &vd);
-                            if (view) { g_views[vk] = view; g_view_count.fetch_add(1); }
+                            if (view) { g_views[vk] = view; if (counter_batch_off) g_view_count.fetch_add(1); else { ++g_cb.view_count; ++g_cb.views; g_cb.saved += 2; } }
                         }
                     }
                     {
@@ -3779,8 +3859,11 @@ bool bind_for(const DrawInputs& in) {
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
             auto cit = g_bg_cache.find(bkey);
             if (ledger_probe_on) t_bf_cachekey_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_ck0).count()), std::memory_order_relaxed);  /* 0.8.220.0 */
-            n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
-            n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
+            if (counter_batch_off) {
+                n_bf_hits.fetch_add(cit != g_bg_cache.end() ? 1 : 0, std::memory_order_relaxed);
+                n_bf_miss.fetch_add(cit != g_bg_cache.end() ? 0 : 1, std::memory_order_relaxed);
+            } else if (cit != g_bg_cache.end()) { ++g_cb.bg_hits; g_cb.saved += 2; }
+            else { ++g_cb.bg_miss; g_cb.saved += 2; }
             if (cit != g_bg_cache.end()) {
                 cit->second.last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
@@ -3888,13 +3971,13 @@ bool bind_for(const DrawInputs& in) {
             }
         }
         const auto bg_t0 = std::chrono::steady_clock::now();
-        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); if (counter_batch_off) c_bgcrea.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.c_bgcrea; ++g_cb.saved; }  /* 0.8.151.0, counterbatch */
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
             if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
-            g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
+            if (counter_batch_off) g_bg_created_total.fetch_add(1, std::memory_order_relaxed); else { ++g_cb.bg_created; ++g_cb.saved; }
         }
         /* NOT a blocking poll: wgpuDevicePoll(device, true, ...) waits for the
          * device to go idle, and doing that after EVERY bind group creation puts
@@ -4099,8 +4182,7 @@ void draw(const DrawInputs& in) {
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
-    g_draw_count.fetch_add(1, std::memory_order_relaxed);
-    gpu::overlay::stats::draw();
+    cb_add_draw();  /* counterbatch: local accumulate, publish per chunk */
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
     g_cur_fp.store(in.fp_hash, std::memory_order_relaxed);
     g_cur_frame.store(g_frame_no.load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -4498,7 +4580,7 @@ void draw(const DrawInputs& in) {
                              bind_slot == i ? "" : "  <-- DENSE");
         }
         wgpuRenderPassEncoderSetVertexBuffer(g.pass, bind_slot, vb, voff, src ? bytes : 16);
-        if (src) s.upload_bytes += bytes;
+        if (src) cb_add_upload(bytes);
     }
     const auto t2 = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.215.0 */
     {
@@ -4688,6 +4770,7 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
+                cb_flush();  /* counterbatch: publish accumulated counters once per chunk */
                 { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
                 if (g.encoder) {
                     { end_pass(); }  /* 0.8.214.0 */
@@ -4708,6 +4791,7 @@ void draw(const DrawInputs& in) {
      * attribue a ce draw. Explique l ecart drawprof2 (~31 us/draw)
      * vs ledger in-draw (~13,6 ms/1000 draws). */
     if (ledger_probe_on) lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);  /* 0.8.214.0 */
+    if (!chunk) cb_flush();  /* counterbatch: chunk disabled -- publish per draw, no accumulation window */
     s.draws++;
     /* 0.8.258.0 SONDE OMBRE (diagnostic poteau): anneau des 64 derniers draws.
      * Quand un des 5 programmes d ombre mesures en 0.8.257 est vu, on imprime
@@ -5002,6 +5086,7 @@ void pipeplan_tick() {
 void present_frame() {
     StageTimer _st(&t_present_us);
     if (!g.ready) return;
+    cb_flush();  /* counterbatch: frame boundary publishes the partial chunk */
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
         const uint64_t n = n_timed_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -5711,6 +5796,7 @@ void shutdown() {
 }
 
 Stats stats() {
+    cb_flush();  /* counterbatch: external readers see final totals */
     Stats out;
     out.draws = s.draws;
     out.pipelines = s.pipelines;

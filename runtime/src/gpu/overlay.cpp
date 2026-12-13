@@ -236,6 +236,35 @@ void file_read(uint64_t bytes, double ms) {
                  * here too would report one slow operation twice */
 }
 
+void add_draws(uint64_t n) {
+    if (!g_collect.load(std::memory_order_relaxed)) return;
+    c_draws.fetch_add(n, std::memory_order_relaxed);
+    t_draws.fetch_add(n, std::memory_order_relaxed);
+}
+
+void add_shaders(uint64_t n, uint64_t words) {
+    if (!g_collect.load(std::memory_order_relaxed)) return;
+    c_shaders.fetch_add(n, std::memory_order_relaxed);
+    t_shaders.fetch_add(n, std::memory_order_relaxed);
+    c_shader_words.fetch_add(words, std::memory_order_relaxed);
+}
+
+void add_tex(uint64_t bytes, uint64_t n) {
+    if (!g_collect.load(std::memory_order_relaxed)) return;
+    c_texb.fetch_add(bytes, std::memory_order_relaxed);
+    t_texb.fetch_add(bytes, std::memory_order_relaxed);
+    c_texn.fetch_add(n, std::memory_order_relaxed);
+    t_texn.fetch_add(n, std::memory_order_relaxed);
+}
+
+void add_buf(uint64_t bytes, uint64_t n) {
+    if (!g_collect.load(std::memory_order_relaxed)) return;
+    c_bufb.fetch_add(bytes, std::memory_order_relaxed);
+    t_bufb.fetch_add(bytes, std::memory_order_relaxed);
+    c_bufn.fetch_add(n, std::memory_order_relaxed);
+    t_bufn.fetch_add(n, std::memory_order_relaxed);
+}
+
 void syscall_slow(uint32_t number, uint64_t us) {
     if (!g_collect.load(std::memory_order_relaxed)) return;
     c_slowsc.fetch_add(1, std::memory_order_relaxed);
