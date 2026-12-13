@@ -71,7 +71,15 @@ def parse_log(path: Path):
         if not m:
             continue
         body = m.group(1)
+        # threads=[...] peut contenir des espaces : on l'extrait AVANT le parse
+        # clé=valeur, qui s'arrête au premier espace.
+        threads_raw = ""
+        tm = re.search(r"threads=\[([^\]]*)\]", body)
+        if tm:
+            threads_raw = tm.group(1)
+            body = body[:tm.start()] + body[tm.end():]
         kv = dict(KV.findall(body))
+        kv["threads"] = threads_raw
         ev = {
             "gap_ms": float(kv["gap_ms"]) if "gap_ms" in kv else None,
             "t": float(kv["t"]) if "t" in kv else None,
