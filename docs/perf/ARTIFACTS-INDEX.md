@@ -42,6 +42,7 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `constmemo-2228` | `f315dd43` | 63581184 | (e) record VP | en réserve | oui : `constmemo saved/emitted` | fair ABBA |
 | `e458dfb0-2026-12-12` | `64877ba5` | 64480768 | (e) prio PPU | inutilisable (win32, crash boot) | indirect (`gap_prod_to_draw`) | aucune |
 | `earlypresent-2040` | `8a398524` | 63579648 | (b) tail/flip | en réserve | partiel : `flip_wait` (sonde) | fair ABBA classe d/P3 |
+| `fifoaffinity-1918` | `e1b2c015` | 63580160 | (b/e) affinité FIFO RSX | en réserve | indirect (trous FIFO) | fair ABBA |
 | `fifospin-2304` | `f3d51dbf` | 63580160 | (b) attente flip | en réserve ⚠ préflight absent du JSON | oui : `fifospin spins/sleeps` | fair ABBA après rejeu préflight |
 | `finishgate-2242` | `214ede3f` | 63580160 | (b) finish chunk | remplacée (→`finishgate-fix-0038`) | partiel : `waits/chunk/frame` seuls | aucune |
 | `finishgate-fix-0038` | `988f1ec2` | 63595008 | (b) finish/attente | officielle (instrumentée) | oui : `finishgate-mech waits5/10/20/50, wait_ms_avg/max` | mécanisme finishgate `--probe` (A=`frames-hist-2332`) |
