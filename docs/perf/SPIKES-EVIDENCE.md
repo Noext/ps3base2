@@ -1,5 +1,7 @@
 # SPIKES-EVIDENCE — le temps hors `draw` (run 266, `ppureg2-2400`)
 
+**Synthèse : les pics sont +36 ms additifs, isolés, invariants entre builds, sans signature graphique ni écriture disque ; la mesure de la phase dominante est en cours (`frameprobe2`).**
+
 180 dernières secondes, thread `[17836]`, frames bornées par `submit(frame): exit` : 4 596 frames,
 p50 38,7 ms, 68 ≥50 ms.
 
