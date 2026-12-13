@@ -32,6 +32,7 @@
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
+#include "runtime/frametimeline.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -295,13 +296,112 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+/* sonde frametimeline (hist portable) : le timer vit dans stageu_flush/T0
+ * pour couvrir tous les appelants sans toucher chaque site (1 branche desarmee) ;
+ * ringmap_unmap_before_submit appelle cette fonction apres le demap. */
 inline void stageu_flush() {
+    struct StageuTimer {
+        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+        ~StageuTimer() {
+            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
+        }
+    } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
     gpu::overlay::stats::buf_upload(total);
     g_stageu.buf.clear();
     g_stageu.active = false;
+}
+
+/* ringmap (depuis 76ae9448, RECORD-BREAKDOWN 5ab4a3b4) : le ring courant
+ * est cree mappedAtCreation (utilisation SANS CopyDst) et les ecritures
+ * stage (uniform/vertex/index) vont DIRECTEMENT a leurs offsets dans la
+ * vue mappee ; stageu_flush demappe avant tout submit. Kill-switch
+ * PS3BASE_RING_MAP=0 : creation historique + tampon g_stageu + write
+ * exactement comme 76ae9448. Compteurs emis en fenetre 5000 draws :
+ *   ringmap: writes=N mapped=N direct=N fallback=N copy_saved_bytes=M
+ * writes = appels d'ecriture stage (1/octet bloc), mapped = ecritures
+ * directes reussies dans la range mappee, direct = octets confies a la
+ * range (mapped==direct par construction, cf. fiche), fallback =
+ * ecritures retombees sur g_stageu/QueueWriteBuffer (ring non mappe,
+ * range nulle, desactive), copy_saved_bytes = octets NON copies via
+ * g_stageu (saved==direct tant que fallback==0). */
+static const bool ringmap_enabled = [] {
+    const char* e = std::getenv("PS3BASE_RING_MAP");
+    return !(e && e[0] == '0');
+}();
+struct RingMapState {
+    uint8_t* map = nullptr;       /* debut de la range mappee du ring courant */
+    uint64_t map_size = 0;        /* taille de la range (= ring_size) */
+    WGPUBuffer buf = nullptr;     /* ring proprietaire de map */
+    bool refused = false;         /* range nulle / erreurs : repli definitif */
+    uint64_t writes = 0, mapped = 0, direct = 0, fallback = 0, copy_saved = 0;
+};
+static RingMapState g_ringmap;
+static bool g_ringmap_logged = false;
+
+/* A appeler avant TOUT wgpuQueueSubmit qui peut referencer le ring
+ * (chunk, fin de trame, readback) ET avant la reutilisation du ring.
+ * En mode mappe les octets sont deja dans le buffer : aucun write.
+ * En mode fallback historique, verse le tampon g_stageu comme avant. */
+inline void ringmap_unmap_before_submit() {
+    if (g_ringmap.map) {
+        wgpuBufferUnmap(g_ringmap.buf);
+        g_ringmap.map = nullptr;
+        g_ringmap.map_size = 0;
+        g_ringmap.buf = nullptr;
+    }
+    stageu_flush();
+}
+
+inline bool ringmap_try_write(WGPUBuffer ring, uint64_t offset, const void* data, uint64_t size) {
+    if (!ringmap_enabled || g_ringmap.refused || !data || !size) return false;
+    if (g_ringmap.map && g_ringmap.buf != ring) return false;
+    if (!g_ringmap.map) {
+        const int before = g.errors;
+        void* p = wgpuBufferGetMappedRange(ring, 0, size_t(g.ring_size));
+        if (!p || g.errors != before) {
+            if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_WARN("wgpu", "ringmap: mapped range refused, fallback to stageu+QueueWriteBuffer"); }
+            g_ringmap.refused = true;
+            if (p) wgpuBufferUnmap(ring);
+            return false;
+        }
+        g_ringmap.map = static_cast<uint8_t*>(p);
+        g_ringmap.map_size = g.ring_size;
+        g_ringmap.buf = ring;
+        if (!g_ringmap_logged) { g_ringmap_logged = true; LOG_INFO("wgpu", "ringmap: ring mapped at creation (%llu bytes), direct offsets", (unsigned long long)g_ringmap.map_size); }
+    }
+    if (offset + size > g_ringmap.map_size) return false;
+    std::memcpy(g_ringmap.map + offset, data, size_t(size));
+    g_ringmap.writes++;
+    g_ringmap.mapped++;
+    g_ringmap.direct += size;
+    g_ringmap.copy_saved += size;
+    return true;
+}
+
+/* Equivalence octet a octet avec le chemin stageu : en fallback on
+ * copie dans g_stageu (meme regle base/rel que 76ae9448) et le flush
+ * verse par QueueWriteBuffer avant submit. Retourne false si le
+ * bouton est desactive ou le ring refuse et qu'on doit retomber. */
+inline void ring_stage_write(WGPUBuffer ring, uint64_t offset, const void* data, uint64_t size) {
+    if (!data || !size) return;
+    if (ringmap_try_write(ring, offset, data, size)) return;
+    g_ringmap.writes++;
+    g_ringmap.fallback++;
+    if (!g_stageu.active || g_stageu.ring != ring) {
+        stageu_flush();
+        g_stageu.base = offset;
+        g_stageu.ring = ring;
+        g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
+        g_stageu.active = true;
+        g_stageu.buf.clear();
+    }
+    const uint64_t rel = offset - g_stageu.base;
+    if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
+    if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+    std::memcpy(g_stageu.buf.data() + rel, data, size_t(size));
 }
 
 /* Set by the host before init(); see set_panel(). */
@@ -575,9 +675,13 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
         }();
         const uint64_t want = aligned > ring_min ? aligned : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
-        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        /* ringmap: buffer mappe a la creation => pas de CopyDst (la spec
+         * interdit CopyDst sur un buffer mappe hors creation). Le chemin
+         * historique le garde ; le flush n'a plus rien a verser en mappe. */
+        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform |
+                  (ringmap_enabled ? WGPUBufferUsage_None : WGPUBufferUsage_CopyDst);
         d.size = want;
-        d.mappedAtCreation = false;
+        d.mappedAtCreation = ringmap_enabled;
         const int before = g.errors;
         /* 0.8.117.0: reprise d un ring livre par le GPU; sinon creation
          * (pool qui grandit, plafond 6 -- au-dela on cree quand meme plutot
@@ -596,37 +700,22 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * repris est le MEME buffer (pool, GPU termine via le fence), sa
          * vue reste valide: ne pas vider. Vidage seulement pour un buffer
          * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
+        /* ringmap: un nouveau ring ne peut pas etre mappe pendant que
+         * l'ancien range est encore ouverte (de-mapping obligatoire
+         * avant toute reutilisation/retrait du buffer). */
+        ringmap_unmap_before_submit();
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
     }
-    /* 0.8.157.0: vertex/index passes par le MEME tampon CPU que les
-     * uniforms (0.8.153): copie ici, UN write_buffer au flush
-     * (stageu_flush, avant submit). Copies contigues: ce slot-ci
-     * suit le precedent (ring avance sequentiellement), donc rel =
-     * taille courante du tampon tant qu aucun trou d alignement
-     * n est insere par ring_reserve -- verifier l ecart et, s il
-     * existe, combler (zero) jusqu a l offset relatif demande. */
+    /* ringmap: ecriture directe aux offsets dans la range mappee
+     * (fallback g_stageu+QueueWriteBuffer conserve). Historique
+     * (PS3BASE_RING_MAP=0) : copie g_stageu, verse au flush. */
     buf = g.ring;
     offset = g.ring_used;
-    if (data && size) {
-        if (!g_stageu.active || g_stageu.ring != g.ring) {
-            stageu_flush();
-            g_stageu.base = g.ring_used;
-            g_stageu.ring = g.ring;
-            g_stageu.frame = 0;  /* 0.8.157.0: declaration plus bas; flush tete bind_for couvre via ring */
-            g_stageu.active = true;
-            g_stageu.buf.clear();
-        }
-        {
-            const uint64_t rel = g.ring_used - g_stageu.base;
-            if (rel > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel));
-            if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-            std::memcpy(g_stageu.buf.data() + rel, data, size_t(size));
-        }
-    }
+    if (data && size) ring_stage_write(g.ring, g.ring_used, data, size);
     g.ring_used += aligned;
     return true;
 }
@@ -646,9 +735,10 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
         }();
         const uint64_t want = aligned > ring_min ? aligned : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
-        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform |
+                  (ringmap_enabled ? WGPUBufferUsage_None : WGPUBufferUsage_CopyDst);
         d.size = want;
-        d.mappedAtCreation = false;
+        d.mappedAtCreation = ringmap_enabled;
         const int before = g.errors;
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0 */
@@ -658,6 +748,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
+        ringmap_unmap_before_submit();
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
         if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
@@ -3369,6 +3460,10 @@ bool bind_for(const DrawInputs& in) {
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
                 }
+                LOG_INFO("wgpu", "ringmap: writes=%llu mapped=%llu direct=%llu fallback=%llu copy_saved_bytes=%llu",
+                         (unsigned long long)g_ringmap.writes, (unsigned long long)g_ringmap.mapped,
+                         (unsigned long long)g_ringmap.direct, (unsigned long long)g_ringmap.fallback,
+                         (unsigned long long)g_ringmap.copy_saved);
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
                          (unsigned long long)n_obj_buffer.load(std::memory_order_relaxed),
@@ -3475,19 +3570,29 @@ bool bind_for(const DrawInputs& in) {
             if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
-                if (!g_stageu.active) {
-                    g_stageu.base = boff;
-                    g_stageu.ring = b;
-                    g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
-                    g_stageu.active = true;
-                }
-                if (srcp && size && b == g_stageu.ring) {
-                    const uint64_t rel = boff - g_stageu.base;
-                    if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
-                    std::memcpy(g_stageu.buf.data() + rel, srcp, size);
-                } else if (srcp && size) {
-                    if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
-                    wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                /* ringmap: ecriture directe dans la range mappee quand
+                 * le ring le permet ; sinon CHEMIN HISTORIQUE EXACT
+                 * 76ae9448 (tampon g_stageu ou write immediat). Avec
+                 * PS3BASE_RING_MAP=0 le mapping est refuse d'emblee et
+                 * on retombe ici octet pour octet. */
+                if (srcp && size && ringmap_try_write(b, boff, srcp, size)) {
+                    /* deja dans le buffer : rien d'autre a faire */
+                } else {
+                    if (srcp && size) { g_ringmap.writes++; g_ringmap.fallback++; }
+                    if (!g_stageu.active) {
+                        g_stageu.base = boff;
+                        g_stageu.ring = b;
+                        g_stageu.frame = g_frame_no.load(std::memory_order_relaxed);
+                        g_stageu.active = true;
+                    }
+                    if (srcp && size && b == g_stageu.ring) {
+                        const uint64_t rel = boff - g_stageu.base;
+                        if (rel + size > g_stageu.buf.size()) g_stageu.buf.resize(size_t(rel + size));
+                        std::memcpy(g_stageu.buf.data() + rel, srcp, size);
+                    } else if (srcp && size) {
+                        if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);  /* 0.8.213.0 */
+                        wgpuQueueWriteBuffer(g.queue, b, boff, srcp, size_t(size));
+                    }
                 }
             }
             /* 0.8.195.0: memorisation UniCache supprimee. La reutilisation
@@ -4688,7 +4793,9 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
-                { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
+                /* ringmap: demap obligatoire AVANT le submit du chunk
+                 * (flush historique conserve dans la meme fonction). */
+                { ringmap_unmap_before_submit(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
                 if (g.encoder) {
                     { end_pass(); }  /* 0.8.214.0 */
                     WGPUCommandBuffer cb = nullptr;
@@ -4940,7 +5047,7 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
     wgpuCommandEncoderRelease(g.encoder);
     g.encoder = nullptr;
-    stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de lecture */
+    ringmap_unmap_before_submit();  /* 0.8.157.0: tampon verse avant le submit de lecture */
     { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
     wgpuCommandBufferRelease(cb);
     /* The frame is closed. A new one starts at the next clear(). */
@@ -5040,9 +5147,12 @@ void present_frame() {
         wgpuCommandEncoderRelease(g.encoder);
         g.encoder = nullptr;
         if (cb) {
-            stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
+            ringmap_unmap_before_submit();  /* 0.8.157.0: tampon verse avant le submit de fin de trame (demap d'abord) */
             LOG_INFO("wgpu", "submit(frame): enter");
+            frametimeline::submit_begin();
+            const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
