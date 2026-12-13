@@ -119,7 +119,6 @@ static bool sul_lite_cached() { static const bool on = sul_env_on("PS3BASE_STAGE
  * zero_fill_saved = (fenetre kWindow 8160 - size) cumule sur les 4 blocs par draw
  * en mode cache, c'est-a-dire les octets que resize() zero-fillait a chaque draw. */
 std::atomic<uint64_t> sul_writes{0}, sul_bytes{0}, sul_zero_fill_saved{0};
-static void sul_emit_window();
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
