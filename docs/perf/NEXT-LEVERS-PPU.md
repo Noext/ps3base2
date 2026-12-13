@@ -1,5 +1,7 @@
 # NEXT-LEVERS-PPU — après `storefast2` (13/12, aucun run)
 
+> **CLOS (13/12).** `storefast2-2045` est **rejeté** : p50 49,9 ms (base 42,6 / `opt3b` 39,1), pics ≥50/≥60 ms 587/41 par min (48/21 et 11/11). La **famille chemin mémoire rapide** est close (`STOREFAST2-RESULT`) ; `stackos-2500` et `stack3-2700` sont condamnées par construction. Document historique : il ne propose plus de run.
+
 `MainThread` = 84–94 % d'un cœur, 0,18 % `lwmutex` : le PPU calcule. `-O3` mesuré,
 non validé (médiane 42,6 → 39,1 ms, pics ≥60 ms inchangés) ; il manque **5,7 ms de gap ≈ 5,1 ms de CPU**
 pour p50 < 33,4. Seul un levier ≥ −5,1 ms change la classe à lui seul.
