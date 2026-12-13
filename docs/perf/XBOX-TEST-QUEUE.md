@@ -1,65 +1,98 @@
-# XBOX-TEST-QUEUE — état à 22 h 30 (13/12, aucun run lancé par cet auteur)
+# XBOX-TEST-QUEUE — état à 23 h 30 (13/12, aucun run lancé par cet auteur)
 
-> **Objectif en cours : OBJECTIF-PICS (`VERDICT-JOURNAL`)** — sur un `gta_walk` de 3 minutes mesurées : **zéro image ≥60 ms**, **< 5 images ≥50 ms/min**, médiane **≤39 ms avec `-O3`** non dégradée, **bande rouge de l'OSD vide**. Validation = variante **et** base (intervalles `wgpu: submit(frame): enter`, 180 dernières s) **et** capture de fin de run.
+> **Objectif : OBJECTIF-PICS (`VERDICT-JOURNAL`)** — sur un `gta_walk` de 3 minutes mesurées :
+> p50 ≤ 39 ms, **< 5 images ≥ 50 ms/min**, **zéro ≥ 60 ms**, `device_lost=0`, bande rouge vide.
+> Validation = variante **et** base dans le même créneau (intervalles `wgpu: submit(frame): enter`,
+> 180 dernières s), plus la capture de fin de run.
 
-**Règles** : forge seul touche la console ; **un build-id = un run** ; **au plus 3 runs en file** ; builds par l'atelier `ps3-build-gta` / `ps3-build-lego` (le code lifté y est figé : `ppureg` n'y passe pas) ; rien sur `winvm` ni `harbor` ; fidélité PS3 (aucune modification du rendu ni du comportement du jeu, rien de spécifique à un jeu dans le runtime, RPCS3 en documentation seulement) ; sous-agents sans Mistral ; rien de lourd sur noext. `gta_walk` seulement ; monde atteint + `device_lost=0` avant toute lecture.
+**Règles** : forge seul touche la console ; **un build-id = un run** ; **au plus 3 runs en file** ;
+builds par l'atelier `ps3-build-gta` (code lifté figé) ; rien sur `winvm` ni `harbor` ; fidélité PS3
+(aucune modification du rendu ni du comportement du jeu) ; `gta_walk` seulement ; monde atteint +
+`device_lost=0` avant toute lecture.
 
-## EN FILE (3/3 — **au plus 3 runs en file**, jamais plus)
+## EN FILE / EN BUILD — quatre leviers à image identique
 
-| build-id | run-id | priorité | statut |
-|---|---|---|---|
-| `audiofast` | — | 1 | **EN FILE** — levier **fidèle** : pas d'`AUTOCONVERTPCM` quand le mix est déjà 48 kHz f32 stéréo, 1024 frames après préremplissage ⇒ **47 écritures/s**, son conservé, grille 5,333 ms intacte ; gain attendu 3–5 ms (`AUDIO-COST`) |
-| `audioprio` | — | 2 | **EN FILE** — thread `cellAudio` en `BELOW_NORMAL` après `placement::apply` (`GOWA_AUDIO_PRIO=0` coupe), son identique, seule la classe d'ordonnancement change |
-| `stackop` | — | 3 | **EN FILE** — second plan (médiane) : pile `-O3` + GPR en variables locales, tranche l'additivité `-O3` × GPR ; déjà **prête non soumise** |
+| levier | ce qu'il change | preuve | gain attendu | état |
+|---|---|---|---:|---|
+| `drawfast` | un seul `wgpuQueueSubmit` par image (au lieu de 3) | audité sûr, sha256 des images identiques | **≈7 ms** (`chunkpost` 6,66 µs/draw) | **EN FILE** (1) |
+| `ffifast` | −1 appel FFI par draw (4,14 → 3,14) | sha256 des images identiques | **≈3 ms** (2,9 µs × ~1 050 draws) | **EN FILE** (2) |
+| `memmove` HLE | `f_00643824` → memmove hôte, 623 sites | 6,7 % du PPU = 2,7 ms/frame | **2,7 ms** | **EN FILE** (3) |
+| `ringfast` | anneau RAGE : un `st32` BE par mot, miroir `+668` supprimé | 5,5+5,6 %, 5 stores/mot, 97 cy/store | **−1,4 ms** | **EN BUILD** |
 
-## PRÊTES NON SOUMISES
+Ces quatre leviers ne changent ni les draws, ni les shaders, ni les textures : seule la
+traduction change. Ils visent 3 à 7 ms chacun ; aucun n'est mesuré à cette heure.
 
-| build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
-|---|---|---|---|---|
-| `plafond` (`gta-ef06a5dd16b0`) | `348436d15d394081aba055c716f8306d` | 66 201 600 | 22:10 | **diagnostic** : audio-off + `-O3` + priorité hôte (`ef06a5dd` = `ea91273a` + `523aa5cf` + `37655d71`) ; sert **uniquement** de plafond, ne se livre **jamais** |
-| `fphost` | — | — | — | **sonde** : où partent les 30–82 ms hors draw/present/fence/sommeil, côté thread hôte (ne doit pas créer de pics) |
-| `hostenc` | — | — | — | **prête** : mesure côté encodeur (état inchangé depuis 21 h 25) |
-| `nothrottle` | — | — | — | **prête** : `SetProcessInformation(ProcessPowerThrottling)`, muet + `IGNORE_TIMER_RESOLUTION` ; image identique, critère 0–2 image ≥60 ms/min |
+## PRÉPARATION
 
-## EN BUILD (état de 21 h 25, non revu depuis)
+| build-id | état | ce que c'est |
+|---|---|---|
+| `waitfast` (`gta-142bc3da091d`, md5 `3bbac528ec9976a5dad9bbf0a3936170`, 74 670 080 o) | staged 23:07 | **diagnostic**, gain attendu **nul** : les boucles de `f_0001b000` lisent un drapeau écrit seulement au teardown ; le coût réel est `cellSync2SemaphoreAcquire`, la part `usleep(1100)` plafonne à 1,8 ms (`WAITFAST`) |
+| `stackop-2600` + 3 répliques | prêt, **mesuré seul 38,3 ms** | `-O3` + GPR en locaux ; plan ABAB base/repl1/base/repl2/base/repl3 (`STACKOP-REPL`, `BASE-REPL`) |
+| `plafond` (`gta-ef06a5dd16b0`) | staged 22:10 | borne haute : audio-off + `-O3` + priorité ; **diagnostic, jamais livrable** |
+| `fphost` | prêt | sonde : les 30–82 ms hors draw/present/fence/sommeil |
+| `hostenc` | prêt | mesure côté encodeur (état inchangé depuis 21 h 25) |
 
-| build-id | ce que ça teste / statut |
-|---|---|
-| `logbuf-3100` | journal bufferisé (~216 lignes/s) — **EN BUILD** |
-| `encperf-3050` | 1 submit/flush par image — **EN BUILD**, second plan |
-| `frameprobe2-3200` | sonde de frame non perturbante (remplace `frameprobe-2900`, 90/min ≥60 ms) — **EN BUILD** |
+## À ÉVALUER
 
-## MESURÉES CE SOIR (méthode commune, 180 dernières s, `scripts/xbox-verdict.py`)
-
-| run | build | p50 | ≥50/min | ≥60/min | max | OSD FPS/AVG |
-|---|---|---:|---:|---:|---:|---|
-| #271 | `hostprio` seul (`gta-523aa5cf79d6`) | 47,1 | 312,7 | 17,3 | 135,3 | 22/46 |
-| — | `hostprio` + `-O3` (`gta-37655d71d5e4`) | 40,5 | 26,0 | 9,0 | 124,6 | 27/39 |
-| — | base vanilla `76ae9448` (`gta-76ae94483762`) | 41,4 | 78,0 | 29,3 | 110,3 | 27/38 |
-| — | `audiooff` seul (`gta-ea91273a5e32`) | 40,6 | 29,3 | 6,0 | 80,5 | 24/40 |
-| #270 | `audiooff` + priorité (local, non interprétable) | 37,5 | 13,7 | 5,3 | 174,9 | 25/39 |
-
-Lecture : `audiooff`/base est le seul couple **apparié, un changement** (`ea91273a` contre `76ae9448`) ; `audiooff` fait 29,3 / 6,0 contre 78,0 / 29,3 et p50 40,6 contre 41,4 ⇒ le son porte l'essentiel de la queue. `hostprio` seul **dégrade** (312,7 ≥50/min) ; `hostprio` + `-O3` = deux changements contre la base ⇒ **non interprétable**. Aucun ne passe le critère. Base dégradée ce soir (≥60/min 11 l'après-midi, 29,3) : tout doit être apparié dans le créneau (`JOURNAL-13DEC-SOIR`).
+`nothrottle` — prêt, ni close ni en file : `SetProcessInformation(ProcessPowerThrottling)` muet +
+`IGNORE_TIMER_RESOLUTION`, image identique ; critère **0–2 image ≥ 60 ms/min**. À trancher après
+les quatre leviers, pas avant.
 
 ## CLOSES
 
 | build-id | motif |
 |---|---|
-| `hostprio-3000` (`-3000`, #270) | **Non interprétable** : audio-off + priorité dans le même build ; 37,5 ms n'est attribuable à aucun des deux |
-| `hostprio` (`523aa5cf`, #271) | **Close-négative** : priorité seule, p50 47,1, ≥50 ms 312,7/min contre 78,0 en base appariée ; aucun gain, la queue empire |
-| `storefast` (`-1810`) | Gel (`flips=1`), monde jamais atteint |
-| `storefast2` (`-2045`) | Régression : p50 49,9 ms, ≥50/≥60 ms 587/41 par min (base 48/21 et 11/11) |
-| `stackos` (`-2500`) | Condamnée par construction : `-O3` + chemin mémoire clos |
-| `stack3` (`-2700`) | Condamnée par construction : `-O3` + GPR + chemin mémoire clos |
-| `schedfix` (`-1930`) | Dégradé (11,9 % d'images ≥50 ms), aucun gain |
-| `fps30` (`-1740`) | Inerte (porte `PS3BASE_GAME_HOOKS` fermée), attente ajoutée |
-| `lwmux-wake1` (`-1800`) | Neutre, aucun gain (pas de tempête de réveils) |
-| `ppureg-2300` | Annulé : défauts d'audit, remplacé par `ppureg2-2400` |
+| `audiofast2` (`f8838a4ea608`) | **REJETÉ** : p50 42,1, ≥50 152,7/min, ≥60 89,7/min — le `Pacer` saute des blocs |
+| `audiofast` (`047ee618`) | p50 43,0, ≥50 49, ≥60 14,7 ; 64 ms de latence, remplacé par `audiofast2` puis rejeté avec lui |
+| `audioprio` | p50 43,3, ≥50 84, ≥60 12 : la classe d'ordonnancement ne rend rien |
+| `audiooff` (`ea91273a`) | 40,6 / 29,3 / 6,0 : **non fidèle** (son coupé), ne se livre jamais ; reste le seul à montrer que l'audio porte la queue |
+| `hostprio` (`523aa5cf`, #271) | **close-négative** : p50 47,1, ≥50 312,7/min contre 78,0 en base appariée |
+| `hostprio-3000` (#270) | **non interprétable** : audio-off + priorité dans le même build (37,5 / 13,7 / 5,3) |
+| `mirrorlite-*` et famille mirror/pipe | **famille close** au verdict à l'œil (`FAMILY-MIRROR-CLOSED`), 0 ms compté |
+| `storefast` (`-1810`) / `storefast2` (`-2045`) | gel (`flips=1`) / régression p50 49,9, pics 587/41 par min |
+| `stackos` (`-2500`), `stack3` (`-2700`) | condamnées par construction (chemin mémoire clos) |
+| `schedfix`, `fps30`, `lwmux-wake1`, `ppureg-2300` | dégradé / inerte / neutre / annulé |
 
-**INTERDITES** : `gta_drive` (hors périmètre) ; familles closes mirror/pipe (`mirror-*`, `pipecache-*`, `mirrorlite-*`, `stageu-lite-*`, `winlite-*`, `pipepre-*`, `mirrormap-*`, `spikestack*`, `stack-pdb-*`) ; `smallcull-*`, `frustumcull-sentinel-0555` ; `drawbatch-0329`, `ringmap-0455`, `runframes-1310` ; `ppuprof-1900/1901/1902`. Aucun build-id consommé ne se resoumet.
+**INTERDITES** : `gta_drive` ; `mirror-*`, `pipecache-*`, `mirrorlite-*`, `stageu-lite-*`, `winlite-*`,
+`pipepre-*`, `mirrormap-*`, `spikestack*`, `stack-pdb-*` ; `smallcull-*`, `frustumcull-sentinel-0555` ;
+`drawbatch-0329`, `ringmap-0455`, `runframes-1310` ; `ppuprof-1900/1901/1902`. Un build-id consommé
+ne se resoumet pas.
+
+## MESURÉES CE SOIR (même créneau, 180 s, `scripts/xbox-verdict.py`)
+
+| run | build | p50 | ≥50/min | ≥60/min | max | note |
+|---|---|---:|---:|---:|---:|---|
+| — | `stackop-2600` | **38,3** | 19 | 10 | — | seul p50 ≤ 39 |
+| — | base vanilla `76ae9448` | 41,4 | 78,0 | 29,3 | 110,3 | référence |
+| — | `audiooff` seul | 40,6 | 29,3 | 6,0 | 80,5 | non fidèle |
+| — | `audiofast` | 43,0 | 49 | 14,7 | — | latence 64 ms |
+| — | `audiofast2` | 42,1 | 152,7 | 89,7 | — | rejeté |
+| — | `audioprio` | 43,3 | 84 | 12 | — | ne passe pas |
+| #271 | `hostprio` seul | 47,1 | 312,7 | 17,3 | 135,3 | négatif |
+| #270 | audio-off + priorité | 37,5 | 13,7 | 5,3 | 174,9 | non interprétable |
+
+Lecture : **aucun run ne passe**. `stackop` est le meilleur fidèle (p50 38,3, ≥50 19, ≥60 10) ;
+`audiooff` montre que le son porte la queue, mais ne se livre pas. Bruit : p50 ±3,6 ms et ≥50/min
+34–226 sur un même build ⇒ 9–16 runs/bras pour trancher 3 ms, ≥ 3 ABAB pour un ordre de grandeur.
+
+## RÉPLIQUES DISPONIBLES
+
+| rôle | build-id | md5 `.text` |
+|---|---|---|
+| base A | `gta-d2bac1f32b5f-e3b0c4` | `90ae4461f8838ccd05839817f5b4b3d0` |
+| base B | `gta-f882bc03603b-e3b0c4` | `90ae4461f8838ccd05839817f5b4b3d0` |
+| stackop | `stackop-2600` | `30e25b7bbcde5d8e042d2fbd56813c8d` |
+| stackop repl1 | `gta-40f2084188d6-e3b0c4` | `45f1004158477ceca9b77cc2382123e3` |
+| stackop repl2 | `gta-7a8206902f6f-e3b0c4` | `45f1004158477ceca9b77cc2382123e3` |
+| stackop repl3 | `gta-24e55e60f3a0-e3b0c4` | `45f1004158477ceca9b77cc2382123e3` |
+
+Les trois répliques `stackop` sont identiques entre elles ; contre `stackop-2600`, 4 octets
+(déplacements RIP vers `.rdata` décalé de 11 octets, id plus long). Ne jamais réutiliser le build
+vanilla de 21:03 (`gta-76ae94483762`) : son `.text` diffère (arbre régénéré après coup).
 
 ## PROCHAINE ACTION
 
-1. `audiofast` (levier fidèle, son conservé) contre la **base vanilla du même créneau** : seul couple apparié qui teste une vraie livraison.
-2. Puis `audioprio` ; `stackop` en second plan. `plafond` reste un diagnostic, `audiooff` ne se livre **jamais**.
-3. Ne pas dépasser **3 runs en file** ; un build-id = un run ; toute lecture exige la base **et** la variante, 180 dernières secondes, plus la capture OSD de fin de run.
+1. ABAB apparié dans un seul créneau : base A, `drawfast`, base B, `ffifast` — 3 runs/bras minimum.
+2. Puis `memmove` HLE et `ringfast` (3/3 en file, ne pas dépasser).
+3. `stackop` + répliques en second plan (médiane déjà à 38,3) ; `waitfast` seulement comme
+   diagnostic du drapeau ; `nothrottle` après les quatre leviers.
