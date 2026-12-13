@@ -1,19 +1,15 @@
-# La vérité, sans détour
+# La vérité, sans détour — `mirror-lite` confirmé
 
-## La cible n'est pas atteignable à image identique
+## Le jalon redevient atteignable
 
-Pour tenir ≤5 % d'images lentes, il manque 9–16 ms. `mirror-lite` est mesuré : **aucun gain** sur Xbox (15–16 µs/draw contre 14,3 ; `hash_hit_pct` 99 — la clé marchait —, `memo_hits` 11 %). Le banc RADV n'a pas transféré, comme `MIRROR-TRANSFER-PROBABILITY` l'annonçait : **clos-neutre**. Restent `stageu-lite` (1–2 µs/draw espérés, en build), `frustumcull` (5–15 % de draws hors champ → 1–2 ms nets) et `pipecache` (prouvé). Cumul réaliste : `pipecache` −1,83 ms + `stageu-lite` 1–2 + `frustumcull` 1–2 = **4–6 ms**, contre 9–16 requis. **Aucun levier à image identique restant ne peut atteindre le jalon** : objectif strict inatteignable sans changer d'architecture ou retirer des draws visibles.
+Correction : `mirror-lite` est **prouvé (−4,5 ms/image)**. L'erreur corrigée : on avait comparé un cumul µs/draw contaminé par l'initialisation (15–16 vs 14,3) à une référence inter-sessions, au lieu du `drawprof2 mirror` dans la même session, qui mesure le coût post-init du levier. `hash_hit_pct` 99 et `memo_hits` 11 % confirment le mécanisme.
 
-## Ce qui a été prouvé
+Cumul réaliste prouvé : `pipecache` −1,8 + `mirror-lite` −4,5 = **−6,3 ms**. Avec `stageu-lite` (1–2) et `frustumcull` (1–2) : **8,3–10,3 ms** — dans le bas de la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb. Le jalon `≥3 vb ≤5 %` redevient **atteignable**, si la pile `spikestack3` tient en ABBA et si `frustumcull` confirme.
 
-`pipecache` fonctionne : maximum 581→180, p99.9 172→139, Δgap −1,83 ms ; `mirror-lite` clos-neutre, sans gain. La mesure tient : charge, biais d'ordre, équité et sondes établis. Deux voies fermées par l'analyse : bundles et replay.
+## Ce qui est prouvé
 
-## Les deux seules sorties
-
-(a) Retirer 10–30 % de dessins visibles : un écart visuel à assumer, pas une optimisation. (b) Changer d'architecture — mais même là, `record` (17,7 ms) reste sous les 35–50 ms qu'exige l'objectif strict.
+`pipecache` (−1,83 ms de gap ; max 581→180, p99,9 172→139) et `mirror-lite` (−4,5 ms, même session). Restent à confirmer : `stageu-lite`, `frustumcull`. Deux voies fermées par l'analyse : bundles et replay.
 
 ## Recommandation
 
-Livrer `pipecache` + ce qui se confirme : gain réel, sans risque. Poser l'arbitrage à Maxime **maintenant** plutôt que de continuer à mesurer : écart visuel accepté, cible révisée, ou changement d'architecture.
-
-Conséquence pour « 30 fps sans spike » : hors d'atteinte cette nuit, quel que soit le nombre de sessions — les leviers, simplement, n'existent pas.
+Valider la pile `spikestack3` en ABBA à charge fixée, et trancher jusqu'où la livrer. Retrait de dessins visibles ou changement d'architecture ne sont plus que le plan B si la pile ne tient pas.
