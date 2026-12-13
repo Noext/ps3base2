@@ -1,0 +1,11 @@
+# CPU-VERDICT — le moteur calcule, il n'attend pas
+
+`MainThread` occupe **84 à 94 % d'un cœur**. Mesure par `GetThreadTimes`, relevée toutes les 10 s pendant le run `ppuprof-1902`. Il n'attend presque rien : **886 ms cumulées sur 480 s** passées à attendre un verrou, soit **0,18 %** du run (trace `lwmutex`).
+
+Autrement dit, le moteur calcule ; il n'attend pas. Toute la famille « attente, flip, cadence, verrou » est donc hors sujet. Les échecs mesurés le confirment : `lwmux-wake1` n'apporte aucun gain, `finishgate` gagne 6,6 ms sur le dessin mais perd 4,1 ms sur l'écart entre images, `presentq3` est réfuté, `schedfix` dégrade.
+
+Ce qui marche, mesuré : compiler en `-O3` le runtime et le code PPU fait passer les images par seconde de 24,0 à **24,8**, la médiane de 41,4 à **39,5 ms**, les pics de ~3,3 % à **2,06 %**. Une seule session pour l'instant ; `opt3b-2200` doit confirmer.
+
+Ce qui reste à tenter, chiffré : `storefast2` (taxe mémoire, 2 à 4,5 ms estimés), `ppufast` (−1 à −3 ms), GPR/CR en locaux (−3 à −7 ms, le seul qui peut changer de classe), et la réduction du **nombre** de dessins (seule voie vers le jalon, mais elle change l'image).
+
+Pour atteindre 33,4 ms, il faut ≈5,5 ms de CPU PPU en moins ; `-O3` en donne ≈1,9 ms ; aucun levier image identique connu ne suffit seul.
