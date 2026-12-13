@@ -19,7 +19,7 @@
 | `lodcull` | Gelé/décision | étude seule |
 | `smallcull` | Gelé/décision | visuel, hors périmètre sans accord |
 | `drawbatch` | Gelé/décision | crash, fix à valider |
-| `mirror-lite` | Fermé/analyse | clos-neutre 06:21–06:37 ABBA : `avg` 15 vs 14,3 µs/draw, pas de gain D3D12 (banc RADV non transféré) ; voir `MIRROR-LITE-RESULT` |
+| `mirror-lite` | Actif (coût prouvé, cadence à prouver) | Δdraw −4,4 ms [−5,2 ; −3,5] prouvé (`MIRROR-ROBUSTNESS`) ; ≥3 vb borné ≈ −6 pts, session propre requise. L'ancien « clos-neutre » (06:21–06:37 ABBA, cumul contaminé 15 vs 14,3 µs/draw) est **révoqué** — ne pas réintroduire |
 | `ringmap` | Gelé/décision | `ringmap-0455` corrompu (re-map impossible), `ringmap-fix` à livrer |
 | `frustumcull` | Actif | — |
 | `pipecache` | Actif | à confirmer deux-boots |
