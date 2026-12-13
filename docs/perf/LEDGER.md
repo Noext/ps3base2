@@ -19,7 +19,7 @@
 | `fifoprio` | attente | en attente | — | build + dépôt NAS + sonde hist à porter ; prédiction `prio=15 set=ok` et ≥4 vb ↓ |
 | `chunksmall` | draw | en attente | — | build + dépôt NAS (branche sur `dev` seulement au relu) ; ne pas lancer avant paquet |
 | `finishgate-nth` | attente | en attente | — | balayage N=1-2-4-8 ; buckets vérifiés dans le binaire avant session ; reprise si Δgap IC95<0 et `waits50` ↓ |
-| `spikestack2` | pile (a/e) | en attente | — | livrer v2 (relu 02:30 : aucune DLL NAS) ; `spikestack1-0120` prête en attendant |
+| `spikestack2` | pile (a/e) | **prête** (session à lancer) | paquet relu en flux 13/12 : md5/taille/JSON conformes, `finishgate` 0 — voir `SPIKESTACK2-SESSION.md` | session BA `--probe frames-hist` budget 480 (plan + dry-run exit 0 ; aucun run encore) |
 
 ## Ce qui a changé dans notre compréhension
 
