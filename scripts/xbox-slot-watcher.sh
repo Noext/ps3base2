@@ -11,6 +11,11 @@
 # file vérifiée à la main avant armement.
 #
 # Garde-fous (fail-closed, journal append-only logs/slot-watcher.log) :
+#   - VERROU COMMUN .slot-launch.lock (déf. SLOT_LAUNCH_LOCK) partagé
+#     avec xbox-slot-once.sh : pris en flock -n avant TOUT contrôle
+#     (y compris --dry-run) et gardé jusqu'à consommation+spawn (tour
+#     non-dry) / fin de course (dry). Les deux veilleurs dans la même
+#     seconde : un seul passe, l'autre REFUS (journalisé) ou SKIP (once).
 #   - tour refusé (<300 s après free, console non rendue, garde absente)
 #     -> refus journalisé, entrée NON consommée ;
 #   - session en cours (flock tenu ou pidfile vivant) -> refus idem ;
@@ -31,12 +36,14 @@
 #   --max-rounds  borne les tours en boucle (0 = sans borne)
 # Env (tests surtout) : SLOTW_QUEUE, SLOTW_LOG, SLOTW_STATE,
 #   SLOTW_LOCKFILE (déf. /root/Dev/ps3/console.lock),
+#   SLOT_LAUNCH_LOCK (déf. xbox-proof/logs/.slot-launch.lock, VERROU
+#   COMMUN avec xbox-slot-once.sh),
 #   SLOTW_PROD_SCRIPT (déf. xbox-proof/scripts/xbox-fair-ab-session.sh),
 #   SLOTW_PROD_MD5 (déf. ff4e9d51c90b794c724d4def5c556d0e),
 #   SLOTW_TURN_GUARD, SLOTW_NAS_VERIFY, SLOTW_PID_DIRS (":"),
 #   SLOTW_INTERVAL, SLOTW_VERIFY_TIMEOUT (déf. 600), SLOTW_LAUNCH_LOG.
-# Codes : 0 lancé/file vide/max-rounds/dry-ok ; 2 refus (--once) ou
-#   usage ; 3 IO fatal (journal, file, verrou watcher déjà tenu).
+# Codes : 0 lancé/file vide/max-rounds/dry-ok ; 2 refus (--once, dont
+#   verrou commun tenu) ou usage ; 3 IO fatal (journal, file).
 # Copie durable : ps3base2/scripts/ + xbox-proof/scripts/ (même fichier).
 set -uo pipefail
 export LC_ALL=C
@@ -47,7 +54,11 @@ QUEUE="${SLOTW_QUEUE:-$REPO_DIR/docs/perf/SLOT-QUEUE.txt}"
 LOGFILE="${SLOTW_LOG:-$REPO_DIR/logs/slot-watcher.log}"
 LAUNCHLOG="${SLOTW_LAUNCH_LOG:-$REPO_DIR/logs/slot-watcher-launch.log}"
 STATE="${SLOTW_STATE:-$REPO_DIR/logs/slot-watcher.state}"
-WLOCK="${SLOTW_WATCHLOCK:-$REPO_DIR/logs/slot-watcher.lock}"
+# Verrou COMMUN avec xbox-slot-once.sh (SLOT-QUEUE-WIRING.md) : même
+# fichier, même flock -n, pris avant tout contrôle par les deux
+# veilleurs. L'ancien slot-watcher.lock (auto-sérialisation interne)
+# est remplacé : le verrou commun fait les deux (déf. SLOT_LAUNCH_LOCK).
+LLOCK="${SLOT_LAUNCH_LOCK:-/root/Dev/ps3/xbox-proof/logs/.slot-launch.lock}"
 LOCKFILE="${SLOTW_LOCKFILE:-/root/Dev/ps3/console.lock}"
 PROD_SCRIPT="${SLOTW_PROD_SCRIPT:-/root/Dev/ps3/xbox-proof/scripts/xbox-fair-ab-session.sh}"
 PROD_MD5="${SLOTW_PROD_MD5:-ff4e9d51c90b794c724d4def5c556d0e}"
@@ -159,6 +170,12 @@ session_running() { # -> 0 si session en cours (SESSION_REASON posé), 1 sinon
     fi
     if ! flock -n "$LOCKFILE" true >/dev/null 2>&1; then
         SESSION_REASON="flock $LOCKFILE tenu (session GTA en cours ailleurs)"; return 0
+    fi
+    # L'autre veilleur (once) a déjà spawned une session invisible ici
+    # (sa marque le prouve) : le verrou commun ne suffit pas après coup,
+    # ce marqueur disjoint ferme la fenêtre « spawn non encore visible ».
+    if [ -n "${SLOT_ONCE_MARK:-}" ] && [ -e "$SLOT_ONCE_MARK" ]; then
+        SESSION_REASON="marqueur slot-once present ($SLOT_ONCE_MARK) — session deja lancee par l autre veilleur"; return 0
     fi
     while IFS= read -r d; do
         [ -n "$d" ] && [ -d "$d" ] || continue
@@ -274,16 +291,30 @@ do_round() { # un tour complet ; pose ROUND_RC / ROUND_EMPTY
 }
 
 # ---- démarrage -------------------------------------------------------------------
+# Verrou COMMUN (fd 8) pris AVANT tout contrôle, y compris en --dry-run :
+# deux veilleurs dans la même seconde -> un seul passe, l'autre REFUS
+# (rc 2, journalisé si non-dry). Gardé jusqu'à consommation+spawn ou
+# fin de course dry. Une attente « session » : il ne remplace pas
+# xbox-slot-once.sh, il partage sa sérialisation (SLOT-QUEUE-WIRING.md).
+mkdir -p -- "$(dirname "$LLOCK")" 2>/dev/null || { echo "REFUS: dossier du verrou commun incréable ($(dirname "$LLOCK"))" >&2; exit 3; }
+exec 8>>"$LLOCK" || { echo "REFUS: impossible d'ouvrir $LLOCK" >&2; exit 3; }
+if ! flock -n 8; then
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '[%s] DRY-RUN REFUS verrou-commun tenu (%s) — un autre veilleur tient la file\n' "$(date -Iseconds)" "$LLOCK"
+    else
+        printf '[%s] REFUS verrou-commun tenu (%s) — un autre veilleur tient la file\n' "$(date -Iseconds)" "$LLOCK" >> "$LOGFILE" 2>/dev/null || true
+        printf '[%s] REFUS verrou-commun tenu (%s)\n' "$(date -Iseconds)" "$LLOCK"
+    fi
+    exit 2
+fi
 if [ "$DRY_RUN" != 1 ]; then
     mkdir -p -- "$(dirname "$LOGFILE")" "$(dirname "$LAUNCHLOG")" "$(dirname "$STATE")" \
         || { echo "REFUS: dossiers de journalisation incréables" >&2; exit 3; }
     [ -r "$QUEUE" ] || { echo "REFUS: file illisible: $QUEUE" >&2; exit 3; }
     : >> "$LOGFILE" 2>/dev/null || { echo "REFUS: journal inculable: $LOGFILE" >&2; exit 3; }
-    exec 9>>"$WLOCK" || { echo "REFUS: impossible d'ouvrir $WLOCK" >&2; exit 3; }
-    flock -n 9 || { echo "REFUS: un autre slot-watcher est actif ($WLOCK)" >&2; exit 3; }
 fi
 log "START watcher pid=$$ queue=$QUEUE log=$LAUNCHLOG interval=${INTERVAL}s once=$ONCE dry=$DRY_RUN max-rounds=$MAX_ROUNDS"
-log "outils: garde=${TURN_GUARD:-INTROUVABLE} verify=${NAS_VERIFY:-INTROUVABLE} prod=$PROD_SCRIPT md5-attendu=$PROD_MD5 pid-dirs=$PID_DIRS lock=$LOCKFILE"
+log "outils: garde=${TURN_GUARD:-INTROUVABLE} verify=${NAS_VERIFY:-INTROUVABLE} prod=$PROD_SCRIPT md5-attendu=$PROD_MD5 pid-dirs=$PID_DIRS lock=$LOCKFILE verrou-commun=$LLOCK (fd8 tenu)"
 
 ROUNDS=0
 while :; do
