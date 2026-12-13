@@ -3354,6 +3354,7 @@ bool bind_for(const DrawInputs& in) {
                 {
             const uint64_t n = g_draw_count.load(std::memory_order_relaxed);  /* 0.8.163.0: fenetre sur tous les draws */
             if ((n % 5000) == 0 && n > 0) {
+                LOG_INFO("wgpu", "residprobes: gated=%s draws=%llu", resid_probes_on ? "on" : "off", (unsigned long long)n);
                 const uint64_t nd = g_draw_count.load(std::memory_order_relaxed) ? g_draw_count.load(std::memory_order_relaxed) : 1;
                 LOG_INFO("wgpu", "counters: draws %llu textures %llu views %llu pipelines %zu (created %llu) frame %llu | per draw: bind_for %llu us (of which poll %llu us), pre-t0 %llu us (resize %llu us over %llu)",
                          (unsigned long long)g_draw_count.load(std::memory_order_relaxed),
