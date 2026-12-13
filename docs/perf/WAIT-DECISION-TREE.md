@@ -2,7 +2,7 @@
 
 **Entrée.** Images appariées ≥50 ms, fenêtre `ly-` (|Δ`total_ms`| ≤5 ms, `draws` ±10 %) : vérifier `draw_ms+submit_ms+wait_ms == total_ms` (`top1_ms ⊆ draw_ms`, `top1≤top5≤draw`). Part de chaque poste dans l'excédent `total_ms−33,4 ms`. **Dominant** = ≥1,5× le suivant, ≥3 paires ; sinon mixte/aucun. Contrôle faussé ⇒ aucune branche.
 
-**Prémisse `STALL-TIMING` (`4224751e`, fenêtre `ly-`).** Les ≥4 vb ne sont **pas du travail** : 318/1 187 images (26,8 % ; B entier 359/4 173 = 8,6 % en vb 4–8), draw médian 24,3 ms = 3 vb (24,5 ms), submit 0,59 ≈ 0,62 ms, top1 12,1 ms des deux côtés, anti-corrélation lag1 −0,30 (runs ≤3, P(≥4|≥4)=0,05), aucune périodicité, aucun événement corrélé (`ρ(wait,·)≤0,22`). L'image est prête et attend le tick suivant : la branche `wait` cherche **pourquoi le tick est manqué**, pas « ce qui coûte ».
+**Prémisse `STALL-TIMING` (`4224751e`, fenêtre de marche `ly-` +5,2→+62,2 s, n=1 187 — pas le log entier 4 173).** Les ≥4 vb ne sont **pas du travail** : 318/1 187 images (26,8 % de la marche ; B entier 359/4 173 = 8,6 % dilué boot/menus), draw médian 24,3 ms = 3 vb (24,5 ms), submit 0,59 ≈ 0,62 ms, top1 12,1 ms des deux côtés, anti-corrélation lag1 −0,30 (runs ≤3, P(≥4|≥4)=0,05), aucune périodicité, aucun événement corrélé (`ρ(wait,·)≤0,22`). Distribution marche complète : vb=1 83 (7,0 %), vb=2 439 (37,0 %), vb=3 347 (**29,2 %, franchissement draw**), vb=4 206 (17,4 %), vb=5 97 (8,2 %), vb=6–11 16 (1,3 %) ; total moyen 48,0 ms. L'image est prête et attend le tick suivant : la branche `wait` cherche **pourquoi le tick est manqué**, pas « ce qui coûte ». En marche, attente (26,8 %) ≈ draw (29,2 %) en nombre, et l'attente porte les images les plus visibles.
 
 ```text
 images ≥50 ms appariées, somme vérifiée
@@ -54,10 +54,12 @@ Succès **mécanisme** = le compteur de la feuille bouge sur les images ≥50 ms
 
 **Seuils de bruit (`REFERENCE-BAND` `190e3368`, n=4 frames).** 1 paire : |Δmoy| ≤4,6 ms, |Δp99| ≤25,7 ms, |Δp99,9| ≤91 ms = bruit ; spikes hors ÷1,75/×1,75 (ABBA ÷1,49). **Le max n'est jamais un critère** — référence contemporaine obligatoire (A `frames-hist`, ABBA), sans elle la session est invalide.
 
+**Écart à signaler.** Le gap moyen de la fenêtre de marche `STALL-TIMING` est 48,0 ms, contre 42,12 ± 1,67 ms sur les quatre manches de référence : +5,88 ms, hors bande ±4,6 ms. Scène de marche contenue ou build différent ? Non tranché — ne pas lire un Δ de levier sur cette fenêtre sans le rappeler.
+
 **Tour console (`TURN-RULES`).** Nouvelle session GTA seulement si autre équipe a rendu `free` depuis, ou console libre ≥5 min. Jamais d'override (`console-turn-override` supprimé), jamais de retry/boucle ni de rafle : verrou pris = arrêt propre (exit 2, tracé).
 
 **Fidélité (bloquant).** Aucune piste ne retire, saute ou fusionne un draw sans accord explicite de Maxime : `draws`/image, ordre et pixels inchangés (preuve P0/P1/P2 selon la classe). Tout gain par suppression est rejeté, pas un levier.
 
 **Aucun poste dominant.** Ne forcer aucune branche : la cause est hors des compteurs actuels. Ajouter la sonde supplémentaire ci-dessus, revérifier la jointure, puis seulement rouvrir l'arbre.
 
-**Reste inexpliqué.** Les 8,6 % de stalls à 4–8 vb en début de fenêtre (359/4 173 B, individuels 14,9–141,4 ms) et l'absence de cause événementielle : ni `SLOWCREATE`, ni `shader dumped`, ni uploads, ni `fs: open` ne prédisent le tick raté. Tant qu'elle n'est pas nommée, ne pas conclure la branche `wait` sur un seul discriminateur.
+**Reste inexpliqué.** Les stalls à ≥4 vb en marche (318/1 187 = 26,8 % de la fenêtre `ly-` ; 359/4 173 = 8,6 % sur B entier, individuels 14,9–141,4 ms) et l'absence de cause événementielle : ni `SLOWCREATE`, ni `shader dumped`, ni uploads, ni `fs: open` ne prédisent le tick raté. Tant qu'elle n'est pas nommée, ne pas conclure la branche `wait` sur un seul discriminateur.

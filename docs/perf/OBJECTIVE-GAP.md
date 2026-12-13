@@ -14,6 +14,31 @@ Référence `frames-hist-2155`, session `20261213-0016` A1 (`frames.bin`, fenêt
 −1,83 ms/img [−3,19 ; −0,66] — mais B1 reste à 7,0 % ≤33,4 ms, 66 ≥50 ms :
 la queue baisse, le corps non.
 
+**Distribution par vblank — fenêtre de marche `ly-` +5,2→+62,2 s, n=1 187**
+(corr. 13/12 ; remplace l'ancien calcul sur le log entier 4 173 frames) :
+
+| vb | n | % marche |
+|---:|---:|---:|
+| 1 | 83 | 7,0 |
+| 2 | 439 | 37,0 |
+| 3 | 347 | 29,2 |
+| 4 | 206 | 17,4 |
+| 5 | 97 | 8,2 |
+| 6–11 | 16 | 1,3 |
+| **≥4** | **318** | **26,8** |
+
+Total moyen de la fenêtre : **48,0 ms**. Répartition relue : 29,2 % de
+franchissements par le draw (3 vb), 26,8 % de stalls d'attente (≥4 vb),
+37 % seulement à 2 vb — attente et draw pèsent autant, et l'attente donne les
+images les plus visibles.
+
+**Seuil de référence (`REFERENCE-BAND` `190e3368`, n=4 frames).** 1 paire :
+|Δmoy| ≤4,6 ms = bruit. Le gap moyen de cette fenêtre (48,0 ms) dépasse la
+moyenne des quatre manches de référence (42,12 ± 1,67 ms) de 5,88 ms, hors
+bande ±4,6. Question ouverte : écart de scène (trajet de marche contenu)
+ou de build (framebudget-hist vs référence) ? À trancher avant tout Δ
+attribué à un levier sur cette fenêtre.
+
 Pile (`SPIKE-STACK.md`, corpus 880 ≥50 ms) : F1 606→489→236→137→81→49, plus
 117 pipelines hors rasage ⇒ **166/880 ≥50 ms restantes** même à additivité
 parfaite. Familles : pipelines confirmés 117, attente pure 137, mixte 588,

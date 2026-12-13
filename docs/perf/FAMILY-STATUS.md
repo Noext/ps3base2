@@ -21,6 +21,20 @@ c'est lui, pas un compteur absent de plus. **Session qui le lève : #1
 `total_ms` (±5 ms) et comparer `draw_ms`/`wait_ms`/`submit_ms` dans la même
 image ; `wait` dominant → `finishgate-fix` instrumenté ensuite.
 
+**Répartition en marche (corr. 13/12).** Fenêtre `ly-` +5,2→+62,2 s, n=1 187
+(pas le log entier 4 173 frames) : vb=1 83 (7,0 %), vb=2 439 (37,0 %), vb=3
+347 (**29,2 % — franchissements par le draw**), vb=4 206 (17,4 %), vb=5 97
+(8,2 %), vb=6–11 16 (1,3 %) ; **≥4 vb : 318 (26,8 % — stalls d'attente)** ;
+total moyen 48,0 ms. Lu contre le corpus ≥50 ms ci-dessus : en marche, la
+famille attente (26,8 %) pèse **autant que le draw (29,2 %)** et seulement
+37 % des images sont à 2 vb — les ≥4 vb sont les plus visibles. Priorité
+leviers : attente au même rang que draw, pas derrière.
+
+**Seuil de référence (`REFERENCE-BAND` `190e3368`, n=4).** |Δmoy| ≤4,6 ms =
+bruit (1 paire). Cette fenêtre : 48,0 ms contre 42,12 ± 1,67 ms sur les quatre
+manches de référence — écart +5,88 ms hors bande. Scène ou build ? Non
+tranché ; toute comparaison de famille sur cette fenêtre doit le rappeler.
+
 > ⚠️ **`pipecache-nofs` : ne pas l'utiliser.** Il n'écrit jamais son cache sur
 > la console : son seul flush est dans `shutdown()`, sans appelant, et l'arrêt
 > passe par `ExitProcess` — boot2 `loaded=0` donnerait un faux verdict cache

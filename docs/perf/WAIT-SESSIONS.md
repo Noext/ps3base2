@@ -1,15 +1,25 @@
 # WAIT-SESSIONS — sessions des leviers d'attente (préparation, aucun run)
 
 Prémisse `STALL-TIMING` (`4224751e`) : les ≥4 vb (318/1 187, 26,8 % de la
-fenêtre `ly-` ; 359/4 173 = 8,6 % sur B entier) **ne sont pas du travail** —
+fenêtre `ly-` +5,2→+62,2 s, n=1 187 — **fenêtre de marche**, pas le log entier
+4 173 ; 359/4 173 = 8,6 % sur B entier, ancien chiffre dilué par boot/menus) **ne sont pas du travail** —
 draw 24,3 ms et submit 0,59 ms identiques aux 3 vb (24,5 / 0,62 ms), top1
 12,1 ms des deux côtés, anti-corrélation lag1 −0,30, aucune périodicité,
 aucun événement corrélé. L'image est prête et attend le tick suivant : les
 sessions ci-dessous cherchent **pourquoi le tick est manqué**, pas « ce qui
-coûte » (`WAIT-VS-DRAW` reste : le draw explique les 3 vb, 18 %). Format
+coûte » (`WAIT-VS-DRAW` corrigé 13/12 : en marche, draw 3 vb = 347/1 187 =
+**29,2 %**, attente ≥4 vb = **26,8 %**, 2 vb = 37,0 % seulement — attente
+≈ draw en nombre, plus visible). Format
 **mécanisme** (`WAIT-DECISION-TREE.md`) — une session BA (2 manches,
 ≈380–480 s, `BUDGET=480`), sans ABBA ni `--require-aa` ; le compteur du
 levier juge en une session, `fps`/`spikes/min` ne tranchent pas.
+
+**Seuil de référence (`REFERENCE-BAND` `190e3368`, n=4 frames).** |Δmoy|
+≤4,6 ms (1 paire) = bruit. Gap moyen de la fenêtre de marche ci-dessus :
+**48,0 ms**, contre **42,12 ± 1,67 ms** sur les quatre manches de référence —
+écart +5,88 ms, hors bande. Scène (marche contenue) ou build
+(framebudget-hist) ? Question ouverte, à trancher avant de lire tout Δ de
+session sur cette fenêtre.
 `--dry-run` d'abord pour chaque commande (même commande + `--dry-run`).
 Remplacer `<id>`/`<tag>` ne sert à rien : les commandes ci-dessous sont
 exactes, md5 relus en flux le 13/12 (voir §Vérification NAS).
