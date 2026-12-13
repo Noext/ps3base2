@@ -8,7 +8,8 @@
  *
  *   1. level 0 must not write a single byte -- the whole 320x180 buffer is
  *      compared after the call;
- *   2. level 1 writes inside the top-left panel only, and the darkening keeps
+ *   2. level 1 (build-id line + FPS line) writes inside the top-left panel
+ *      only, and the darkening keeps
  *      the alpha channel (overlay.cpp:304-307 writes o[0..2] and nothing else);
  *   3. level 3 on a 240x80 frame -- smaller than the panel -- writes nothing
  *      past w*h*4, checked with 64 canary bytes behind the frame;
@@ -61,12 +62,19 @@ constexpr int kAdvance = 4 * 4;   /* 3 glyph columns + a blank, at 4x */
 constexpr int kLineH = 6 * 4;
 constexpr int kPad = 8;
 
-/* Level 1 prints exactly one line (overlay.cpp:503), so the panel is that
- * line's width by one line plus the padding: "FPS 0 0MS" is 9 glyphs,
- * 9*16 + 16 = 160 px wide, 24 + 16 = 40 px tall. */
-constexpr int kLevel1Line = sizeof("FPS 0 0MS") - 1;
-constexpr int kLevel1PanelW = kLevel1Line * kAdvance + 2 * kPad;
-constexpr int kLevel1PanelH = 1 * kLineH + 2 * kPad;
+/* Level 1 prints the build-id line then the FPS line, so the panel is the
+ * wider of the two by two lines plus the padding. With no PS3BASE_BUILD_ID
+ * defined the macro is "unversioned", rendered "BUILD UNVERSIONED" (17
+ * glyphs) -- wider than "FPS 0 0MS" (9). If the test target ever defines a
+ * different identity, this bound must follow it: the panel is sized by the
+ * text it holds (overlay.cpp draw_frame). */
+constexpr int kLevel1BuildLine = sizeof("BUILD UNVERSIONED") - 1;
+constexpr int kLevel1FpsLine = sizeof("FPS 0 0MS") - 1;
+constexpr int kLevel1PanelW =
+    (kLevel1BuildLine > kLevel1FpsLine ? kLevel1BuildLine : kLevel1FpsLine) *
+        kAdvance +
+    2 * kPad;
+constexpr int kLevel1PanelH = 2 * kLineH + 2 * kPad;
 
 int g_checks = 0;
 int g_failures = 0;
