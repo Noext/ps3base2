@@ -152,6 +152,34 @@ rendu. Contrôle : `PS3BASE_FRAMEBUDGET=0` = comportement de la sonde
 
 ## Build / dépôt
 
-À compléter après build bac neuf (voir JSON compagnon pour md5/taille).
+Artefact livré : `_candidates/gta/framebudget-wtex-0054.dll`
+(64 441 856 o, md5 `619da73a6dc326c4e2afa074d8fabd3d` relu en flux
+NAS = bac) + `.json` compagnon (2 556 o, md5 relu conforme).
+Branche `perf/framebudget-wtex`, commit `bd0270ba` sur `ce2ed447`
+(3 fichiers : 1 source, cette fiche, extracteur).
+
+Écart documenté : la création d'un bac **neuf** a été refusée par
+Harbor (limite 40/40 bacs). Le build a donc tourné dans le bac témoin
+`gta-framebudget-0014` (`sbx_lfteufyi2m`, xlarge) avec **clone GitHub
+neuf** (`perf/framebudget-wtex` = `bd0270ba`) et **répertoire build
+neuf** (`build-wtex`, aucun cache incrémental repris), recette
+identique à `framebudget-0014` : `toolchain-posix.cmake` explicite
+(md5 `8374f61c…`, copie du témoin — le clone GitHub ne le contient
+pas), `poll_wait.h` build-local (md5 `d213cbd5…`), `out-gta` + wgpu
+repris des inputs du témoin (md5 des deux fichiers de recette
+vérifiés après copie), `PS3BASE_BUILD_UWP_DLL=ON`,
+`PS3BASE_EXPORT_GATE=OFF`, cible `ps3base_uwp` `-j8`,
+`PS3BASE_BUILD_ID=framebudget-wtex-0054`, `strip --strip-all`.
+
+Taille / `.text` vs `framebudget-0014` (64 438 272 o) :
+64 441 856 o (**+3 584 o**) ; `.text` raw 61 536 256 vs 61 533 184
+(**+3 072 o**). Conforme à « ≈ 0014 ».
+
+Préflight `--profile gta` (`dll-preflight.py` du bac) :
+**VERDICT OK** (delta PE=0, `ps3base_uwp_main` exporté, 6/6 exports,
+12 DLL importées == référence, `libwinpthread-1.dll` présente,
+**KERNEL32=77**, wgpu 51, modèle posix, build-id `framebudget-wtex-0054`
+lu à l'ancre exacte). Dépôt NAS par `smbclient` **dans le bac** vers
+`_candidates/gta/`, md5 relu en flux (`get … /dev/stdout | md5sum`).
 
 Aucun run, aucune console.
