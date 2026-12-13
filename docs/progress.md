@@ -1859,3 +1859,31 @@ inerte sur console / levier réel = coquille » :
 le bac (xwin 0.10.0 splat + symlinks de casse winrt, clang 19/lld-link,
 `GROVE_BUILD_ID=presentmode-0012`) : le couple DLL + coquille est
 livrable en session tel quel.
+
+## perf/presentq3 — file profonde BufferCount 3, Present1(1) inchangé (BUILD only)
+
+```
+$ md5 relu NAS = md5 bac (smbclient get /dev/stdout | md5sum)
+21e49c33afd1dd0a1719910e85f28a19  -
+VERDICT: OK — DLL admissible pour une session console
+  (dll-preflight.py --profile gta, version strippée :
+   12 DLL == référence, KERNEL32=77, libwinpthread-1=11, wgpu_native=51,
+   6 exports, build-id presentq3-0744, delta PE = 0)
+```
+
+Artefacts : `_candidates/gta/presentq3-0744.dll` (63 597 568 o) +
+`.json` et `_candidates/gta/Grove-presentq3-0744.exe` (296 960 o, md5
+`ea03ff850ba27d30c6f1fc90549e647c`, relu en flux conforme) + `.json`,
+déposés depuis le bac neuf POSIX `gta-presentq3-0744` (`PS3BASE_BUILD_ID=presentq3-0744`),
+md5 relu en flux bac = NAS = JSON. Commit `cd7d99db` sur
+`perf/presentmode-hist` (`b18d2183`/`d1860322`/`d785c146`/`b2c2b742`,
+base `76ae9448`) : seul levier `PS3BASE_PRESENT_IMAGES=3` (BufferCount
+2→3, `Present1(1)` inchangé Fifo) ; défaut `PS3BASE_PRESENT_MODE`
+corrigé Immediate → Fifo (coquille + wgpu) pour que seul BufferCount
+varie ; kill-switch `=2` = `76ae9448` exact. Sonde `presentq:` par
+fenêtre 1×/s (DLL + coquille) : `images=`, `present_wait_us` p50/p95/max,
+`acquire_wait_us` p50, `flip_wait_us` p50 — réfutation inscrite :
+p50 ≈ 0 en mode 2 ⇒ file jamais pleine, hypothèse morte. Critère
+session apparié : Δgap ±10 % (IC95<0), Δ≥3 vb<0, Δ≥4 vb ≤+0,5 pt,
+captures t0/t30/t60 sans tear ; risque +≤1 frame de latence d'affichage.
+Détail : `docs/perf/VARIANT-PRESENTQ3.md`. Aucun run, aucune console.
