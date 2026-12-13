@@ -50,6 +50,53 @@ const bool g_store_probe = [] {
 std::atomic<uint64_t> g_store_calls{0};
 uint64_t store_calls() { return g_store_calls.load(std::memory_order_relaxed); }
 
+/* storefast: the fast path below takes the 64 mark on a line with a CAS and
+ * copies without the group lock, so it saves the lock (35 cycles measured) and
+ * the memcmp (18) on every aligned 4/8/16-byte store that stays inside one
+ * line. GOWA_RSV_FAST=0 turns it off and restores the previous path exactly.
+ *
+ * The counters are the instrument that says whether the hypothesis holds: a
+ * fast hit only happens when the line is unmarked and the CAS wins, and on this
+ * title the SPURS kernels hold reservations on their own pages, so "hits" may
+ * well stay near zero. They are reported as one line, at most every three
+ * seconds, because a log line per store would cost more than the lock it
+ * measures.
+ *
+ * The bump is a load and a store, not an atomic fetch_add: a lock xadd costs
+ * 10-20 cycles by itself (see the note on GOWA_STORE_PROBE above), a third of
+ * what this path saves, and a diagnostic counter may lose a bump when two
+ * threads store in the same nanosecond -- the reading stays right to within the
+ * number of simultaneous writers. */
+const bool g_rsv_fast = [] {
+    const char* e = std::getenv("GOWA_RSV_FAST");
+    return !(e && std::string(e) == "0");
+}();
+
+namespace {
+
+std::atomic<uint64_t> g_fast_calls{0}, g_fast_hits{0}, g_fast_bytes{0};
+std::atomic<int64_t> g_fast_logged_us{0};
+
+inline void fast_count(std::atomic<uint64_t>& c, uint64_t add) {
+    c.store(c.load(std::memory_order_relaxed) + add, std::memory_order_relaxed);
+}
+
+void fast_report() {
+    const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    if (now - g_fast_logged_us.load(std::memory_order_relaxed) < 3000000) return;
+    g_fast_logged_us.store(now, std::memory_order_relaxed);
+    const uint64_t hits = g_fast_hits.load(std::memory_order_relaxed);
+    const uint64_t calls = g_fast_calls.load(std::memory_order_relaxed);
+    LOG_INFO("rsvfast", "rsvfast: hits=%llu slow=%llu bytes=%llu",
+             static_cast<unsigned long long>(hits),
+             static_cast<unsigned long long>(calls - hits),
+             static_cast<unsigned long long>(g_fast_bytes.load(std::memory_order_relaxed)));
+}
+
+}  // namespace
+
 std::atomic<uint32_t> g_watch_line{0xFFFFFFFFu};
 std::atomic<uint32_t> g_watch_word{0};
 std::atomic<uint32_t> g_watch_sleepers{0};
@@ -130,6 +177,20 @@ void lock_group(Group& g) {
 void unlock_group(Group& g) { g.lock.store(0, std::memory_order_release); }
 
 uint64_t mark_line(Entry& e) {
+    /* storefast: the fast path in store_range claims the 64 mark with a CAS and
+     * does not hold the group lock, so a caller that does hold it can find the
+     * line marked by a writer it is not serialised against. Wait for that writer
+     * to finish before marking: marking on top of it would clear the mark while
+     * it is still copying, and a reader that re-checks the version would then
+     * accept a line torn between the two writes; it would also publish a version
+     * derived from a value the fast writer is about to overwrite, running the
+     * counter backwards, which can make a stale rtime match again.
+     *
+     * The fast writer never waits on a group lock, so this terminates. With
+     * GOWA_RSV_FAST=0 the mark can only belong to a group-lock holder, which
+     * cannot be running here, so the loop does not spin (one load, no pause). */
+    uint32_t spins = 0;
+    while (e.ver.load(std::memory_order_acquire) & 64) spin_wait(spins);
     uint64_t v = e.ver.load(std::memory_order_relaxed);
     e.ver.store(v + 64, std::memory_order_relaxed);
     std::atomic_signal_fence(std::memory_order_seq_cst);
@@ -304,6 +365,61 @@ void store_locked(uint32_t addr, const void* data, uint32_t size) {
 void store_range(uint32_t addr, const uint8_t* data, uint32_t size) {
     if (!size) return;
     if (g_store_probe) g_store_calls.fetch_add(1, std::memory_order_relaxed);
+    if (g_rsv_fast) {
+        const uint64_t n = g_fast_calls.load(std::memory_order_relaxed);
+        g_fast_calls.store(n + 1, std::memory_order_relaxed);
+        if ((n & 0xFFFFF) == 0) fast_report();
+        /* storefast, the measured case: an aligned 4, 8 or 16-byte store that
+         * stays inside one line (alignment alone proves it: the last aligned
+         * 16-byte slot of a line ends at +128). Same operations as the n == 1
+         * block below, in the same order, minus the group lock: mark, compare,
+         * copy, publish. The mark is claimed by a CAS from an unmarked version,
+         * so at most one writer is ever inside the marked section; a store that
+         * loses the CAS falls through to the locked path, which waits for the
+         * mark to clear (see mark_line).
+         *
+         * The comparison stays. Dropping it was the plan (it is 18 cycles), but
+         * only a store that knows no reservation is armed may skip it: bumping
+         * the version of a line that still holds the same bytes fails a PUTLLC
+         * carrying matching data forever, which is the defect 945efc1a fixed.
+         * Armed reservations are held for a long time by the SPURS kernels (see
+         * docs/findings/f-rc2), so a correct "is it armed" test needs a per-page
+         * handshake -- that is the second change, not this one. What is left
+         * here is exact: identical bytes still restore the version untouched,
+         * for 16 bytes through one SSE compare instead of a memcmp call. */
+        if ((size == 4 || size == 8 || size == 16) && !(addr & (size - 1))) {
+            Entry& fe = entry(addr);
+            uint64_t v = fe.ver.load(std::memory_order_acquire);
+            if (!(v & 64) && fe.ver.compare_exchange_strong(v, v + 64, std::memory_order_acq_rel,
+                                                            std::memory_order_acquire)) {
+                cw::block_store(addr, size, data, "rsv::store_range");
+                cw::check_store(addr, size, data, "rsv::store_range");
+                cw::note_hit(addr, size, "rsv::store_range",
+                             size >= 4 ? __builtin_bswap32(*reinterpret_cast<const uint32_t*>(data)) : 0);
+                const uint8_t* cur = vm::ptr(addr);
+                bool diff;
+                switch (size) {
+                case 4: { uint32_t a, b; __builtin_memcpy(&a, cur, 4); __builtin_memcpy(&b, data, 4); diff = a != b; } break;
+                case 8: { uint64_t a, b; __builtin_memcpy(&a, cur, 8); __builtin_memcpy(&b, data, 8); diff = a != b; } break;
+                default: {
+                    const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(cur));
+                    const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data));
+                    diff = _mm_movemask_epi8(_mm_cmpeq_epi8(a, b)) != 0xFFFF;
+                } break;
+                }
+                if (g_logged) log_change(addr & ~127u, addr & 127u, data, size, "store");
+                std::memcpy(vm::ptr(addr), data, size);
+                fe.ver.store(diff ? v + 128 : v, std::memory_order_release);
+                if (diff) {
+                    if (sleepers()) fe.ver.notify_all();
+                    watch_note(addr);
+                }
+                fast_count(g_fast_hits, 1);
+                fast_count(g_fast_bytes, size);
+                return;
+            }
+        }
+    }
     /* The single-line, single-group case, which is what almost every guest
      * store is: measured on the in-game run, 8 to 27 million store_range calls
      * per second, and 63% of the main PPU thread's stack samples land here.
