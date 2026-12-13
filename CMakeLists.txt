@@ -1656,6 +1656,15 @@ target_include_directories(cellAudio PRIVATE runtime/include "${CMAKE_SOURCE_DIR
 target_compile_options(cellAudio PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(cellAudio PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME cellAudio COMMAND cellAudio)
+
+# audio_batch: the device write changed shape, not content. Drives the legacy
+# one-write-per-period schedule and the new 1024-frame schedule over the same
+# mixed blocks -- with a device that always has room, one slower than the mixer
+# timer, and one that refuses a call -- and compares the frames that reach it.
+add_executable(audio_batch tests/audio_batch.cpp)
+target_include_directories(audio_batch PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
+target_compile_options(audio_batch PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME audio_batch COMMAND audio_batch)
 # --- Tests that existed as files but were never built -----------------------
 # A test that is not a CMake target is a test that silently rots: ppu_op_fuzz
 # sat unbuilt while its 4,000,296 checks passed, and nothing would have noticed

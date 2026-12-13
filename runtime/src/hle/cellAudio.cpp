@@ -31,6 +31,7 @@
  */
 #include "common.h"
 #include "audio_hle.h"
+#include "audio_batch.h"
 
 #include "runtime/loader.h"
 #include "runtime/placement.h"
@@ -81,10 +82,29 @@ static_assert(BLOCK_SAMPLES * 1000000u / 48000u == AUDIO_BLOCK_PERIOD_US,
               "the block period is AUDIO_BLOCK_SAMPLES * 1e6 / sample rate (cellAudio.cpp:1006)");
 
 #ifdef _WIN32
+/* True when the endpoint's own mix format is already what the mixer produces:
+ * 48 kHz, 32-bit float, stereo. Then Initialize may be given that format back
+ * with no conversion flag, and the shared-mode engine copies our bytes instead
+ * of resampling them in audiodg. Any other format (44.1 kHz, 16-bit integer,
+ * 5.1) is not a failure: the legacy path below asks for AUTOCONVERTPCM and the
+ * driver converts, exactly as before. */
+bool native_mix_format(const WAVEFORMATEX* wf) {
+    if (!wf || wf->nChannels != 2 || wf->nSamplesPerSec != 48000 || wf->wBitsPerSample != 32 || wf->nBlockAlign != 8) return false;
+    if (wf->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
+    if (wf->wFormatTag != WAVE_FORMAT_EXTENSIBLE || wf->cbSize < 22) return false;
+    const WAVEFORMATEXTENSIBLE* we = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wf);
+    return IsEqualGUID(we->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) != FALSE;
+}
+
 struct Output {
     IAudioClient* client = nullptr;
     IAudioRenderClient* render = nullptr;
     UINT32 frames = 0;
+    /* Frames per device write. 256 = one per mixer period, the historical
+     * schedule; 1024 = four periods handed over at once, which is what removes
+     * the 187.5 Hz cadence from the device path without touching the mixer's
+     * grid or a single sample. */
+    UINT32 write_frames = BLOCK_SAMPLES;
     bool ok = false;
 
     bool open() {
@@ -99,44 +119,86 @@ struct Output {
         hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
         dev->Release();
         if (FAILED(hr)) return false;
-        WAVEFORMATEXTENSIBLE wf{};
-        wf.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-        wf.Format.nChannels = 2;
-        wf.Format.nSamplesPerSec = 48000;
-        wf.Format.wBitsPerSample = 32;
-        wf.Format.nBlockAlign = 8;
-        wf.Format.nAvgBytesPerSec = 48000 * 8;
-        wf.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-        wf.Samples.wValidBitsPerSample = 32;
-        wf.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-        wf.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1000000, 0,
-                                reinterpret_cast<WAVEFORMATEX*>(&wf), nullptr);
+        /* GOWA_AUDIOFAST=0 turns the whole levier off: the legacy call below is
+         * then taken verbatim -- same format with AUTOCONVERTPCM|SRC_DEFAULT_QUALITY,
+         * same 100 ms buffer, same 256-frame writes -- so its byte stream is the
+         * one this file produced before the change. */
+        const char* fast_env = std::getenv("GOWA_AUDIOFAST");
+        bool native = false;
+        if (!(fast_env && fast_env[0] == '0')) {
+            WAVEFORMATEX* mix = nullptr;
+            if (SUCCEEDED(client->GetMixFormat(&mix)) && native_mix_format(mix)) {
+                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, mix, nullptr);
+                native = SUCCEEDED(hr);
+            }
+            if (mix) CoTaskMemFree(mix);
+            if (!native) LOG_INFO("cellAudio", "endpoint mix format is not 48 kHz f32 stereo, keeping AUTOCONVERTPCM");
+        }
+        if (!native) {
+            WAVEFORMATEXTENSIBLE wf{};
+            wf.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            wf.Format.nChannels = 2;
+            wf.Format.nSamplesPerSec = 48000;
+            wf.Format.wBitsPerSample = 32;
+            wf.Format.nBlockAlign = 8;
+            wf.Format.nAvgBytesPerSec = 48000 * 8;
+            wf.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+            wf.Samples.wValidBitsPerSample = 32;
+            wf.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+            wf.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1000000, 0,
+                                    reinterpret_cast<WAVEFORMATEX*>(&wf), nullptr);
+        }
         if (FAILED(hr)) {
             LOG_WARN("cellAudio", "WASAPI initialize failed 0x%08lx", static_cast<unsigned long>(hr));
             return false;
         }
+        write_frames = native ? 4 * BLOCK_SAMPLES : BLOCK_SAMPLES;
         client->GetBufferSize(&frames);
         if (FAILED(client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(&render)))) return false;
         client->Start();
         ok = true;
-        LOG_INFO("cellAudio", "WASAPI output opened, buffer %u frames", frames);
+        LOG_INFO("cellAudio", "WASAPI output opened, buffer %u frames, %s, device write %u frames",
+                 frames, native ? "native 48 kHz f32 stereo (no SRC)" : "AUTOCONVERTPCM|SRC", write_frames);
+        if (native) prefill();
         return true;
     }
 
-    void write(const float* stereo, UINT32 n) {
-        if (!ok) return;
+    /* Fills the engine buffer to three writes before the mixer starts, so the
+     * first 1024-frame write is never the one that has to cover a startup gap.
+     * Silence goes in, not a reshaped sample: the first real block follows it
+     * unchanged. */
+    void prefill() {
         UINT32 pad = 0;
         if (FAILED(client->GetCurrentPadding(&pad))) return;
+        const UINT32 want = 3 * write_frames;
+        while (pad < want && pad < frames) {
+            const UINT32 n = std::min<UINT32>(write_frames, frames - pad);
+            BYTE* dst = nullptr;
+            if (FAILED(render->GetBuffer(n, &dst))) return;
+            std::memset(dst, 0, size_t(n) * 8);
+            render->ReleaseBuffer(n, 0);
+            pad += n;
+        }
+    }
+
+    /* Returns the frames the device took (0 when it took none). A short answer
+     * is not truncated audio: the caller keeps the tail and retries next
+     * period. */
+    UINT32 write(const float* stereo, UINT32 n) {
+        if (!ok) return 0;
+        UINT32 pad = 0;
+        if (FAILED(client->GetCurrentPadding(&pad))) return 0;
         UINT32 room = frames > pad ? frames - pad : 0;
         static const UINT32 target = std::getenv("GOWA_AUDIO_LATENCY_MS") ? static_cast<UINT32>(std::atoi(std::getenv("GOWA_AUDIO_LATENCY_MS")) * 48) : 4800;
-        if (pad > target) return;
+        if (pad > target) return 0;
         if (n > room) n = room;
-        if (!n) return;
+        if (!n) return 0;
         BYTE* dst = nullptr;
-        if (FAILED(render->GetBuffer(n, &dst))) return;
+        if (FAILED(render->GetBuffer(n, &dst))) return 0;
         std::memcpy(dst, stereo, size_t(n) * 8);
         render->ReleaseBuffer(n, 0);
+        return n;
     }
 };
 #elif defined(__wasm__) || defined(__EMSCRIPTEN__)
@@ -158,6 +220,7 @@ extern uint32_t g_audio_ring_frames;
 struct Output {
     gpu::AudioRing ring{g_audio_ring_memory, g_audio_ring_frames ? g_audio_ring_frames : 1};
     bool attached = false;
+    uint32_t write_frames = BLOCK_SAMPLES;
     uint64_t underruns = 0;
     uint64_t silent_frames = 0;
 
@@ -166,15 +229,17 @@ struct Output {
         return attached;
     }
 
-    void write(const float* stereo, uint32_t n) {
-        if (!attached) { silent_frames += n; return; }
+    uint32_t write(const float* stereo, uint32_t n) {
+        if (!attached) { silent_frames += n; return n; }
         const uint32_t put = ring.write(stereo, n);
         if (put < n) underruns++;          /* the worklet is behind, or absent */
+        return n;                          /* a full ring drops, it never queues a tail */
     }
 };
 #else
 struct Output {
     SDL_AudioStream* stream = nullptr;
+    uint32_t write_frames = BLOCK_SAMPLES;
 
     bool open() {
         if (const char* e = std::getenv("GOWA_AUDIO"); e && e[0] == '0') return false;
@@ -195,12 +260,13 @@ struct Output {
 
     uint64_t underruns = 0;
 
-    void write(const float* stereo, uint32_t n) {
-        if (!stream) return;
+    uint32_t write(const float* stereo, uint32_t n) {
+        if (!stream) return n;
         if (SDL_GetAudioStreamQueued(stream) == 0) underruns++;
         static const int target = std::getenv("GOWA_AUDIO_LATENCY_MS") ? std::atoi(std::getenv("GOWA_AUDIO_LATENCY_MS")) * 48 : 4800;
-        if (SDL_GetAudioStreamQueued(stream) / 8 > target) return;
+        if (SDL_GetAudioStreamQueued(stream) / 8 > target) return n;
         SDL_PutAudioStreamData(stream, stereo, static_cast<int>(n * 8));
+        return n;
     }
 };
 #endif
@@ -304,6 +370,9 @@ void audio_thread() {
     auto next = std::chrono::steady_clock::now();
     const auto period = std::chrono::microseconds(AUDIO_BLOCK_PERIOD_US);
     std::vector<float> stereo(2 * BLOCK_SAMPLES);
+    /* Mixed frames waiting for the device: eight periods of headroom, so a
+     * device that is late by up to 42 ms costs latency, not samples. */
+    FrameFifo fifo(8 * BLOCK_SAMPLES);
     uint64_t late = 0, stale = 0, blocks = 0;
     uint64_t block_hash[PORT_COUNT][32] = {};
     const bool every_second = session::active();
@@ -408,9 +477,29 @@ void audio_thread() {
         }
         if (any && ppu::time_scale() == 1.0) {
             for (float& v : stereo) v = std::clamp(v * 0.7f, -1.0f, 1.0f);
-            out.write(stereo.data(), BLOCK_SAMPLES);
+            if (out.write_frames == BLOCK_SAMPLES) {
+                /* Legacy schedule: one device write per mixer period. */
+                (void)out.write(stereo.data(), BLOCK_SAMPLES);
+            } else if (!fifo.push(stereo.data(), BLOCK_SAMPLES)) {
+                static std::atomic<uint64_t> dropped{0};
+                if (dropped.fetch_add(1) < 4)
+                    LOG_WARN("cellAudio", "device write queue full (%u frames held), dropping a period", fifo.capacity());
+            }
             static FILE* dump = std::getenv("GOWA_AUDIO_DUMP") ? std::fopen(std::getenv("GOWA_AUDIO_DUMP"), "wb") : nullptr;
             if (dump) std::fwrite(stereo.data(), 4, stereo.size(), dump);
+        }
+        if (out.write_frames != BLOCK_SAMPLES) {
+            /* The device takes whole writes; whatever it will not take stays
+             * queued, so a slow engine costs latency and never a sample. */
+            while (fifo.size() >= out.write_frames) {
+                const uint32_t n = out.write(fifo.data(), out.write_frames);
+                if (!n) break;
+                fifo.drop(n);
+                if (n < out.write_frames) break;
+            }
+            /* A port stopped: hand over the tail instead of holding it into the
+             * next run, where it would be stale audio. */
+            if (!any && fifo.size()) fifo.drop(out.write(fifo.data(), fifo.size()));
         }
     }
 }
