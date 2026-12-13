@@ -24,6 +24,7 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
   `698af0d8`, mais 2357 ajoute file bornée 16 + compteurs
   `created_async/created_sync/queue` ; 20261212 n'expose aucun compteur).
 - `gridanchor-0011` **remplacée** par `gridanchor-hist-0025` (`ddb5ff56…`, 63593472 o, commit `fc0d1624` sur `a41410d6` : même grille t0+k·P + hist portable ; `-0025` relu en flux porte `sessionframes`×2 + `GOWA_FRAMES_HIST`×3, `-0011` 0/0 — ne pas lancer `-0011` en `--probe`).
+- `gridanchor-hist-0025` **écartée** (session 02:24–02:31, A=`frames-hist-2332`, `rejete`/`neutre`, `xbox-grid-report.py` INVALIDE : `k_resync` 27,8 %, GVBS1 absent) — grille déjà précise <1 ms, resyncs pendant les stalls ; voir `GRIDANCHOR-RESULT.md`. Ne pas relancer.
 - `presentmode-0012` **remplacée** par `presentmode-hist-0157` (`1bc80a05…`, 63594496 o, commit `d1860322` sur `b2c2b742` : même levier present + hist portable, EXE coquille `Grove-presentmode-0012.exe` réutilisé ; `-0157` relu en flux porte `sessionframes`×2 + `GOWA_FRAMES_HIST`×3, `-0012` 0/0 — ne pas lancer `-0012` en `--probe`).
 - `nopace-2342` **remplacée** par `nopace-hist-*` **à livrer** (aucune DLL `nopace-hist` sur le NAS au relu 02:30 ; branche `perf/nopace-hist` `10569925` poussée sur origin = `de0ac661` + hist portable `10569925`, aucun paquet déposé — ne pas lancer `nopace-2342` en `--probe`, voir §Ce qui manque encore).
 - Les `-live` **gelées/absentes** du NAS (sauf `finishgate-live-0040`) :
@@ -61,7 +62,7 @@ Familles `FAMILY-STATUS` : (a) pipelines, (b) attente au flip, (c) uploads
 | `frames-timeline-2050` | `a30f2e6c` | 63591936 | sonde timeline | sonde | oui : `frametimeline.csv/frames.bin/summary` | session T timeline |
 | `gpustamp-2212` | `6c728c38` | 63592960 | sonde fence GPU | sonde | oui : `gpu_ms/gpu_done_ns/gpu_submit` | session sonde (réserve) |
 | `gridanchor-0011` | `afdfe955` | 63580672 | (b) grille flip | remplacée (→`gridanchor-hist-0025`) | oui : `err_us p95/max` (0 chaîne sonde hist) | aucune en `--probe` |
-| `gridanchor-hist-0025` | `ddb5ff56` | 63593472 | (b) grille flip + hist | **prête** | oui : `gridanchor: err_us p50/p95/max k_resync` + `sessionframes`/`GOWA_FRAMES_HIST` (flux relu) | fair ABBA `--probe frames-hist` (A=`frames-hist-2332`) |
+| `gridanchor-hist-0025` | `ddb5ff56` | 63593472 | (b) grille flip + hist | **écartée** (session 02:24–02:31 `rejete`/`neutre`, outil INVALIDE) | oui : `gridanchor: err_us p50/p95/max k_resync` + hist (flux relu) | aucune — voir `GRIDANCHOR-RESULT.md` |
 | `guestprio-2220` | `4e0140d6` | 63579136 | (e) production put | en réserve | partiel : trous/`gap` (sentinelle `guestprio_off`) | fair ABBA (surveiller audio) |
 | `interleave-1720` | `5edcf7f7` | 63587840 | (e) vertex decode | en réserve (rejet provisoire, doublon vtxoffload) | oui : `vtxinterleave hits/miss` | aucune sauf retest motivé |
 | `lodcull-0145` | `8faca39b` | 63579648 | étude LOD (retrait draws) | **étude seule** (hors pile, accord Maxime requis) | oui : `PS3BASE_LODCULL_MIN_VERTS` éteint par défaut (0 chaîne sonde hist) | aucune sans accord — prototype figé |
@@ -232,8 +233,8 @@ S4 `chunkbudget-2056`, S5 `texbatch-2050`, S6 `pollonce-2110`
   appariée possible avant un rebuild combiné scellé.
 - **Combinés hist** : `precreate-walk-0030` et `precreate-posix-2350` sans
   sonde portable → `--probe` impossible (mécanisme seul ; `-hist-0126` livrée
-  pour walk). `gridanchor-hist-0025` et `presentmode-hist-0157` désormais
-  livrées et prêtes (voir tableau).
+  pour walk). `presentmode-hist-0157` livrée et prête (voir tableau) ;
+  `gridanchor-hist-0025` livrée mais **écartée** (`GRIDANCHOR-RESULT.md`).
 - **JSON** : `vtxcache2-1839.json` absent ; préflights à rejouer
   (`fifospin-2304`, `vslots2-2156`) ; champ `commit` absent sur 5 JSON
   (voir §Doublons) ; commande du JSON `finishgate-fix-0038` encore en
@@ -248,6 +249,6 @@ S4 `chunkbudget-2056`, S5 `texbatch-2050`, S6 `pollonce-2110`
 - **`chunksmall` en build** : branche `perf/chunksmall` `404da0f7` (corrections namespace 02:26–02:27) poussée sur `dev` uniquement (absente d'`origin` au relu) ; aucune DLL/JSON `chunksmall-*` sur le NAS — **en build**, ne pas lancer.
 - **`spikestack2` en build** : branche `perf/spikestack2` `b5e64425` poussée sur `dev` uniquement ; aucune DLL/JSON `spikestack2-*` sur le NAS. `spikestack1-0120` (`fc79fd09…`) est la seule pile livrée et **prête** en `--probe` — **en build** pour v2.
 - **`timeres-hist-*`, `fifospin-hist-*`, `nopace-hist-*` sans paquet** : branches `5c73182c` / `54dfd82e` / `10569925` poussées sur origin, hist portable committé, mais **aucune DLL sur le NAS** au relu 02:30. En attendant, `timeres-2345`, `fifospin-2304` (⚠ préflight à rejouer) et `nopace-2342` restent lançables en mécanisme seul sans `--probe` ; `nopace-2342` est marquée remplacée ci-dessus dès que `nopace-hist-*` sera déposée.
-- **Chaînes de sonde absentes (flux relu)** : `drawgroups-0152`, `lodcull-0145`, `timeres-2345`, `fifospin-2304`, `nopace-2342`, `presentmode-0012`, `gridanchor-0011` ne portent ni `sessionframes` ni `GOWA_FRAMES_HIST` (0 hit) → aucune session `--probe frames-hist` ; `gridanchor-hist-0025`, `presentmode-hist-0157`, `spikestack1-0120`, `framebudget-hist-0117`, `precreate-walk-hist-0126` les portent (×2/×3 en ASCII/UTF16) et sont prêtes.
+- **Chaînes de sonde absentes (flux relu)** : `drawgroups-0152`, `lodcull-0145`, `timeres-2345`, `fifospin-2304`, `nopace-2342`, `presentmode-0012`, `gridanchor-0011` ne portent ni `sessionframes` ni `GOWA_FRAMES_HIST` (0 hit) → aucune session `--probe frames-hist` ; `presentmode-hist-0157`, `spikestack1-0120`, `framebudget-hist-0117`, `precreate-walk-hist-0126` les portent (×2/×3 en ASCII/UTF16) et sont prêtes (`gridanchor-hist-0025` les porte aussi mais est écartée).
 
 **Fidélité (superviseur)** : runtime seulement, jamais le rendu ; retirer des draws (LOD/culling/fréquence) = étude seule sans accord de Maxime. Pile restante (image identique) : `pipecache` + coût CPU par draw (`DRAWS-MODEL` : insuffisant pour 100 % ≤33,4 ms).

@@ -7,16 +7,15 @@ distribution des vb, jamais le fps.
 
 | Test | Teste | Prédiction si vraie | Si échec |
 |---|---|---|---|
-| `gridanchor-hist-0025` | Dérive de grille (ré-ancrage `now+P` à chaque retard) | `err_us` p95/max ↓ vs ±3 ms **et** ≥4 vb ↓ | `err_us` ↓ sans effet = dérive disculpée ; inchangé = période tronquée |
-| `nopace-hist` | L'attente de grille 59,94 Hz au flip | `waits=0` **et** ≥4 vb ↓ fort | `waits=0`, ≥4 vb persistants = grille disculpée (prod FIFO ou fence/present) |
-| `timeres-hist` | Résolution timer Win32 au réveil | `wake_err_us` p95/max ↓ **et** ≥4 vb ↓ | ↓ sans effet = résolution disculpée ; inchangé = déjà forcée |
-| `fifospin-hist` | Réveil d'ordonnancement près échéance (spin <1 ms sur `pending_flip`) | `spins>0`, `sleeps`→0, ≥4 vb ↓ | `spins≈0` = `pending_flip` non armé sous `GOWA_FPS_UNLOCK=1` ; spins sans effet = réveil disculpé |
 | `fifoprio` (absent) | Famine du thread FIFO (`TIME_CRITICAL`) | `prio=15 set=ok` **et** ≥4 vb ↓ | `set=ok` sans effet = FIFO disculpé ; surveiller l'audio |
+| `presentmode-hist-0157` | Swapchain/`present` (file fence→présentation) | `present_wait_us` ↓ **et** ≥4 vb ↓ | ↓ sans effet = swapchain disculpée |
+| `fifoprobe` (à créer) | Déscheduling du thread FIFO pendant le stall | déschedule corrélé aux ≥4 vb | absent aux stalls = thread innocenté |
 
 ## Ordre (une session ≈8 min)
 
-1. `gridanchor-hist-0025` (en cours, coût payé) : tranche
-   dérive-vs-réveil.
+1. `gridanchor-hist-0025` **écarté** (session 02:24–02:31,
+   `rejete`/`neutre`, outil INVALIDE : grille déjà précise <1 ms,
+   resyncs pendant les stalls ; `GRIDANCHOR-RESULT.md`).
 2. `nopace-hist` : **test de famille** — succès ⇒ `timeres`/
    `fifospin` inutiles (plus de grille ; reste le verdict
    captures/tearing) ; échec net ⇒ les trois tests de précision
@@ -24,8 +23,9 @@ distribution des vb, jamais le fps.
    restent utiles : `nopace` prouvé mais inadoptable.
 3. `timeres-hist` (chemin gouvernant fps-unlock), puis
    `fifospin-hist` (`pending_flip` seulement).
-4. `fifoprio` en dernier : paquet absent, sonde hist à porter ;
-   cousin de `fifospin`, seulement si `nopace` échoue.
+4. `fifoprio` : paquet absent, sonde hist à porter ; cousin de
+   `fifospin`. Puis `presentmode-hist-0157` (swapchain) et
+   `fifoprobe` (déscheduling du thread) si les précédents échouent.
 
 ## Instrumentation obligatoire
 
