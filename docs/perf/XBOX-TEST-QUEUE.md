@@ -4,11 +4,24 @@
 
 **Règles** : forge seul touche la console ; **un build-id = un run** ; **au plus 3 runs en file** ; builds par l'atelier `ps3-build-gta` / `ps3-build-lego` (le code lifté y est figé : `ppureg` n'y passe pas) ; rien sur `winvm` ni `harbor` ; fidélité PS3 (aucune modification du rendu ni du comportement du jeu, rien de spécifique à un jeu dans le runtime, RPCS3 en documentation seulement) ; sous-agents sans Mistral ; rien de lourd sur noext. `gta_walk` seulement ; monde atteint + `device_lost=0` avant toute lecture.
 
-## EN FILE (1/3)
+## EN FILE (2/3 — **au plus 3 runs en file**, jamais plus)
 
 | build-id | run-id | priorité | statut |
 |---|---|---|---|
-| `hostprio-3000` | `run-1797193292282942352-384897` | 2 | **EN FILE** — en attente forge |
+| `audiooff` (`gta-ea91273a5e32-e3b0c4`, md5 `995096be…`) | — | 1 | **EN FILE** — audio-off **seul** : diagnostic/plafond, jamais livré |
+| base vanilla (`gta-76ae94483762-e3b0c4`, md5 `340b677f…`) | — | 1 | **EN FILE** — **base contemporaine** : sans elle aucun des points #270/#271 n'est lisible |
+
+`hostprio-3000` (#270) a été **retiré de la file** : non interprétable (voir CLOSES).
+
+## EN PRÉPARATION
+
+| build-id | ce que ça teste / statut |
+|---|---|
+| `audiofast` | **levier fidèle** : pas d'`AUTOCONVERTPCM` quand le mix est déjà 48 kHz f32 stéréo, 1024 frames après préremplissage ; mêmes échantillons, grille 5,333 ms intacte, gain attendu 3–5 ms — **EN PRÉPARATION** (`AUDIO-COST`) |
+| `plafond` | **diagnostic** : audio-off + `-O3` + priorité hôte ; sert **uniquement** de plafond, ne se livre jamais — **EN PRÉPARATION** (`PLAFOND`) |
+| `fphost` | **sonde** : où partent les 30–82 ms hors draw/present/fence/sommeil, côté thread hôte — **EN PRÉPARATION** |
+| `hostenc` | **EN PRÉPARATION** |
+
 
 ## EN BUILD (3)
 
@@ -39,6 +52,7 @@
 
 | build-id | motif |
 |---|---|
+| `hostprio` (`-3000`, #270) | **Non interprétable** : audio-off + priorité dans le même build ; 37,5 ms ne peut pas être attribué à la priorité (priorité seule 47,1 ; priorité + `-O3` 40,5 ; base vanilla en cours) |
 | `storefast` (`-1810`) | Gel (`flips=1`), monde jamais atteint |
 | `storefast2` (`-2045`) | Régression : p50 49,9 ms, ≥50/≥60 ms 587/41 par min (base 48/21 et 11/11) |
 | `stackos` (`-2500`) | Condamnée par construction : `-O3` + chemin mémoire clos |
@@ -52,6 +66,6 @@
 
 ## PROCHAINE ACTION
 
-1. `frameprobe2-3200` dès qu'il sort de l'atelier : c'est la question qui commande la suivante (où partent les 30–82 ms non expliqués), et il doit d'abord prouver qu'il ne crée pas de pics.
-2. Ensuite `logbuf-3100` puis `encperf-3050`, **un seul levier de queue à la fois**.
+1. `audiooff` **seul** et la **base vanilla contemporaine** : sans ce couple apparié, aucun chiffre #270/#271 n'est interprétable (`FIDELITY-NOTE`).
+2. Puis `audiofast` (levier fidèle) ; `plafond` reste un diagnostic, jamais une livraison.
 3. Ne pas dépasser **3 runs en file** ; un build-id = un run ; toute lecture exige la base **et** la variante, 180 dernières secondes, plus la capture OSD de fin de run.
