@@ -74,8 +74,9 @@ cible `ps3base_uwp` seule, `-j8`, `x86_64-w64-mingw32-strip --strip-all`,
 `PS3BASE_BUILD_ID=drawgroups-fix-0514`.
 
 Artefact : `_candidates/gta/drawgroups-fix-0514.dll` (63 593 472 o, md5
-`b66a078e7bc77bd2ae63ccd322d6c7fd` relu en flux NAS = bac) + `.json`
-(md5 `f59addf19ba98d4d89b88a236984edae` relu identique, 4 651 o,
+`ec7ef90dc73bd67834dde3caf1802612` relu en flux NAS = JSON NAS = copie locale ;
+l'ancien `b66a078e…` était faux — voir `DRAWGROUPS-FIX-SESSION.md`) + `.json`
+(md5 `d75eae906e6251e0d44ff685fe8f30f3` relu en flux NAS, 3 858 o,
 `fields_to_extract`). Dépôt bac→NAS en flux (`sandbox_repo_serve` →
 `curl | smbclient put /dev/stdin`, auth noext ; aucun bundle/archive sur
 noext, aucun fichier >50 Mo dans `/tmp`). Préflight
