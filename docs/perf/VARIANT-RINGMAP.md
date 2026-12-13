@@ -1,7 +1,7 @@
 # VARIANT-RINGMAP — ring mappé par segment frais + repli historique prouvé (build only, aucun run)
 
 Branche `perf/ringmap` depuis `76ae9448` (= `c36ba73b`). Correctif
-`ringmap-fix-0623` (commit `f9c388ce`) des deux défauts bloquants de
+`ringmap-fix-0638` (commits `f9c388ce` + `28a08209`) des deux défauts bloquants de
 `cc4c0ed2` identifiés par `RINGMAP-CODE-REVIEW.md` (`db047fd9`,
 verdict **à corriger, ne pas lancer `ringmap-0455`**). Histogramme
 portable inchangé (sentinelle `sessionframes` seule, inerte désarmé ;
@@ -25,7 +25,7 @@ image identique — **preuve pixel obligatoire en session** (voir Critère).
    verser dans un ring encore mappé, et `release_frame_buffers` sans garde
    (poussée du ring au pool sans dé-map).
 
-## Correctif `f9c388ce` (lecture du code, avant tout run)
+## Correctif `f9c388ce` + `28a08209` (lecture du code, avant tout run)
 
 Principe : **le mapping est par segment, jamais repris après un `Unmap`**
 (les deux options de l'audit ; « recréer les rings en mode historique au
@@ -69,14 +69,16 @@ premier refus » est le volet repli du même correctif).
 
 ## Artefact déposé
 
-`_candidates/gta/ringmap-fix-0623.dll` (63 595 520 o, md5
-`242342b24710f942e898d97a259852a0`, sha256
-`696d0168bbe83ab0ef5bc495bc48969031a6edcb7482624c20edb6b13b140f66`,
-relu en flux NAS = bac) + `ringmap-fix-0623.json` compagnon.
-Build-id `ringmap-fix-0623`, `PS3BASE_BUILD_ID=ringmap-fix-0623`.
+`_candidates/gta/ringmap-fix-0638.dll` (63 596 032 o, md5
+`89d1978fc249a6ee450e80888886cf65`, sha256
+`b5a5418e01eab83669fdea0f0a14b2f00e91968839fc230abb8cda9776292fde`,
+relu en flux NAS = bac) + `ringmap-fix-0638.json` compagnon.
+Build-id `ringmap-fix-0638`, `PS3BASE_BUILD_ID=ringmap-fix-0638`.
+(Artefact intermédiaire `ringmap-fix-0623`/`f9c388ce` sans le rejeu
+d'identité : retiré du dépôt, ne pas lancer.)
 
 Bac neuf `gta-ringmap-fix-0623` (`sbx_p6cxx44qnr`, xlarge, source clonée
-GitHub `origin` public `perf/ringmap` @ `f9c388ce`, code amené par
+GitHub `origin` public `perf/ringmap` @ `28a08209`, code amené par
 `git push` direct — aucun bundle/archive > 50 Mo sur noext), recette
 POSIX reprise du bac témoin `gta-ringmap-0455` (toolchain explicite
 md5 `8374f61c…`, `poll_wait.h` build-local md5 `d213cbd5…`,
@@ -92,7 +94,7 @@ build-id exact à l'ancre, delta PE = 0, ABI posix). Chaînes binaires
 (1 ASCII), `fresh mapped ring` (1 ASCII), `fresh mapped segment refused`
 (1 ASCII), `remaps` (1 ASCII), `sessionframes` (3 ASCII + 1 UTF-16LE),
 `GOWA_FRAMES_HIST` (3 ASCII + 1 UTF-16LE), `sessionframes armed`
-(2 ASCII), build-id `ringmap-fix-0623` (1 ASCII).
+(2 ASCII), build-id `ringmap-fix-0638` (1 ASCII).
 `xbox-hist-verify.py --counters 'ringmap:,PS3BASE_RING_MAP'` sur la DLL
 déposée = **ARMABLE** (exit 0) — le pré-contrôle binaire
 `--probe frames-hist` accepte donc ce bras B.
@@ -122,6 +124,15 @@ référencer le ring, avant réutilisation, **et** en tête de
 Lectures CPU du ring : aucune hors `GetMappedRange` du frais
 (`ringmap_alloc_fresh_mapped:404`, buffer neuf jamais dé-mappé) ; les
 autres `GetMappedRange` portent sur des buffers dédiés.
+
+Invariant d'identité buffer<->octets (`28a08209`) : le frais est promu
+en `g.ring` courant avant toute écriture (`ringmap_try_write`, ancien
+ring dé-mappé déposé dans `ring_retired`, jamais au pool) ; `ring_stage_write`
+(vertex/index) et `bind_for` (uniforms) rejouent proprement sur le frais
+(b/boff et binding recalculés) — jamais d'écriture vers un buffer que les
+draws ne référencent pas. Sans ce rejeu, les octets directs partiraient
+dans le frais alors que `ring_upload`/`ring_reserve` avaient déjà retourné
+`buf`/`offset` sur l'ancien ring (corruption silencieuse).
 
 Repli backend (`ringmap_try_write:416` + `ringmap_alloc_fresh_mapped:390`) :
 si la création du frais ou sa range refuse (`nullptr` ou `g.errors`
@@ -212,11 +223,11 @@ A_SRC='smb:_candidates/gta/frames-hist-2332.dll' \
 A_MD5=fbb1c43f067fded4ce823aa051a0584a \
 A_SIZE=63591936 \
 EXPECT_A_ID=frames-hist-2332 \
-B_MD5=242342b24710f942e898d97a259852a0 \
-B_SIZE=63595520 \
-EXPECT_B_ID=ringmap-fix-0623 BUDGET=480 \
+B_MD5=89d1978fc249a6ee450e80888886cf65 \
+B_SIZE=63596032 \
+EXPECT_B_ID=ringmap-fix-0638 BUDGET=480 \
   scripts/xbox-fair-ab-session.sh --probe frames-hist --order BA \
-  'smb:_candidates/gta/ringmap-fix-0623.dll'
+  'smb:_candidates/gta/ringmap-fix-0638.dll'
 ```
 
 Même commande avec `--dry-run` d'abord (pré-contrôles seuls), puis sans
