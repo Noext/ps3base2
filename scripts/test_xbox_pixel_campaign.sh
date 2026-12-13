@@ -500,6 +500,99 @@ expect_rc "fixtures --only smallcull OFF propre => 0" 0 "$rc"
 [ -s "$TMPBASE/out-sc-only-off/manifest.md" ] && pass "fixtures --only smallcull OFF : manifest.md ecrit" \
     || fail "fixtures --only smallcull OFF sans manifest.md"
 
+# 28 — mirrorlite / mode env-kv (meme DLL, PS3BASE_MIRROR_LITE=1 puis =0 via
+#      LocalState\env.txt relu put+get ; bascule prouvee par les compteurs
+#      mirrorlite: relus AVANT captures, jamais presumee).
+printf 'MZ\x90\x00\x03\x00\x00\x00mirrorlite: us_per_draw p50=%%llu PS3BASE_MIRROR_LITE stub\x00\x01\x02' > "$TMPBASE/with-mirrorlite.dll"
+out=$(env OUT="$TMPBASE/out-ml-dry" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier mirrorlite --count 200 --interval 0.2 "$TMPBASE/with-mirrorlite.dll" testml 2>&1); rc=$?
+expect_rc "dry-run --levier mirrorlite accepte (aiguilles mirrorlite:+PS3BASE_MIRROR_LITE)" 0 "$rc"
+case "$out" in
+    *"env.txt PS3BASE_MIRROR_LITE=0"*ON*PS3BASE_MIRROR_LITE=1*) pass "dry-run mirrorlite documente env.txt =0 OFF puis =1 ON" ;;
+    *) fail "dry-run mirrorlite sans bascule env.txt — sortie: $out" ;;
+esac
+case "$out" in
+    *"hash_hits>0"*) pass "dry-run mirrorlite documente l'armement hash_hits>0" ;;
+    *) fail "dry-run mirrorlite sans hash_hits>0 — sortie: $out" ;;
+esac
+case "$out" in
+    *"AVANT captures"*) pass "dry-run mirrorlite documente la verification avant captures" ;;
+    *) fail "dry-run mirrorlite sans verification avant captures — sortie: $out" ;;
+esac
+[ ! -e "$TMPBASE/out-ml-dry" ] && pass "dry-run mirrorlite n'a créé aucun dossier de sortie" \
+    || fail "dry-run mirrorlite a créé $TMPBASE/out-ml-dry"
+# generic --mode env-kv : meme fichier env.txt, aiguille du levier sentinelle
+out=$(env OUT="$TMPBASE/out-gk-dry" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --mode env-kv --env-kv FOO=1,0 --count 200 --interval 0.2 "$TMPBASE/with-frustum.dll" testgk 2>&1); rc=$?
+expect_rc "dry-run --mode env-kv FOO=1,0 accepte (aiguille frustumcull:)" 0 "$rc"
+case "$out" in
+    *"env.txt FOO=0"*FOO=1*) pass "dry-run env-kv generique documente env.txt FOO=0/1" ;;
+    *) fail "dry-run env-kv generique sans env.txt FOO — sortie: $out" ;;
+esac
+# refus : --env-kv hors mode env-kv / malforme / ON==OFF / --sentinel+mirrorlite
+out=$(env OUT="$TMPBASE/out-ml-r1" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --env-kv FOO=1,0 "$TMPBASE/with-mirrorlite.dll" testmlr1 2>&1); rc=$?
+expect_rc "dry-run refuse --env-kv sans --mode env-kv" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-ml-r2" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier mirrorlite --env-kv 'PS3BASE_MIRROR_LITE=1' "$TMPBASE/with-mirrorlite.dll" testmlr2 2>&1); rc=$?
+expect_rc "dry-run refuse --env-kv malforme (sans ,OFF)" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-ml-r3" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier mirrorlite --env-kv 'PS3BASE_MIRROR_LITE=1,1' "$TMPBASE/with-mirrorlite.dll" testmlr3 2>&1); rc=$?
+expect_rc "dry-run refuse --env-kv ONVAL==OFFVAL" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-ml-r4" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier mirrorlite --sentinel foo "$TMPBASE/with-mirrorlite.dll" testmlr4 2>&1); rc=$?
+expect_rc "dry-run refuse --levier mirrorlite + --sentinel" 2 "$rc"
+out=$(env OUT="$TMPBASE/out-ml-r5" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --only on --levier mirrorlite "$TMPBASE/with-mirrorlite.dll" testmlr5 2>&1); rc=$?
+expect_rc "dry-run refuse --only mirrorlite (rapport defini sur frustumcull|smallcull)" 2 "$rc"
+case "$out" in
+    *"frustumcull|smallcull"*) pass "refus --only mirrorlite cite le perimetre frustumcull|smallcull" ;;
+    *) fail "refus --only mirrorlite sans perimetre — sortie: $out" ;;
+esac
+out=$(env OUT="$TMPBASE/out-ml-r6" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier mirrorlite "$TMPBASE/no-frustum.dll" testmlr6 2>&1); rc=$?
+expect_rc "dry-run refuse DLL sans aiguille mirrorlite:" 2 "$rc"
+case "$out" in
+    *"mirrorlite: us_per_draw"*) pass "message de refus cite l'aiguille mirrorlite:" ;;
+    *) fail "message de refus sans aiguille mirrorlite: — sortie: $out" ;;
+esac
+# cas simules check_sentinel_log env-kv:mirrorlite (meme extraction que cas 13)
+printf 'X [mirrorlite: us_per_draw p50=12 avg=12 candidates=5000 hash_hits=4990 hash_miss=10 hash_hit_pct=99 memo_hits=400 draws=5000]\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=env-kv; LEVIER=mirrorlite; ENV_KV_NAME=PS3BASE_MIRROR_LITE; ENV_KV_ON=1; ENV_KV_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé env-kv ON hash_hits>0 acceptee" 0 "$rc"
+printf 'X [counters: draws 1234567]\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=env-kv; LEVIER=mirrorlite; ENV_KV_NAME=PS3BASE_MIRROR_LITE; ENV_KV_ON=1; ENV_KV_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" OFF
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé env-kv OFF sans mirrorlite: acceptee" 0 "$rc"
+out=$(bash -c '
+    SENT_MODE=env-kv; LEVIER=mirrorlite; ENV_KV_NAME=PS3BASE_MIRROR_LITE; ENV_KV_ON=1; ENV_KV_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé env-kv ON sans mirrorlite: refusee (variable non prise)" 1 "$rc"
+printf 'X [mirrorlite: us_per_draw p50=12 avg=12 candidates=5000 hash_hits=4990 hash_miss=10 hash_hit_pct=99 memo_hits=400 draws=5000]\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=env-kv; LEVIER=mirrorlite; ENV_KV_NAME=PS3BASE_MIRROR_LITE; ENV_KV_ON=1; ENV_KV_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" OFF
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé env-kv OFF avec mirrorlite: refusee (env.txt non consomme)" 1 "$rc"
+case "$out" in
+    *"MISMATCH"*) pass "simulé env-kv OFF polluee : mismatch journalise (manche invalide code 4 en vrai run)" ;;
+    *) fail "simulé env-kv OFF polluee sans mismatch — sortie: $out" ;;
+esac
+printf 'X [mirrorlite: us_per_draw p50=0 avg=0 candidates=0 hash_hits=0 hash_miss=0 hash_hit_pct=0 memo_hits=0 draws=0]\n' > "$SIM_LOG"
+out=$(bash -c '
+    SENT_MODE=env-kv; LEVIER=mirrorlite; ENV_KV_NAME=PS3BASE_MIRROR_LITE; ENV_KV_ON=1; ENV_KV_OFF=0
+    say() { printf "%s\n" "$*"; }
+    eval "$(sed -n "/^check_sentinel_log()/,/^}/p" "$1")"
+    check_sentinel_log "$2" ON
+' _ "$SCRIPT" "$SIM_LOG" 2>&1); rc=$?
+expect_rc "simulé env-kv ON hash_hits=0 refusee (mecanisme jamais exerce)" 1 "$rc"
+
 echo
 printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"
 [ "$FAILS" = 0 ]
