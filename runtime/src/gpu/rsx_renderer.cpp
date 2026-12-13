@@ -3,6 +3,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/host.h"
 #include "runtime/session.h"
+#include "runtime/frametimeline.h"
 #if defined(__wasm__)
 /* wasm32 has no x86 intrinsics and none are needed: the four uses in this file
  * are a TSC read (for the perf probe only), a spin pause, and two unaligned
@@ -5441,7 +5442,13 @@ uint32_t zpass_value(uint32_t ea) {
 
 void frame_complete_body();
 
-void sync_decodes() { g_texture_pool.sync(); }
+/* Per-image timeline (frametimeline.cpp): timed even when no job is pending
+ * (~0), so the distribution is real. One branch when unarmed. */
+void sync_decodes() {
+    const int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+    g_texture_pool.sync();
+    if (t0) frametimeline::add_sync_wait_us((frametimeline::now_ns() - t0) / 1000);
+}
 
 /* One line per run saying what the WebGPU mirror actually did. Printed from the
  * RSX stats path because the process does not return from main, so an atexit
@@ -5625,11 +5632,13 @@ void method(uint32_t reg, uint32_t arg) {
             g_in_begin = false;
             g_begin_counting = false;
             imm_vertex_finish();
+            frametimeline::draw_begin();
             uint64_t t0 = ticks();
             if (!draw()) g_stats.skipped++;
             const uint64_t t1 = ticks();
             g_stats.draw_ticks += t1 - t0;
             guestprobe_on_draw(t0, t1);
+            frametimeline::draw_end();
         }
         break;
     default: break;
