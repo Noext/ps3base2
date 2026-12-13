@@ -1,7 +1,7 @@
 # LOG-BLOCK-TEST — la ligne de journal bloque-t-elle la frame ?
 
-Run `frameprobe-2900` (#269, `fp-269.log` : 85 093 lignes / 369,7 s = 230 l/s) et témoin
-`ppureg2-266` (91 781 lignes / 399,3 s = 230 l/s). Frames bornées par `submit(frame): exit`
+Run #269 (`fp-269.log`, 85 093 lignes/369,7 s) et témoin `ppureg2-266` (91 781/399,3 s) :
+230 l/s chacun. Frames bornées par `submit(frame): exit`
 (9 339 ; P(lent ≥50 ms) = 8,46 %, médiane 39,3 ms). Par type de ligne : P(frame suivante
 ≥50 ms | ligne) / P(lent), et excès médian du gap suivant **à durée égale** (déciles).
 
