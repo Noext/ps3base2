@@ -5,12 +5,14 @@
 #
 # Séquence par manche (même DLL, même build-id, même vpad, même timing) :
 #   1. deployer l'unique DLL candidate (md5 relu en flux) ;
-#   2. poser le levier AVANT le boot par sentinelle LocalState, deux modes :
+#   2. poser le levier AVANT le boot par sentinelle LocalState, trois modes :
 #      presence (frustumcull-sentinel-0555 : `LocalState\frustumcull_on`
 #      fichier vide = ON, absent = OFF ; au boot le build journalise
 #      `frustumcull: sentinel=found|absent env=… mode=ON|OFF`) ; value
 #      (smallcull `LocalState\smallcull` = 0/16/32 ; frustumcull legacy
-#      `frustumcull` = 0/1). --sentinel/--mode/--values généralisent.
+#      `frustumcull` = 0/1) ; env-kv (`LocalState\env.txt` =
+#      `PS3BASE_MIRROR_LITE=1|0`, relu put+get ; levier `mirrorlite`).
+#      --sentinel/--mode/--values/--env-kv généralisent.
 #   3. nav par vpad jusqu'au monde ≥ seuils (draws>1M, flips>2000) ;
 #   3b. AVANT toute capture : ligne sentinelle du log de boot relue et
 #      comparée à la manche (mode=ON|OFF en presence, valeur smallcull en
@@ -47,8 +49,9 @@
 # proof et distingue toujours `divergent` de `preuve insuffisante`.
 #
 # Usage : xbox-pixel-campaign.sh [--dry-run] [--reverse] [--only on|off]
-#           [--levier frustumcull|smallcull] [--val-on N]
-#           [--sentinel NOM] [--mode presence|value] [--values A,B,C]
+#           [--levier frustumcull|smallcull|mirrorlite] [--val-on N]
+#           [--sentinel NOM] [--mode presence|value|env-kv]
+#           [--env-kv NAME=ONVAL,OFFVAL] [--values A,B,C]
 #           [--count N] [--interval SEC] [candidate-source] [tag]
 #   --only on|off      manche UNIQUE (defaut on) : ni comparaison pixel ni
 #                      proof — rapport preliminaire (compteurs du levier :
@@ -63,15 +66,29 @@
 #                      2 refus de pre-controle. Voir PIXEL-PROOF-RUNBOOK.md.
 #   --dry-run          plan affiche, aucun contact console/SMB, aucun verrou
 #   --reverse          manche ON d'abord, OFF ensuite (defaut OFF->ON)
-#   --levier NAME      frustumcull (defaut) | smallcull
+#   --levier NAME      frustumcull (defaut) | smallcull | mirrorlite
+#                      (mirrorlite = raccourci --env-kv PS3BASE_MIRROR_LITE=1,0 ;
+#                      refus si combine a --sentinel/--mode/--values/--val-on)
 #   --val-on N         valeur ON : 1 (frustumcull) | 16 (smallcull, defaut)
 #   --sentinel NOM     nom du fichier LocalState (defaut deduit du levier :
 #                      frustumcull_on ; smallcull : smallcull)
-#   --mode presence|value
+#   --mode presence|value|env-kv
 #                      presence : ficher vide = ON / absent = OFF
 #                      (defaut frustumcull) ; value : entier relue put+get
 #                      (defaut smallcull ; frustumcull-legacy : --sentinel
-#                      frustumcull --mode value --values 0,1)
+#                      frustumcull --mode value --values 0,1) ; env-kv :
+#                      variable d environnement NAME=ONVAL|OFFVAL deposee
+#                      dans LocalState\env.txt et relue put+get avant boot
+#                      (defaut mirrorlite, voir --env-kv)
+#   --env-kv NAME=ONVAL,OFFVAL
+#                      mode env-kv : NAME=ONVAL en manche ON, NAME=OFFVAL
+#                      en manche OFF, dans LocalState\env.txt (relecture
+#                      put+get avant boot). ONVAL != OFFVAL exige ;
+#                      NAME = [A-Za-z_][A-Za-z0-9_]*, valeurs sans espace
+#                      ni `=` ni `,`. Defaut mirrorlite :
+#                      PS3BASE_MIRROR_LITE=1,0. La bascule n est prouvee
+#                      que par les compteurs du levier relus AVANT captures
+#                      (mirrorlite: en ON ; absence en OFF), jamais presumee.
 #   --values A,B,C     valeurs acceptees en mode value (defaut deduit :
 #                      frustumcull 0,1 ; smallcull 0,16,32) ; le ON doit y
 #                      figurer, le OFF est 0 ou la 1re valeur
@@ -154,6 +171,7 @@ SCRIPT_SRC="${PS3BASE_SCRIPT_SRC:-$0}"
 # ---- arguments / options ------------------------------------------------------
 DRY_RUN=0; REVERSE=0; LEVIER="${LEVIER:-frustumcull}"; VAL_ON="${VAL_ON:-}"
 SENTINELLE_ARG="${SENTINELLE_ARG:-}"; SENT_MODE_ARG="${SENT_MODE_ARG:-}"; SENT_VALUES_ARG="${SENT_VALUES_ARG:-}"
+ENV_KV_ARG="${ENV_KV_ARG:-}"
 COUNT="${COUNT:-200}"; INTERVAL="${INTERVAL:-0.2}"; ONLY_MANCHE=""
 CAND_SRC_ARG=""; TAG=""
 while [ $# -gt 0 ]; do
@@ -162,14 +180,16 @@ while [ $# -gt 0 ]; do
         --reverse) REVERSE=1 ;;
         --only)   ONLY_MANCHE="${2:?--only attend on|off (on, ON, off, OFF)}"; shift ;;
         --only=*) ONLY_MANCHE="${1#--only=}"; ;;
-        --levier)   LEVIER="${2:?--levier attend frustumcull|smallcull}"; shift ;;
+        --levier)   LEVIER="${2:?--levier attend frustumcull|smallcull|mirrorlite}"; shift ;;
         --levier=*) LEVIER="${1#--levier=}" ;;
         --val-on)   VAL_ON="${2:?--val-on attend une valeur entiere}"; shift ;;
         --val-on=*) VAL_ON="${1#--val-on=}" ;;
         --sentinel)   SENTINELLE_ARG="${2:?--sentinel attend un nom de fichier LocalState}"; shift ;;
         --sentinel=*) SENTINELLE_ARG="${1#--sentinel=}" ;;
-        --mode)   SENT_MODE_ARG="${2:?--mode attend presence|value}"; shift ;;
+        --mode)   SENT_MODE_ARG="${2:?--mode attend presence|value|env-kv}"; shift ;;
         --mode=*) SENT_MODE_ARG="${1#--mode=}" ;;
+        --env-kv)   ENV_KV_ARG="${2:?--env-kv attend NAME=ONVAL,OFFVAL}"; shift ;;
+        --env-kv=*) ENV_KV_ARG="${1#--env-kv=}" ;;
         --values)   SENT_VALUES_ARG="${2:?--values attend une liste A,B,C}"; shift ;;
         --values=*) SENT_VALUES_ARG="${1#--values=}" ;;
         --count)    COUNT="${2:?--count attend un entier >= 200}"; shift ;;
@@ -209,8 +229,8 @@ case "$ONLY_MANCHE" in
     off|Off|OFF) ONLY_MANCHE=OFF ;;
     *) echo "--only invalide: '$ONLY_MANCHE' (on ou off attendu)" >&2; exit 2 ;;
 esac
-case "$LEVIER" in frustumcull|smallcull) ;;
-    *) echo "LEVIER invalide: '$LEVIER' (frustumcull ou smallcull attendu)" >&2; exit 2 ;;
+case "$LEVIER" in frustumcull|smallcull|mirrorlite) ;;
+    *) echo "LEVIER invalide: '$LEVIER' (frustumcull, smallcull ou mirrorlite attendu)" >&2; exit 2 ;;
 esac
 if [ -n "$ONLY_MANCHE" ]; then
     # --only : rapport defini sur les compteurs du levier (frustumcull:
@@ -226,6 +246,8 @@ if [ -n "$ONLY_MANCHE" ]; then
     case "$SENT_MODE_ARG" in presence) ;;
         *) echo "REFUS --only: --mode $SENT_MODE_ARG sans verification mode=ON|OFF dans le log du build (presence seul journalise mode=ON|OFF)" >&2; exit 2 ;;
     esac
+    [ -z "$ENV_KV_ARG" ] \
+        || { echo "REFUS --only: --env-kv sans objet sur une manche unique (la bascule prouvee exige les deux manches)" >&2; exit 2; }
     [ "$REVERSE" = 0 ] \
         || { echo "REFUS --only: --reverse sans objet sur une manche unique (utiliser --only on|off)" >&2; exit 2; }
 fi
@@ -241,28 +263,73 @@ fi
 # smallcull : sentinelle VALEUR `LocalState\smallcull` (seuil 0/16/32) lue
 #   au boot par uwp_entry.cpp du build smallcull (PS3BASE_SMALLCULL_MAX_VERTS,
 #   ligne `runtime: LocalState smallcull -> …=%lu` dans grove-start.log).
-# --sentinel/--mode/--values surchargent les défauts du levier et
-# généralisent (toute sentinelle presence|value à ligne de boot vérifiable).
+# mirrorlite (mirror-vb2-0902 / mirror-lite-hist-0452) : variable
+#   d environnement `PS3BASE_MIRROR_LITE` lue par getenv au premier draw
+#   (wgpu_backend.cpp, static const bool — jamais relue ensuite ; defaut
+#   allume si unset, `=0` = historique exact). Mode env-kv : la campagne
+#   depose `LocalState\env.txt` = `PS3BASE_MIRROR_LITE=1|0`, relu put+get
+#   avant boot comme le mode value ; la bascule n est prouvee que par les
+#   compteurs `mirrorlite:` relus avant captures (voir check_sentinel_log).
+# --sentinel/--mode/--values/--env-kv surchargent les defaults du levier et
+# généralisent (toute sentinelle presence|value a ligne de boot verifiable,
+# tout env-kv a compteurs verifiables avant captures).
 case "$LEVIER" in
     frustumcull) [ -n "$VAL_ON" ] || VAL_ON=1 ;;
     smallcull)   [ -n "$VAL_ON" ] || VAL_ON=16 ;;
-    *) echo "LEVIER invalide: '$LEVIER' (frustumcull ou smallcull attendu)" >&2; exit 2 ;;
+    mirrorlite)  [ -z "$VAL_ON" ] || { echo "REFUS mirrorlite: --val-on sans objet (la valeur ON est dans --env-kv, defaut PS3BASE_MIRROR_LITE=1,0)" >&2; exit 2; } ;;
+    *) echo "LEVIER invalide: '$LEVIER' (frustumcull, smallcull ou mirrorlite attendu)" >&2; exit 2 ;;
 esac
+if [ "$LEVIER" = mirrorlite ]; then
+    # raccourci centre : toute option de sentinelle contradictoire est refusee
+    if [ -n "$SENTINELLE_ARG" ] || [ -n "$SENT_MODE_ARG" ] || [ -n "$SENT_VALUES_ARG" ]; then
+        echo "REFUS mirrorlite: --sentinel/--mode/--values sans objet (mode env-kv, --env-kv PS3BASE_MIRROR_LITE=1,0 par defaut)" >&2; exit 2
+    fi
+    [ -n "$ENV_KV_ARG" ] || ENV_KV_ARG='PS3BASE_MIRROR_LITE=1,0'
+fi
 # défauts du levier (surchargés par --sentinel/--mode/--values si fournis)
 case "$LEVIER" in
     frustumcull) DEF_SENT=frustumcull_on; DEF_MODE=presence; DEF_VALLIST=0,1 ;;
     smallcull)   DEF_SENT=smallcull; DEF_MODE=value; DEF_VALLIST=0,16,32 ;;
+    mirrorlite)  DEF_SENT=env.txt; DEF_MODE=env-kv; DEF_VALLIST=0,1 ;;
 esac
 SENTINELLE="${SENTINELLE_ARG:-$DEF_SENT}"
 SENT_MODE="${SENT_MODE_ARG:-$DEF_MODE}"
 SENT_VALUES="${SENT_VALUES_ARG:-$DEF_VALLIST}"
+# mode env-kv generique (sans --sentinel) : le fichier est env.txt impose,
+# pas le defaut du levier sentinelle (frustumcull_on/smallcull).
+if [ "$SENT_MODE" = env-kv ] && [ -z "$SENTINELLE_ARG" ]; then
+    SENTINELLE=env.txt
+fi
 case "$SENT_MODE" in
-    presence|value) ;;
-    *) echo "MODE invalide: '$SENT_MODE' (presence ou value attendu)" >&2; exit 2 ;;
+    presence|value|env-kv) ;;
+    *) echo "MODE invalide: '$SENT_MODE' (presence, value ou env-kv attendu)" >&2; exit 2 ;;
 esac
 case "$SENTINELLE" in
     ''|*/*|*\\*|*..*) echo "SENTINELLE invalide: '$SENTINELLE' (nom de fichier LocalState nu attendu)" >&2; exit 2 ;;
 esac
+# mode env-kv : NAME=ONVAL,OFFVAL strict (nom [A-Za-z_][A-Za-z0-9_]*,
+# valeurs sans espace ni `=` ni `,`, ONVAL != OFFVAL) ; hors mode, --env-kv
+# est refuse (une variable posee hors env-kv ne serait jamais prouvee).
+ENV_KV_NAME=""; ENV_KV_ON=""; ENV_KV_OFF=""
+if [ "$SENT_MODE" = env-kv ]; then
+    [ -n "$ENV_KV_ARG" ] || { echo "--env-kv exige en mode env-kv (NAME=ONVAL,OFFVAL)" >&2; exit 2; }
+    case "$ENV_KV_ARG" in
+        *=*,*) ;;
+        *) echo "--env-kv malforme: '$ENV_KV_ARG' (NAME=ONVAL,OFFVAL attendu)" >&2; exit 2 ;;
+    esac
+    ENV_KV_NAME="${ENV_KV_ARG%%=*}"
+    _kv_rest="${ENV_KV_ARG#*=}"
+    ENV_KV_ON="${_kv_rest%%,*}"
+    ENV_KV_OFF="${_kv_rest#*,}"
+    printf '%s' "$ENV_KV_NAME" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$' \
+        || { echo "--env-kv: nom invalide '$ENV_KV_NAME' ([A-Za-z_][A-Za-z0-9_]* attendu)" >&2; exit 2; }
+    case "$ENV_KV_ON" in ''|*[!A-Za-z0-9_.-]*|*=*|*,*) echo "--env-kv: valeur ON invalide '$ENV_KV_ON'" >&2; exit 2 ;; esac
+    case "$ENV_KV_OFF" in ''|*[!A-Za-z0-9_.-]*|*=*|*,*) echo "--env-kv: valeur OFF invalide '$ENV_KV_OFF'" >&2; exit 2 ;; esac
+    [ "$ENV_KV_ON" != "$ENV_KV_OFF" ] || { echo "--env-kv: ONVAL == OFFVAL ('$ENV_KV_ON') — aucune bascule" >&2; exit 2; }
+    [ "$SENTINELLE" = env.txt ] || { echo "REFUS env-kv: --sentinel '$SENTINELLE' sans objet (fichier env.txt impose)" >&2; exit 2; }
+elif [ -n "$ENV_KV_ARG" ]; then
+    echo "REFUS: --env-kv exige --mode env-kv (ou --levier mirrorlite)" >&2; exit 2
+fi
 # liste des valeurs acceptees (mode value) : entiers, VAL_ON dedans, OFF=0
 VAL_OFF=0
 case "$SENT_MODE" in value)
@@ -277,7 +344,8 @@ case "$SENT_MODE" in value)
     VAL_OFF=0
 esac
 # valeur lue pour le log : presence n'a pas de valeur numérique (ON=present)
-case "$SENT_MODE" in presence) SENT_VAL_ON=present ;; value) SENT_VAL_ON="$VAL_ON" ;; esac
+case "$SENT_MODE" in presence) SENT_VAL_ON=present ;; value) SENT_VAL_ON="$VAL_ON" ;; env-kv) SENT_VAL_ON="$ENV_KV_ON" ;; esac
+case "$SENT_MODE" in env-kv) VAL_OFF="$ENV_KV_OFF" ;; esac
 case "$COUNT" in
     ''|*[!0-9]*) echo "COUNT malformé: $COUNT" >&2; exit 2 ;;
 esac
@@ -287,7 +355,9 @@ case "$INTERVAL" in
 esac
 printf '%s' "$INTERVAL" | grep -qE '^[0-9]+(\.[0-9]+)?$' \
     || { echo "INTERVAL malformé: $INTERVAL (ex. 0.2)" >&2; exit 2; }
-case "$VAL_ON" in ''|*[!0-9]*) echo "VAL_ON malformé: $VAL_ON" >&2; exit 2 ;; esac
+if [ "$SENT_MODE" != env-kv ]; then
+    case "$VAL_ON" in ''|*[!0-9]*) echo "VAL_ON malformé: $VAL_ON" >&2; exit 2 ;; esac
+fi
 
 WP1="${WP1:-OFF}"; WP2="${WP2:-ON}"
 if [ "$REVERSE" = 1 ]; then WP1="${WP1:-ON}"; WP2="${WP2:-OFF}"; fi
@@ -563,12 +633,25 @@ case "$LEVIER" in
         LEVIER_NEEDLE='smallcull: tested='
         LEVIER_ARM='smallcull: tested=[1-9][0-9]* skipped=[1-9][0-9]* .*skipped_us=[1-9][0-9]*'
         LEVIER_ARM_DESC='smallcull: tested>0 skipped>0 skipped_us>0 threshold=16' ;;
+    mirrorlite)
+        # mirror-vb2-0902 / mirror-lite-hist-0452 : ligne `mirrorlite:
+        # us_per_draw p50=… avg=… candidates=… hash_hits=…` (fenetre 5000
+        # draws, wgpu_backend.cpp). Compteurs gates par ML_COUNTERS, lui-meme
+        # suspendu a ML_LITE : en OFF (PS3BASE_MIRROR_LITE=0) aucune ligne ne
+        # sort, en ON hash_hits croit des la nav — c est la preuve de bascule.
+        LEVIER_NEEDLE='mirrorlite: us_per_draw'
+        LEVIER_ARM='mirrorlite: .*hash_hits=[1-9][0-9]*'
+        LEVIER_ARM_DESC='mirrorlite: hash_hits>0' ;;
 esac
 LEVIER_WARN_STR=""
 if [ "$CAND_KIND" = local ]; then
     command -v strings >/dev/null || preflight_fail "strings absent du PATH (contrôle binaire levier:)"
     dll_has_string "$CAND_SRC" "$LEVIER_NEEDLE" \
         || preflight_fail "DLL $CAND_SRC sans compteur de mécanisme '$LEVIER_NEEDLE' — armement injugeable, session refusée"
+    if [ "$LEVIER" = mirrorlite ]; then
+        dll_has_string "$CAND_SRC" "$ENV_KV_NAME" \
+            || preflight_fail "DLL $CAND_SRC sans la variable '$ENV_KV_NAME' ($LEVIER_NEEDLE present mais kill-switch absent) — bascule injugeable, session refusée"
+    fi
 else
     LEVIER_WARN_STR="source candidate $CAND_KIND : compteur levier non vérifiable localement — preuve exigée aux logs : '$LEVIER_ARM_DESC' dans la manche ON (sinon INVALIDE code 4)"
 fi
@@ -587,11 +670,15 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "  référence : $A_DLL md5=$A_MD5 size=$A_SIZE (= c36ba73b, restaurée et prouvée en fin de session)"
     if [ "$SENT_MODE" = presence ]; then
         _d1_desc="sentinelle $SENTINELLE=present (fichier vide)"; _d2_desc="sentinelle $SENTINELLE=absent (retirée)"
+    elif [ "$SENT_MODE" = env-kv ]; then
+        _v1="$ENV_KV_OFF"; [ "$WP1" = ON ] && _v1="$ENV_KV_ON"
+        _v2="$ENV_KV_ON"; [ "$WP2" = OFF ] && _v2="$ENV_KV_OFF"
+        _d1_desc="env.txt $ENV_KV_NAME=$_v1 (relu put+get avant boot)"; _d2_desc="env.txt $ENV_KV_NAME=$_v2 (relu put+get avant boot)"
     else
         _d1_desc="sentinelle $SENTINELLE=$([ "$WP1" = ON ] && echo "$VAL_ON" || echo "$VAL_OFF")"; _d2_desc="sentinelle $SENTINELLE inversée"
     fi
     echo "  séquence : déploiement unique (md5 flux) -> manche $WP1 ($_d1_desc, mode $SENT_MODE, nav≤${NAV_SECONDS}s, $COUNT captures × ${INTERVAL}s = ${DUR}s) -> manche $WP2 ($_d2_desc) -> xbox-pixel-proof.py --pairs <ON> <OFF> --min $MIN_PAIRS"
-    echo "             vérification sentinelle AVANT captures (grove-start.log relu au boot : mode/valeur du build contre manche attendue ; mismatch ou ligne absente => manche abandonnée code 4, 0 capture)"
+    echo "             vérification sentinelle AVANT captures (grove-start.log relu au boot : mode/valeur du build contre manche attendue ; mismatch ou ligne absente => manche abandonnée code 4, 0 capture${SENT_MODE:+ ; mode $SENT_MODE${ENV_KV_NAME:+ : $ENV_KV_NAME=$ENV_KV_ON/$ENV_KV_OFF dans env.txt, bascule prouvee par les compteurs du levier relus avant captures}})"
     echo "             captures nommées img-0001.png…img-$(printf '%04d' "$COUNT").png par manche, appariées par nom (img-XXXX.png) ; même vpad ($WALK_SCHED), même seed, mêmes intervalles"
     echo "  preuve exigée : '$LEVIER_ARM_DESC' dans ps3base.log manche ON ; OFF doit journaliser le levier désactivé/absent"
     if [ -n "$ONLY_MANCHE" ]; then
@@ -616,8 +703,8 @@ fi
 mkdir -p "$OUT/on" "$OUT/off" "$OUT/$WP1" ${WP2:+"$OUT/$WP2"} || exit 4
 JAR="$OUT/jar"; HDR="$OUT/hdr"; LOG="$OUT/session.log"
 : > "$LOG"
-{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\ncount=%s\ninterval=%s\nreverse=%s\nonly=%s\n' \
-    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "$COUNT" "$INTERVAL" "$REVERSE" "${ONLY_MANCHE:-none}" > "$OUT/session-meta.txt"; }
+{ printf 'levier=%s\nval_on=%s\nsentinelle=%s\nsent_mode=%s\nsent_values=%s\nenv_kv=%s\ncount=%s\ninterval=%s\nreverse=%s\nonly=%s\n' \
+    "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "${ENV_KV_NAME:+$ENV_KV_NAME=$ENV_KV_ON,$ENV_KV_OFF}" "$COUNT" "$INTERVAL" "$REVERSE" "${ONLY_MANCHE:-none}" > "$OUT/session-meta.txt"; }
 { printf 'candidate_src=%s\ncandidate_kind=%s\ncandidate_md5=%s\ncandidate_size=%s\n' \
     "$CAND_SRC" "$CAND_KIND" "$CAND_MD5" "${CAND_SIZE:-$cand_size_now}" >> "$OUT/session-meta.txt"; }
 
@@ -831,6 +918,29 @@ check_sentinel_log() { # $1=fichier log relu $2=manche (ON|OFF) -> 0 si la ligne
             say "sentinelle value smallcull OK manche $want : '${line:-<aucune ligne, OFF par défaut>}'"; return 0 ;;
         value:frustumcull)
             say "sentinelle value frustumcull-legacy : pas de ligne dedicated — armement prouve par les compteurs tested/skipped/us (fin de manche)"; return 0 ;;
+        env-kv:mirrorlite)
+            # pas de ligne de boot dediee : la bascule se lit dans les
+            # compteurs deja emis pendant la nav (fenetres 5000 draws).
+            # ON : `mirrorlite: … hash_hits>0` obligatoire (mecanisme exerce) ;
+            # OFF : aucune ligne `mirrorlite:` (compteurs gates par
+            # ML_COUNTERS <- ML_LITE = PS3BASE_MIRROR_LITE). Un env.txt non
+            # consomme par le build laisse les deux manches ON ou le defaut
+            # ON : la manche OFF le detecte AVANT toute capture (code 4).
+            if [ "$want" = ON ]; then
+                line=$(grep -a 'mirrorlite:' "$f" 2>/dev/null | tail -n1 || true)
+                [ -n "$line" ] || { say "env-kv mirrorlite : aucune ligne 'mirrorlite:' dans $f (manche ON attendue $ENV_KV_NAME=$ENV_KV_ON — variable non prise ou nav sans fenetre)"; return 1; }
+                case "$line" in
+                    *hash_hits=[1-9]*) ;;
+                    *) say "env-kv mirrorlite MISMATCH manche ON : ligne sans hash_hits>0 : '$line' (attendu hash_hits>0, $ENV_KV_NAME=$ENV_KV_ON)"; return 1 ;;
+                esac
+                say "env-kv mirrorlite OK manche ON : '$line'"; return 0
+            else
+                line=$(grep -a 'mirrorlite:' "$f" 2>/dev/null | tail -n1 || true)
+                if [ -n "$line" ]; then
+                    say "env-kv mirrorlite MISMATCH manche OFF : ligne 'mirrorlite:' presente : '$line' (attendu aucune ligne, $ENV_KV_NAME=$ENV_KV_OFF — env.txt non consomme ?)"; return 1
+                fi
+                say "env-kv mirrorlite OK manche OFF : aucune ligne 'mirrorlite:' ($ENV_KV_NAME=$ENV_KV_OFF)"; return 0
+            fi ;;
     esac
     return 0
 }
@@ -1234,6 +1344,14 @@ run_manche() {
     done
     if [ "$SENT_MODE" = presence ]; then
         seed_presence "$MANCHE_LABEL" || die "sentinelle presence $SENTINELLE $MANCHE_LABEL non prouvee (dépot/retrait+relecture listage)"
+    elif [ "$SENT_MODE" = env-kv ]; then
+        # variable d environnement dans LocalState\env.txt, deposee et relue
+        # avant boot (meme seed() que le mode value) : ON=$ENV_KV_ON,
+        # OFF=$ENV_KV_OFF. La prise effective est prouvee par les compteurs
+        # du levier relus AVANT captures (check_sentinel_log env-kv), jamais
+        # presumee sur la seule relecture du fichier.
+        printf '%s=%s\n' "$ENV_KV_NAME" "$val" > "$ldir/env.txt"
+        seed "$ldir" "$ldir/env.txt" env.txt "$ENV_KV_NAME=$val" || die "env.txt ($ENV_KV_NAME=$val) $MANCHE_LABEL non déposé"
     else
         printf '%s\n' "$val" > "$ldir/$SENTINELLE.txt"
         seed "$ldir" "$ldir/$SENTINELLE.txt" "$SENTINELLE" "$val" || die "sentinelle $SENTINELLE=$val $MANCHE_LABEL non déposée"
@@ -1462,7 +1580,11 @@ printf '%s\n' "$SHARE_MD5" > "$OUT/share-md5.txt"
 # ★ entre manche 1 et manche 2 : AUCUNE purge, AUCUN redéploiement,
 #   AUCUNE restauration. Seule la sentinelle $SENTINELLE change de valeur.
 MANCHE_LABEL="$WP1"
-val1=0; [ "$WP1" = ON ] && val1="$VAL_ON"
+if [ "$SENT_MODE" = env-kv ]; then
+    val1="$ENV_KV_OFF"; [ "$WP1" = ON ] && val1="$ENV_KV_ON"
+else
+    val1=0; [ "$WP1" = ON ] && val1="$VAL_ON"
+fi
 run_manche "$OUT/$WP1" "$val1" $(( NAV_SECONDS + 62 + cap_int + 340 ))
 BID1="${BUILD_ID_MANCHE:-}"
 say "manche $WP1 terminée (build-id=$BID1) — manche $WP2 sans purge ni redéploiement"
@@ -1502,7 +1624,11 @@ if [ -n "$ONLY_MANCHE" ]; then
 fi
 
 MANCHE_LABEL="$WP2"
-val2="$VAL_ON"; [ "$WP2" = OFF ] && val2=0
+if [ "$SENT_MODE" = env-kv ]; then
+    val2="$ENV_KV_ON"; [ "$WP2" = OFF ] && val2="$ENV_KV_OFF"
+else
+    val2="$VAL_ON"; [ "$WP2" = OFF ] && val2=0
+fi
 run_manche "$OUT/$WP2" "$val2" $(( NAV_SECONDS + 62 + cap_int + 340 ))
 BID2="${BUILD_ID_MANCHE:-}"
 say "manche $WP2 terminée (build-id=$BID2)"
@@ -1561,7 +1687,7 @@ say "verdict pixel-campaign ($LEVIER) : $RESULT (proof exit $proof_rc)"
     printf 'candidate_md5=%s\n' "$CAND_MD5"
     printf 'referencia_md5=%s\n' "$A_MD5"
     printf 'build_id_on=%s\nbuild_id_off=%s\n' "$BID1" "$BID2"
-    printf 'levier=%s val_on=%s sentinelle=%s sent_mode=%s sent_values=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES"
+    printf 'levier=%s val_on=%s sentinelle=%s sent_mode=%s sent_values=%s env_kv=%s\n' "$LEVIER" "$VAL_ON" "$SENTINELLE" "$SENT_MODE" "$SENT_VALUES" "${ENV_KV_NAME:+$ENV_KV_NAME=$ENV_KV_ON,$ENV_KV_OFF}"
     printf 'marche1=%s manche2=%s\n' "$WP1" "$WP2"
     printf 'vpad=%s\n' "$WALK_SCHED"
     printf 'captures_on=%s captures_off=%s interval=%s count=%s min=%s\n' "$n_on" "$n_off" "$INTERVAL" "$COUNT" "$MIN_PAIRS"
