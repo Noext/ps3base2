@@ -23,7 +23,7 @@ La forge est saturée par LEGO : 4 runs priorité 2 devant les nôtres. Chaque i
 
 ## Ensuite
 
-`opt3b` fait — `-O3` mesuré, non validé (pics ≥60 ms inchangés) ; `storefast2` rejeté, chemin mémoire clos ; restent `ppureg2-2400` (GPR en locaux, en mesure), `stackop-2600` (en attente), `ppuprof-1903` (top 30 nommé) et `fncount-2130` (mesures).
+`opt3b` fait — `-O3` mesuré, non validé (pics ≥60 ms inchangés) ; `storefast2` rejeté, chemin mémoire clos ; `ppureg2-2400` **mesurée** (médiane −3,9 ms, pics ≥60 ms 9,3 vs 11/min, non validée, `PPUREG2-RESULT`) ; restent `stackop-2600` (prête non soumise, pour l'additivité avec `-O3`), `frameprobe-2900` (en préparation), `ppuprof-1903` (top 30 nommé) et `fncount-2130` (mesures).
 
 ## Probabilité
 

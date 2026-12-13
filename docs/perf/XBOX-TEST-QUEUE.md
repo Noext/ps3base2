@@ -1,4 +1,4 @@
-# XBOX-TEST-QUEUE — état à 20 h 55 (aucun run)
+# XBOX-TEST-QUEUE — état à 20 h 52 (aucun run)
 
 > **un build-id = un run ; `gta_walk` seulement ; aucune boucle automatique ; monde atteint + device_lost=0 avant toute lecture.**
 
@@ -6,20 +6,19 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 
 ## EN FILE
 
-| build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
-|---|---|---|---|---|
-| `ppureg2-2400` | `13fa13365c3258ce5be34e77f40a87f6` | 71 956 480 | 19:26 | GPR en variables locales (81,5 % des accès) + correctifs d'audit (appel terminal rend sa valeur, trap sous accolades, reload) — **EN MESURE** |
+**Vide — aucun run en cours.** `ppureg2-2400` est passé en MESURÉE (`PPUREG2-RESULT`).
 
-## EN ATTENTE
+## EN PRÉPARATION
 
 | build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
 |---|---|---|---|---|
-| `stackop-2600` | — | — | — | **PILE** -O3 + travail par instruction (GPR en locaux), **hors mémoire** — **EN ATTENTE**, après `ppureg2-2400` ; seul cumul image identique encore vivant |
+| `frameprobe-2900` | — | — | — | Sonde de frame : où part le temps des images ≥50 ms (51 frames : 30 ms hors draw/present/fence en médiane, 82 ms au pire) — **EN PRÉPARATION**, build non déposé |
 
 ## PRÊTE NON SOUMISE
 
 | build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
 |---|---|---|---|---|
+| `stackop-2600` | — | — | — | **PILE** -O3 + travail par instruction (GPR en locaux), **hors mémoire** — **PRÊTE, non soumise** : mesure l'additivité `-O3` × GPR (non supposée), seul cumul image identique encore vivant |
 | `censuson2-2330` | `001a0fcdb80b2f97554020a97c829bbb` | 63 602 799 | 19:22 | Mesure : census CPU par thread hôte (10 s, seuil 0,5 %), sans session/frames — **PRÊTE, non soumise** |
 | `ppuprof-1903` | `ca89c8afe03a9f3f666cb1c22ac10679` | 62 223 471 | 18:41 | Mesure : `emit` passe par `LOG_INFO`, top30/pairs visibles — **PRÊTE, non soumise** |
 | `fncount-2130` | `1aff5ffa18dd128aaa6c6dfcc62a86fe` | 64 999 424 | 18:29 | Mesure plan B : compteurs par fonction, paires appelant→appelé — **PRÊTE, non soumise** |
@@ -31,6 +30,7 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 | `storefast2-2045` | `9b932bae69d10feb3391f68b1db5f27c` | 63 580 160 | **REJETÉ — régression médiane et pics** : run #266, monde atteint, pas de gel ; n=3 561, 19,8 fps, p50 **49,9 ms**, p95 58,5, p99 70,2, ≤33,4 ms 0 %, ≥50 ms **587/min**, ≥60 ms **41/min**, max 129 ms — réf. base p50 42,6 / 48 / 11, `opt3b` 39,1 / 21 / 11 (`STOREFAST2-RESULT`) |
 | `opt3-2100` | `e55c432469319e4d91207449fc3eb92f` | 66 201 600 | -O3 runtime + PPU : **mesurée (médiane), pics inchangés, non validée** — p50 42,6 → 39,1 ms (≈3,5 ms, 8 %), ≥50 ms 48 → 21/min, **≥60 ms 11 → 11/min**, images identiques ; ne se relance pas tel quel (build-id consommé) |
 | `opt3b-2200` | `61564186d1f182e6a361cdc1fe158785` | 66 201 600 | Idem `opt3-2100` (-O3), seconde session : **p50 39,1 ms ; ≥50 ms 21/min ; ≥60 ms 11/min** — confirme la médiane, **ne valide pas** les pics |
+| `ppureg2-2400` | `13fa13365c3258ce5be34e77f40a87f6` | 71 956 480 | **MESURÉE — médiane seule, pics inchangés, non validée** : run `run-1797186373614386284-374516` (#266), `gta_walk` 480 s, monde rendu, `device_lost=0`, **0 `[ppu] trap`** ; n=4 597, **25,5 fps**, p50 **38,7 ms** (base 42,6, gain ≈3,9 ms), p95 45,0, p99 54,6, ≤33,4 ms 3,7 %, ≥50 ms 22,7/min (base 48), **≥60 ms 9,3/min (base 11, bruit)**, max 107,5 ; atteint `opt3b` sans `-O3` ⇒ additivité non acquise (`PPUREG2-RESULT`) |
 
 ## INTERDITES — ne jamais lancer
 
@@ -53,8 +53,8 @@ Familles closes (verdict à l'œil, aucun gain) : **mirror** (`mirror-lite-hist-
 
 ## BLOQUÉ
 
-La file forge est **saturée par LEGO** : **4 runs de priorité 2 devant**, à **~1 h/itération**. Aucune soumission possible depuis 19 h 45 ; `ppureg2-2400` est en mesure, `stackop-2600` attend. On ne double pas la file et on ne resoumet aucun build-id consommé.
+La file forge est **saturée par LEGO** : **4 runs de priorité 2 devant**, à **~1 h/itération**. Aucune soumission possible depuis 19 h 45 ; **aucun run en cours** — `stackop-2600` est prête non soumise, `frameprobe-2900` en préparation. On ne double pas la file et on ne resoumet aucun build-id consommé.
 
 ## PROCHAINE ACTION
 
-Lire le run de `ppureg2-2400` (GPR en locaux, seul levier image identique vivant hors `-O3`) ; ne rien soumettre d'autre en parallèle. `stackos-2500` et `stack3-2700` ne seront **jamais** soumises (chemin mémoire clos).
+Soumettre **`stackop-2600`** dès que la file se libère : c'est la pile `-O3` + GPR, et son seul intérêt est de dire si les deux leviers s'ajoutent (`ppureg2` sans `-O3` atteint déjà `opt3b`). Puis `frameprobe-2900` pour les pics : sur #266, les 51 frames ≥50 ms portent **30 ms hors draw/present/fence en médiane (82 ms au pire)** quand la frame médiane du run n'en porte que ≈13 ms — burst du thread principal, pas écart de rendu. `stackos-2500` et `stack3-2700` ne seront **jamais** soumises (chemin mémoire clos).
