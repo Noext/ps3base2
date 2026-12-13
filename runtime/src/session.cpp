@@ -1,4 +1,5 @@
 #include "runtime/session.h"
+#include "runtime/frametimeline.h"
 #include "runtime/log.h"
 
 #include <chrono>
@@ -54,6 +55,12 @@ bool begin() {
     set_default("GOWA_HITCH_DUMP_MS", "150");
     logging::mirror_to((g_dir + "/ps3base.log").c_str());
     LOG_INFO("session", "recording to %s", std::filesystem::absolute(g_dir, ec).string().c_str());
+    /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
+     * this mirror, so the armed line the operator greps for must be emitted
+     * here, after mirror_to(), where it lands in the session log. */
+    if (const char* ft = std::getenv(::frametimeline::kEnvHist))
+        if (*ft && ft[0] != '0')
+            LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
     return true;
 }
 
