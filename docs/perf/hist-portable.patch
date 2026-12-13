@@ -1,0 +1,1315 @@
+From c96b31347589d8425db5e43cf3f8a645c6e8d8e2 Mon Sep 17 00:00:00 2001
+From: Noext <1674541+Noext@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 17:55:33 +0100
+Subject: [PATCH 1/7] =?UTF-8?q?perf(frames):=20sonde=20par=20image=20sessi?=
+ =?UTF-8?q?onframes=20=E2=80=94=20sentinelle,=20frametimeline.csv,=20atten?=
+ =?UTF-8?q?tes=20FIFO?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Depuis 76ae9448 (=c36ba73b). Sentinelle LocalState\sessionframes (patron probe_gpu) : GOWA_SESSION=1, GOWA_SESSION_DIR=<writable>\session, GOWA_FRAMETIMELINE=1, GOWA_SLOW_FRAME_MS=33, GOWA_CRITPATH=0 + log explicite. Nouveau module frametimeline (steady_clock ns unique) : prod/put poll, draw t0/t2, submit CPU wgpuQueueSubmit final, flip demande/effectue, vblank avant/apres ; 4 candidats FIFO-silence en us (put_wait idle_wait, sema_wait semaphore_wait, sync_wait TextureDecodePool::sync, stageu_flush) + submit_us ; sommes segments + residu vs gap ; histogramme gaps <33.4/33.4-50/>=50 ms + percentiles (summary). frames.bin GFRM1 inchange ; fence/gpu toujours 0 en D3D12 (Vulkan presenter.cpp:544,557). Aucun chunk/rendu/bindlayout touche ; hooks no-op sans sentinelle. Build frames-timeline-1641 (Harbor unif-uwp-xl, gta/BLES02219, wgpu) md5 c9f90dba58852517a85268f24f4b9b09, 67845487 o, stripee. BUILD only, aucun run/deploiement. Doc docs/perf/XBOX-FRAMES-PROBE.md (245 mots).
+---
+ docs/perf/XBOX-FRAMES-PROBE.md          |  53 +++++
+ runtime/include/runtime/frametimeline.h |  50 +++++
+ runtime/src/frametimeline.cpp           | 266 ++++++++++++++++++++++++
+ runtime/src/gpu/rsx_renderer.cpp        |  11 +-
+ runtime/src/gpu/wgpu_backend.cpp        |  15 ++
+ runtime/src/lv2/rsx.cpp                 |  21 ++
+ runtime/src/platform/uwp_entry.cpp      |  32 +++
+ 7 files changed, 447 insertions(+), 1 deletion(-)
+ create mode 100644 docs/perf/XBOX-FRAMES-PROBE.md
+ create mode 100644 runtime/include/runtime/frametimeline.h
+ create mode 100644 runtime/src/frametimeline.cpp
+
+diff --git a/docs/perf/XBOX-FRAMES-PROBE.md b/docs/perf/XBOX-FRAMES-PROBE.md
+new file mode 100644
+index 00000000..d9a1a75a
+--- /dev/null
++++ b/docs/perf/XBOX-FRAMES-PROBE.md
+@@ -0,0 +1,53 @@
++# XBOX-FRAMES-PROBE (BUILD only, aucun run)
++
++Branche `perf/sessionframes` depuis `76ae9448` (=`c36ba73b`).
++Artefact : `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-frames-timeline-1641.dll`.
++
++## Armement
++
++Sentinelle `LocalState\sessionframes` (patron `probe_gpu`,
++`uwp_entry.cpp:ps3base_uwp_main`) : `GOWA_SESSION=1`,
++`GOWA_SESSION_DIR=<writable>\session`, `GOWA_FRAMETIMELINE=1`,
++`GOWA_SLOW_FRAME_MS=33` (vs 50 forcé), `GOWA_CRITPATH=0`, log
++« sessionframes armed: frames.bin + slowframe>=33 ms ».
++`session::begin()` (`session.cpp:27`) crée le dossier. Aucun
++chunk/rendu/bindlayout touché ; sans sentinelle, une branche/hook.
++
++## Sorties (`<writable>\session\`)
++
++- `frames.bin` (existant) : `GFRM1`, recs 80 o (`rsx_renderer.cpp:5766`) :
++  t,gap,draw,tex,vertices,indices,bind,record,copy,complete,present,
++  fence,gpu,draws,skipped,uploads,upload_kb,pipelines,copies.
++  **Limite** (`frames_report.py` f650e649, `presenter.cpp:544,557`) :
++  fence/gpu = Vulkan only, **toujours 0 en D3D12**. Inutilisables.
++- `frametimeline.csv` (nouveau, `frametimeline.cpp`) : 1 ligne/image,
++  `steady_clock` ns unique. Bruts : prod_first/last, put_first/last(+ns),
++  draw_first/last, submit_begin/end, flip_req, present_done, flip_done,
++  vb_before/after, packets, draws. Dérivés ms : production,
++  guest_put_span, draw, gap_draw_to_submit, submit_span, present_tail,
++  gap_submit_to_flipreq, flip_wait, vblank_align, vblank_lag, gap.
++  Attentes µs : `put_wait_us` (`idle_wait` `lv2/rsx.cpp:525`, `get==put`),
++  `sema_wait_us` (`semaphore_wait:306`/`0x68`), `sync_wait_us`
++  (`TextureDecodePool::sync` `rsx_renderer.cpp:1857`),
++  `stageu_us` (`stageu_flush` `wgpu_backend.cpp:298`), `submit_us`
++  (submit final `:5045`), `live_flush_us` (=0 en 76ae, réservé).
++  `sum_segments_ms`=put+sema+sync+draw+flip_wait ; `residual_ms=gap−somme`.
++- `frametimeline-summary.txt` : gaps <33,4 / 33,4–50 / ≥50 ms + p50…p99.
++
++## Threads / insertions
++
++FIFO unique : consommation+draw(t0/t2 `rsx_renderer.cpp:5556`)+submit+
++flip demandé (`lv2/rsx.cpp:494/335` → `present:5657` →
++`wgpu::present_frame:5002`). Vblank séparé (`:852`, `flip_done:177`).
++Guest PPU séparé : `put` sans hook d'écriture = poll (borne sup.).
++Pas de thread renderer distinct en UWP à ce commit ; submit = file CPU
++`wgpuQueueSubmit`, aucun timestamp GPU.
++
++## Lecture / procédure
++
++put↑=guest lent ; sema/sync↑=attente mot/décodage ; draw bas +
++gap_draw_to_submit↑=trou CPU stageu/submit ; flip_wait≈align= vblank
++(16,7 ms) ; residual≈0 sur spikes = trou couvert, sinon segment à nommer.
++Session : déployer, sentinelle, jouer, récupérer
++`session/{frames.bin,frametimeline.csv,summary}`+log, supprimer
++sentinelle, redémarrer (=`c36ba73b`).
+diff --git a/runtime/include/runtime/frametimeline.h b/runtime/include/runtime/frametimeline.h
+new file mode 100644
+index 00000000..c44d72b5
+--- /dev/null
++++ b/runtime/include/runtime/frametimeline.h
+@@ -0,0 +1,50 @@
++#pragma once
++
++#include <cstdint>
++
++/* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
++ * the four FIFO-silence wait accumulators, armed only by the
++ * LocalState\sessionframes sentinel (uwp_entry.cpp sets GOWA_FRAMETIMELINE=1
++ * and a session dir). One clock for every stamp: steady_clock ns. Segments
++ * are summed per image and printed next to the flip-to-flip gap, so the
++ * residual proves (or refutes) that the measured waits cover the gap.
++ * Measurement only: no hook changes what is rendered, queued or waited on.
++ * While unarmed every entry point is one predictable branch on a static
++ * const bool -- the same shape execute() already uses for its stats. */
++namespace frametimeline {
++
++bool enabled(); /* armed AND session began */
++bool armed();   /* GOWA_FRAMETIMELINE only; true before session::begin() */
++int64_t now_ns();
++
++/* FIFO thread: one packet about to be dispatched, put = the guest value the
++ * walker just read. prod/put first/last stamps come from here; put has no
++ * writer hook (the guest advances it in its own memory), so its stamps are
++ * poll observations, an upper bound on when the guest moved it. */
++void packet_consumed(uint32_t put);
++/* FIFO thread: the walker found get==put. Opens the put_wait stretch. */
++void fifo_starved();
++void draw_begin();
++void draw_end();
++/* FIFO thread, before gpu::rsx::present(): the guest's flip request. */
++void flip_requested(uint32_t buffer);
++/* wgpu thread (= FIFO thread in the UWP/D3D12 build), around the final
++ * wgpuQueueSubmit of present_frame. submit_us is its timed duration. */
++void submit_begin();
++void submit_end(int64_t us);
++/* FIFO thread, after wgpu::present_frame() returned. */
++void present_done();
++/* Wait accumulators (microseconds), measured at the waited-on points even
++ * when the measured wait is ~0, so the distribution is real. */
++void add_sema_wait_us(int64_t us);
++void add_sync_wait_us(int64_t us);
++void add_stageu_us(int64_t us);
++void add_live_flush_us(int64_t us);
++/* VBlank thread (flip_done also runs in the fps-unlock path, FIFO thread):
++ * the flip is complete. The row closes only at the NEXT vblank tick, so
++ * vblank_after is a real tick and not a prediction. */
++void flip_done(uint32_t buffer);
++/* VBlank thread, one tick. */
++void vblank_tick();
++
++}  // namespace frametimeline
+diff --git a/runtime/src/frametimeline.cpp b/runtime/src/frametimeline.cpp
+new file mode 100644
+index 00000000..ae58f7bd
+--- /dev/null
++++ b/runtime/src/frametimeline.cpp
+@@ -0,0 +1,266 @@
++#include "runtime/frametimeline.h"
++#include "runtime/session.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++/* One clock for every stamp (steady_clock ns). FIFO-thread functions own the
++ * accumulating row; vblank-thread functions only publish atomics, so no lock
++ * sits in the packet loop. Emission happens on the FIFO thread, deferred
++ * until the tick after flip_done, which makes vb_after a real tick.
++ * Off (no sentinel): every entry point is one predictable branch on a
++ * static const bool, the same shape execute() already uses for its stats. */
++namespace frametimeline {
++
++namespace {
++
++struct Row {
++    int64_t prod_first = 0, prod_last = 0, put_first_ns = 0, put_last_ns = 0;
++    int64_t draw_first = 0, draw_last = 0, submit_begin = 0, submit_end = 0;
++    int64_t flip_req = 0, present_done = 0;
++    /* Microsecond accumulators for the four FIFO-silence candidates. */
++    int64_t put_wait_us = 0, sema_wait_us = 0, sync_wait_us = 0;
++    int64_t stageu_us = 0, submit_us = 0, live_flush_us = 0;
++    uint32_t put_first = 0, put_last = 0, buffer = 0;
++    uint64_t packets = 0, draws = 0;
++};
++
++const bool g_env_on = [] {
++    const char* e = std::getenv("GOWA_FRAMETIMELINE");
++    return e && *e && e[0] != '0';
++}();
++
++/* Cross-thread stamps (vblank thread writes, FIFO thread reads at emit). */
++std::atomic<int64_t> g_vb_last{0};
++std::atomic<uint64_t> g_vb_seq{0};
++std::atomic<int64_t> g_fd_ns{0};        /* flip_done stamp */
++std::atomic<int64_t> g_fd_vb_before{0}; /* tick stamp of the flip_done tick */
++std::atomic<uint64_t> g_fd_vb_seq{0};
++std::atomic<uint64_t> g_fd_seq{0};
++
++/* FIFO-thread owned state (packet/draw/flip/submit all run there). */
++Row g_cur, g_pending;
++bool g_has_pending = false;
++int64_t g_idle_since = 0; /* starvation across a frame boundary, for put_wait */
++FILE* g_out = nullptr;
++bool g_open_tried = false;
++uint64_t g_frame_no = 0;
++int64_t g_prev_fd_ns = 0;
++std::vector<int64_t> g_gaps; /* flip-to-flip ns, for the summary histogram */
++
++double ms_of(int64_t a, int64_t b) { return (a && b) ? double(b - a) * 1e-6 : 0.0; }
++
++void ensure_open() {
++    if (g_out || g_open_tried) return;
++    g_open_tried = true;
++    g_out = session::open("frametimeline.csv");
++    if (!g_out) return;
++    std::fprintf(g_out,
++        "frame,buffer,flip_seq,prod_first_ns,prod_last_ns,put_first,put_last,"
++        "put_first_ns,put_last_ns,draw_first_ns,draw_last_ns,"
++        "submit_begin_ns,submit_end_ns,flip_req_ns,present_done_ns,flip_done_ns,"
++        "vb_before_ns,vb_after_ns,packets,draws,production_ms,guest_put_span_ms,"
++        "draw_ms,gap_draw_to_submit_ms,submit_span_ms,present_tail_ms,"
++        "gap_submit_to_flipreq_ms,flip_wait_ms,vblank_align_ms,vblank_lag_ms,gap_ms,"
++        "put_wait_us,sema_wait_us,sync_wait_us,stageu_us,submit_us,live_flush_us,"
++        "sum_segments_ms,residual_ms\n");
++}
++
++int64_t pct(std::vector<int64_t>& sorted, double p) {
++    if (sorted.empty()) return 0;
++    size_t i = size_t(p * double(sorted.size() - 1));
++    return sorted[i];
++}
++
++void write_summary() {
++    if (!session::active()) return;
++    std::string path = session::dir() + "/frametimeline-summary.txt";
++    FILE* f = std::fopen(path.c_str(), "wb");
++    if (!f) return;
++    std::vector<int64_t> s = g_gaps;
++    std::sort(s.begin(), s.end());
++    const double n = double(s.size());
++    auto frac = [&](int64_t lo_ns, int64_t hi_ns) {
++        uint64_t c = 0;
++        for (int64_t g : s) if (g >= lo_ns && g < hi_ns) ++c;
++        return c;
++    };
++    const int64_t t33 = 33400000, t50 = 50000000;
++    std::fprintf(f, "frames=%llu gap<33.4ms=%llu (%.1f%%) 33.4-50ms=%llu (%.1f%%) >=50ms=%llu (%.1f%%)\n",
++                 (unsigned long long)s.size(),
++                 (unsigned long long)frac(0, t33), n ? 100.0 * double(frac(0, t33)) / n : 0.0,
++                 (unsigned long long)frac(t33, t50), n ? 100.0 * double(frac(t33, t50)) / n : 0.0,
++                 (unsigned long long)frac(t50, INT64_MAX / 2), n ? 100.0 * double(frac(t50, INT64_MAX / 2)) / n : 0.0);
++    std::fprintf(f, "gap_ms p50=%.3f p90=%.3f p95=%.3f p99=%.3f max=%.3f\n",
++                 double(pct(s, 0.50)) * 1e-6, double(pct(s, 0.90)) * 1e-6,
++                 double(pct(s, 0.95)) * 1e-6, double(pct(s, 0.99)) * 1e-6,
++                 s.empty() ? 0.0 : double(s.back()) * 1e-6);
++    std::fclose(f);
++}
++
++void emit_pending(int64_t vb_after) {
++    if (!g_out || !g_has_pending) return;
++    const Row& r = g_pending;
++    const int64_t fd = g_fd_ns.load(std::memory_order_acquire);
++    const int64_t vb_before = g_fd_vb_before.load(std::memory_order_acquire);
++    const uint64_t fseq = g_fd_seq.load(std::memory_order_acquire);
++    const int64_t gap_ns = (fd && g_prev_fd_ns) ? fd - g_prev_fd_ns : 0;
++    if (gap_ns > 0 && g_gaps.size() < 1000000) g_gaps.push_back(gap_ns);
++    const double draw_ms = ms_of(r.draw_first, r.draw_last);
++    const double flip_wait_ms = ms_of(r.flip_req, fd);
++    const double segments_ms =
++        double(r.put_wait_us + r.sema_wait_us + r.sync_wait_us) * 1e-3 + draw_ms + flip_wait_ms;
++    const double gap_ms = double(gap_ns) * 1e-6;
++    std::fprintf(g_out,
++        "%llu,%u,%llu,%lld,%lld,%u,%u,%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld,"
++        "%llu,%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
++        "%lld,%lld,%lld,%lld,%lld,%lld,%.3f,%.3f\n",
++        (unsigned long long)++g_frame_no, r.buffer, (unsigned long long)fseq,
++        (long long)r.prod_first, (long long)r.prod_last, r.put_first, r.put_last,
++        (long long)r.put_first_ns, (long long)r.put_last_ns,
++        (long long)r.draw_first, (long long)r.draw_last,
++        (long long)r.submit_begin, (long long)r.submit_end,
++        (long long)r.flip_req, (long long)r.present_done,
++        (long long)fd, (long long)vb_before, (long long)vb_after,
++        (unsigned long long)r.packets, (unsigned long long)r.draws,
++        ms_of(r.prod_first, r.prod_last), ms_of(r.put_first_ns, r.put_last_ns),
++        draw_ms, ms_of(r.draw_last, r.submit_begin), ms_of(r.submit_begin, r.submit_end),
++        ms_of(r.submit_end, r.present_done), ms_of(r.submit_end, r.flip_req),
++        flip_wait_ms, ms_of(fd, vb_after), ms_of(vb_before, fd), gap_ms,
++        (long long)r.put_wait_us, (long long)r.sema_wait_us, (long long)r.sync_wait_us,
++        (long long)r.stageu_us, (long long)r.submit_us, (long long)r.live_flush_us,
++        segments_ms, gap_ms - segments_ms);
++    if (fd) g_prev_fd_ns = fd;
++    g_has_pending = false;
++    if (g_frame_no % 120 == 0) std::fflush(g_out);
++    if (g_frame_no % 600 == 0) write_summary();
++}
++
++int64_t read_pending() {
++    /* Idempotent close: emit only once a tick strictly after flip_done exists. */
++    if (!g_has_pending) return 0;
++    const int64_t fd = g_fd_ns.load(std::memory_order_acquire);
++    if (!fd || fd < g_pending.flip_req) return 0;
++    if (g_vb_seq.load(std::memory_order_acquire) <= g_fd_vb_seq.load(std::memory_order_acquire)) return 0;
++    emit_pending(g_vb_last.load(std::memory_order_acquire));
++    return 1;
++}
++
++}  // namespace
++
++bool enabled() { return g_env_on && session::active(); }
++bool armed() { return g_env_on; } /* before session::begin() runs; see header */
++
++int64_t now_ns() {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(
++               std::chrono::steady_clock::now().time_since_epoch())
++        .count();
++}
++
++void packet_consumed(uint32_t put) {
++    if (!g_env_on) return;
++    ensure_open();
++    read_pending();
++    const int64_t now = now_ns();
++    if (g_idle_since) { g_cur.put_wait_us += (now - g_idle_since) / 1000; g_idle_since = 0; }
++    if (!g_cur.prod_first) { g_cur.prod_first = now; g_cur.put_first_ns = now; g_cur.put_first = put; }
++    g_cur.prod_last = now; g_cur.put_last_ns = now; g_cur.put_last = put;
++    ++g_cur.packets;
++}
++
++void fifo_starved() {
++    if (!g_env_on) return;
++    if (!g_idle_since) g_idle_since = now_ns();
++    /* A starved FIFO may sit across the flip boundary: close the pending
++     * row here too, not only in packet_consumed. */
++    read_pending();
++}
++
++void draw_begin() {
++    if (!g_env_on) return;
++    const int64_t now = now_ns();
++    if (!g_cur.draw_first) g_cur.draw_first = now;
++    g_cur.draw_last = now;
++    ++g_cur.draws;
++}
++
++void draw_end() {
++    if (!g_env_on) return;
++    g_cur.draw_last = now_ns();
++}
++
++void add_sema_wait_us(int64_t us) {
++    if (!g_env_on) return;
++    g_cur.sema_wait_us += us;
++}
++
++void add_sync_wait_us(int64_t us) {
++    if (!g_env_on) return;
++    g_cur.sync_wait_us += us;
++}
++
++void add_stageu_us(int64_t us) {
++    if (!g_env_on) return;
++    /* stageu_flush runs inside present_frame (after flip_req is latched in
++     * the pending row) and, in the chunk path, mid-frame. Attribute to the
++     * pending row after the flip request, else the current one. */
++    if (g_has_pending) g_pending.stageu_us += us;
++    else g_cur.stageu_us += us;
++}
++
++void add_live_flush_us(int64_t us) {
++    if (!g_env_on) return;
++    if (g_has_pending) g_pending.live_flush_us += us;
++    else g_cur.live_flush_us += us;
++}
++
++void flip_requested(uint32_t buffer) {
++    if (!g_env_on) return;
++    ensure_open();
++    read_pending();
++    g_pending = g_cur;
++    g_pending.buffer = buffer;
++    g_pending.flip_req = now_ns();
++    g_has_pending = true;
++    g_cur = Row{};
++    /* g_idle_since intentionally survives: starvation before the next
++     * packet belongs to whichever frame consumes it. */
++}
++
++void submit_begin() {
++    if (!g_env_on) return;
++    g_pending.submit_begin = now_ns();
++}
++
++void submit_end(int64_t us) {
++    if (!g_env_on) return;
++    g_pending.submit_end = now_ns();
++    g_pending.submit_us += us;
++}
++
++void present_done() {
++    if (!g_env_on) return;
++    g_pending.present_done = now_ns();
++}
++
++void flip_done(uint32_t /*buffer*/) {
++    if (!g_env_on) return;
++    g_fd_vb_before.store(g_vb_last.load(std::memory_order_relaxed), std::memory_order_relaxed);
++    g_fd_vb_seq.store(g_vb_seq.load(std::memory_order_relaxed), std::memory_order_relaxed);
++    g_fd_ns.store(now_ns(), std::memory_order_release);
++    g_fd_seq.fetch_add(1, std::memory_order_release);
++}
++
++void vblank_tick() {
++    if (!g_env_on) return;
++    g_vb_last.store(now_ns(), std::memory_order_release);
++    g_vb_seq.fetch_add(1, std::memory_order_release);
++}
++
++}  // namespace frametimeline
+diff --git a/runtime/src/gpu/rsx_renderer.cpp b/runtime/src/gpu/rsx_renderer.cpp
+index 312e3a35..fcd6b263 100644
+--- a/runtime/src/gpu/rsx_renderer.cpp
++++ b/runtime/src/gpu/rsx_renderer.cpp
+@@ -3,6 +3,7 @@
+ #include "runtime/pgwrite.h"
+ #include "runtime/host.h"
+ #include "runtime/session.h"
++#include "runtime/frametimeline.h"
+ #if defined(__wasm__)
+ /* wasm32 has no x86 intrinsics and none are needed: the four uses in this file
+  * are a TSC read (for the perf probe only), a spin pause, and two unaligned
+@@ -5369,7 +5370,13 @@ uint32_t zpass_value(uint32_t ea) {
+ 
+ void frame_complete_body();
+ 
+-void sync_decodes() { g_texture_pool.sync(); }
++/* Per-image timeline (frametimeline.cpp): timed even when no job is pending
++ * (~0), so the distribution is real. One branch when unarmed. */
++void sync_decodes() {
++    const int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
++    g_texture_pool.sync();
++    if (t0) frametimeline::add_sync_wait_us((frametimeline::now_ns() - t0) / 1000);
++}
+ 
+ /* One line per run saying what the WebGPU mirror actually did. Printed from the
+  * RSX stats path because the process does not return from main, so an atexit
+@@ -5553,9 +5560,11 @@ void method(uint32_t reg, uint32_t arg) {
+             g_in_begin = false;
+             g_begin_counting = false;
+             imm_vertex_finish();
++            frametimeline::draw_begin();
+             uint64_t t0 = ticks();
+             if (!draw()) g_stats.skipped++;
+             g_stats.draw_ticks += ticks() - t0;
++            frametimeline::draw_end();
+         }
+         break;
+     default: break;
+diff --git a/runtime/src/gpu/wgpu_backend.cpp b/runtime/src/gpu/wgpu_backend.cpp
+index 0bb9fcba..3116ef46 100644
+--- a/runtime/src/gpu/wgpu_backend.cpp
++++ b/runtime/src/gpu/wgpu_backend.cpp
+@@ -32,6 +32,7 @@
+ #include "gpu/wgpu_backend.h"
+ #include "overlay.h"
+ #include "gpu/presenter.h"
++#include "runtime/frametimeline.h"
+ 
+ #if defined(PS3BASE_UWP)
+ #include "runtime/uwp.h"
+@@ -295,7 +296,16 @@ struct StageU {
+     bool active = false;
+ };
+ static StageU g_stageu;
++/* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
++ * so every caller (chunk flush, frame-end flush, readback flush) is covered
++ * without touching each site. One branch when unarmed. */
+ inline void stageu_flush() {
++    struct StageuTimer {
++        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
++        ~StageuTimer() {
++            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
++        }
++    } _st;
+     if (!g_stageu.active || !g_stageu.ring) return;
+     const uint64_t total = g_stageu.buf.size();
+     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
+@@ -5042,7 +5052,12 @@ void present_frame() {
+         if (cb) {
+             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
+             LOG_INFO("wgpu", "submit(frame): enter");
++            /* Per-image timeline: CPU submit window (queue serialization only,
++             * no GPU timestamp). One branch when unarmed. */
++            frametimeline::submit_begin();
++            const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
++            frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
+             ring_note_submit();
+             LOG_INFO("wgpu", "submit(frame): exit");
+             wgpuCommandBufferRelease(cb);
+diff --git a/runtime/src/lv2/rsx.cpp b/runtime/src/lv2/rsx.cpp
+index 8abd29a4..150db74a 100644
+--- a/runtime/src/lv2/rsx.cpp
++++ b/runtime/src/lv2/rsx.cpp
+@@ -14,6 +14,7 @@
+ #include "runtime/reservation.h"
+ #include "runtime/hooks.h"
+ #include "runtime/hostsleep.h"
++#include "runtime/frametimeline.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -175,6 +176,7 @@ void rsx_write32(uint32_t addr, uint32_t value) {
+ }
+ 
+ void flip_done(uint32_t buffer) {
++    frametimeline::flip_done(buffer);
+     uint32_t h = head_addr(1);
+     vm::write32(h + 8, vm::read32(h + 8) | 0x80000000u);
+     vm::write64(h, ppu::timebase());
+@@ -228,7 +230,9 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
+          * ~60/s by its own timestamps while the window shows 24.9, so the question
+          * is whether the difference is lost here or further down. */
+         static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
++        frametimeline::flip_requested(buffer);
+         const bool presented = gpu::rsx::present(buffer);
++        frametimeline::present_done();
+         /* A console calls the title's flip handler once per presented frame. The address is
+          * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
+          * the callback was stored and never invoked, so a signal the world waits for was
+@@ -303,7 +307,21 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
+     }
+ }
+ 
++/* Per-image timeline (frametimeline.cpp): the measured wait is reported
++ * even when it is ~0, so the distribution is real. Cost when unarmed: one
++ * branch at entry and exit. */
++struct SemaWaitTimer {
++    std::chrono::steady_clock::time_point t0;
++    ~SemaWaitTimer() {
++        frametimeline::add_sema_wait_us(
++            std::chrono::duration_cast<std::chrono::microseconds>(
++                std::chrono::steady_clock::now() - t0).count());
++    }
++};
++
+ void semaphore_wait(uint32_t addr, uint32_t value) {
++    SemaWaitTimer _ft;
++    _ft.t0 = std::chrono::steady_clock::now();
+     static const uint64_t tdr_us = std::getenv("GOWA_TDR_US") ? std::strtoull(std::getenv("GOWA_TDR_US"), nullptr, 10) : 1000000;
+     g_rsx.waiting_addr = addr;
+     g_rsx.waiting_value = value;
+@@ -620,10 +638,12 @@ void fifo_thread() {
+     uint32_t put = vm::read32(ctrl + 0x40);
+         uint32_t get = vm::read32(ctrl + 0x44);
+         if (get == put) {
++            frametimeline::fifo_starved();
+             empty_n++;  /* 0.8.163.0 */
+             idle_wait(256);
+             continue;
+         }
++        frametimeline::packet_consumed(put);
+         if (idle_since) {
+             idle_ticks += host::qpc() - idle_since;
+             idle_since = 0;
+@@ -927,6 +947,7 @@ void vblank_thread() {
+                 probe_last_flips = flips;
+             }
+         }
++        frametimeline::vblank_tick();
+         uint32_t h = head_addr(1);
+         vm::write64(h + 0x30, vm::read64(h + 0x30) + 1);
+         uint64_t tb = ppu::timebase();
+diff --git a/runtime/src/platform/uwp_entry.cpp b/runtime/src/platform/uwp_entry.cpp
+index 3b5f86fb..54adcdfd 100644
+--- a/runtime/src/platform/uwp_entry.cpp
++++ b/runtime/src/platform/uwp_entry.cpp
+@@ -484,6 +484,38 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+             say("runtime: LocalState\\probe_gpu found, GPU probe ARMED (stderr)");
+         }
+     }
++    /* Per-image session probe, same sentinel mechanism: LocalState\sessionframes
++     * arms session::begin() (frames.bin GFRM1 + frametimeline.csv, one
++     * steady_clock), drops the slow-frame threshold to 33 ms, and forces
++     * critpath OFF (its cost would perturb the gaps it measures). Measurement
++     * only: nothing here touches the render, the chunk size or any binding. */
++    if (writable_dir) {
++        wchar_t sf[1024];
++        swprintf(sf, 1024, L"%ls\\sessionframes", writable_dir);
++        void* h = CreateFileW(sf, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
++        if (h && h != (void*)-1) {
++            CloseHandle(h);
++            wchar_t sdir[1024];
++            swprintf(sdir, 1024, L"%ls\\session", writable_dir);
++            {
++                char narrow[2048];
++                size_t k = 0;
++                for (; sdir[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(sdir[k]);
++                narrow[k] = 0;
++                SetEnvironmentVariableW(L"GOWA_SESSION", L"1");
++                _putenv_s("GOWA_SESSION", "1");
++                SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
++                _putenv_s("GOWA_SESSION_DIR", narrow);
++            }
++            SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
++            _putenv_s("GOWA_FRAMETIMELINE", "1");
++            SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"33");
++            _putenv_s("GOWA_SLOW_FRAME_MS", "33");
++            SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
++            _putenv_s("GOWA_CRITPATH", "0");
++            say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + slowframe>=33 ms");
++        }
++    }
+     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
+     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
+     _putenv_s("PS3BASE_LOG", "info");
+-- 
+2.43.0
+
+
+From 08d3889ea7c0f22474920eed155ce59e5ac06d76 Mon Sep 17 00:00:00 2001
+From: Noext <1674541+Noext@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:21:07 +0100
+Subject: [PATCH 2/7] =?UTF-8?q?perf(frames):=20corrige=20la=20sonde=20sess?=
+ =?UTF-8?q?ionframes=20=E2=80=94=20slowframe=20off,=20CSV=20flush=C3=A9,?=
+ =?UTF-8?q?=20arme=20logg=C3=A9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Session console 17:56 (56 s) : 1183 lignes slowframe perturbaient la
+mesure, frametimeline.csv 0 o, aucune ligne sessionframes armed.
+
+- uwp_entry sentinelle : GOWA_SLOW_FRAME_MS 33 -> 0. frames.bin reste
+  la source par image (rsx_renderer: slow_ms>0 gate le seul LOG_INFO,
+  frames_out indépendant).
+- frametimeline : drapeau GOWA_FRAMETIMELINE lu paresseusement
+  (fonction-locale) au lieu d'un initialiseur namespace lu au
+  LoadLibrary, avant que la sentinelle pose la variable : la sonde
+  était gelée off toute la session. ensure_open re-crée
+  GOWA_SESSION_DIR (create_directories), logge tout échec d'ouverture
+  en WARN, écrit l'en-tête explicite et le flushe immédiatement.
+  Chaque ligne émise est flushée (= chaque flip, >= 1/60 demandé) ;
+  summary flushé toutes les 600 lignes. L'émission différée se clôt
+  sans nouveau paquet via fifo_starved().
+- session::begin() : LOG_INFO sessionframes armed dans le mirror
+  session/ps3base.log (say() part au logger coquille gowa.log, jamais
+  dans le mirror). ensure_open logge csv open/header written.
+
+Build frames-timeline-1812 (Harbor unif-uwp-xl, gta/BLES02219, wgpu,
+strippée) md5 3bd75e20fa7dbc254872814295e9c7da, 67847315 o, import
+wgpu_native.dll. Copiée dans artifacts/xbox/. BUILD only, aucun run.
+Doc docs/perf/XBOX-FRAMES-PROBE.md 200 mots.
+---
+ docs/perf/XBOX-FRAMES-PROBE.md     | 67 +++++++++-------------
+ runtime/src/frametimeline.cpp      | 89 ++++++++++++++++++++++--------
+ runtime/src/platform/uwp_entry.cpp | 19 +++++--
+ runtime/src/session.cpp            |  6 ++
+ 4 files changed, 112 insertions(+), 69 deletions(-)
+
+diff --git a/docs/perf/XBOX-FRAMES-PROBE.md b/docs/perf/XBOX-FRAMES-PROBE.md
+index d9a1a75a..5307bae6 100644
+--- a/docs/perf/XBOX-FRAMES-PROBE.md
++++ b/docs/perf/XBOX-FRAMES-PROBE.md
+@@ -1,53 +1,40 @@
+ # XBOX-FRAMES-PROBE (BUILD only, aucun run)
+ 
+-Branche `perf/sessionframes` depuis `76ae9448` (=`c36ba73b`).
+-Artefact : `/root/Dev/ps3/artifacts/xbox/ps3base_uwp-frames-timeline-1641.dll`.
++Branche `perf/sessionframes` depuis `76ae9448`. Artefact :
++`/root/Dev/ps3/artifacts/xbox/ps3base_uwp-frames-timeline-1812.dll`
++(md5 `3bd75e20fa7dbc254872814295e9c7da`, 67 847 315 o).
+ 
+ ## Armement
+ 
+-Sentinelle `LocalState\sessionframes` (patron `probe_gpu`,
+-`uwp_entry.cpp:ps3base_uwp_main`) : `GOWA_SESSION=1`,
++Sentinelle `LocalState\sessionframes` : `GOWA_SESSION=1`,
+ `GOWA_SESSION_DIR=<writable>\session`, `GOWA_FRAMETIMELINE=1`,
+-`GOWA_SLOW_FRAME_MS=33` (vs 50 forcé), `GOWA_CRITPATH=0`, log
+-« sessionframes armed: frames.bin + slowframe>=33 ms ».
+-`session::begin()` (`session.cpp:27`) crée le dossier. Aucun
+-chunk/rendu/bindlayout touché ; sans sentinelle, une branche/hook.
++`GOWA_SLOW_FRAME_MS=0` (17:56 : 1 183 `slowframe`/56 s perturbaient
++la mesure ; `frames.bin` = source par image), `GOWA_CRITPATH=0`.
++Preuves : `sessionframes armed` (`session/ps3base.log`),
++`csv … header written` au premier hook. Dossier créé par
++`session::begin()`, re-créé avant `fopen` ; échec loggé.
+ 
+ ## Sorties (`<writable>\session\`)
+ 
+-- `frames.bin` (existant) : `GFRM1`, recs 80 o (`rsx_renderer.cpp:5766`) :
+-  t,gap,draw,tex,vertices,indices,bind,record,copy,complete,present,
+-  fence,gpu,draws,skipped,uploads,upload_kb,pipelines,copies.
+-  **Limite** (`frames_report.py` f650e649, `presenter.cpp:544,557`) :
+-  fence/gpu = Vulkan only, **toujours 0 en D3D12**. Inutilisables.
+-- `frametimeline.csv` (nouveau, `frametimeline.cpp`) : 1 ligne/image,
+-  `steady_clock` ns unique. Bruts : prod_first/last, put_first/last(+ns),
+-  draw_first/last, submit_begin/end, flip_req, present_done, flip_done,
+-  vb_before/after, packets, draws. Dérivés ms : production,
++- `frames.bin` : `GFRM1`, recs 80 o — t,gap,draw,tex,vertices,indices,
++  bind,record,copy,complete,present,fence,gpu,draws,skipped,uploads,
++  upload_kb,pipelines,copies. fence/gpu = **0 en D3D12**.
++- `frametimeline.csv` : 1 ligne/image, `steady_clock` ns unique.
++  En-tête et chaque ligne flushés (chaque flip), summary /600. Colonnes : frame,buffer,flip_seq,
++  prod_first/last_ns, put_first/last, draw_first/last_ns,
++  submit_begin/end_ns, flip_req_ns, present_done_ns, flip_done_ns,
++  vb_before/after_ns, packets, draws ; ms : production,
+   guest_put_span, draw, gap_draw_to_submit, submit_span, present_tail,
+-  gap_submit_to_flipreq, flip_wait, vblank_align, vblank_lag, gap.
+-  Attentes µs : `put_wait_us` (`idle_wait` `lv2/rsx.cpp:525`, `get==put`),
+-  `sema_wait_us` (`semaphore_wait:306`/`0x68`), `sync_wait_us`
+-  (`TextureDecodePool::sync` `rsx_renderer.cpp:1857`),
+-  `stageu_us` (`stageu_flush` `wgpu_backend.cpp:298`), `submit_us`
+-  (submit final `:5045`), `live_flush_us` (=0 en 76ae, réservé).
+-  `sum_segments_ms`=put+sema+sync+draw+flip_wait ; `residual_ms=gap−somme`.
+-- `frametimeline-summary.txt` : gaps <33,4 / 33,4–50 / ≥50 ms + p50…p99.
+-
+-## Threads / insertions
+-
+-FIFO unique : consommation+draw(t0/t2 `rsx_renderer.cpp:5556`)+submit+
+-flip demandé (`lv2/rsx.cpp:494/335` → `present:5657` →
+-`wgpu::present_frame:5002`). Vblank séparé (`:852`, `flip_done:177`).
+-Guest PPU séparé : `put` sans hook d'écriture = poll (borne sup.).
+-Pas de thread renderer distinct en UWP à ce commit ; submit = file CPU
+-`wgpuQueueSubmit`, aucun timestamp GPU.
++  gap_submit_to_flipreq, flip_wait, vblank_align, vblank_lag, gap ;
++  µs : put/sema/sync_wait, stageu, submit, live_flush.
++- `frametimeline-summary.txt` : buckets <33,4 / 33,4–50 / ≥50 ms + p50…p99.
++
++Overhead : 0 log/image, `slowframe` off ; sans sentinelle, 1 branche/hook.
+ 
+ ## Lecture / procédure
+ 
+-put↑=guest lent ; sema/sync↑=attente mot/décodage ; draw bas +
+-gap_draw_to_submit↑=trou CPU stageu/submit ; flip_wait≈align= vblank
+-(16,7 ms) ; residual≈0 sur spikes = trou couvert, sinon segment à nommer.
+-Session : déployer, sentinelle, jouer, récupérer
+-`session/{frames.bin,frametimeline.csv,summary}`+log, supprimer
+-sentinelle, redémarrer (=`c36ba73b`).
++put↑=guest lent ; sema/sync↑=attente/décodage ; gap_draw_to_submit↑
++=trou CPU ; flip_wait≈vblank (16,7 ms) ; residual≈0 = couvert.
++Déployer, sentinelle, jouer, récupérer `session/*`, retirer la
++sentinelle, redémarrer. Correctif 17:56 : drapeau paresseux (gelé
++au chargement DLL → CSV 0 o avant), flushé.
+diff --git a/runtime/src/frametimeline.cpp b/runtime/src/frametimeline.cpp
+index ae58f7bd..43771666 100644
+--- a/runtime/src/frametimeline.cpp
++++ b/runtime/src/frametimeline.cpp
+@@ -1,7 +1,9 @@
+ #include "runtime/frametimeline.h"
+ #include "runtime/session.h"
++#include "runtime/log.h"
+ 
+ #include <algorithm>
++#include <filesystem>
+ #include <atomic>
+ #include <chrono>
+ #include <cstdio>
+@@ -15,7 +17,12 @@
+  * sits in the packet loop. Emission happens on the FIFO thread, deferred
+  * until the tick after flip_done, which makes vb_after a real tick.
+  * Off (no sentinel): every entry point is one predictable branch on a
+- * static const bool, the same shape execute() already uses for its stats. */
++ * function-local static const bool, the same shape execute() already uses
++ * for its stats. The flag is read lazily on first use, NOT at load time:
++ * the namespace-scope initializer ran during DLL load, before the UWP
++ * sentinel could set GOWA_FRAMETIMELINE=1, so the probe stayed off for the
++ * whole 17:56 console session and left a 0-byte CSV. First use always
++ * happens after the sentinel (packet_consumed / flip_requested on FIFO). */
+ namespace frametimeline {
+ 
+ namespace {
+@@ -31,10 +38,17 @@ struct Row {
+     uint64_t packets = 0, draws = 0;
+ };
+ 
+-const bool g_env_on = [] {
+-    const char* e = std::getenv("GOWA_FRAMETIMELINE");
+-    return e && *e && e[0] != '0';
+-}();
++/* Lazy: a namespace-scope initializer would run at DLL load, before
++ * ps3base_uwp_main sets GOWA_FRAMETIMELINE from the sentinel, and freeze
++ * the probe off. A function-local static reads the variable only on the
++ * first hook call, which is after the sentinel has run. */
++bool env_on() {
++    static const bool on = [] {
++        const char* e = std::getenv("GOWA_FRAMETIMELINE");
++        return e && *e && e[0] != '0';
++    }();
++    return on;
++}
+ 
+ /* Cross-thread stamps (vblank thread writes, FIFO thread reads at emit). */
+ std::atomic<int64_t> g_vb_last{0};
+@@ -59,8 +73,22 @@ double ms_of(int64_t a, int64_t b) { return (a && b) ? double(b - a) * 1e-6 : 0.
+ void ensure_open() {
+     if (g_out || g_open_tried) return;
+     g_open_tried = true;
++    /* session::begin() has already create_directories(GOWA_SESSION_DIR), but
++     * re-assert it: if the folder vanished (or begin() raced), fopen would
++     * fail silently and the whole session would be unmeasured. */
++    {
++        std::error_code ec;
++        std::filesystem::create_directories(session::dir(), ec);
++        if (ec) {
++            LOG_WARN("frametimeline", "cannot create session dir %s", session::dir().c_str());
++            return;
++        }
++    }
+     g_out = session::open("frametimeline.csv");
+-    if (!g_out) return;
++    if (!g_out) {
++        LOG_WARN("frametimeline", "cannot open %s/frametimeline.csv", session::dir().c_str());
++        return;
++    }
+     std::fprintf(g_out,
+         "frame,buffer,flip_seq,prod_first_ns,prod_last_ns,put_first,put_last,"
+         "put_first_ns,put_last_ns,draw_first_ns,draw_last_ns,"
+@@ -70,6 +98,10 @@ void ensure_open() {
+         "gap_submit_to_flipreq_ms,flip_wait_ms,vblank_align_ms,vblank_lag_ms,gap_ms,"
+         "put_wait_us,sema_wait_us,sync_wait_us,stageu_us,submit_us,live_flush_us,"
+         "sum_segments_ms,residual_ms\n");
++    /* The header must reach disk immediately: with the old code it sat in the
++     * stdio buffer and the CSV was 0 bytes when the app was stopped. */
++    std::fflush(g_out);
++    LOG_INFO("frametimeline", "csv %s/frametimeline.csv open, header written", session::dir().c_str());
+ }
+ 
+ int64_t pct(std::vector<int64_t>& sorted, double p) {
+@@ -101,6 +133,7 @@ void write_summary() {
+                  double(pct(s, 0.50)) * 1e-6, double(pct(s, 0.90)) * 1e-6,
+                  double(pct(s, 0.95)) * 1e-6, double(pct(s, 0.99)) * 1e-6,
+                  s.empty() ? 0.0 : double(s.back()) * 1e-6);
++    std::fflush(f);
+     std::fclose(f);
+ }
+ 
+@@ -138,7 +171,12 @@ void emit_pending(int64_t vb_after) {
+         segments_ms, gap_ms - segments_ms);
+     if (fd) g_prev_fd_ns = fd;
+     g_has_pending = false;
+-    if (g_frame_no % 120 == 0) std::fflush(g_out);
++    /* Flush at least every 60 rows, and in fact every emitted row: the
++     * console app is usually stopped from the portal, never exits cleanly,
++     * so anything left in the stdio buffer is lost. A row is ~250 bytes;
++     * one fflush per flip is cheaper than losing the session, and it
++     * satisfies "at least every 60 images (and at each flip)". */
++    std::fflush(g_out);
+     if (g_frame_no % 600 == 0) write_summary();
+ }
+ 
+@@ -154,8 +192,8 @@ int64_t read_pending() {
+ 
+ }  // namespace
+ 
+-bool enabled() { return g_env_on && session::active(); }
+-bool armed() { return g_env_on; } /* before session::begin() runs; see header */
++bool enabled() { return env_on() && session::active(); }
++bool armed() { return env_on(); } /* before session::begin() runs; see header */
+ 
+ int64_t now_ns() {
+     return std::chrono::duration_cast<std::chrono::nanoseconds>(
+@@ -164,7 +202,7 @@ int64_t now_ns() {
+ }
+ 
+ void packet_consumed(uint32_t put) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     ensure_open();
+     read_pending();
+     const int64_t now = now_ns();
+@@ -175,7 +213,7 @@ void packet_consumed(uint32_t put) {
+ }
+ 
+ void fifo_starved() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     if (!g_idle_since) g_idle_since = now_ns();
+     /* A starved FIFO may sit across the flip boundary: close the pending
+      * row here too, not only in packet_consumed. */
+@@ -183,7 +221,7 @@ void fifo_starved() {
+ }
+ 
+ void draw_begin() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     const int64_t now = now_ns();
+     if (!g_cur.draw_first) g_cur.draw_first = now;
+     g_cur.draw_last = now;
+@@ -191,22 +229,22 @@ void draw_begin() {
+ }
+ 
+ void draw_end() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_cur.draw_last = now_ns();
+ }
+ 
+ void add_sema_wait_us(int64_t us) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_cur.sema_wait_us += us;
+ }
+ 
+ void add_sync_wait_us(int64_t us) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_cur.sync_wait_us += us;
+ }
+ 
+ void add_stageu_us(int64_t us) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     /* stageu_flush runs inside present_frame (after flip_req is latched in
+      * the pending row) and, in the chunk path, mid-frame. Attribute to the
+      * pending row after the flip request, else the current one. */
+@@ -215,13 +253,13 @@ void add_stageu_us(int64_t us) {
+ }
+ 
+ void add_live_flush_us(int64_t us) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     if (g_has_pending) g_pending.live_flush_us += us;
+     else g_cur.live_flush_us += us;
+ }
+ 
+ void flip_requested(uint32_t buffer) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     ensure_open();
+     read_pending();
+     g_pending = g_cur;
+@@ -234,31 +272,36 @@ void flip_requested(uint32_t buffer) {
+ }
+ 
+ void submit_begin() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_pending.submit_begin = now_ns();
+ }
+ 
+ void submit_end(int64_t us) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_pending.submit_end = now_ns();
+     g_pending.submit_us += us;
+ }
+ 
+ void present_done() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_pending.present_done = now_ns();
+ }
+ 
+ void flip_done(uint32_t /*buffer*/) {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_fd_vb_before.store(g_vb_last.load(std::memory_order_relaxed), std::memory_order_relaxed);
+     g_fd_vb_seq.store(g_vb_seq.load(std::memory_order_relaxed), std::memory_order_relaxed);
+     g_fd_ns.store(now_ns(), std::memory_order_release);
+     g_fd_seq.fetch_add(1, std::memory_order_release);
++    /* No summary here: flip_done runs on the vblank thread while emit_pending
++     * owns g_gaps on the FIFO thread, so writing the histogram from here
++     * would race the vector. The pending row still closes without new
++     * packets: fifo_starved() (FIFO loop, get==put) calls read_pending() on
++     * every idle spin, and emit_pending flushes + summarizes periodically. */
+ }
+ 
+ void vblank_tick() {
+-    if (!g_env_on) return;
++    if (!env_on()) return;
+     g_vb_last.store(now_ns(), std::memory_order_release);
+     g_vb_seq.fetch_add(1, std::memory_order_release);
+ }
+diff --git a/runtime/src/platform/uwp_entry.cpp b/runtime/src/platform/uwp_entry.cpp
+index 54adcdfd..14e9f5b7 100644
+--- a/runtime/src/platform/uwp_entry.cpp
++++ b/runtime/src/platform/uwp_entry.cpp
+@@ -486,9 +486,12 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+     }
+     /* Per-image session probe, same sentinel mechanism: LocalState\sessionframes
+      * arms session::begin() (frames.bin GFRM1 + frametimeline.csv, one
+-     * steady_clock), drops the slow-frame threshold to 33 ms, and forces
+-     * critpath OFF (its cost would perturb the gaps it measures). Measurement
+-     * only: nothing here touches the render, the chunk size or any binding. */
++     * steady_clock), sets the slow-frame threshold to 0 (measured on the
++     * 17:56 console session: 1183 slowframe lines in 56 s perturbing the very
++     * gaps being measured; frames.bin remains the per-image source), and
++     * forces critpath OFF (its cost would perturb the gaps it measures).
++     * Measurement only: nothing here touches the render, the chunk size or
++     * any binding. */
+     if (writable_dir) {
+         wchar_t sf[1024];
+         swprintf(sf, 1024, L"%ls\\sessionframes", writable_dir);
+@@ -509,11 +512,15 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+             }
+             SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
+             _putenv_s("GOWA_FRAMETIMELINE", "1");
+-            SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"33");
+-            _putenv_s("GOWA_SLOW_FRAME_MS", "33");
++            SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");
++            _putenv_s("GOWA_SLOW_FRAME_MS", "0");
+             SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
+             _putenv_s("GOWA_CRITPATH", "0");
+-            say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + slowframe>=33 ms");
++            /* say() goes to the shell logger (gowa.log), not to the session
++             * mirror (session/ps3base.log, which only receives LOG_* after
++             * session::begin() calls logging::mirror_to). The session log
++             * therefore carries its own armed line from session::begin(). */
++            say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+         }
+     }
+     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
+diff --git a/runtime/src/session.cpp b/runtime/src/session.cpp
+index 6801770f..612c949e 100644
+--- a/runtime/src/session.cpp
++++ b/runtime/src/session.cpp
+@@ -54,6 +54,12 @@ bool begin() {
+     set_default("GOWA_HITCH_DUMP_MS", "150");
+     logging::mirror_to((g_dir + "/ps3base.log").c_str());
+     LOG_INFO("session", "recording to %s", std::filesystem::absolute(g_dir, ec).string().c_str());
++    /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
++     * this mirror, so the armed line the operator greps for must be emitted
++     * here, after mirror_to(), where it lands in the session log. */
++    if (const char* ft = std::getenv("GOWA_FRAMETIMELINE"))
++        if (*ft && ft[0] != '0')
++            LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+     return true;
+ }
+ 
+-- 
+2.43.0
+
+
+From 6f405d1bfd042204a65cc50af62b7daf7b8791b2 Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sat, 12 Dec 2026 22:52:26 +0100
+Subject: [PATCH 3/7] perf(frames): summary 5 buckets demi-ouverts per-flip +
+ legacy derive (VARIANT-FRAMES-HIST)
+
+---
+ runtime/src/frametimeline.cpp | 32 ++++++++++++++++++++++++++------
+ 1 file changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/runtime/src/frametimeline.cpp b/runtime/src/frametimeline.cpp
+index 43771666..f4a45a61 100644
+--- a/runtime/src/frametimeline.cpp
++++ b/runtime/src/frametimeline.cpp
+@@ -123,12 +123,32 @@ void write_summary() {
+         for (int64_t g : s) if (g >= lo_ns && g < hi_ns) ++c;
+         return c;
+     };
+-    const int64_t t33 = 33400000, t50 = 50000000;
+-    std::fprintf(f, "frames=%llu gap<33.4ms=%llu (%.1f%%) 33.4-50ms=%llu (%.1f%%) >=50ms=%llu (%.1f%%)\n",
+-                 (unsigned long long)s.size(),
+-                 (unsigned long long)frac(0, t33), n ? 100.0 * double(frac(0, t33)) / n : 0.0,
+-                 (unsigned long long)frac(t33, t50), n ? 100.0 * double(frac(t33, t50)) / n : 0.0,
+-                 (unsigned long long)frac(t50, INT64_MAX / 2), n ? 100.0 * double(frac(t50, INT64_MAX / 2)) / n : 0.0);
++    /* Five buckets on the flip-to-flip gap (one entry per emitted frame,
++     * first frame excluded by gap_ns>0 in emit_pending): boundaries are
++     * half-open [lo,hi), the top bucket catches everything >= 66.7 ms, so
++     * sum(buckets) == frames == s.size() by construction and max below is
++     * coherent with the top bucket (max >= 66.7 iff top bucket > 0).
++     * The old 3-bucket form hid the 50-66.7 vs >=66.7 split and, on the
++     * script side, was fed by 1-per-60-flips log averages (see
++     * VARIANT-FRAMES-HIST) -- the per-frame gaps here are the source. */
++    const int64_t t167 = 16700000, t33 = 33400000, t50 = 50000000, t667 = 66700000;
++    const uint64_t b0 = frac(0, t167), b1 = frac(t167, t33), b2 = frac(t33, t50);
++    const uint64_t b3 = frac(t50, t667), b4 = frac(t667, INT64_MAX / 2);
++    auto pct_of = [&](uint64_t c) { return n ? 100.0 * double(c) / n : 0.0; };
++    std::fprintf(f,
++        "frames=%llu hist_lt16_7=%llu (%.1f%%) hist_16_7_33_4=%llu (%.1f%%) "
++        "hist_33_4_50=%llu (%.1f%%) hist_50_66_7=%llu (%.1f%%) hist_ge66_7=%llu (%.1f%%) "
++        "hist_total=%llu\n",
++        (unsigned long long)s.size(),
++        (unsigned long long)b0, pct_of(b0), (unsigned long long)b1, pct_of(b1),
++        (unsigned long long)b2, pct_of(b2), (unsigned long long)b3, pct_of(b3),
++        (unsigned long long)b4, pct_of(b4), (unsigned long long)s.size());
++    /* Legacy 3-bucket view, derived from the same gaps (lt33 = b0+b1,
++     * ge50 = b3+b4) so old readers keep exact numbers. */
++    std::fprintf(f, "gap<33.4ms=%llu (%.1f%%) 33.4-50ms=%llu (%.1f%%) >=50ms=%llu (%.1f%%)\n",
++                 (unsigned long long)(b0 + b1), pct_of(b0 + b1),
++                 (unsigned long long)b2, pct_of(b2),
++                 (unsigned long long)(b3 + b4), pct_of(b3 + b4));
+     std::fprintf(f, "gap_ms p50=%.3f p90=%.3f p95=%.3f p99=%.3f max=%.3f\n",
+                  double(pct(s, 0.50)) * 1e-6, double(pct(s, 0.90)) * 1e-6,
+                  double(pct(s, 0.95)) * 1e-6, double(pct(s, 0.99)) * 1e-6,
+-- 
+2.43.0
+
+
+From 4893cf9632f0a9f16de83015ad44ea0060047aad Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sat, 12 Dec 2026 23:51:35 +0100
+Subject: [PATCH 4/7] =?UTF-8?q?perf(frames):=20armement=20explicite=20?=
+ =?UTF-8?q?=E2=80=94=20constante=20partagee=20GOWA=5FFRAMES=5FHIST=20+=20a?=
+ =?UTF-8?q?lias,=20sentinelle=20seule=20suffit=20(mesure=20seule)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ runtime/include/runtime/frametimeline.h | 29 ++++++++++++++++++-------
+ runtime/src/frametimeline.cpp           |  7 +++++-
+ runtime/src/platform/uwp_entry.cpp      |  7 ++++++
+ runtime/src/session.cpp                 |  3 ++-
+ 4 files changed, 36 insertions(+), 10 deletions(-)
+
+diff --git a/runtime/include/runtime/frametimeline.h b/runtime/include/runtime/frametimeline.h
+index c44d72b5..7e105b8d 100644
+--- a/runtime/include/runtime/frametimeline.h
++++ b/runtime/include/runtime/frametimeline.h
+@@ -2,19 +2,32 @@
+ 
+ #include <cstdint>
+ 
++/* Arming variable names — ONE definition site for the probe (header
++ * constants, no .cpp): the canonical name is GOWA_FRAMES_HIST, the
++ * historical alias GOWA_FRAMETIMELINE is accepted identically. The
++ * session scripts pre-check the binary for the canonical string
++ * (xbox-fair-ab-session.sh --probe frames-hist refuses a DLL without it),
++ * so both literals must stay present in every probe build. Arming is by
++ * the LocalState\sessionframes sentinel ALONE (uwp_entry.cpp sets both
++ * variables + GOWA_SESSION_DIR); no env.txt is ever read by this runtime,
++ * so the sentinel suffices and neither variable needs an external setter. */
++inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
++inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
++
+ /* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
+  * the four FIFO-silence wait accumulators, armed only by the
+- * LocalState\sessionframes sentinel (uwp_entry.cpp sets GOWA_FRAMETIMELINE=1
+- * and a session dir). One clock for every stamp: steady_clock ns. Segments
+- * are summed per image and printed next to the flip-to-flip gap, so the
+- * residual proves (or refutes) that the measured waits cover the gap.
+- * Measurement only: no hook changes what is rendered, queued or waited on.
+- * While unarmed every entry point is one predictable branch on a static
+- * const bool -- the same shape execute() already uses for its stats. */
++ * LocalState\sessionframes sentinel (uwp_entry.cpp sets the arming
++ * variables above and a session dir). One clock for every stamp:
++ * steady_clock ns. Segments are summed per image and printed next to the
++ * flip-to-flip gap, so the residual proves (or refutes) that the measured
++ * waits cover the gap. Measurement only: no hook changes what is
++ * rendered, queued or waited on. While unarmed every entry point is one
++ * predictable branch on a static const bool -- the same shape execute()
++ * already uses for its stats. */
+ namespace frametimeline {
+ 
+ bool enabled(); /* armed AND session began */
+-bool armed();   /* GOWA_FRAMETIMELINE only; true before session::begin() */
++bool armed();   /* arming env only; true before session::begin() */
+ int64_t now_ns();
+ 
+ /* FIFO thread: one packet about to be dispatched, put = the guest value the
+diff --git a/runtime/src/frametimeline.cpp b/runtime/src/frametimeline.cpp
+index f4a45a61..9c46ee1f 100644
+--- a/runtime/src/frametimeline.cpp
++++ b/runtime/src/frametimeline.cpp
+@@ -44,7 +44,12 @@ struct Row {
+  * first hook call, which is after the sentinel has run. */
+ bool env_on() {
+     static const bool on = [] {
+-        const char* e = std::getenv("GOWA_FRAMETIMELINE");
++        /* Canonical GOWA_FRAMES_HIST first, historical GOWA_FRAMETIMELINE
++         * alias identical. Both names come from frametimeline.h constants
++         * (single definition site); the canonical literal stays in the
++         * binary so the session scripts' pre-check accepts the DLL. */
++        const char* e = std::getenv(kEnvHist);
++        if (!e || !*e || e[0] == '0') e = std::getenv(kEnvHistAlt);
+         return e && *e && e[0] != '0';
+     }();
+     return on;
+diff --git a/runtime/src/platform/uwp_entry.cpp b/runtime/src/platform/uwp_entry.cpp
+index 14e9f5b7..e7cc38bc 100644
+--- a/runtime/src/platform/uwp_entry.cpp
++++ b/runtime/src/platform/uwp_entry.cpp
+@@ -510,6 +510,13 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
+                 SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
+                 _putenv_s("GOWA_SESSION_DIR", narrow);
+             }
++            /* Canonical GOWA_FRAMES_HIST + historical GOWA_FRAMETIMELINE,
++             * both from frametimeline.h constants (wide forms kept literal:
++             * the binary must carry the canonical name in UTF-16LE too, for
++             * the session scripts' pre-check). Sentinel alone arms: this
++             * runtime never reads env.txt, so no external setter is needed. */
++            SetEnvironmentVariableW(L"GOWA_FRAMES_HIST", L"1");
++            _putenv_s("GOWA_FRAMES_HIST", "1");
+             SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
+             _putenv_s("GOWA_FRAMETIMELINE", "1");
+             SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");
+diff --git a/runtime/src/session.cpp b/runtime/src/session.cpp
+index 612c949e..18619eb1 100644
+--- a/runtime/src/session.cpp
++++ b/runtime/src/session.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/session.h"
++#include "runtime/frametimeline.h"
+ #include "runtime/log.h"
+ 
+ #include <chrono>
+@@ -57,7 +58,7 @@ bool begin() {
+     /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
+      * this mirror, so the armed line the operator greps for must be emitted
+      * here, after mirror_to(), where it lands in the session log. */
+-    if (const char* ft = std::getenv("GOWA_FRAMETIMELINE"))
++    if (const char* ft = std::getenv(frametimeline::kEnvHist))
+         if (*ft && ft[0] != '0')
+             LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+     return true;
+-- 
+2.43.0
+
+
+From a0615e789b38f0817754927373bbad0ed8d82c8b Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sun, 13 Dec 2026 00:14:39 +0100
+Subject: [PATCH 5/7] fix(frames): ::frametimeline dans session.cpp (namespace
+ session masque le nom)
+
+---
+ runtime/src/session.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/runtime/src/session.cpp b/runtime/src/session.cpp
+index 18619eb1..c3bced20 100644
+--- a/runtime/src/session.cpp
++++ b/runtime/src/session.cpp
+@@ -58,7 +58,7 @@ bool begin() {
+     /* The shell logger (say() in uwp_entry.cpp) writes to gowa.log, never to
+      * this mirror, so the armed line the operator greps for must be emitted
+      * here, after mirror_to(), where it lands in the session log. */
+-    if (const char* ft = std::getenv(frametimeline::kEnvHist))
++    if (const char* ft = std::getenv(::frametimeline::kEnvHist))
+         if (*ft && ft[0] != '0')
+             LOG_INFO("session", "sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+     return true;
+-- 
+2.43.0
+
+
+From 26b5b47b1ad0111bdd8f26728610b0106df7bfdc Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sun, 13 Dec 2026 00:32:14 +0100
+Subject: [PATCH 6/7] fix(frames): constantes d armement dans namespace
+ frametimeline (header)
+
+---
+ runtime/include/runtime/frametimeline.h | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/runtime/include/runtime/frametimeline.h b/runtime/include/runtime/frametimeline.h
+index 7e105b8d..041e9806 100644
+--- a/runtime/include/runtime/frametimeline.h
++++ b/runtime/include/runtime/frametimeline.h
+@@ -11,9 +11,6 @@
+  * the LocalState\sessionframes sentinel ALONE (uwp_entry.cpp sets both
+  * variables + GOWA_SESSION_DIR); no env.txt is ever read by this runtime,
+  * so the sentinel suffices and neither variable needs an external setter. */
+-inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
+-inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
+-
+ /* Per-image timeline (production -> draw -> submit -> flip -> vblank) plus
+  * the four FIFO-silence wait accumulators, armed only by the
+  * LocalState\sessionframes sentinel (uwp_entry.cpp sets the arming
+@@ -26,6 +23,10 @@ inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
+  * already uses for its stats. */
+ namespace frametimeline {
+ 
++/* Arming variable names (single definition site, see header note). */
++inline constexpr const char* kEnvHist    = "GOWA_FRAMES_HIST";
++inline constexpr const char* kEnvHistAlt = "GOWA_FRAMETIMELINE";
++
+ bool enabled(); /* armed AND session began */
+ bool armed();   /* arming env only; true before session::begin() */
+ int64_t now_ns();
+-- 
+2.43.0
+
+
+From 5cca971aa97dfb13373144664edff6c5067273a1 Mon Sep 17 00:00:00 2001
+From: finishgate <finishgate@local>
+Date: Sun, 13 Dec 2026 00:32:18 +0100
+Subject: [PATCH 7/7] =?UTF-8?q?perf(frames):=20patch=20portable=20?=
+ =?UTF-8?q?=E2=80=94=20timer=20sema=20gate?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ runtime/src/lv2/rsx.cpp | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/runtime/src/lv2/rsx.cpp b/runtime/src/lv2/rsx.cpp
+index 150db74a..00e0c34b 100644
+--- a/runtime/src/lv2/rsx.cpp
++++ b/runtime/src/lv2/rsx.cpp
+@@ -311,17 +311,18 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
+  * even when it is ~0, so the distribution is real. Cost when unarmed: one
+  * branch at entry and exit. */
+ struct SemaWaitTimer {
+-    std::chrono::steady_clock::time_point t0;
++    bool on = frametimeline::armed();
++    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+     ~SemaWaitTimer() {
+-        frametimeline::add_sema_wait_us(
+-            std::chrono::duration_cast<std::chrono::microseconds>(
+-                std::chrono::steady_clock::now() - t0).count());
++        if (on)
++            frametimeline::add_sema_wait_us(
++                std::chrono::duration_cast<std::chrono::microseconds>(
++                    std::chrono::steady_clock::now() - t0).count());
+     }
+ };
+ 
+ void semaphore_wait(uint32_t addr, uint32_t value) {
+     SemaWaitTimer _ft;
+-    _ft.t0 = std::chrono::steady_clock::now();
+     static const uint64_t tdr_us = std::getenv("GOWA_TDR_US") ? std::strtoull(std::getenv("GOWA_TDR_US"), nullptr, 10) : 1000000;
+     g_rsx.waiting_addr = addr;
+     g_rsx.waiting_value = value;
+-- 
+2.43.0
+
