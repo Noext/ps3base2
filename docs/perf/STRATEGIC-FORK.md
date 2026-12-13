@@ -1,21 +1,24 @@
-# STRATEGIC-FORK — bifurcation : ≥3 vb 56 % → ≤5 % ou ≈0
+# STRATEGIC-FORK — bundles fermés, coût dans le mirror
 
-## Le fait (`VB-SAVING-SIM@10ab3adc`)
+## Faits nouveaux
 
-Ramener ≥3 vb de 56 % à ≤5 % exige **9–16 ms/image** ; à ≈0 : **35–50 ms**. Leviers `record` connus — `unifone` 2,4, `ringmap` 1,5–2,5, `texmemo2` 1,2, `bindmemo` 0,4, `vslots2` 1,5 — total : **5,5–7 ms**, aucun mesuré en session. Manquent **2–10 ms** pour ≤5 %, **30–44 ms** pour l'objectif.
+- **Bundles fermés** (`BUNDLES-FEASIBILITY@396052b9`) : un bundle fige les offsets ring ; GTA en alloue de frais à chaque draw → réemploi ≈0. Les 13–17 ms d'encodage ne sont pas des appels FFI (borne mesurée ≤0,44 ms/image) mais des copies et de la préparation CPU.
+- **`unifone` nul** (`UNIFONE-NULL@37c879f4`) : exercé en scène (1 réserve contiguë/draw, 0 directe), Δ draw = −0,027 ms, IC ∋ 0 → borne de 2,4 ms surestimée, levier abandonné.
+- **`drawprof2`** : le « mirror » coûte **15–20 µs/draw** (était 8 µs), soit **~17 ms/image**. C'est là, pas dans les uniforms ni les bundles. Analyse `MIRROR-COST` en cours.
 
-## Ce qu'on sait déjà
+## Manques recalculés
 
-Trame invitée-bornée. `draw` : 24,6 ms, dont `record` 17,7 ms et encodage 13–17 ms. Attente disculpée (grille exacte, `nopace` pire). Uploads et compilation de pipelines : secondaires.
+Besoin inchangé (`VB-SAVING-SIM@10ab3adc`) : 9–16 ms pour ≥3 vb ≤5 %, 35–50 ms vers ≈0. Reste de (a) après retrait d'`unifone` : 3,1–4,6 ms nominaux (`ringmap`, `texmemo2`, `bindmemo`, `vslots2`), **non prouvés** — `unifone` impose de re-mesurer chaque borne une par une. Manque résiduel : 4,4–12,9 ms (≤5 %) ; 30,4–46,9 ms (≈0), davantage si la re-mesure baisse encore les bornes.
 
-## Les trois issues
+## Options
 
-- **(a)** Cumuler les leviers, viser ≥3 vb ≤5 % sans jamais zéro : utile, pas l'objectif.
-- **(b)** Attaquer l'encodage (bundles ou équivalent) : faisabilité en cours d'analyse.
-- **(c)** Revoir la cible avec Maxime : non reformuler, mais acter que 30 fps sans spike exige un changement de voie technique lourd.
+- **(a) Micro-leviers** : re-mesure individuelle puis cumul de ce qui survit ; jalon ≤5 % au mieux, jamais ≈0 seul.
+- **(b′) Mirror / CPU par draw** : décomposer puis attaquer les ~17 ms du mirror ; seul poste de taille comparable au besoin (≈0). Verdict de `MIRROR-COST` d'abord.
+- **(c) Retrait de draws** sous accord visuel (culling/LOD/fréquence, `PRODUCT-DECISION`) : arithmétiquement capable, coût visuel à faire valider.
+- **(d) Objectif révisé** : ex. 0 image ≥50 ms sans 100 % ≤33,4 ms.
 
 ## Recommandation
 
-**(b) en principal, (a) en jalon.** (a) : 5 sessions BA de 8 min (A contemporaine ; rebuilds hist pour 4 leviers sans sonde), risque faible, gain borné. (b) : analyse (0 session) puis prototype console — sessions nombreuses, risque élevé, faisabilité non prouvée ; seul poste assez gros pour attaquer les 30–44 ms manquants, et son verdict décidera si (c) s'impose.
+**(b′) en principal, (a) en re-mesures une par une, (c)/(d) après verdict `MIRROR-COST`.** Ne plus cumuler de bornes non re-mesurées.
 
-**Au superviseur : autorises-tu (b) en voie principale vers ≥3 vb ≈ 0, avec (a) limité au jalon ≤5 % ? Oui / Non.**
+**Au superviseur : autorises-tu (b′) — mirror — comme voie principale vers ≥3 vb ≈ 0, (a) limité aux re-mesures, (c)/(d) en réserve ? Oui / Non.**
