@@ -96,6 +96,52 @@ std::atomic<uint64_t> c_wbuf{0}, c_wtex{0}, c_bgcrea{0}, c_texcrea{0}, c_viewcre
  * restent inchanges. Pose (PS3BASE_CALL_COUNTERS), comportement
  * identique a avant. La ligne appels/trame reste definie (zeros). */
 static const bool call_counters_on = std::getenv("PS3BASE_CALL_COUNTERS") != nullptr;
+/* perf/finishgate-nth (variante bornee du rejeté finishgate) : le cycle
+ * de chunk historique (stageu_flush + end_pass + Finish + Submit +
+ * fence, tous les PS3BASE_WGPU_CHUNK_DRAWS draws) n'emet que TOUS LES
+ * PS3BASE_FINISH_EVERY chunks — les autres frontieres de chunk ne font
+ * que noter la frontiere et l'encodeur traverse (meme encodeur, draws
+ * suivants dedans). Le Finish de trame (present_frame) emet TOUJOURS
+ * (invariant de fin de trame) et reinitialise le compteur de chunks en
+ * cours de trame : la liste de commandes ne grandit donc que d'au plus
+ * (E-1) chunks par trame. PS3BASE_FINISH_EVERY=1 (defaut, absent ou
+ * invalide) = historique EXACT (chaque frontiere de chunk emet).
+ * E>=2 reproduit le risque du rejete (+4,06 ms/img, spikes +81 %) borne
+ * a E chunks ; le balayage 1 -> 2 -> 4 -> 8 sur UNE DLL trouve le
+ * compromis sans rebuild (valeur lue paresseusement au 1er draw, comme
+ * ledger_probe_on : l'environnement UWP peut etre pose apres le
+ * chargement de la DLL).
+ * Jeton de ring : quand une frontiere de chunk est sautee, un ring
+ * retire (wrap intra-trame ou release_frame_buffers) peut ne pas avoir
+ * de numero de soumission (ring_cur_submit==0) alors qu'il est encore
+ * lu par l'encodeur ouvert. Comme le correctif du rejeté (69491d4d), il
+ * recoit le jeton ~0ull (jamais repris), releve au submit suivant par
+ * ring_note_submit ; ring_take_pooled ne reprend que les numeros reels
+ * 1..done. Pose uniquement si E>1 — a E=1, ring_cur_submit!=0 toujours
+ * apres le premier submit, jeton inchange (historique exact).
+ * Compteurs : "finishgate-nth: chunks=N fin=K every=E queue_proxy=Q
+ * inflight=I" par fenetre de 60 frames (present_frame), ou
+ * queue_proxy = submits sans fence termine (pression de file). */
+static uint64_t fgn_every() {
+    static const uint64_t e = [] {
+        const char* v = std::getenv("PS3BASE_FINISH_EVERY");
+        if (!v || !*v) return 1ull;
+        char* end = nullptr;
+        const unsigned long long n = std::strtoull(v, &end, 0);
+        return (end && *end == '\0' && n >= 1 && n <= 1024) ? uint64_t(n) : 1ull;
+    }();
+    return e;
+}
+/* Chunks de la trame courante : compte chaque frontiere de chunk de la
+ * trame, reinitialise a chaque present_frame (frontiere de trame
+ * toujours emettante). Teste modulo fgn_every(). */
+static uint64_t fgn_chunk_in_frame = 0;
+/* Compteurs par fenetre (publies toutes les 60 frames depuis
+ * present_frame, meme thread que les draws : acces non atomique).
+ * fgn_win_inflight_max = pic de submits en vol de la fenetre, releve a
+ * chaque ring_note_submit (cf. plus bas, apres Device g). */
+static uint64_t fgn_win_chunks = 0, fgn_win_fin = 0, fgn_win_frames = 0;
+static uint64_t fgn_win_inflight_max = 0;
 /* Machinery for a REFUTED experiment, kept empty in the reference path.
  * Measured in 0.8.15.0: reusing one bind group per texture/sampler set with
  * DYNAMIC uniform offsets raised SetBindGroup from 0.52 ms to 10.1 ms per draw on
@@ -280,6 +326,31 @@ struct Device {
 };
 
 Device g;
+
+/* perf/finishgate-nth: pression de la file = submits sans fence termine.
+ * submits_issued (compteur de ring_note_submit, +1 par Submit reel de
+ * chunk/trame) moins submits_done (callbacks WorkDone completes) : la
+ * partie "submits en vol" lisible sans sonde driver. Les submits capture
+ * (compteur distinct) ne sont pas comptes ici — proxy, pas le compte
+ * driver exact. Defini apres Device g (submits_issued y est declare). */
+inline uint64_t fgn_queue_inflight() {
+    const uint64_t issued = g.submits_issued;
+    const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
+    return issued > done ? issued - done : 0;
+}
+/* perf/finishgate-nth: publication par fenetre de 60 frames (frontiere
+ * de trame). queue_proxy = inflight au moment de la publication ;
+ * inflight_max = pic de la fenetre (releve a chaque ring_note_submit). */
+inline void fgn_report_window() {
+    const uint64_t q = fgn_queue_inflight();
+    if ((fgn_win_frames % 60) == 0) {
+        std::fprintf(stderr, "finishgate-nth: chunks=%llu fin=%llu every=%llu queue_proxy=%llu inflight_max=%llu\n",
+                     (unsigned long long)fgn_win_chunks, (unsigned long long)fgn_win_fin,
+                     (unsigned long long)fgn_every(), (unsigned long long)q,
+                     (unsigned long long)fgn_win_inflight_max);
+        fgn_win_chunks = 0; fgn_win_fin = 0; fgn_win_inflight_max = 0;
+    }
+}
 
 /* 0.8.153.0 TAMPON UNIFORMS PAR TRAME: les blocs reserves sont copies
  * dans un tampon CPU contigu (offsets relatifs a la base du premier
@@ -535,16 +606,47 @@ WGPUBuffer ring_take_pooled() {
                       g.ring_pool.end());
     for (size_t i = 0; i < g.ring_pool.size(); i++) {
         Device::RingSlot& slot = g.ring_pool[i];
-        if (slot.last_submit && slot.last_submit > done) continue;
+        /* perf/finishgate-nth (correctif 69491d4d) : un jeton 0 (ring
+         * retire sous encodeur ouvert, jamais soumis) ou ~0ull (en
+         * attente de submit) n'est JAMAIS termine — le traiter comme
+         * recyclable recyclait un ring encore lu par l'enregistreur.
+         * Seuls les numeros reels 1..done sont repris. A E=1 aucun
+         * jeton 0/~0ull n'est pose (voir fgn_ring_token) : pour un slot
+         * reel le test est identique a l'historique (last_submit!=0
+         * toujours) ; un slot 0 eventuel n'est plus recycle — ecart
+         * borne a la creation d'un ring neuf (correctif de surete,
+         * aucun effet de rendu). */
+        if (!slot.last_submit || slot.last_submit > done) continue;
         WGPUBuffer b = slot.buf;
         g.ring_pool.erase(g.ring_pool.begin() + i);
         return b;
     }
     return nullptr;
 }
+/* perf/finishgate-nth: jeton de ring retire sous encodeur ouvert.
+ * ring_cur_submit==0 = aucun submit n'a encore lu ce ring dans cette
+ * trame (frontiere de chunk sautee) : en mode borne (E>1) le ring recoit
+ * ~0ull (jamais repris), releve au submit suivant ci-dessous. A E=1 le
+ * jeton est le numero reel (historique exact : apres le 1er submit de
+ * chunk ring_cur_submit!=0 toujours ; avant, aucun ring n'est retire). */
+inline uint64_t fgn_ring_token() {
+    return (fgn_every() > 1 && g.ring_cur_submit == 0) ? ~0ull : g.ring_cur_submit;
+}
+
 /* 0.8.117.0: pose le fence de la soumission qui vient de lire g.ring. */
 void ring_note_submit() {
     g.ring_cur_submit = ++g.submits_issued;
+    /* perf/finishgate-nth: releve les rings en attente (~0ull) vers ce
+     * numero — ils deviennent reprisables via le pool apres completion
+     * de fence. No-op a E=1 (aucun jeton ~0ull pose). Releve aussi le
+     * pic de submits en vol de la fenetre courante (queue_proxy). */
+    if (fgn_every() > 1) {
+        for (auto& sl : g.ring_pool) if (sl.last_submit == ~0ull) sl.last_submit = g.ring_cur_submit;
+    }
+    {
+        const uint64_t q = fgn_queue_inflight();
+        if (q > fgn_win_inflight_max) fgn_win_inflight_max = q;
+    }
     WGPUQueueWorkDoneCallbackInfo wi = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
     wi.mode = WGPUCallbackMode_AllowProcessEvents;
     wi.callback = ring_submit_done_cb;
@@ -597,7 +699,7 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * vue reste valide: ne pas vider. Vidage seulement pour un buffer
          * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        if (g.ring) { g.ring_pool.push_back({g.ring, fgn_ring_token()}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
@@ -659,7 +761,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             return false;
         }
         if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        if (g.ring) { g.ring_pool.push_back({g.ring, fgn_ring_token()}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
         g.ring_used = 0;
@@ -703,7 +805,7 @@ void release_frame_buffers() {
      * n'est reecrit tant qu'une soumission le lit: ni le recyclage inter-trame
      * (0.8.84.0) ni le wrap intra-trame ne peuvent ecraser le binding 0 VP
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
-    if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
+    if (g.ring) { g.ring_pool.push_back({g.ring, fgn_ring_token()}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
@@ -4688,6 +4790,24 @@ void draw(const DrawInputs& in) {
                              (unsigned long long)k, (unsigned long long)chunk_len, ms, ms / double(chunk_len));
                 }
                 since = 0;
+                /* perf/finishgate-nth: frontiere de CHUNK bornee. Le
+                 * cycle historique (stageu_flush + end_pass + Finish +
+                 * Submit + fence) n'emet que tous les E chunks de la
+                 * trame courante (compteur reinitialise a present_frame,
+                 * Finish de trame toujours emettant) ; les autres
+                 * frontieres ne notent que la frontiere et l'encodeur
+                 * traverse (aucun write entre deux submits). E=1 (defaut)
+                 * = historique exact. */
+                ++fgn_chunk_in_frame;
+                fgn_win_chunks++;
+                if ((fgn_chunk_in_frame % fgn_every()) != 0) {
+                    /* Frontiere sautee : on continue dans le meme
+                     * encodeur. stageu_flush() reste fourni par le
+                     * flip (ou par le chunk emettant suivant) avant
+                     * son Finish : aucun write ne peut apparaitre
+                     * entre deux submits. */
+                } else {
+                fgn_win_fin++;
                 { stageu_flush(); }  /* 0.8.214.0: horloge chunk gatee */  /* 0.8.157.0 */
                 if (g.encoder) {
                     { end_pass(); }  /* 0.8.214.0 */
@@ -4701,6 +4821,7 @@ void draw(const DrawInputs& in) {
                         wgpuCommandBufferRelease(cb);
                     }
                 }
+                }  /* fin frontiere emettante (finishgate-nth) */
             }
         }
     }
@@ -4954,7 +5075,12 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
     mci.userdata1 = &ok;
     wgpuBufferMapAsync(rb, WGPUMapMode_Read, 0, pitch * height, mci);
     /* Same reason as poll_until: WaitAny does not work in this wgpu-native, so
-     * the map completion is awaited by driving ProcessEvents. */
+     * the map completion is awaited by driving ProcessEvents.
+     * perf/finishgate-nth: frontiere de LECTURE — un poll non bloquant
+     * avant d'attendre la map (les chunks sautes n'avancent plus les
+     * callbacks de fence entre deux lectures). Garde E>1 : a E=1 le
+     * chemin historique n'a pas ce poll (kill-switch exact). */
+    if (fgn_every() > 1) ring_poll_done_once();
     poll_until(ok);
     if (ok) { if (call_counters_on) c_poll.fetch_add(1, std::memory_order_relaxed); wgpuDevicePoll(g.device, false, nullptr); }  /* 0.8.151.0 */
     if (!ok) { std::fprintf(stderr, "wgpu: readback: map failed\n"); wgpuBufferRelease(rb); return false; }
@@ -5033,6 +5159,12 @@ void present_frame() {
         }
         presents++;
     }
+    /* perf/finishgate-nth: invariant de fin de trame — le Finish de
+     * trame emet TOUJOURS (ci-dessous, inchange), puis le compteur de
+     * chunks en cours de trame repart a zero : la liste de commandes ne
+     * grandit que d'au plus (E-1) chunks par trame. Publication des
+     * compteurs par fenetre de 60 frames (queue_proxy = submits sans
+     * fence termine). */
     end_pass();
     const auto tp0 = std::chrono::steady_clock::now();
     if (g.encoder) {
@@ -5044,10 +5176,14 @@ void present_frame() {
             LOG_INFO("wgpu", "submit(frame): enter");
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
             ring_note_submit();
+            fgn_win_fin++;
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
     }
+    fgn_chunk_in_frame = 0;
+    fgn_win_frames++;
+    fgn_report_window();
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
     for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);
@@ -5596,6 +5732,10 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     };
     mci.userdata1 = &map_cb;
     wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, size, mci);
+    /* perf/finishgate-nth: frontiere READ (miroir du readback) — un poll
+     * non bloquant avant la boucle d'attente map bornee ci-dessous.
+     * Garde E>1 (E=1 = historique exact). */
+    if (fgn_every() > 1) ring_poll_done_once();
     /* bounded poll: wgpuDevicePoll(wait=true) is a blocking WaitAny that never
      * returns when nothing is pending -- measured: the host thread hung on the
      * first read. Poll without waiting, a bounded number of times. */
@@ -5671,6 +5811,11 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 void shutdown() {
     if (!g.ready) return;
     report_at_exit();
+    /* perf/finishgate-nth: frontiere SHUTDOWN — driver les callbacks de
+     * fence encore pendants avant de liberer les objets (les rings en
+     * attente ~0ull de chunks sautes sont releves au submit de trame
+     * precedent, deja fait). Garde E>1 (E=1 = historique exact). */
+    if (fgn_every() > 1) ring_poll_done_once();
     end_pass();
     release_frame_buffers();
     /* 0.8.101.0: vider les generations en attente a l arret. */
