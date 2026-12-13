@@ -25,6 +25,21 @@ void set_default(const char* name, const std::string& value) {
 }
 
 bool begin() {
+    /* PS3BASE_RUNFRAMES=1 : série par image PROPRE AU RUN, sans session
+     * complète. Les fichiers sont ouverts en "wb" (tronqués) au démarrage
+     * et écrits là où l'exécuteur les collecte déjà (\LocalState\session).
+     * Défaut OFF : chemin historique inchangé. */
+    const char* rf = std::getenv("PS3BASE_RUNFRAMES");
+    const bool runframes = rf && *rf && rf[0] != '0';
+    if (runframes) {
+        g_dir = "\\LocalState\\session";
+        std::error_code ec;
+        std::filesystem::create_directories(g_dir, ec);
+        if (ec) { LOG_WARN("session", "runframes: cannot create %s", g_dir.c_str()); return false; }
+        g_active = true;
+        LOG_INFO("session", "runframes: series propres au run dans %s", g_dir.c_str());
+        return true;
+    }
     const char* e = std::getenv("GOWA_SESSION");
     if (!e || !*e || e[0] == '0') return false;
     if (const char* d = std::getenv("GOWA_SESSION_DIR")) {
