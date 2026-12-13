@@ -8,8 +8,9 @@ dernière `shot-*.png` (plus grand indice), puis rend trois lignes :
 - **OSD** — tesseract sur la capture : FPS, MIN, AVG, MAX (virgule ou point)
   et pixels de la bande rouge (`R>150` et `R>G+B`), largeur et aire.
 - **VERDICT** — `OK` seulement si `≥60/min == 0`, `≥50/min < 5`, `p50 ≤ 39 ms`
-  et bande rouge vide (< 500 px ; calibration : `hostprio-3000` = 21 564 px
-  non vide, capture sans ligne SPIKE = 0 px).
+  et bande rouge vide (< 500 px ; `hostprio-3000` = 21 564 px non vide ;
+  `SPIKE: NONE YET` = 0 px, cas seulement synthétique — voir
+  `VALIDATION-TABLE`).
 
 Options : `--json`, `--selftest`, `--log`/`--shot` (fichiers locaux),
 `--log-dir`, `--shot-dir`, `--band-min-px`, `--forge-url`.
