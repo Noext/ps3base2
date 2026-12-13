@@ -2,16 +2,18 @@
 
 Depuis `vslots2` (52,1 % ≥3 vb ajusté @1000, tracker `59733b7`), il reste **47,1 pts** vers le jalon ≤5 % : ≈243 draws/image, ≈5,9 ms/image en linéaire `LOAD-CURVE`. Ce linéaire est optimiste : les seuils réels de `VB-SAVING-SIM` sont **9–16 ms/image** pour ≤5 %. Besoin à retenir : 9–16 ms ; 5,9 ms n'est qu'un plancher.
 
-`mirror-lite` (7,7–8,5) + `ringmap` (1,5–2,5) = **9,2–11,0 ms/image** : au-dessus du plancher, juste au niveau du besoin réel bas (9 ms), insuffisant si le pire cas A1 (15,6 ms) s'applique.
+`mirror-lite` révisé (`MIRROR-TRANSFER-PROBABILITY`, `02fcec7a`) : seul `_STAGEU` a une probabilité élevée de transférer, pour probablement **1–2 ms/image** — plus seulement si `_BGKEY` transfère (`_BE` incertain, `_PROBES` nul). Ne plus annoncer −8 ms (−8,15 µs/draw banc RADV) sur Xbox, ni dans les documents destinés à Maxime.
 
-`frustumcull` (3,7–6,2 ms, image identique) porte le cumul à 12,9–17,2 ms et peut faire basculer — sous condition : preuve pixel ≥200 images identiques et `skipped/tested ≥20 %` (régime franc de `FRUSTUM-COST`).
+`mirror-lite` (1–2) + `ringmap` (1,5–2,5) = **2,5–4,5 ms/image** : très en dessous du besoin réel 9–16 ms — le duo ne suffit plus, même au cas favorable.
+
+`frustumcull` (3,7–6,2 ms, image identique) devient indispensable : cumul **6,2–10,7 ms/image**, couvrant seulement le bas du besoin réel. Le jalon n'est atteignable que si `frustumcull` prouve `skipped/tested ≥20 %` (régime franc de `FRUSTUM-COST`) et pixel ≥200 images identiques ; sinon, abandon — d'autant plus si `_BGKEY` ne transfère pas (`hash_hit_pct` bas, `memo_hits` nul).
 
 | Combinaison | Gain (ms/image) | Besoin réel 9–16 ms | Jalon ≤5 % |
 |---|---|---|---|
-| `mirror-lite` seul | 7,7–8,5 | <9 | Non (linéaire seul) |
-| + `ringmap` | 9,2–11,0 | ≥9, <15,6 | Cas favorable seul |
-| + `frustumcull`* | 12,9–17,2 | couvre ≤15,6–16 | Oui, si conditions* |
+| `mirror-lite` seul | 1–2 probable | ≪9 | Non |
+| + `ringmap` | 2,5–4,5 | <9 | Non |
+| + `frustumcull`* | 6,2–10,7 | ≥9 si haut de fourchette | Oui, si conditions* |
 
 \* Preuve 200 images identiques + `skipped ≥20 %` ; sinon abandon (`FRUSTUM-COST`).
 
-**Conclusion.** Le duo ne suffit qu'au cas favorable ; le trio, conditions remplies, est la seule combinaison couvrant le pire cas — la plus sûre. Valider le duo d'abord, `frustumcull` ensuite, jamais l'empilement théorique seul.
+**Conclusion.** Avec l'attente révisée, le trio est indispensable et le jalon reste conditionnel : sans preuve `skipped ≥20 %` de `frustumcull` (et sans transfert de `_BGKEY`), ≤5 % est hors de portée. Valider `mirror-lite` (`_STAGEU` : Δ µs/draw ~1–2, `stageu` en baisse) d'abord, `ringmap`/`frustumcull` ensuite, jamais l'empilement théorique seul.
