@@ -4089,6 +4089,81 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+/* CULL-EXP: EXPERIENCE HORS FIDELITE (docs/perf/CULL-EXP.md). Retire des draws
+ * par taille (PS3BASE_CULL_MIN_VERTS) et par nombre (PS3BASE_CULL_MAX), sans
+ * tri, sans garde et sans toucher a l'ordre, aux shaders ou aux textures. Ce
+ * n'est pas une variante de rendu : c'est l'outil qui chiffre le cout visuel
+ * d'un retrait. Les deux variables a 0 (defaut) rendent le chemin identique.
+ * Lecture paresseuse : uwp_entry pose l'environnement APRES le chargement de
+ * la DLL (meme raison que PS3BASE_LEDGER_PROBE). */
+namespace {
+
+struct CullExp {
+    uint64_t min_verts = 0;   /* >= 1 : saute les draws dont vcount < min_verts */
+    uint64_t max_draws = 0;   /* >= 1 : borne les draws SOUMIS par image */
+    uint64_t seen = 0, skipped = 0, skipped_verts = 0, kept = 0;
+    bool ready = false;
+};
+
+CullExp g_cull_exp;
+
+uint64_t cull_exp_env(const char* name) {
+    const char* e = std::getenv(name);
+    if (!e || !*e) return 0;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(e, &end, 10);
+    if (end == e) {
+        LOG_WARN("cull", "cull: %s=\"%s\" illisible, traite comme 0 (desactive)", name, e);
+        return 0;
+    }
+    return uint64_t(v);
+}
+
+bool cull_exp_active() {
+    if (!g_cull_exp.ready) {
+        g_cull_exp.min_verts = cull_exp_env("PS3BASE_CULL_MIN_VERTS");
+        g_cull_exp.max_draws = cull_exp_env("PS3BASE_CULL_MAX");
+        g_cull_exp.ready = true;
+        if (g_cull_exp.min_verts || g_cull_exp.max_draws)
+            LOG_INFO("cull", "cull: EXPERIENCE HORS FIDELITE active min_verts=%llu max_draws=%llu",
+                     (unsigned long long)g_cull_exp.min_verts, (unsigned long long)g_cull_exp.max_draws);
+    }
+    return g_cull_exp.min_verts != 0 || g_cull_exp.max_draws != 0;
+}
+
+/* Une decision par draw, AVANT tout bind/upload : le gain mesure est le draw
+ * evite, pas le travail deja fait. */
+bool cull_exp_skip(uint32_t vertex_count) {
+    g_cull_exp.seen++;
+    bool skip = false;
+    if (g_cull_exp.min_verts && uint64_t(vertex_count) < g_cull_exp.min_verts) skip = true;
+    else if (g_cull_exp.max_draws && g_cull_exp.kept >= g_cull_exp.max_draws) skip = true;
+    if (skip) {
+        g_cull_exp.skipped++;
+        g_cull_exp.skipped_verts += vertex_count;
+    } else {
+        g_cull_exp.kept++;
+    }
+    return skip;
+}
+
+/* Fin d'image : une ligne par image, au format exige. Appelee quand la trame
+ * est fermee (present_frame), donc les compteurs couvrent exactement les draws
+ * de cette image. */
+void cull_exp_image_end() {
+    if (!cull_exp_active() || g_cull_exp.seen == 0) {
+        g_cull_exp.seen = g_cull_exp.skipped = g_cull_exp.skipped_verts = g_cull_exp.kept = 0;
+        return;
+    }
+    LOG_INFO("cull", "cull: skipped=%llu of %llu (%.1f%%) verts=%llu",
+             (unsigned long long)g_cull_exp.skipped, (unsigned long long)g_cull_exp.seen,
+             100.0 * double(g_cull_exp.skipped) / double(g_cull_exp.seen),
+             (unsigned long long)g_cull_exp.skipped_verts);
+    g_cull_exp.seen = g_cull_exp.skipped = g_cull_exp.skipped_verts = g_cull_exp.kept = 0;
+}
+
+}  // namespace
+
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
@@ -4099,6 +4174,9 @@ void draw(const DrawInputs& in) {
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
+    /* CULL-EXP (hors fidelite, voir docs/perf/CULL-EXP.md) : decision AVANT
+     * tout bind/upload. Desactive par defaut (les deux seuils a 0). */
+    if (cull_exp_active() && cull_exp_skip(in.vertex_count)) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
     gpu::overlay::stats::draw();
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
@@ -5048,6 +5126,10 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    /* CULL-EXP : la trame est fermee, les compteurs couvrent exactement les
+     * draws de cette image. Une ligne par image, seulement si le levier est
+     * arme (0 = aucune ligne, chemin identique). */
+    cull_exp_image_end();
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
     for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);
