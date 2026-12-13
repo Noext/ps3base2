@@ -3323,6 +3323,56 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
+/* drawgroups (perf/drawgroups, mesure seule): classer chaque draw par taille
+ * (vcount) et par distance clip-space (~profondeur w, depuis les constantes
+ * VP 264), cumuler le temps CPU de draw() par tranche, journaliser par fenetre
+ * de 60 presents. Aucun changement de rendu : compteurs uniquement, lus en
+ * tete de fenetre dans present(). Tranches taille : <16, 16-64, 64-256,
+ * 256-1024, >1024. Tranches distance : wclip <1, 1-10, 10-100, >100, inconnu
+ * (vdata[0] absent, w non fini ou <=0, ou constantes VP nulles). */
+struct DrawGroups {
+    uint64_t v[5] = {};
+    uint64_t d[5] = {};
+    uint64_t v_us[5] = {};
+    uint64_t d_us[5] = {};
+    uint64_t total = 0;
+};
+DrawGroups g_drawgroups;
+int drawgroups_vbin(uint32_t vcount) {
+    return vcount < 16 ? 0 : vcount < 64 ? 1 : vcount < 256 ? 2 : vcount <= 1024 ? 3 : 4;
+}
+void drawgroups_classify(uint32_t vcount, int dbin) {
+    g_drawgroups.v[drawgroups_vbin(vcount)]++;
+    g_drawgroups.d[dbin < 0 ? 4 : dbin]++;
+}
+void drawgroups_charge(uint32_t vcount, int dbin, uint64_t us) {
+    g_drawgroups.v_us[drawgroups_vbin(vcount)] += us;
+    g_drawgroups.d_us[dbin < 0 ? 4 : dbin] += us;
+    g_drawgroups.total += us;
+}
+void drawgroups_dump_and_reset() {
+    LOG_INFO("drawgroups",
+             "drawgroups: v1=%llu v2=%llu v3=%llu v4=%llu v5=%llu draws=%llu "
+             "d_lt1=%llu d_1_10=%llu d_10_100=%llu d_gt100=%llu d_unk=%llu "
+             "vus1=%llu vus2=%llu vus3=%llu vus4=%llu vus5=%llu "
+             "dus_lt1=%llu dus_1_10=%llu dus_10_100=%llu dus_gt100=%llu dus_unk=%llu total_us=%llu",
+             (unsigned long long)g_drawgroups.v[0], (unsigned long long)g_drawgroups.v[1],
+             (unsigned long long)g_drawgroups.v[2], (unsigned long long)g_drawgroups.v[3],
+             (unsigned long long)g_drawgroups.v[4], (unsigned long long)g_drawgroups.total,
+             (unsigned long long)g_drawgroups.d[0], (unsigned long long)g_drawgroups.d[1],
+             (unsigned long long)g_drawgroups.d[2], (unsigned long long)g_drawgroups.d[3],
+             (unsigned long long)g_drawgroups.d[4],
+             (unsigned long long)g_drawgroups.v_us[0], (unsigned long long)g_drawgroups.v_us[1],
+             (unsigned long long)g_drawgroups.v_us[2], (unsigned long long)g_drawgroups.v_us[3],
+             (unsigned long long)g_drawgroups.v_us[4],
+             (unsigned long long)g_drawgroups.d_us[0], (unsigned long long)g_drawgroups.d_us[1],
+             (unsigned long long)g_drawgroups.d_us[2], (unsigned long long)g_drawgroups.d_us[3],
+             (unsigned long long)g_drawgroups.d_us[4],
+             (unsigned long long)(g_drawgroups.v_us[0] + g_drawgroups.v_us[1] + g_drawgroups.v_us[2] +
+                                  g_drawgroups.v_us[3] + g_drawgroups.v_us[4]));
+    g_drawgroups = DrawGroups{};
+}
+
 /* PS3BASE_DRAW_REGS histogram: what was written between BEGIN and END. */
 namespace {
 uint32_t g_begin_reg_hist[0x2000] = {};
@@ -3360,6 +3410,18 @@ void draw_begin_dump() {
 
 bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
+    const uint64_t dg_t0 = ticks();
+    uint32_t dg_vcount = 0;
+    int dg_dbin = -1;
+    bool dg_done = false;
+    auto dg_finish = [&]() {
+        if (dg_done) return;
+        dg_done = true;
+        if (dg_vcount == 0) return;
+        drawgroups_classify(dg_vcount, dg_dbin);
+        const uint64_t us = uint64_t(double(ticks() - dg_t0) * 1e6 / tick_hz());
+        drawgroups_charge(dg_vcount, dg_dbin, us);
+    };
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
      * other question answered first. */
@@ -3965,6 +4027,22 @@ bool draw() {
         std::memcpy(ib.ptr, indices.data(), indices.size() * 4);
     }
     uint32_t* idx_out = reinterpret_cast<uint32_t*>(ib.ptr);
+    /* drawgroups : taille deja connue ; distance = w clip-space du 1er sommet
+     * indexe via les constantes VP 264 (meme lecture que le tri0 ci-dessous,
+     * mais sans division ni acces si vdata[0] manque : classe inconnue). */
+    dg_vcount = vcount;
+    if (vdata[0] && vstrides[0] == 16 && index_count >= 1) {
+        const float* m = &g_vp_constants[264 * 4];
+        bool mzero = true;
+        for (int i = 0; i < 16; i++)
+            if (m[i] != 0.0f) { mzero = false; break; }
+        const uint32_t vi0 = idx_out[0];
+        if (!mzero && vi0 != RESTART && vi0 >= vmin && vi0 <= vmax) {
+            const float* v = vdata[0] + size_t(vi0 - vmin) * 4;
+            const double wc = double(v[0]) * m[3] + double(v[1]) * m[7] + double(v[2]) * m[11] + double(v[3]) * m[15];
+            if (std::isfinite(wc) && wc > 0.0) dg_dbin = wc < 1.0 ? 0 : wc < 10.0 ? 1 : wc < 100.0 ? 2 : 3;
+        }
+    }
     static const char* geom_dir = std::getenv("GOWA_DUMP_GEOM");
     if (g_trace && geom_dir && vdata[0]) {
         char fn[512];
@@ -4713,6 +4791,7 @@ bool draw() {
     if (g_pass.depth) g_pass.depth->generation++;
     g_stats.draws++;
     g_stats.vertices += vcount;
+    dg_finish();
     if (g_trace) {
         static const uint32_t dump_at = std::getenv("GOWA_TRACE_DUMP_DRAW") ? std::atoi(std::getenv("GOWA_TRACE_DUMP_DRAW")) : 0;
         static const uint32_t dump_target = std::getenv("GOWA_TRACE_DUMP_TARGET") ? static_cast<uint32_t>(std::strtoul(std::getenv("GOWA_TRACE_DUMP_TARGET"), nullptr, 16)) : ~0u;
@@ -5828,6 +5907,7 @@ bool present(uint32_t buffer_id) {
     if (g_trace) g_trace_serial++;
     if (g_trace) g_trace_draws = 0;
     if (presents % 60 == 0) {
+        drawgroups_dump_and_reset();
         double ms = 1000.0 / tick_hz() / 60.0;
         LOG_INFO("rsx", "renderer per frame: draw %.2f ms (textures %.2f ms), present %.2f ms, frame complete %.2f ms, copy engine %.2f ms", g_stats.draw_ticks * ms, g_stats.tex_ticks * ms,
                  g_stats.present_ticks * ms, g_stats.complete_ticks * ms, g_stats.copy_ticks * ms);
