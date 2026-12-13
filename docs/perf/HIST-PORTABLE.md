@@ -2,9 +2,9 @@
 
 Patch : `docs/perf/hist-portable.patch` (`format-patch` `76ae9448..` =
 `c96b3134+08d3889e+6f405d1b+4893cf96+a0615e78+26b5b47b` + gate, 59 666 o).
-Mesure seule : frametimeline/image, 5 buckets demi-ouverts + p50/p95/p99/max.
-Armement : constante partagée `frametimeline.h` (`GOWA_FRAMES_HIST` + alias
-`GOWA_FRAMETIMELINE`), sentinelle `LocalState\sessionframes` seule (0 `env.txt`).
+Mesure seule : frametimeline/image, 5 buckets + p50/p95/p99/max. Armement :
+constante partagée `frametimeline.h` (`GOWA_FRAMES_HIST` + alias), sentinelle
+`LocalState\sessionframes` seule (0 `env.txt`).
 
 ## Application
 
@@ -24,8 +24,7 @@ Sorties : `LocalState\session\{frames.bin,frametimeline.csv,frametimeline-summar
 `perf/finishgate` : 1 hunk rejeté (`wgpu_backend.cpp`, submit de trame) —
 les candidates insèrent `poll_boundary();`/`fg_note_frame();` après
 `ring_note_submit();`. Résolution vérifiée : appliquer le reste, encadrer le
-`wgpuQueueSubmit` par `submit_begin()`/`submit_end(...)`, garder la ligne
-candidate. Aucun autre conflit.
+submit par `submit_begin()`/`submit_end(...)`, garder la ligne candidate.
 
 ## Inertie
 
