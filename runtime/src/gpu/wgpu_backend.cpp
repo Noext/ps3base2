@@ -298,6 +298,25 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+/* perf/counterbatch: toggle + accumulator live BEFORE stageu_flush, its
+ * first feeder (overlay buf_upload). cb_flush()/cb_add_*() stay after
+ * StatsStore s below because they publish into s and the call counters.
+ * PS3BASE_COUNTER_BATCH=0 = historical per-draw updates exactly. */
+static const bool counter_batch_off = [] {
+    const char* e = std::getenv("PS3BASE_COUNTER_BATCH");
+    return e && e[0] == '0' && e[1] == '\0';
+}();
+struct CounterBatch {
+    uint64_t draws = 0, overlay_draws = 0, upload_bytes = 0;
+    uint64_t c_wtex = 0, c_bgcrea = 0, c_texcrea = 0, c_samplercrea = 0;
+    uint64_t pipes = 0, pipe_created = 0, skipped = 0, shaders = 0, shader_words = 0;
+    uint64_t tex_bytes = 0, tex_n = 0, buf_bytes = 0, buf_n = 0;
+    uint64_t textures = 0, texture_count = 0, view_count = 0, views = 0;
+    uint64_t bg_created = 0, bg_hits = 0, bg_miss = 0, fallback = 0;
+    uint64_t tex_upload_ms = 0, tex_upload_n = 0;
+    uint64_t flushed = 0, saved = 0;
+};
+static CounterBatch g_cb;
 /* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
  * so every caller (chunk flush, frame-end flush, readback flush) is covered
  * without touching each site. One branch when unarmed. */
@@ -332,22 +351,8 @@ StatsStore s;
  * ring lifetime, object counts, gated ledger timers) stay per-draw.
  * PS3BASE_COUNTER_BATCH=0 restores the historical per-draw updates
  * exactly. Proof of activity: "counterbatch: flushed=N
- * saved_updates=M per_draw=0|1" every 32 flushes. */
-static const bool counter_batch_off = [] {
-    const char* e = std::getenv("PS3BASE_COUNTER_BATCH");
-    return e && e[0] == '0' && e[1] == '\0';
-}();
-struct CounterBatch {
-    uint64_t draws = 0, overlay_draws = 0, upload_bytes = 0;
-    uint64_t c_wtex = 0, c_bgcrea = 0, c_texcrea = 0, c_samplercrea = 0;
-    uint64_t pipes = 0, pipe_created = 0, skipped = 0, shaders = 0, shader_words = 0;
-    uint64_t tex_bytes = 0, tex_n = 0, buf_bytes = 0, buf_n = 0;
-    uint64_t textures = 0, texture_count = 0, view_count = 0, views = 0;
-    uint64_t bg_created = 0, bg_hits = 0, bg_miss = 0, fallback = 0;
-    uint64_t tex_upload_ms = 0, tex_upload_n = 0;
-    uint64_t flushed = 0, saved = 0;
-};
-static CounterBatch g_cb;
+ * saved_updates=M per_draw=0|1" every 32 flushes. Toggle, struct and
+ * g_cb are defined before stageu_flush above (its first feeder). */
 /* Atomics declared further down; forward-declared for cb_flush(). */
 extern std::atomic<uint64_t> g_draw_count;
 extern std::atomic<uint64_t> g_texture_count, g_view_count;
@@ -4795,13 +4800,14 @@ void draw(const DrawInputs& in) {
                     }
                 }
             }
+        } else {
+            cb_flush();  /* counterbatch: chunk disabled -- publish per draw, no accumulation window */
         }
     }
     /* 0.8.168.0 SONDE POST-LEDGER (mesure seule): temps du bloc chunk
      * attribue a ce draw. Explique l ecart drawprof2 (~31 us/draw)
      * vs ledger in-draw (~13,6 ms/1000 draws). */
     if (ledger_probe_on) lg_chunk_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - lg_chunk_begin).count()), std::memory_order_relaxed);  /* 0.8.214.0 */
-    if (!chunk) cb_flush();  /* counterbatch: chunk disabled -- publish per draw, no accumulation window */
     s.draws++;
     /* 0.8.258.0 SONDE OMBRE (diagnostic poteau): anneau des 64 derniers draws.
      * Quand un des 5 programmes d ombre mesures en 0.8.257 est vu, on imprime
