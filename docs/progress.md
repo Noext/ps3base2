@@ -1830,3 +1830,32 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## perf/presentmode — mode de présentation et nombre d'images paramétrables (BUILD only)
+
+**Critère de cette tâche :** candidate famille b livrée et prouvée,
+aucun run, aucune console. Le critère session (images ≥ 50 ms/min et
+p99 en baisse, captures t0/t30/t60 + verdict de fidélité) appartient à
+la session console, pas à ce build.
+
+```
+$ md5 relu NAS = md5 bac (smbclient get /dev/stdout | md5sum)
+fb2680f6cc7b189468cdcc0a5f836bde  -
+VERDICT: OK — DLL admissible pour une session console
+  (dll-preflight.py --profile gta, version strippée :
+   12 DLL == référence, KERNEL32=77, libwinpthread-1=11, wgpu_native=51,
+   6 exports, build-id presentmode-0012, delta PE queue COFF seule)
+```
+
+Artefacts : `_candidates/gta/presentmode-0012.dll` (67 834 391 o) +
+`.json` et `_candidates/gta/Grove-presentmode-0012.exe` (296 960 o, md5
+`fa0ce0c4def14dcd971fc8a228b050e7`, relu en flux conforme) + `.json`,
+déposés depuis le bac neuf POSIX `gta-presentmode-0005` par `smbclient`
+(dans le bac), md5 relu en flux bac = NAS = JSON. Commits : `d785c146`
+(levier coquille D3D11 + backend wgpu inerte sur console + settings) et
+`b2c2b742` (cast `WGPUNativeSType`). Détail et verdict « surface wgpu
+inerte sur console / levier réel = coquille » :
+`docs/perf/VARIANT-PRESENTMODE.md`. La coquille a été reconstruite dans
+le bac (xwin 0.10.0 splat + symlinks de casse winrt, clang 19/lld-link,
+`GROVE_BUILD_ID=presentmode-0012`) : le couple DLL + coquille est
+livrable en session tel quel.
