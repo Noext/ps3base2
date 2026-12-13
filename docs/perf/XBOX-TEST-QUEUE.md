@@ -29,6 +29,7 @@
 | drawgroups-fix | `drawgroups-fix-0514` | `ec7ef90dc73bd67834dde3caf1802612` | 63593472 | Mesure draws par tranche de taille (corrigée) | ARMABLE, mesure seule |
 | frustumcull (env) | `frustumcull-0515` | `2f2982911176caf9d75465edd9cd7da7` | 63596032 | Même cull, activation par env (pas de sentinelle) | ARMABLE — doublon de #1, ne pas empiler |
 | presentmode-hist | `presentmode-hist-0157` | `1bc80a0597e25654285b469fcd786066` | 63594496 | Référence `BufferCount=2`, kill-switch de `presentq3` | ARMABLE — mesure seule |
+| frames-hist-vb2 | `frames-hist-vb2-0838` | `bcd3b1aec8c8050fd6978519c431e589` | 63596032 | Histogramme portable + `GVBS1` exact (delta `g_vb_seq`, sans `round()`) — **bras A exact-vb, remplace `frames-hist-2332` quand les seuils ≥3/≥4 vb décident** | ARMABLE (SF+ GOWA+ ARM+ cpt 3/3) — mesure seule, voir `VARIANT-FRAMES-VB2.md` |
 
 ## Non armables (hors file, motifs relus)
 
