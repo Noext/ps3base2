@@ -153,7 +153,10 @@ std::atomic<uint64_t> ml_draw_us_sum{0};
  * Actifs seulement quand ML_STAGEU est effectif (les atomiques restent a
  * zero sinon, comme dans stageu-lite seul). */
 std::atomic<uint64_t> sul_writes{0}, sul_bytes{0}, sul_zero_fill_saved{0};
-static void sul_emit_window();  /* corps apres g_draw_count */
+/* Pas de declaration anticipee de sul_emit_window : corps apres
+ * g_draw_count dans le namespace anonyme, appel depuis draw() apres
+ * l inclusion (declaration + corps visibles). Une fwd-decl ici serait
+ * ambiguë (gpu::wgpu:: vs anonyme) -- meme defaut que 4c1a7160. */
 
 /* Sondes diag par draw : gatées derrière mirror_probes_on (défaut off).
  * PS3BASE_WGPU_DRAW_PROBES=1 les réactive (diagnostic). Avec
