@@ -29,6 +29,7 @@
  */
 #include "runtime/log.h"
 #include "runtime/host.h"
+#include "runtime/build_id.h"
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
@@ -1273,7 +1274,7 @@ void pipeplan_save() {
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 
-/* ---- pipecache disque (perf/pipecache-disk) -------------------------------
+/* ---- pipecache disque, variante prod (perf/pipecache-prod) ----------------
  *
  * Priorite Maxime : les spikes viennent de la compilation des pipelines en
  * jeu (CreateRenderPipeline ~139 ms, max ~700 ms, 81 creations en rafale).
@@ -1284,26 +1285,52 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in);
  * mots SPIR-V des deux programmes, puis recreer ces pipelines a l'initiali-
  * sation du device, avant le premier draw du monde.
  *
+ * Delta prod vs perf/pipecache-disk (13279135), deux points seulement :
+ *
+ *  1. ZERO ecriture dans pipeline_for : la session pipecache-disk-2350 a
+ *     lu froid correct mais chaud degrade (178,9 spikes/min) avec les
+ *     ecritures atomiques+rename par creation, sur le thread RSX, pendant
+ *     le jeu. Les etats nouveaux sont accumules en memoire (defer) et
+ *     ecrits par pipecache_disk_flush() : borne 4 ms par frontiere
+ *     pipeplan_tick (le kill console ne laisse aucun flush de cloture :
+ *     perf/pipecache-nofs flushait seulement a shutdown(), qui n'a aucun
+ *     appelant en UWP, donc le cache restait vide), passe complete a
+ *     shutdown() quand il est appele. created ne compte que les fichiers
+ *     reellement ecrits par un flush.
+ *
+ *  2. Cache versionne PCD2 : hash = FNV-1a(cle canonique + scope), scope =
+ *     PS3BASE_BUILD_ID + adapter (vendor/device/description/backendType/
+ *     adapterType/vendorID/deviceID). Un cache ecrit par une autre DLL,
+ *     un autre GPU ou un autre driver wgpu ne peut pas etre relu : l'ancien
+ *     format PCD1 et tout fichier hors scope sont ignores proprement
+ *     (warn + missed). wgpuAdapterGetInfo n'expose aucune version driver :
+ *     description + ids sont le meilleur proxy disponible.
+ *
  * Un fichier par etat : pipecache/key-<hash>.bin dans LocalState (le CWD du
- * runtime sous UWP est le dossier inscriptible, cf. uwp_entry.cpp), hash =
- * FNV-1a sur tous les champs de la cle canonique. En-tete "PCD1" + version +
- * taille de cle + hash stocke : tout fichier illisible, tronque, d'une autre
- * version ou dont le hash ne correspond pas a la cle est ignore proprement
- * (warn + compteur missed) et recree a la demande par pipeline_for, qui
+ * runtime sous UWP est le dossier inscriptible, cf. uwp_entry.cpp). Garde
+ * complete : magie PCD2, version 2, taille de cle, hashes programme, hash
+ * de cle recalcule sur le scope courant, mots SPIR-V non vides et bien
+ * formes, EOF exacte. Tout ecart => fichier ignore proprement (warn nomme
+ * + compteur missed) et recreation a la demande par pipeline_for, qui
  * reste le chemin de repli inchange. Ecriture tmp + rename filesystem
- * (std::rename CRT refuse d'ecraser sur Windows : c'est le bug qui gelait
- * le plan, corrige ci-dessus pour pipeplan aussi).
+ * (std::rename CRT refuse d'ecraser sur Windows).
  *
  * Aucun changement de rendu : memes pipelines, crees plus tot, sur le thread
- * d'init. Passe bornee PS3BASE_PIPE_CACHE_BUDGET_MS (def. 20000 ms ; le reste
- * reste on-demand, journalise). Kill-switch PS3BASE_PIPE_CACHE_DISK=0.
- * Compteurs : "pipecache: loaded=N created=N missed=N hits=N" (loaded =
- * recrees au chargement depuis le disque, created = fichiers ecrits ce
- * lancement, missed = cles inconnues du disque creees a la demande ou
- * fichiers illisibles, hits = cles distinctes precreees puis reellement
- * servies par pipeline_for). */
+ * d'init. Prechauffage borne PS3BASE_PIPE_CACHE_BUDGET_MS (def. 20000 ms ;
+ * le reste reste on-demand, journalise). Kill-switch
+ * PS3BASE_PIPE_CACHE_DISK=0 = comportement 76ae9448 pour ce levier (aucun
+ * differement, aucune ecriture, aucun prechauffage).
+ * Compteurs : "pipecache: loaded=N created=N missed=N hits=N
+ * deferred_writes=N flush_ms=M" (loaded = recrees au chargement depuis le
+ * disque ; created = fichiers reellement ecrits par un flush ;
+ * missed = cles inconnues du disque creees a la demande ou fichiers
+ * illisibles/hors scope ; hits = cles distinctes precreees puis reellement
+ * servies par pipeline_for ; deferred_writes = etats accumules en attente
+ * d'un flush ; flush_ms = duree de la derniere passe flush bornee).
+ * Emites apres prechauffage, tous les 64 defer, toutes les ~900
+ * presentations (pipeplan_tick, meme cadence que le compteur historique). */
 static_assert(sizeof(Device::PipeKey) == 96,
-              "pipecache-disk format assumes the 96-byte PipeKey of base 76ae9448");
+              "pipecache format assumes the 96-byte PipeKey of base 76ae9448");
 
 bool pipecache_disk_enabled() {
     static const bool on = [] {
@@ -1320,16 +1347,29 @@ bool pipecache_disk_enabled() {
 }
 
 std::atomic<uint64_t> g_pc_loaded{0}, g_pc_created{0}, g_pc_missed{0}, g_pc_hits{0};
+/* Differes en memoire (zero I/O dans pipeline_for) : ecrits par
+ * pipecache_disk_flush(), borne a chaque frontiere pipeplan_tick. */
 std::set<Device::PipeKey> g_pc_disk_keys, g_pc_precreated_keys, g_pc_hit_keys;
+std::set<Device::PipeKey> g_pc_pending_keys;
 bool g_pc_index_loaded = false;
 bool g_pc_precreating = false;  /* true inside pipeline_for during the load pass */
+std::atomic<uint64_t> g_pc_deferred_writes{0};
+/* Duree (ms) de la derniere passe flush bornee (0 tant qu'aucune). */
+std::atomic<double> g_pc_flush_ms{0.0};
+/* Scope du cache ({build-id, adapter}) : capte une fois dans init(),
+ * avant le prechauffage. Vide = pas encore connu (index non charge). */
+uint64_t g_pc_scope_hash = 0;
+bool g_pc_scope_known = false;
 
 void pipecache_disk_log_counters() {
-    LOG_INFO("wgpu", "pipecache: loaded=%llu created=%llu missed=%llu hits=%llu",
+    LOG_INFO("wgpu",
+             "pipecache: loaded=%llu created=%llu missed=%llu hits=%llu deferred_writes=%llu flush_ms=%.1f",
              (unsigned long long)g_pc_loaded.load(std::memory_order_relaxed),
              (unsigned long long)g_pc_created.load(std::memory_order_relaxed),
              (unsigned long long)g_pc_missed.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed));
+             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed),
+             (unsigned long long)g_pc_deferred_writes.load(std::memory_order_relaxed),
+             g_pc_flush_ms.load(std::memory_order_relaxed));
 }
 
 /* Compteur hits: cles distinctes precreees puis reellement servies par
@@ -1366,7 +1406,10 @@ uint64_t pipecache_disk_mix(uint64_t h, uint64_t v) {
     return h;
 }
 
-uint64_t pipecache_disk_key_hash(const Device::PipeKey& k) {
+/* Corps du hash de cle : tous les champs de la cle canonique, champ par
+ * champ (jamais de memcmp sur le padding), depth_bias_slope canonise a
+ * +0.0f. Le scope (build-id + adapter) est melange par l'appelant. */
+uint64_t pipecache_disk_key_hash_body(const Device::PipeKey& k) {
     uint64_t h = 1469598103934665603ULL;
     h = pipecache_disk_mix(h, k.vs);
     h = pipecache_disk_mix(h, k.fs);
@@ -1393,6 +1436,49 @@ uint64_t pipecache_disk_key_hash(const Device::PipeKey& k) {
     h = pipecache_disk_mix(h, k.cw);
     h = pipecache_disk_mix(h, k.inputs);
     return h;
+}
+
+/* Hash fichier PCD2 = FNV-1a(scope || body). Le scope fixe le build-id et
+ * l'adapter courant : un cache ecrit par une autre DLL, un autre GPU ou un
+ * autre driver wgpu produit un autre hash et n'est jamais relu (l'index
+ * recalcule le hash attendu et ignore le fichier). */
+uint64_t pipecache_disk_key_hash(const Device::PipeKey& k) {
+    uint64_t h = 0x9E3779B97F4A7C15ULL;
+    h = pipecache_disk_mix(h, g_pc_scope_hash);
+    h = pipecache_disk_mix(h, pipecache_disk_key_hash_body(k));
+    return h;
+}
+
+/* Hash du scope : build-id compile + identite adapter captee dans init()
+ * (vendor/device/description/backend/adapterType/vendorID/deviceID).
+ * wgpuAdapterGetInfo n'expose aucune version driver : description + ids
+ * sont le meilleur proxy. Appele une fois, avant tout acces au cache. */
+void pipecache_disk_set_scope(const std::string& vendor, const std::string& device,
+                              const std::string& description, uint32_t backend,
+                              uint32_t adapter_type, uint32_t vendor_id,
+                              uint32_t device_id) {
+    if (g_pc_scope_known) return;
+    uint64_t h = 1469598103934665603ULL;
+    const char* bid = ps3base_build_id();
+    const std::string build_id = bid ? bid : "";
+    for (unsigned char c : build_id) { h ^= c; h *= 0x100000001b3ULL; }
+    h = pipecache_disk_mix(h, 0xFFULL);
+    for (unsigned char c : vendor) { h ^= c; h *= 0x100000001b3ULL; }
+    h = pipecache_disk_mix(h, 0xFEULL);
+    for (unsigned char c : device) { h ^= c; h *= 0x100000001b3ULL; }
+    h = pipecache_disk_mix(h, 0xFDULL);
+    for (unsigned char c : description) { h ^= c; h *= 0x100000001b3ULL; }
+    h = pipecache_disk_mix(h, backend);
+    h = pipecache_disk_mix(h, adapter_type);
+    h = pipecache_disk_mix(h, vendor_id);
+    h = pipecache_disk_mix(h, device_id);
+    g_pc_scope_hash = h;
+    g_pc_scope_known = true;
+    LOG_INFO("wgpu",
+             "pipecache: scope build=%s adapter=%s/%s backend=%u type=%u vid=0x%x did=0x%x",
+             build_id.c_str(), vendor.c_str(), device.c_str(),
+             unsigned(backend), unsigned(adapter_type),
+             unsigned(vendor_id), unsigned(device_id));
 }
 
 std::string pipecache_disk_path(uint64_t hash) {
@@ -1424,11 +1510,11 @@ bool pipecache_disk_write_file(const Device::PipeKey& k, uint64_t hash,
         LOG_WARN("wgpu", "pipecache: write failed: cannot open %s", tmp.c_str());
         return false;
     }
-    const uint32_t version = 1;
+    const uint32_t version = 2;
     const uint32_t key_bytes = uint32_t(sizeof(Device::PipeKey));
     const uint32_t nvs = uint32_t(vs_words.size());
     const uint32_t nfs = uint32_t(fs_words.size());
-    bool ok = pipecache_disk_put(f, "PCD1", 4) &&
+    bool ok = pipecache_disk_put(f, "PCD2", 4) &&
               pipecache_disk_put(f, &version, sizeof version) &&
               pipecache_disk_put(f, &key_bytes, sizeof key_bytes) &&
               pipecache_disk_put(f, &hash, sizeof hash) &&
@@ -1480,7 +1566,7 @@ bool pipecache_disk_read_file(const std::string& path, Device::PipeKey& out_key,
               pipecache_disk_get(f, &nvs, sizeof nvs) &&
               pipecache_disk_get(f, &nfs, sizeof nfs);
     Device::PipeKey k{};
-    if (ok) ok = std::memcmp(magic, "PCD1", 4) == 0 && version == 1 &&
+    if (ok) ok = std::memcmp(magic, "PCD2", 4) == 0 && version == 2 &&
                  key_bytes == sizeof(Device::PipeKey) && nvs != 0 && nfs != 0 &&
                  nvs <= (8u << 20) && nfs <= (8u << 20) &&
                  pipecache_disk_get(f, &k, sizeof k);
@@ -1504,7 +1590,10 @@ bool pipecache_disk_read_file(const std::string& path, Device::PipeKey& out_key,
 }
 
 /* Index disque : scan une fois du dossier, cles valides seulement. Un
- * fichier illisible est nomme et ignore, jamais fatal. */
+ * fichier illisible ou hors scope (autre build-id/adapter, ancien format
+ * PCD1) est nomme, compte en missed et ignore, jamais fatal : il ne sera
+ * jamais relu, et un etat recree a la demande sera re-persiste sous le
+ * scope courant. */
 void pipecache_disk_load_index() {
     if (g_pc_index_loaded) return;
     g_pc_index_loaded = true;
@@ -1527,6 +1616,7 @@ void pipecache_disk_load_index() {
         if (!pipecache_disk_read_file(it->path().string(), k, vw, fw) ||
             pipecache_disk_key_hash(k) != want) {
             bad++;
+            g_pc_missed.fetch_add(1, std::memory_order_relaxed);
             LOG_WARN("wgpu", "pipecache: ignored unreadable/obsolete %s", name.c_str());
             continue;
         }
@@ -1538,26 +1628,73 @@ void pipecache_disk_load_index() {
 bool pipecache_disk_known(const Device::PipeKey& k) {
     if (!pipecache_disk_enabled()) return false;
     pipecache_disk_load_index();
-    return g_pc_disk_keys.count(k) != 0;
+    return g_pc_disk_keys.count(k) != 0 || g_pc_pending_keys.count(k) != 0;
 }
 
-/* Persiste un etat nouvellement cree (mots SPIR-V deja en memoire par hash
- * programme). Retourne true seulement si un fichier a ete ecrit. */
-bool pipecache_disk_save(const Device::PipeKey& k) {
+/* PROD : accumule un etat nouvellement cree en memoire, ZERO I/O dans
+ * pipeline_for (thread RSX, pendant le jeu). Les mots SPIR-V restent deja
+ * en memoire par hash programme (g_vs_words/g_fs_words) ; seul le fichier
+ * est differe jusqu'a pipecache_disk_flush(), appelee bornee a chaque
+ * frontiere pipeplan_tick et complete a shutdown(). Retourne true
+ * seulement si l'etat etait nouveau (ni sur disque ni deja accumule). */
+bool pipecache_disk_defer(const Device::PipeKey& k) {
     if (!pipecache_disk_enabled()) return false;
     pipecache_disk_load_index();
-    if (g_pc_disk_keys.count(k)) return false;
+    if (g_pc_disk_keys.count(k) || g_pc_pending_keys.count(k)) return false;
     auto vw = g_vs_words.find(k.vs), fw = g_fs_words.find(k.fs);
     if (vw == g_vs_words.end() || fw == g_fs_words.end() || vw->second.empty() ||
         fw->second.empty())
         return false;
-    const uint64_t hash = pipecache_disk_key_hash(k);
-    if (!pipecache_disk_write_file(k, hash, vw->second, fw->second)) return false;
-    g_pc_disk_keys.insert(k);
-    const uint64_t n = g_pc_created.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (!g_pc_pending_keys.insert(k).second) return false;
+    const uint64_t n = g_pc_deferred_writes.fetch_add(1, std::memory_order_relaxed) + 1;
     if (n % 64 == 0) pipecache_disk_log_counters();
     return true;
 }
+
+/* Ecrit les etats accumules en memoire. Borne budget_ms quand > 0
+ * (frontiere de trame) ; 0 = passe complete (shutdown). Les mots sont
+ * encore en memoire : reads dans g_vs_words/g_fs_words. Un echec
+ * d'ecriture laisse la cle en attente (reessayee a la frontiere suivante)
+ * et est journalise par pipecache_disk_write_file : jamais silencieux.
+ * created ne compte que les fichiers reellement ecrits. */
+void pipecache_disk_flush(double budget_ms) {
+    if (!pipecache_disk_enabled() || g_pc_pending_keys.empty()) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    uint64_t written = 0;
+    for (auto it = g_pc_pending_keys.begin(); it != g_pc_pending_keys.end();) {
+        const Device::PipeKey& k = *it;
+        auto vw = g_vs_words.find(k.vs), fw = g_fs_words.find(k.fs);
+        if (vw == g_vs_words.end() || fw == g_fs_words.end() || vw->second.empty() ||
+            fw->second.empty()) {
+            ++it;
+            continue;
+        }
+        if (g_pc_disk_keys.count(k)) {
+            it = g_pc_pending_keys.erase(it);
+            continue;
+        }
+        const uint64_t hash = pipecache_disk_key_hash(k);
+        if (!pipecache_disk_write_file(k, hash, vw->second, fw->second)) {
+            ++it;
+            continue;
+        }
+        g_pc_disk_keys.insert(k);
+        g_pc_created.fetch_add(1, std::memory_order_relaxed);
+        it = g_pc_pending_keys.erase(it);
+        written++;
+        if (budget_ms > 0.0 &&
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count() >= budget_ms)
+            break;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t0).count();
+    g_pc_flush_ms.store(ms, std::memory_order_relaxed);
+    if (written || g_pc_pending_keys.empty())
+        LOG_INFO("wgpu", "pipecache: flush %llu pending keys in %.1f ms (%zu still pending)",
+                 (unsigned long long)written, ms, g_pc_pending_keys.size());
+}
+
 
 /* Prechauffage au chargement : recree chaque pipeline persiste, sur le
  * thread d'init (device + pipe_layout existent, aucun draw en vol), via le
@@ -1592,7 +1729,7 @@ void pipecache_disk_precreate_at_load() {
                                       rk, vw, fw) ||
             !(rk == k)) {
             bad++;
-            g_pc_disk_keys.erase(k);  /* un prochain save pourra le reparer */
+            g_pc_disk_keys.erase(k);  /* un prochain flush pourra le reparer (l'etat sera re-accumule) */
             g_pc_missed.fetch_add(1, std::memory_order_relaxed);
             LOG_WARN("wgpu", "pipecache: unreadable entry for vp %016llx fp %016llx, on demand",
                      (unsigned long long)k.vs, (unsigned long long)k.fs);
@@ -1636,10 +1773,19 @@ void pipecache_disk_precreate_at_load() {
                  deferred, budget_ms, bad);
 }
 
-/* Journalisation periodique des compteurs pendant le run (appele au bord de
- * trame par pipeplan_tick, sans appel device). */
+/* Frontiere de trame (appele par pipeplan_tick, apres present_frame) :
+ * flush BORNE des etats differes (defaut 4 ms, PS3BASE_PIPE_CACHE_FLUSH_MS)
+ * puis journalisation periodique toutes les 900 frontieres (meme cadence
+ * que le compteur historique de 13279135). Le kill console ne laisse aucun
+ * flush de cloture : c'est cette frontiere qui persiste le cache pendant
+ * la partie. Aucun appel device ici. */
 void pipecache_disk_tick() {
     if (!pipecache_disk_enabled()) return;
+    static const double flush_budget_ms = [] {
+        const char* e = std::getenv("PS3BASE_PIPE_CACHE_FLUSH_MS");
+        return e ? std::atof(e) : 4.0;
+    }();
+    if (!g_pc_pending_keys.empty()) pipecache_disk_flush(flush_budget_ms);
     static uint64_t ticks = 0;
     if (++ticks % 900 == 0) pipecache_disk_log_counters();
 }
@@ -2144,7 +2290,9 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         if (!g_pc_precreating && pipecache_disk_enabled() &&
             !pipecache_disk_known(k))
             g_pc_missed.fetch_add(1, std::memory_order_relaxed);
-        pipecache_disk_save(k);  /* no-op if already on disk / disabled */
+        /* PROD : zero I/O ici (thread RSX, pendant le jeu) ; l'etat est
+         * accumule et persiste par le flush borne de pipeplan_tick. */
+        pipecache_disk_defer(k);  /* no-op if already on disk/pending/disabled */
         pipeplan_add(k);
         precreate_planned(k.vs, k.fs);
         s.pipelines++;
@@ -3526,6 +3674,15 @@ bool init(uint32_t width, uint32_t height) {
                  int(info.architecture.length), info.architecture.data ? info.architecture.data : "",
                  int(info.backendType), int(info.adapterType),
                  unsigned(info.deviceID), unsigned(info.vendorID));
+        /* PROD : scope du cache pipecache (build-id + adapter), fixe avant
+         * tout acces au dossier. description incluse : aucun champ driver
+         * n'existe dans WGPUAdapterInfo. */
+        pipecache_disk_set_scope(
+            info.vendor.data ? std::string(info.vendor.data, info.vendor.length) : std::string(),
+            info.device.data ? std::string(info.device.data, info.device.length) : std::string(),
+            info.description.data ? std::string(info.description.data, info.description.length) : std::string(),
+            uint32_t(info.backendType), uint32_t(info.adapterType),
+            info.vendorID, info.deviceID);
         wgpuAdapterInfoFreeMembers(info);
     }
     /* 0.8.147.0/148.0: droits reels du processus (mode Game?) + coeurs.
@@ -6160,6 +6317,10 @@ bool capture_ppm(const std::string& path, uint32_t, uint32_t) {
 
 void shutdown() {
     if (!g.ready) return;
+    /* PROD : filet de cloture du flush differe (les mots SPIR-V sont encore
+     * en memoire). En UWP ce chemin n'est pas appele (kill console) : la
+     * frontiere pipeplan_tick borne 4 ms est la persistance normale. */
+    pipecache_disk_flush(0.0);
     report_at_exit();
     end_pass();
     release_frame_buffers();
