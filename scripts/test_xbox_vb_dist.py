@@ -379,6 +379,65 @@ def main():
         check("draws=0 -> appariement refusé (non concluant, exit 3)",
               ok, out)
 
+        # --- LATE-ALIGN : tardif = moitié de la fenêtre demandée
+        # 20 s : records 0-9 s draws=800, 10-20 s draws=1200 → tardif=1200
+        # (ancien LATE_S=20 : vide). 62 s : 0-30 s=800, 31-62 s=1200.
+        def write_late_leg(root, name, ly_for, n1=120, n2=120):
+            # fenêtre [15,2 ; 10,2+for] ; 1ʳᵉ moitié draws=800, 2ᵉ =1200
+            leg = os.path.join(root, name)
+            os.makedirs(leg, exist_ok=True)
+            lo, hi = 15.2, 10.2 + ly_for
+            mid = lo + (hi - lo) / 2.0
+            rows = []
+            for i in range(n1):
+                rows.append((lo + (mid - lo) * i / n1, 2 * VB_MS, 800, None))
+            for i in range(n2):
+                rows.append((mid + (hi - mid) * i / n2, 2 * VB_MS, 1200, None))
+            write_frames_bin(os.path.join(leg, "frames.bin"), rows, paired=False)
+            with open(os.path.join(leg, "ps3base.log"), "w", encoding="utf-8") as fh:
+                fh.write("I   10.000000 [ 100] input: vpad file: ly- at 0.20s "
+                         "for %.2fs\n" % ly_for)
+            return leg
+
+        leg20 = write_late_leg(tmp, "late20", 25.0)
+        rc, out = run_tool([leg20, "--json"])
+        try:
+            ld = json.loads(out)["legs"]["late20"]["late_draws"]
+            ok = ld["draws_per_image_tardif"] == 1200.0 \
+                and ld["n_tardif"] == 120 and ld["n_late_suffisant"] is True \
+                and ld["late_s"] == 10.0 and ld["req_span_s"] == 20.0
+        except Exception:
+            ok = False; ld = {}
+        check("tardif 20 s = moitié (10 s, draws=1200, n≥100)", ok, str(ld))
+        leg62 = write_late_leg(tmp, "late62", 62.0)
+        rc, out = run_tool([leg62, "--json"])
+        try:
+            ld = json.loads(out)["legs"]["late62"]["late_draws"]
+            ok = ld["draws_per_image_tardif"] == 1200.0 \
+                and ld["late_s"] == 28.5 and ld["req_span_s"] == 57.0
+        except Exception:
+            ok = False; ld = {}
+        check("tardif 62 s = moitié (28,5 s de fenêtre, draws=1200)", ok, str(ld))
+        # span tronqué : fenêtre [15,2 ; 35,2] demandée, records jusqu'à
+        # 27,2 s (20 tardives ≥25,2 s à 1200) → affichée, insuffisant signalé
+        legt = os.path.join(tmp, "latetrunc")
+        os.makedirs(legt)
+        rows_t = [(15.2 + 0.1 * i, 2 * VB_MS,
+                   800 if i < 100 else 1200, None) for i in range(120)]
+        write_frames_bin(os.path.join(legt, "frames.bin"), rows_t, paired=False)
+        with open(os.path.join(legt, "ps3base.log"), "w", encoding="utf-8") as fh:
+            fh.write("I   10.000000 [ 100] input: vpad file: ly- at 0.20s "
+                     "for 25.00s\n")
+        rc, out = run_tool([legt, "--json"])
+        try:
+            ld = json.loads(out)["legs"]["latetrunc"]["late_draws"]
+            ok = ld["draws_per_image_tardif"] == 1200.0 \
+                and ld["n_tardif"] < 100 and ld["n_late_suffisant"] is False
+        except Exception:
+            ok = False; ld = {}
+        check("span tronqué : tardif sur fenêtre demandée, n<100 signalé",
+              ok and "INSUFFISANT" in run_tool([legt])[1], str(ld))
+
         # --- Usage / manche absente
         rc, out = run_tool([])
         check("aucun argument -> exit 1", rc == 1, out)

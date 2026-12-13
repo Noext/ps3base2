@@ -55,8 +55,10 @@ Statistiques (stdlib uniquement) :
     bimodales ; médiane du bras en bras unique ; appariement par date au
     plus proche pour la source `log`, source `csv` inexploitable pour
     l'appariement), recalcule `% ≥3 vb`/`% ≥4 vb` sur ces images et
-    affiche la couverture (retenues/total). `draws/image` tardif (≥20 s dans
-    la fenêtre, sinon span) est toujours affiché par bras. Couverture < 50 %
+    affiche la couverture (retenues/total). `draws/image` tardif (2ᵉ moitié
+    de la fenêtre demandée — `--late-frac`, défaut 0,5 ; sinon 2ᵉ moitié du
+    span observé, étiquetée) est toujours affiché par bras, avec
+    `n_late_suffisant` (≥100 images tardives, CHARGE-WINDOW-FIX). Couverture < 50 %
     (l'un des bras, ou poolée) ⇒ verdict `non concluant (charge non
     comparable)` au lieu de conclure. `draws` absente/`0` ⇒ images exclues
     de l'appariement, comptées ; jamais d'appariement silencieux.
@@ -91,7 +93,10 @@ WALK_GUARD_S = 5.0               # ly- : +at+5,0 (standard +5,2 → +62,2 s)
 DRIVE_GUARD_S = 5.2              # r2 : +at+5,2 (DRIVE-PROTOCOL)
 ABBA = ("A1", "B1", "B2", "A2")
 SIMPLE = ("A", "B")
-LATE_S = 20.0                # « tardif » REGIMES : ≥20 s dans la fenêtre
+LATE_FRAC_DEFAULT = 0.5        # tardif = 2ᵉ moitié de la fenêtre demandée
+                               # (CHARGE-WINDOW-FIX : ≥10 s sur 20 s,
+                               #  ≥31 s sur 62 s) ; span : 2ᵉ moitié observée
+N_LATE_MIN = 100               # images tardives min. (signalé, cf. regime-check)
 MATCH_MIN_COVERAGE = 0.5     # couverture appariée minimale (verdict sinon)
 MATCH_JOIN_TOL_S = 0.05      # jointure log↔frames par date (±50 ms)
 LOG_CANDIDATES = ("ps3base.log", "nav.log", "ps3base-session.log")
@@ -434,27 +439,56 @@ def median_int(values):
     return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
 
 
-def late_draws_per_image(records, window):
-    """draws/image tardif (≥20 s dans la fenêtre) d'une manche ; None si n/a.
+def late_threshold(records, window, late_frac=LATE_FRAC_DEFAULT):
+    """Seuil tardif absolu (t ≥ seuil) + métadonnées (LATE-ALIGN).
 
-    Avec fenêtre : `lo+20 ≤ t ≤ hi`. Sans fenêtre (span/`all`) : dernière
-    tranche de ≥20 s (`t ≥ tmax−20`), étiquetée « span » par l'appelant.
-    `draws` None/0 exclus (comptés dans `inexploitables`).
+    Avec fenêtre : `lo + late_frac·(hi−lo)` — moitié de la fenêtre
+    demandée (défaut 0,5 : ≥10 s sur 20 s, ≥31 s sur 62 s). Sans
+    fenêtre (span/`all`) : même fraction du span observé
+    (`tmin + frac·(tmax−tmin)`), étiquetée « span ». Repli documenté :
+    span tronqué avant la fin demandée ⇒ tardif calculé sur la fenêtre
+    demandée, n réduit et signalé (`n_late_suffisant`), jamais inventé.
+    Retourne (seuil|None, {span, req_span_s, frac}).
+    """
+    recs = [(t, dr) for (t, _g, dr, _nb) in (records or []) if dr is not None]
+    if not recs:
+        return None, {"span": window is None, "req_span_s": None,
+                      "frac": late_frac}
+    if window is not None:
+        lo, hi = float(window["lo"]), float(window["hi"])
+        return lo + late_frac * (hi - lo), {"span": False,
+                                            "req_span_s": round(hi - lo, 3),
+                                            "frac": late_frac}
+    tmin, tmax = recs[0][0], recs[-1][0]
+    return tmin + late_frac * (tmax - tmin), {"span": True,
+                                              "req_span_s": round(tmax - tmin, 3),
+                                              "frac": late_frac}
+
+
+def late_draws_per_image(records, window, late_frac=LATE_FRAC_DEFAULT):
+    """draws/image tardif (2ᵉ moitié de la fenêtre) d'une manche ; None si n/a.
+
+    Fenêtre : `t ≥ lo+frac·(hi−lo)`. Span : `t ≥ tmin+frac·(tmax−tmin)`,
+    étiquetée « span » par l'appelant. `draws` None/0 exclus (comptés
+    dans `inexploitables`). `n_late_suffisant` : n_tardif ≥100.
     """
     recs = [(t, dr) for (t, _g, dr, _nb) in (records or []) if dr is not None]
     total = len(records or [])
     info = {"n_tardif": 0, "draws_per_image_tardif": None,
-            "inexploitables": total - len(recs)}
+            "inexploitables": total - len(recs),
+            "n_late_min": N_LATE_MIN, "n_late_suffisant": False}
     if not recs:
         return info
-    if window is not None:
-        lo, hi = window["lo"], window["hi"]
-        late = [dr for (t, dr) in recs if lo + LATE_S <= t <= hi]
-    else:
-        tmax = recs[-1][0]
-        late = [dr for (t, dr) in recs if t >= tmax - LATE_S]
-        info["span"] = True
+    seuil, meta = late_threshold(records, window, late_frac)
+    info.update(meta)
+    info["late_s"] = (rnd(seuil - float(window["lo"]), 3)
+                      if window is not None and seuil is not None else None)
+    lo_hi = ((float(window["lo"]), float(window["hi"]))
+             if window is not None else (recs[0][0], recs[-1][0]))
+    late = [dr for (t, dr) in recs if seuil <= t <= lo_hi[1]] \
+        if seuil is not None else []
     info["n_tardif"] = len(late)
+    info["n_late_suffisant"] = len(late) >= N_LATE_MIN
     if late:
         info["draws_per_image_tardif"] = rnd(sum(late) / len(late), 1)
     return info
@@ -505,7 +539,7 @@ def pick_source(records, fb_rows, csv_gaps, window, want):
     return (None, False, [], notes)
 
 
-def analyze_leg(legdir, window_kind, source_want):
+def analyze_leg(legdir, window_kind, source_want, late_frac=LATE_FRAC_DEFAULT):
     """Distribution vb d'une manche : source, fenêtre, comptes, hist_*."""
     label = os.path.basename(os.path.abspath(legdir)) or "manche"
     d = {"label": label, "path": os.path.abspath(legdir), "present": False,
@@ -586,7 +620,7 @@ def analyze_leg(legdir, window_kind, source_want):
     d["images"] = rows                       # [(t|None, vb, draws|None)]
     counter = collections.Counter(vb for _t, vb, _dr in rows)
     d["dist"] = dist_summary(counter)
-    d["late_draws"] = late_draws_per_image(records, window)
+    d["late_draws"] = late_draws_per_image(records, window, late_frac)
 
     if records:
         gaps_span = [g for (_t, g, _dr, _nb) in records]
@@ -863,13 +897,14 @@ def _late_suffix(legs, pools, arm):
         return "draws/img tardif=n/a"
     val, nlate, _totla, span, inex = arm_late_draws(legs, pool["legs_used"])
     if val is None:
-        return ("draws/img tardif=n/a (tranche ≥20 s vide%s)"
+        return ("draws/img tardif=n/a (tranche tardive vide%s)"
                 % (" ; draws absent/%d" % inex if inex else ""))
     tot = sum((legs[nm] or {}).get("dist", {}).get("n", 0) if (legs.get(nm) or {}).get("dist") else 0
               for nm in pool["legs_used"])
-    tag = " — span (pas de fenêtre, tranche ≥20 s)"
-    return "draws/img tardif=%s (n=%d/%d%s)" % (fmt(val, 0), nlate, tot,
-                                                tag if span else "")
+    tag = " — span (pas de fenêtre, 2ᵉ moitié observée)"
+    suff = "" if nlate >= N_LATE_MIN else " — n tardif INSUFFISANT (<%d)" % N_LATE_MIN
+    return "draws/img tardif=%s (n=%d/%d%s%s)" % (fmt(val, 0), nlate, tot,
+                                                  tag if span else "", suff)
 
 
 def _single_late_suffix(legs):
@@ -878,13 +913,15 @@ def _single_late_suffix(legs):
         return "draws/img tardif=n/a"
     ld = leg["late_draws"]
     if ld["draws_per_image_tardif"] is None:
-        return ("draws/img tardif=n/a (tranche ≥20 s vide%s)"
+        return ("draws/img tardif=n/a (tranche tardive vide%s)"
                 % (" ; draws absent/%d" % ld.get("inexploitables", 0)
                    if ld.get("inexploitables") else ""))
     tot = leg["dist"]["n"]
-    tag = " — span (pas de fenêtre, tranche ≥20 s)" if ld.get("span") else ""
-    return "draws/img tardif=%s (n=%d/%d%s)" % (
-        fmt(ld["draws_per_image_tardif"], 0), ld["n_tardif"], tot, tag)
+    tag = " — span (pas de fenêtre, 2ᵉ moitié observée)" if ld.get("span") else ""
+    suff = "" if ld.get("n_late_suffisant", True) else \
+        " — n tardif INSUFFISANT (<%d)" % N_LATE_MIN
+    return "draws/img tardif=%s (n=%d/%d%s%s)" % (
+        fmt(ld["draws_per_image_tardif"], 0), ld["n_tardif"], tot, tag, suff)
 
 
 def vb_head_lines(legs, pools, comp, window_kind, matched=None):
@@ -1044,15 +1081,17 @@ def leg_lines(d, matched_leg=None):
     ld = d.get("late_draws")
     if ld:
         if ld["draws_per_image_tardif"] is None:
-            lines.append("  draws/img tardif : n/a (tranche ≥20 s vide%s)"
+            lines.append("  draws/img tardif : n/a (tranche tardive vide%s)"
                          % (" ; draws absent/%d" % ld.get("inexploitables", 0)
                             if ld.get("inexploitables") else ""))
         else:
-            lines.append("  draws/img tardif : %s (n tardif=%d%s)"
+            lines.append("  draws/img tardif : %s (n tardif=%d%s%s)"
                          % (fmt(ld["draws_per_image_tardif"], 0),
                             ld["n_tardif"],
-                            "; span (pas de fenêtre, tranche ≥20 s)"
-                            if ld.get("span") else ""))
+                            "; span (pas de fenêtre, 2ᵉ moitié observée)"
+                            if ld.get("span") else "",
+                            "" if ld.get("n_late_suffisant", True)
+                            else " — n tardif INSUFFISANT (<%d)" % N_LATE_MIN))
     if matched_leg and matched_leg.get("dist"):
         md = matched_leg["dist"]
         lines.append("  apparié ±%s %% : ≥3 vb %s | ≥4 vb %s | couverture "
@@ -1190,7 +1229,17 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="sortie JSON")
     ap.add_argument("--markdown", action="store_true",
                     help="ajouter un tableau markdown des seuils ≥3 vb/≥4 vb")
+    ap.add_argument("--late-frac", type=float, default=LATE_FRAC_DEFAULT,
+                    metavar="FRAC",
+                    help="fraction tardive de la fenêtre demandée "
+                         "(défaut 0,5 = 2ᵉ moitié : ≥10 s sur 20 s, "
+                         "≥31 s sur 62 s ; span : fraction du span observé)")
     args = ap.parse_args(argv)
+    if not (0.0 < args.late_frac < 1.0):
+        ap.print_usage(sys.stderr)
+        print("--late-frac invalide : %s (0 < FRAC < 1 attendu)" % args.late_frac,
+              file=sys.stderr)
+        return 1
 
     if not args.paths:
         ap.print_usage(sys.stderr)
@@ -1203,7 +1252,7 @@ def main(argv=None):
     try:
         legs = {}
         for name, path in pairs:
-            d = analyze_leg(path, args.window, args.source)
+            d = analyze_leg(path, args.window, args.source, args.late_frac)
             if name != d["label"] and mode in ("session", "pair"):
                 d["label"] = name
             legs[name] = d
@@ -1249,6 +1298,7 @@ def main(argv=None):
     if args.json:
         payload = {"tool": "xbox-vb-dist", "mode": mode,
                    "window_kind": args.window, "source_want": args.source,
+                   "late_frac": args.late_frac,
                    "match_draws_pct": args.match_draws,
                    "verdict": verdict_txt,
                    "vb_lines": vb_head_lines(legs, pools, comp, args.window,

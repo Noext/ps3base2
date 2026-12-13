@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """% >=3 vb et % >=4 vb ajustés à charge de référence — aucun run.
 
-Contexte (AA-RESULT-0408) : `draws/image` tardif (≥20 s, fenêtre marche)
-détermine `% ≥3 vb` (35,9 % à 1058, 51,7 % à 1110, 66,9 % à 1250) ; à DLL
+Contexte (AA-RESULT-0408) : `draws/image` tardif (2ᵉ moitié de la fenêtre
+demandée, `--late-frac` défaut 0,5 : ≥10 s sur 20 s, ≥31 s sur 62 s ;
+CHARGE-WINDOW-FIX, cf. xbox-regime-check.py) détermine `% ≥3 vb`
+(35,9 % à 1058, 51,7 % à 1110, 66,9 % à 1250) ; à DLL
 identique le bruit est compositionnel. La mesure se lit donc **à charge
 fixée** : chaque manche/bras est projeté à une charge de référence
 (défaut 1000 draws/image) par régression sur `draws/image`.
 
 Usage :
-  xbox-load-adjusted.py SESSION [--reference-load N] [--json]
-  xbox-load-adjusted.py MANCHE [MANCHE2 ...] [--reference-load N] [--json]
-  xbox-load-adjusted.py --table [--archives RACINE ...] [--json]
+  xbox-load-adjusted.py SESSION [--reference-load N] [--late-frac F] [--json]
+  xbox-load-adjusted.py MANCHE [MANCHE2 ...] [--reference-load N] [--late-frac F] [--json]
+  xbox-load-adjusted.py --table [--archives RACINE ...] [--late-frac F] [--json]
 
 SESSION contient A1/ B1/ B2/ A2/ (ABBA) ou A/ B/. MANCHE est un dossier
 de manche (frames.bin GFRM1 + ps3base.log [+ frametimeline.csv]) ou un
@@ -34,9 +36,12 @@ Verdict A/B **sur les valeurs ajustées** : Δ=B−A (≥3 vb) bootstrapé ;
 `amélioration` si IC95 < 0, `dégradation` si IC95 > 0, sinon `neutre`
 (≥4 vb = garde-fou, jamais objectif). Sources vb/convention de fenêtre
 identiques à `xbox-vb-dist.py` (gvbs/log exacts, gap/csv estimés étiquetés,
-fenêtre marche `ly-` [t+at+5,0 ; t+at+for], span sinon signalé) ; Δ refusé
-si sources incomparables, n poolé <100/bras, <2 manches ou pente non
-estimée — verdict alors `indéterminée`, jamais d'invention.
+fenêtre marche `ly-` [t+at+5,0 ; t+at+for], span sinon signalé) ; tardif =
+fraction `--late-frac` (défaut 0,5) de la fenêtre demandée, sinon même
+fraction du span observé (repli : span tronqué ⇒ tardif sur fenêtre
+demandée, n réduit signalé) ; Δ refusé si sources incomparables, n poolé
+<100/bras, n tardif poolé <100/bras, <2 manches ou pente non estimée —
+verdict alors `indéterminée`, jamais d'invention.
 
 `--table` : courbe de référence charge → vb attendu depuis les archives
 (défaut racine `/root/Dev/ps3/xbox-proof`, manches `fair-session-*/A*|B*`
@@ -66,8 +71,11 @@ NA = "n/a"
 Z95 = 1.959963984540054
 VB_MS = 1000.0 / 60.0
 MIN_POOL = 100
+N_LATE_MIN = 100               # images tardives min. par bras (poolé)
 WALK_GUARD_S = 5.0
-LATE_S = 20.0
+LATE_FRAC_DEFAULT = 0.5        # tardif = 2ᵉ moitié de la fenêtre demandée
+                               # (CHARGE-WINDOW-FIX : ≥10 s sur 20 s,
+                               #  ≥31 s sur 62 s) ; span : 2ᵉ moitié observée
 MATCH_JOIN_TOL_S = 0.05
 LOG_CANDIDATES = ("ps3base.log", "nav.log", "ps3base-session.log")
 ABBA = ("A1", "B1", "B2", "A2")
@@ -378,24 +386,53 @@ def pick_source(records, fb_rows, csv_gaps, window, want):
     return (None, False, [], notes)
 
 
-def late_and_mean(records, window):
+def late_threshold(records, window, late_frac=LATE_FRAC_DEFAULT):
+    """Seuil tardif absolu (t ≥ seuil) + métadonnées (LATE-ALIGN).
+
+    Avec fenêtre : `lo + late_frac·(hi−lo)` — moitié de la fenêtre
+    demandée (défaut 0,5 : ≥10 s sur 20 s, ≥31 s sur 62 s). Sans
+    fenêtre (span/`all`) : même fraction du span observé
+    (`tmin + frac·(tmax−tmin)`), étiquetée « span ». Repli documenté :
+    span tronqué avant la fin demandée ⇒ tardif calculé sur la fenêtre
+    demandée, n réduit et signalé, jamais inventé.
+    """
+    recs = [(t, dr) for (t, _g, dr, _nb) in (records or []) if dr is not None]
+    if not recs:
+        return None, {"span": window is None, "req_span_s": None,
+                      "frac": late_frac}
+    if window is not None:
+        lo, hi = float(window["lo"]), float(window["hi"])
+        return lo + late_frac * (hi - lo), {"span": False,
+                                            "req_span_s": round(hi - lo, 3),
+                                            "frac": late_frac}
+    tmin, tmax = recs[0][0], recs[-1][0]
+    return tmin + late_frac * (tmax - tmin), {"span": True,
+                                              "req_span_s": round(tmax - tmin, 3),
+                                              "frac": late_frac}
+
+
+def late_and_mean(records, window, late_frac=LATE_FRAC_DEFAULT):
     """(charge_tardive, n_tardif, charge_moy_fenetre, span_bool, inex) sur GFRM1."""
     recs = [(t, dr) for (t, _g, dr, _nb) in (records or []) if dr is not None]
     total = len(records or [])
     info = {"late": None, "n_late": 0, "mean_win": None, "span": False,
-            "inexploitables": total - len(recs)}
+            "inexploitables": total - len(recs),
+            "n_late_min": N_LATE_MIN, "n_late_suffisant": False}
     if not recs:
         return info
+    seuil, meta = late_threshold(records, window, late_frac)
+    info.update(meta)
+    info["late_s"] = (rnd(seuil - float(window["lo"]), 3)
+                      if window is not None and seuil is not None else None)
     if window is not None:
-        lo, hi = window["lo"], window["hi"]
+        lo, hi = float(window["lo"]), float(window["hi"])
         win = [dr for (t, dr) in recs if lo <= t <= hi]
-        late = [dr for (t, dr) in recs if lo + LATE_S <= t <= hi]
+        late = [dr for (t, dr) in recs if seuil <= t <= hi]
     else:
-        tmax = recs[-1][0]
         win = [dr for (_t, dr) in recs]
-        late = [dr for (t, dr) in recs if t >= tmax - LATE_S]
-        info["span"] = True
+        late = [dr for (t, dr) in recs if t >= seuil]
     info["n_late"] = len(late)
+    info["n_late_suffisant"] = len(late) >= N_LATE_MIN
     if late:
         info["late"] = rnd(sum(late) / len(late), 1)
     if win:
@@ -403,7 +440,7 @@ def late_and_mean(records, window):
     return info
 
 
-def analyze_leg(legdir, window_kind, source_want):
+def analyze_leg(legdir, window_kind, source_want, late_frac=LATE_FRAC_DEFAULT):
     label = os.path.basename(os.path.abspath(legdir)) or "manche"
     d = {"label": label, "path": os.path.abspath(legdir), "present": False,
          "source": None, "exact": False, "window": None, "notes": [],
@@ -468,7 +505,7 @@ def analyze_leg(legdir, window_kind, source_want):
     d["notes"].extend(src_notes)
     if src is None:
         d["notes"].append("aucun vb exploitable (ni GVBS1, ni log vb=, ni gap frames.bin/csv)")
-        d["load_info"] = late_and_mean(records, window)
+        d["load_info"] = late_and_mean(records, window, late_frac)
         d["load"] = d["load_info"]["late"]
         return d
     d["source"], d["exact"] = src, exact
@@ -481,7 +518,7 @@ def analyze_leg(legdir, window_kind, source_want):
         d["pct_ge4"] = pct(d["k_ge4"], d["n"])
     d["pairs3"] = [(float(dr), 1.0 if vb >= 3 else 0.0) for (_t, vb, dr) in rows if dr]
     d["pairs4"] = [(float(dr), 1.0 if vb >= 4 else 0.0) for (_t, vb, dr) in rows if dr]
-    d["load_info"] = late_and_mean(records, window)
+    d["load_info"] = late_and_mean(records, window, late_frac)
     d["load"] = d["load_info"]["late"]
     return d
 
@@ -497,14 +534,16 @@ def arm_of_leg(name):
     return None
 
 
-def resolve_legs(paths, explicit_legs, window_kind, source_want):
+def resolve_legs(paths, explicit_legs, window_kind, source_want,
+                 late_frac=LATE_FRAC_DEFAULT):
     """→ (legs dict {nom: leg}, arm_legs {A:[...], B:[...]}, mode, notes)."""
     notes = []
     if explicit_legs:
         base = paths[0] if paths else "."
         legs = {}
         for nm in explicit_legs:
-            legs[nm] = analyze_leg(os.path.join(base, nm), window_kind, source_want)
+            legs[nm] = analyze_leg(os.path.join(base, nm), window_kind,
+                                   source_want, late_frac)
         arm_legs = {"A": [n for n in explicit_legs if arm_of_leg(n) == "A"],
                     "B": [n for n in explicit_legs if arm_of_leg(n) == "B"]}
         return legs, arm_legs, "explicit", notes
@@ -515,7 +554,8 @@ def resolve_legs(paths, explicit_legs, window_kind, source_want):
             names = [n for n in ABBA if n in sub] or [n for n in SIMPLE if n in sub]
             if not names:
                 names = sorted(sub)
-            legs = {nm: analyze_leg(sub[nm], window_kind, source_want) for nm in names}
+            legs = {nm: analyze_leg(sub[nm], window_kind, source_want,
+                                     late_frac) for nm in names}
             arm_legs = {"A": [n for n in names if arm_of_leg(n) == "A"],
                         "B": [n for n in names if arm_of_leg(n) == "B"]}
             return legs, arm_legs, "session", notes
@@ -525,7 +565,7 @@ def resolve_legs(paths, explicit_legs, window_kind, source_want):
         if nm in legs:
             parent = os.path.basename(os.path.dirname(os.path.abspath(p)))
             nm = ("%s/%s" % (parent, nm)) if parent else (nm + "?")
-        legs[nm] = analyze_leg(p, window_kind, source_want)
+        legs[nm] = analyze_leg(p, window_kind, source_want, late_frac)
         arm = arm_of_leg(nm.split("/")[-1])
         if arm:
             arm_legs[arm].append(nm)
@@ -728,7 +768,8 @@ def boot_adjusted(legs, arm_names_map, ref, n_boot=N_BOOT):
             "boots": boots, "ci": ci}
 
 
-def build_report(legs, arm_legs, mode, paths, ref, window_kind, source_want):
+def build_report(legs, arm_legs, mode, paths, ref, window_kind, source_want,
+                 late_frac=LATE_FRAC_DEFAULT):
     arm_names = {a: [n for n in ns if n in legs] for a, ns in arm_legs.items()
                  if ns}
     # bras unique : étiquette = première manche dispo
@@ -751,7 +792,8 @@ def build_report(legs, arm_legs, mode, paths, ref, window_kind, source_want):
         notes.append("pente clippée au garde-fou [%s ; %s] pts/draw" % (SLOPE_MIN, SLOPE_MAX))
 
     rep = {"params": {"reference_load": ref, "window": window_kind,
-                      "source": source_want, "n_boot": N_BOOT, "seed": SEED,
+                      "source": source_want, "late_frac": late_frac,
+                      "n_boot": N_BOOT, "seed": SEED,
                       "mode": mode, "paths": [os.path.abspath(p) for p in paths]},
            "slope": {"ge3_pts_per_draw": rnd(b3, 6),
                      "ge3_pts_per_100_draws": rnd(100.0 * b3, 3) if b3 is not None else None,
@@ -816,6 +858,14 @@ def build_report(legs, arm_legs, mode, paths, ref, window_kind, source_want):
         rep["verdict"] = "indéterminée"
         rep["verdict_adj"] = "indéterminée"
         return rep
+    if pa["n_late"] < N_LATE_MIN or pb["n_late"] < N_LATE_MIN:
+        comp["raison"] = ("images tardives insuffisantes (%d vs %d < %d/bras "
+                          "poolées) : Δ ajusté refusé"
+                          % (pa["n_late"], pb["n_late"], N_LATE_MIN))
+        rep["comparaison"] = comp
+        rep["verdict"] = "indéterminée"
+        rep["verdict_adj"] = "indéterminée"
+        return rep
     if b3 is None or b4 is None or pa["load_late"] is None or pb["load_late"] is None:
         comp["raison"] = ("pente ou charge tardive inestimable (pente=%s/%s, "
                           "charges %s/%s) : Δ ajusté refusé"
@@ -863,7 +913,8 @@ def build_report(legs, arm_legs, mode, paths, ref, window_kind, source_want):
 
 # --------------------------------------------------------------------- table
 
-def build_table(archives, ref, window_kind, source_want):
+def build_table(archives, ref, window_kind, source_want,
+                late_frac=LATE_FRAC_DEFAULT):
     """Courbe de référence charge→vb depuis les archives (manches = points)."""
     points = []
     seen = set()
@@ -898,7 +949,7 @@ def build_table(archives, ref, window_kind, source_want):
             if p in seen:
                 continue
             seen.add(p)
-            lg = analyze_leg(p, window_kind, source_want)
+            lg = analyze_leg(p, window_kind, source_want, late_frac)
             if lg["n"] == 0 or lg["load"] is None or lg["pct_ge3"] is None:
                 continue
             pts3 = None
@@ -931,7 +982,8 @@ def build_table(archives, ref, window_kind, source_want):
         if sxx > 0 and syy > 0:
             r3 = rnd(sum((x - mx) * (y - my) for x, y in fit3) / math.sqrt(sxx * syy))
     return {"params": {"archives": list(archives), "reference_load": ref,
-                       "window": window_kind, "source": source_want},
+                       "window": window_kind, "source": source_want,
+                       "late_frac": late_frac},
             "notes": notes, "n_points": len(points), "points": points,
             "fit_ge3": {"intercept": rnd(a3), "slope_pts_per_draw": rnd(b3, 6),
                         "pred_at_reference": rnd(clip(a3 + b3 * ref, 0.0, 100.0)) if (a3 is not None and b3 is not None) else None,
@@ -1042,6 +1094,11 @@ def main(argv=None):
     ap.add_argument("--source", choices=("auto", "gvbs", "log", "gap", "csv"), default="auto")
     ap.add_argument("--reference-load", type=float, default=DEFAULT_REF,
                     help="charge de référence draws/image (défaut 1000)")
+    ap.add_argument("--late-frac", type=float, default=LATE_FRAC_DEFAULT,
+                    metavar="FRAC",
+                    help="fraction tardive de la fenêtre demandée "
+                         "(défaut 0,5 = 2ᵉ moitié : ≥10 s sur 20 s, "
+                         "≥31 s sur 62 s ; span : fraction du span observé)")
     ap.add_argument("--table", action="store_true",
                     help="courbe de référence depuis les archives (mode --table)")
     ap.add_argument("--archives", nargs="+", metavar="RACINE",
@@ -1052,7 +1109,8 @@ def main(argv=None):
     try:
         if args.table:
             rep = build_table(args.archives or list(DEFAULT_ARCHIVES),
-                              args.reference_load, args.window, args.source)
+                              args.reference_load, args.window, args.source,
+                              args.late_frac)
             print(json.dumps(rep, indent=2, ensure_ascii=False) if args.json
                   else text_table(rep))
             return 0 if rep["n_points"] >= 2 else 3
@@ -1062,14 +1120,20 @@ def main(argv=None):
         if args.reference_load is None or not math.isfinite(args.reference_load) or args.reference_load < 0:
             print("erreur : --reference-load doit être un nombre ≥ 0", file=sys.stderr)
             return 1
+        if args.late_frac is None or not math.isfinite(args.late_frac) \
+                or not (0.0 < args.late_frac < 1.0):
+            print("erreur : --late-frac invalide (%s, 0 < FRAC < 1 attendu)"
+                  % args.late_frac, file=sys.stderr)
+            return 1
         legs, arm_legs, mode, _notes = resolve_legs(
-            args.paths, args.legs, args.window, args.source)
+            args.paths, args.legs, args.window, args.source, args.late_frac)
         if not legs:
             print("erreur : aucune manche exploitable", file=sys.stderr)
             return 1
         # explicite : étiquettes par nom de manche si collision
         rep = build_report(legs, arm_legs, mode, args.paths,
-                           args.reference_load, args.window, args.source)
+                           args.reference_load, args.window, args.source,
+                           args.late_frac)
         print(json.dumps(rep, indent=2, ensure_ascii=False) if args.json
               else text_report(rep))
         if rep["verdict"].startswith("indéterminée"):
