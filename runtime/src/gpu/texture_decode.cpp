@@ -302,6 +302,23 @@ bool describe_texture(const TextureRegs& regs, TextureLayout& out) {
     return true;
 }
 
+void build_mip_descs(TextureLayout& out) {
+    /* Same walk the mirror ran per draw: layer 0 regions, in order, first
+     * 16 entries. Defined once here, stored on the layout, copied verbatim
+     * into DrawInputs per draw. A texture decoded before this call (an
+     * older cached layout) keeps mip_desc_count == 0 until its next decode. */
+    out.mip_desc_count = 0;
+    for (const TextureRegion& rg : out.regions) {
+        if (rg.layer != 0) continue;   /* the mirror binds 2D/1D only */
+        if (out.mip_desc_count >= 16) break;
+        MipDesc& d = out.mip_descs[out.mip_desc_count++];
+        d.offset = rg.offset;
+        d.level = rg.level;
+        d.width = rg.width;
+        d.height = rg.height;
+    }
+}
+
 namespace {
 
 struct TexStat { uint64_t n = 0; uint32_t pitch = 0, w = 0, h = 0, levels = 0; };

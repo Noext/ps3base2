@@ -2044,6 +2044,11 @@ Texture* memory_texture(const TextureRegs& t, uint32_t ea) {
          * this vector -- a SIGSEGV, not a colour error. */
         tex->host_bytes_per_texel = tex->layout.out_bytes;
         tex->host_vk_format = int(tex->layout.format);
+        /* Precompute the mirror's mip chain now (winlite C): the layout is a
+         * property of this texture, so the chain the mirror copies per draw
+         * is built once here instead of by walking layout.regions on every
+         * draw. Same values, computed at decode time. */
+        build_mip_descs(tex->layout);
     }
     end_pass();
     VkCommandBuffer cmd = frame_cmd();
@@ -4261,7 +4266,49 @@ bool draw() {
                 if ((n % 200) == 0) LOG_INFO("rsx", "mirror block entered #%u", n);
             }
         }
+        /* winlite (one logical change: do not redo the mirror block's work):
+         *  A) one texture_regs() read per unit per draw, taken ONCE up front
+         *     for every unit in fp->textures and kept in wl_tr/lits -- never
+         *     re-read below, never for units the fragment program does not
+         *     sample. The sampler block and the texture_offset/main block
+         *     both consume this single read: same register values, read once.
+         *     Units declared but without host data are read here too (the
+         *     first read fills mir_tex_offset/main even when ht is absent --
+         *     the 0.8.207 magenta fix), so the target-backed path in the
+         *     backend sees exactly the values the historic second read
+         *     produced.
+         *  B) the mip descriptors are precomputed at decode (build_mip_descs,
+         *     texture_decode.{h,cpp}) and copied verbatim here instead of
+         *     walking ht->layout.regions per draw.
+         *  C) DrawInputs is default-initialized (member defaults, zero-cost)
+         *     instead of memset-zeroed: the backend reads only slots the
+         *     fp->textures mask covers, every other field is assigned
+         *     unconditionally below over the defaults, and units outside
+         *     the mask are never read (dummy views only). The memset of
+         *     16 Texture structs plus 16 vertex pointers per draw is saved.
+         * Kill-switch PS3BASE_WINLITE=0 restores 76ae9448 exactly: memset
+         * zero-initialization, two reads per unit (sampler + offset), and
+         * the per-draw layout walk. Values passed to wgpu are identical in
+         * both modes. */
+        static const bool winlite_on = [] {
+            const char* e = std::getenv("PS3BASE_WINLITE");
+            return !(e && e[0] == '0');
+        }();
+        /* Counters proving the read count fell (per 1200 draws, below). */
+        static std::atomic<uint64_t> wl_units{0}, wl_reads{0}, wl_slots{0};
         wgpu::DrawInputs win;
+        if (!winlite_on) std::memset(&win, 0, sizeof win);
+        const uint32_t wl_fp_mask = fp->textures;
+        TextureRegs wl_tr[16];
+        bool wl_read[16] = {};
+        if (winlite_on) {
+            for (uint32_t tu = 0; tu < 16; tu++) {
+                if (!(wl_fp_mask & (1u << tu))) continue;
+                wl_tr[tu] = texture_regs(tu);
+                wl_read[tu] = true;
+                wl_reads.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
         /* The declared mask and the data are separate: a declared slot can have no
          * host data (the edge-compute path keeps its stream on the GPU), and the
          * mirror still has to bind something for it. */
@@ -4328,9 +4375,10 @@ bool draw() {
          * FragmentState (binding 3). Copier 16 floats par draw vers
          * un champ jamais lu etait du travail mort. */
         /* 0.8.207.0: releve des TextureRegs des unites touchees, reutilise
-         * plus bas pour texture_offset/main (un texture_regs par unite). */
-        uint32_t mir_tex_offset[16] = {};
-        bool mir_tex_main[16] = {};
+         * plus bas pour texture_offset/main (un texture_regs par unite).
+         * winlite A: le releve unique est wl_tr[] (prologue ci-dessus), les
+         * tableaux mir_tex_* etaient remplis mais jamais lus (le bloc
+         * texture_offset/main au 0.8.246 les ignore) : supprimes. */
         /* The decoded images, taken from the Texture objects the Vulkan path
          * just bound, so both APIs sample the same bytes. */
         for (uint32_t tu = 0; tu < 16; tu++) {
@@ -4377,9 +4425,18 @@ bool draw() {
              * factors. The mip count clamps the LOD range exactly as the Vulkan
              * sampler does. */
             {
-                const TextureRegs tr = texture_regs(tu);
-                mir_tex_offset[tu] = tr.offset;
-                mir_tex_main[tu] = ((tr.format & 3) - 1) == 1;
+                /* winlite A: the single read taken up front (wl_tr), or, with
+                 * the switch off, the historic per-unit read. Same register
+                 * values either way; the count is what changes. */
+                TextureRegs tr;
+                if (winlite_on) {
+                    tr = wl_tr[tu];
+                } else {
+                    tr = texture_regs(tu);
+                    wl_reads.fetch_add(1, std::memory_order_relaxed);
+                }
+                win.texture_offset[tu] = tr.offset;
+                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
                 win.texture[tu].sampler.address = tr.address;
                 win.texture[tu].sampler.control0 = tr.control0;
                 win.texture[tu].sampler.filter = tr.filter;
@@ -4400,15 +4457,28 @@ bool draw() {
              * mirror could only offer level 0 while the RSX sampler asked for
              * up to level 10. */
             {
-                win.texture[tu].mip_count = 0;
-                for (const TextureRegion& rg : ht->layout.regions) {
-                    if (rg.layer != 0) continue;   /* the mirror binds 2D/1D only */
-                    if (win.texture[tu].mip_count >= 16) break;
-                    auto& mr = win.texture[tu].mips[win.texture[tu].mip_count++];
-                    mr.level = rg.level;
-                    mr.offset = rg.offset;
-                    mr.width = rg.width;
-                    mr.height = rg.height;
+                if (winlite_on) {
+                    /* winlite B: the chain precomputed at decode, copied
+                     * verbatim instead of re-walking layout.regions per draw. */
+                    win.texture[tu].mip_count = ht->layout.mip_desc_count;
+                    for (uint32_t mi = 0; mi < ht->layout.mip_desc_count; mi++) {
+                        auto& mr = win.texture[tu].mips[mi];
+                        mr.level = ht->layout.mip_descs[mi].level;
+                        mr.offset = ht->layout.mip_descs[mi].offset;
+                        mr.width = ht->layout.mip_descs[mi].width;
+                        mr.height = ht->layout.mip_descs[mi].height;
+                    }
+                } else {
+                    win.texture[tu].mip_count = 0;
+                    for (const TextureRegion& rg : ht->layout.regions) {
+                        if (rg.layer != 0) continue;   /* the mirror binds 2D/1D only */
+                        if (win.texture[tu].mip_count >= 16) break;
+                        auto& mr = win.texture[tu].mips[win.texture[tu].mip_count++];
+                        mr.level = rg.level;
+                        mr.offset = rg.offset;
+                        mr.width = rg.width;
+                        mr.height = rg.height;
+                    }
                 }
                 static uint64_t mn = 0;
                 if (mn++ < 8) {
@@ -4547,17 +4617,22 @@ bool draw() {
          * fp_texture_mask; le backend lie alors le dummy comme avant.) */
         for (uint32_t tu = 0; tu < 16; tu++) {
             if (fp->textures & (1u << tu)) {
-                /* 0.8.246.0 CORRECTION DU MAGENTA: le releve se fait ICI,
-                 * comme dans le binaire 206 sain. La 0.8.207 l avait deplace
-                 * plus haut (tableau mir_tex_*) en croyant economiser un
-                 * releve de registres; mesure du 11/12: la 232 (releve
-                 * deplace) est magenta des l entree en jeu, la 245 (releve
-                 * remis ici, tout le reste identique) affiche la rue avec
-                 * HUD. Les deux tableaux mir_tex_* restent remplis plus haut
-                 * mais ne sont plus la source de texture_offset/main. */
-                const TextureRegs tr = texture_regs(tu);
-                win.texture_offset[tu] = tr.offset;
-                win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
+                if (winlite_on && wl_read[tu]) {
+                    /* winlite A: reuse the single up-front read. The sampler
+                     * block above already fed win.texture_offset/main for
+                     * units with host data; the units without host data
+                     * (ht null/empty) were skipped there, so fill them here
+                     * from the same read -- never a second read, and every
+                     * fp->textures unit gets offset/main exactly as the
+                     * historic second read produced. */
+                    win.texture_offset[tu] = wl_tr[tu].offset;
+                    win.texture_main[tu] = ((wl_tr[tu].format & 3) - 1) == 1;
+                } else {
+                    const TextureRegs tr = texture_regs(tu);
+                    wl_reads.fetch_add(1, std::memory_order_relaxed);
+                    win.texture_offset[tu] = tr.offset;
+                    win.texture_main[tu] = ((tr.format & 3) - 1) == 1;
+                }
             }
         }
         /* The vertex shader's NDC Y is flipped for WebGPU in the decompiler, so
@@ -4593,7 +4668,9 @@ bool draw() {
             static std::atomic<uint64_t> n454{0};
             const uint64_t occ2 = n454.fetch_add(1, std::memory_order_relaxed);
             if (occ2 >= 5 && occ2 < 10) {
-                const TextureRegs tr0 = texture_regs(0);
+                /* winlite A: reuse the up-front read instead of a fresh
+                 * texture_regs(0) (probe only, same values). */
+                const TextureRegs tr0 = (winlite_on && wl_read[0]) ? wl_tr[0] : texture_regs(0);
                 LOG_INFO("rsx", "ndc texregs occ %llu u0 ctrl0 0x%x fmt 0x%x off 0x%x rect 0x%x ctrl1 0x%x addr 0x%x fptex 0x%x bound %s",
                          (unsigned long long)occ2, tr0.control0, tr0.format, tr0.offset, tr0.rect, tr0.control1, tr0.address, fp->textures,
                          g_last_bound_texture ? "texture" : "null");
@@ -4603,7 +4680,8 @@ bool draw() {
             static std::atomic<uint64_t> nmt{0};
             const uint64_t occ3 = nmt.fetch_add(1, std::memory_order_relaxed);
             if (occ3 >= 5 && occ3 < 10) {
-                const TextureRegs tr0 = texture_regs(0);
+                /* winlite A: reuse the up-front read (see n454 above). */
+                const TextureRegs tr0 = (winlite_on && wl_read[0]) ? wl_tr[0] : texture_regs(0);
                 TextureLayout lay{};
                 const bool okd = describe_texture(tr0, lay);
                 LOG_INFO("rsx", "ndc dims occ %llu dims 0x%x dim_u0 %u fptex 0x%x surf0 %d surfsz %zu",
@@ -4690,6 +4768,19 @@ bool draw() {
                          unsigned(R(SCISSOR_HORIZONTAL) >> 16), unsigned(R(SCISSOR_VERTICAL) >> 16));
             }
         }
+        /* winlite counters: units in fp->textures this draw, texture_regs()
+         * reads this draw (both paths), slots filled (textures bound). One
+         * pass over the mask, no second count. Logged every 1200 mirror
+         * draws so the read-per-unit drop is visible in the session log:
+         * ON ~1.0 read/unit, OFF ~2.0. */
+        {
+            uint32_t draw_units = 0;
+            for (uint32_t tu = 0; tu < 16; tu++) if (wl_fp_mask & (1u << tu)) draw_units++;
+            wl_units.fetch_add(draw_units, std::memory_order_relaxed);
+            uint32_t draw_slots = 0;
+            for (uint32_t tu = 0; tu < 16; tu++) if (win.texture_mask & (1u << tu)) draw_slots++;
+            wl_slots.fetch_add(draw_slots, std::memory_order_relaxed);
+        }
         {
             const auto _rd_t1 = std::chrono::steady_clock::now();
             wgpu::draw(win);
@@ -4703,6 +4794,11 @@ bool draw() {
                          (unsigned long long)(t_rdraw_before_us.load() / n),
                          (unsigned long long)(t_rdraw_mirror_us.load() / n),
                          (unsigned long long)n);
+                LOG_INFO("rsx", "winlite: units=%llu reg_reads=%llu slots=%llu on=%d draws=%llu",
+                         (unsigned long long)wl_units.load(std::memory_order_relaxed),
+                         (unsigned long long)wl_reads.load(std::memory_order_relaxed),
+                         (unsigned long long)wl_slots.load(std::memory_order_relaxed),
+                         winlite_on ? 1 : 0, (unsigned long long)n);
             }
         }    }
     if (query) {

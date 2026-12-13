@@ -2,6 +2,7 @@
 
 #include "vk_context.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -28,6 +29,18 @@ struct TextureRegion {
     uint32_t depth = 1;
 };
 
+/* One level of the decoded mip chain, layer 0 only. The precomputed form of
+ * the per-draw loop in rsx_renderer.cpp: the decoder kind of the texture
+ * (its layout.regions) is a property of the texture, not of the draw, so it
+ * is computed once here instead of on every draw that binds the texture.
+ * Fields mirror wgpu::DrawInputs::Texture::MipRegion exactly. */
+struct MipDesc {
+    uint64_t offset = 0;
+    uint32_t level = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
 struct TextureLayout {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkComponentMapping mapping{};
@@ -49,7 +62,17 @@ struct TextureLayout {
     uint32_t out_bytes = 4;
     bool is_depth = false;
     std::vector<TextureRegion> regions;
+    /* The decoded mip chain the WebGPU mirror binds, precomputed by the
+     * caller of describe_texture (bind_texture's decode path): layer 0
+     * regions in order, first 16. Computed at decode time, stored on the
+     * Texture, copied verbatim per draw. */
+    std::array<MipDesc, 16> mip_descs{};
+    uint32_t mip_desc_count = 0;
 };
+
+/* Build `out.mip_descs` from `out.regions`: layer 0 only, in order, first
+ * 16 entries. The single place that defines the mirror's chain. */
+void build_mip_descs(TextureLayout& out);
 
 bool describe_texture(const TextureRegs& regs, TextureLayout& out);
 /* Dump the per-format decode histogram (PS3BASE_TEX_LOG). */
