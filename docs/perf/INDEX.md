@@ -4,6 +4,7 @@
 
 | Document | Description |
 |---|---|
+| `ETAT-MINUIT.md` | **État de minuit** (tableau mesuré des runs du soir) : `drawfast` 42,6/29,3/5,0 et `ffifast` 44,9/286,0/25,3 mesurés une fois ; base A 43,7/380,5/249,4 ; démontré (queue de l'audio, classe 60–80, coût FFI par draw, `chunkpost` hors chemin critique, top 30 PPU) / rejeté / en file ; écart `stackop` 38,3/19/10 ; bruit ±3,6 ms, rien de prouvé en ABAB. |
 | `JOURNAL-13DEC-NUIT.md` | **État à 23 h 30** : top 30 PPU (`0x1b000` 7,0 %, memmove 6,7 %, anneau 5,5+5,6 %), 23 µs/draw dont `chunkpost` 6,66 µs, bruit ±3,6 ms/34–226, budget −9,3 à −14,9 ms ; prouvé / rejeté / en file / en build ; **aucun run ne passe, meilleur fidèle `stackop` 38,3 / 19 / 10**. |
 | `SYNTHESE-NUIT.md` | Table des leviers du soir (base 41,4 ; `audiooff` 40,6 ; `audiofast` 43,0 ; `hostprio` 47,1 ; `-O3` 39,1 ; GPR 38,7) et lecture : l'audio porte la queue, `-O3` ne gagne que la médiane, chemin le plus court 9,3–14,9 ms non couvert. |
 | `ARMES-NUIT.md` | Plan des trois armes (livraison `audiofast2`, borne `plafond`, instruction `stackop`) avec critères, pièges et ordre ; 18 runs, ≤3 en file ; réplication par commits vides. |
