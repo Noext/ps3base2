@@ -2,17 +2,15 @@
 
 ## Livrable, sans risque
 
-`mirror-lite` seul est livrable : **coût prouvé** — draw −4,4 ms [−5,2 ; −3,5] (`MIRROR-ROBUSTNESS`, signe jamais inversé) ; **cadence non prouvée** — Δgap apparié −1,5 à −2,6 ms, ≥3 vb −13,7 pts apparié brut non acquis, borné à ≈ −6 pts tant qu'une session propre n'a pas tranché. Image identique, aucun retrait visuel. Un levier peut être prouvé sur le coût et non prouvé sur la cadence ; les deux ne se confondent pas.
-
-`pipecache` peut être conservé, sans le vendre : à charge égale, Δgap −0,25 ms, IC95 incluant 0 — sans effet mesuré, sans risque.
+**Aucun levier de la famille mirror/pipe n'est livrable comme gain — joué, aucune différence visible.** Le Δdraw −4,4 ms [−5,2 ; −3,5] de `mirror-lite` (`MIRROR-ROBUSTNESS`) est un fait de coût, mais trois variantes ont été **jouées par Maxime le 13/12** — `mirror-vb2-0902`, `mirrorwin-0816`, `mirrorpipepre-0822` — avec le même verdict à l'œil : « même performance pourrie », aucune différence visible (`FAMILY-MIRROR-CLOSED`). La cadence perçue est le juge ; le coût par draw n'y change rien. `pipecache` (Δgap −0,25 ms, IC95 incluant 0) est clos avec la famille, sans claim.
 
 ## Non livrable
 
-Le jalon ≤5 % exige 11,6 ms de gap ; **0 ms compté sur la cadence** tant que la session propre `mirror-lite` n'a pas tranché (valeur mesurée ≈2 ms de gap, non comptabilisée au budget). Le « −6,3 ms » cumulé additionnait deux draws jamais mesurés ensemble, dont `pipecache` révoqué. À ne plus annoncer.
+Le jalon ≤5 % exige 11,6 ms de gap ; **0 ms compté sur la cadence**. Le « −6,3 ms » cumulé additionnait deux draws jamais mesurés ensemble, dont `pipecache` révoqué. À ne plus annoncer. Toute la famille mirror/pipe (`mirror-lite`, `winlite`, `stageu-lite`, `pipepre`, `pipecache`, `mirrormap`, `spikestack*`, `stack-pdb`) est close : plus aucune soumission, même si un chiffre de mécanisme est bon.
 
 ## Gain joueur
 
-Avec `mirror-lite` seul, sur 100 images, jusqu'à ~13 images ≥3 vb en moins en apparié brut (26 → 13) — **non acquis** : borné à ≈6 images en moins (≥3 vb ≈ −6 pts) tant que le biais d'ordre A2 n'est pas retranché par une session propre. Inchangé : les spikes >50 ms restent ; ≥4 vb neutre confirmé.
+**Aucun gain joueur démontré pour cette famille.** Les Δgap/≥3 vb des sessions ABBA restent des faits de mesure sans traduction perçue : les trois runs joués sont indiscernables à l'œil (`BASELINE-JOUE`).
 
 ## Pour aller plus loin
 
@@ -20,11 +18,10 @@ Avec `mirror-lite` seul, sur 100 images, jusqu'à ~13 images ≥3 vb en moins en
 |---|---|---|
 | `frustumcull-guards` | Inconnu : draws écartés non mesurés | Manche ON ; `skipped/tested` ≥10 % = levier vivant |
 | `smallcull` | ≈−1,9 ms ; ~20 % d'objets en moins | Retrait visuel : accord explicite |
-| `winlite` | −0,15 à −0,4 ms | Preuve pixel identique |
-| Cible révisée | — | ≥3 vb ≤20 % @1000 apparié brut 12,7 % non acquis (borné ≈ −6 pts vs brut −5,1) ; verrouiller sur session(s) propre(s) |
+| Cible révisée | — | `% ≥3 vb ≤20 %` apparié : à verrouiller sur sessions jouées/valides, hors famille mirror/pipe |
 
 ## Demande à Maxime
 
-1. Valider `mirror-lite` seul (coût prouvé, cadence à prouver en session propre) ; `pipecache` neutre, sans claim.
-2. Réviser la cible : ≥3 vb ≤20 % @1000, abandon du ≤5 % — cible à verrouiller après la session propre, pas avant.
+1. Ne plus soumettre la famille mirror/pipe (`mirror-lite`, `winlite`, `stageu-lite`, `pipepre`, `pipecache`, `mirrormap`, `spikestack*`, `stack-pdb`) — close au verdict à l'œil du 13/12 (`FAMILY-MIRROR-CLOSED`).
+2. Réviser la cible : ≥3 vb ≤20 % @1000, abandon du ≤5 % — cible à verrouiller sur sessions valides, pas avant.
 3. Décider `smallcull`, autoriser manche ON `frustumcull-guards`.
