@@ -181,6 +181,14 @@ void body(std::shared_ptr<Thread> t) {
 
 Thread* current() { return t_current; }
 
+std::vector<std::shared_ptr<Thread>> snapshot() {
+    std::lock_guard lk(g_lock);
+    std::vector<std::shared_ptr<Thread>> v;
+    v.reserve(g_threads.size());
+    for (auto& kv : g_threads) v.push_back(kv.second);
+    return v;
+}
+
 /* The TLS block table, read out of the live VM.
  *
  * The PS3 thread pointer is not the block: RPCS3's sys_initialize_tls

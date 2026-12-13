@@ -15,6 +15,7 @@
 #include "runtime/reservation.h"
 #include "runtime/hooks.h"
 #include "runtime/hostsleep.h"
+#include "runtime/thread.h"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -86,13 +88,14 @@ struct RsxState {
 
 RsxState g_rsx;
 
-/* STALLPROBE-SPEC kill-switch: PS3BASE_STALLPROBE, default OFF. Evaluated once,
- * on the first call; while OFF the put line is never armed, so no store is
- * inspected and no clock is taken -- the only residue is this branch. */
+/* STALLPROBE-SPEC kill-switch: PS3BASE_STALLPROBE, ON par defaut ; =0 coupe.
+ * Evaluated once, on the first call; while OFF the put line is never armed, so
+ * no store is inspected and no clock is taken -- the only residue is this
+ * branch. */
 static bool stallprobe_on() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_STALLPROBE");
-        return e && *e && e[0] != '0';
+        return !(e && *e && e[0] == '0');
     }();
     return on;
 }
@@ -190,6 +193,167 @@ void rsx_write32(uint32_t addr, uint32_t value) {
     rsv::store_locked(addr, &be, 4);
 }
 
+/* ---- stallprobe : silence du FIFO, CPU reel et appels par thread ----------
+ * Une image dure gap_ms (flip a flip). La ligne `stall:` est emise pour un
+ * trou > 50 ms ET pour une image normale sur 30 (sample=1), afin de comparer
+ * lente et normale avec les memes champs. cpu=[Nom:ms] est le temps user+kernel
+ * consomme par chaque thread PPU PENDANT l'image : GetThreadTimes sur son
+ * handle natif, une lecture par thread et par image (jamais par draw). A
+ * defaut, QueryThreadCycleTime ramene par la frequence du compteur de
+ * performance. calls=[Nom:uN,yN] est le delta de syscall_hist[141] (usleep) et
+ * [43] (yield) sur la meme image : u>0/y>0 alors que cpu ~= 0 designe un thread
+ * qui attend, pas un thread qui travaille. Le FIFO note l'instant de chaque
+ * commande lue ; rsx_silence_ms est le plus long trou entre deux commandes de
+ * l'image, donc le temps ou le thread FIFO n'a rien execute.
+ * Probe ON par defaut, PS3BASE_STALLPROBE=0 coupe : aucun thread decrit, aucun
+ * handle lu, aucune allocation. Budget total kStallMaxLines lignes par run. */
+static std::atomic<uint64_t> g_stall_last_cmd_qpc{0};
+static std::atomic<uint64_t> g_stall_max_us{0};
+
+struct StallThreadPrev {
+    uint32_t id = 0;
+    std::string name;
+    uint64_t cpu_100ns = 0; /* user+kernel, unites FILETIME */
+    uint32_t usleep = 0;    /* syscall_hist[141] */
+    uint32_t yield = 0;     /* syscall_hist[43] */
+    double last_cpu_ms = 0.0;
+    uint32_t last_du = 0, last_dy = 0;
+};
+
+static std::vector<StallThreadPrev> g_stall_prev;
+static uint32_t g_stall_lines = 0;
+static constexpr uint32_t kStallMaxLines = 400; /* stall + echantillons */
+static constexpr uint32_t kStallSampleEvery = 30;
+
+/* Temps CPU du thread en unites de 100 ns. */
+static bool stall_cpu_100ns(void* native, uint64_t& total) {
+#if defined(_WIN32)
+    FILETIME creation, exit_time, kernel, user;
+    if (native && GetThreadTimes(static_cast<HANDLE>(native), &creation, &exit_time, &kernel, &user)) {
+        total = ((uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
+                ((uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime);
+        return true;
+    }
+    const uint64_t qpf = host::qpf();
+    if (native && qpf) {
+        total = host::thread_cycles(native) * 10000000ull / qpf;
+        return true;
+    }
+    return false;
+#else
+    (void)native;
+    (void)total;
+    return false;
+#endif
+}
+
+/* Appelee a chaque image (flip), probe ON : lit le CPU et les compteurs de
+ * chaque thread une seule fois, et memorise le delta de CETTE image. La ligne
+ * n'est formatee que si elle est emise. */
+static void stall_tick() {
+    if (!stallprobe_on()) return;
+    for (auto& tp : guest::snapshot()) {
+        StallThreadPrev* prev = nullptr;
+        for (auto& p : g_stall_prev) {
+            if (p.id == tp->id) {
+                prev = &p;
+                break;
+            }
+        }
+        if (!prev) {
+            g_stall_prev.push_back(StallThreadPrev{});
+            prev = &g_stall_prev.back();
+            prev->id = tp->id;
+        }
+        prev->name = tp->name;
+        const uint64_t hist_usleep = tp->syscall_hist[141];
+        const uint64_t hist_yield = tp->syscall_hist[43];
+        uint64_t total = 0;
+        const bool have_cpu = stall_cpu_100ns(tp->native, total);
+        prev->last_cpu_ms = have_cpu ? double(total - prev->cpu_100ns) / 10000.0 : 0.0;
+        prev->last_du = static_cast<uint32_t>(hist_usleep - prev->usleep);
+        prev->last_dy = static_cast<uint32_t>(hist_yield - prev->yield);
+        if (have_cpu) prev->cpu_100ns = total;
+        prev->usleep = static_cast<uint32_t>(hist_usleep);
+        prev->yield = static_cast<uint32_t>(hist_yield);
+    }
+}
+
+static void stall_emit(double gap_ms, double t_s) {
+    if (!stallprobe_on()) return;
+    const bool slow = gap_ms > 50.0;
+    const bool sample = (g_rsx.flips % kStallSampleEvery) == 0;
+    if (!slow && !sample) return;
+    if (g_stall_lines >= kStallMaxLines) return;
+    g_stall_lines++;
+
+    const uint64_t sil_us = g_stall_max_us.exchange(0, std::memory_order_relaxed);
+    g_stall_last_cmd_qpc.store(0, std::memory_order_relaxed);
+
+    std::string cpu, calls;
+    cpu.reserve(512);
+    calls.reserve(512);
+    char buf[192];
+    const double now_ms = t_s * 1000.0;
+    auto live = guest::snapshot();
+    for (auto& tp : live) {
+        const StallThreadPrev* prev = nullptr;
+        for (auto& p : g_stall_prev) {
+            if (p.id == tp->id) {
+                prev = &p;
+                break;
+            }
+        }
+        const double cpu_ms = prev ? prev->last_cpu_ms : 0.0;
+        const uint32_t du = prev ? prev->last_du : 0;
+        const uint32_t dy = prev ? prev->last_dy : 0;
+        if (cpu.size() < 600) {
+            std::snprintf(buf, sizeof buf, "%s%s:%.2f", cpu.empty() ? "" : ";", tp->name.c_str(), cpu_ms);
+            cpu += buf;
+        }
+        if (calls.size() < 480) {
+            std::snprintf(buf, sizeof buf, "%s%s:u%u,y%u", calls.empty() ? "" : ";", tp->name.c_str(), du, dy);
+            calls += buf;
+        }
+    }
+    if (cpu.size() >= 600) cpu += ";...";
+    if (calls.size() >= 480) calls += ";...";
+
+    char threads[640];
+    size_t off = 0;
+    threads[0] = 0;
+    for (auto& tp : live) {
+        if (off >= sizeof threads - 2) break;
+        const uint32_t sc = tp->in_syscall.load(std::memory_order_relaxed);
+        const double since = double(tp->stall_since_ms.load(std::memory_order_relaxed));
+        int n;
+        if (sc) {
+            n = std::snprintf(threads + off, sizeof threads - off, "%s%s:blocked sys=%u lr=0x%08x since=%.1f",
+                              off ? ";" : "", tp->name.c_str(), sc - 1,
+                              tp->stall_lr.load(std::memory_order_relaxed),
+                              since > 0.0 ? now_ms - since : -1.0);
+        } else {
+            n = std::snprintf(threads + off, sizeof threads - off, "%s%s:running pc=0x%08x",
+                              off ? ";" : "", tp->name.c_str(),
+                              static_cast<uint32_t>(tp->ctx.cia));
+        }
+        if (n <= 0) break;
+        off += static_cast<size_t>(n);
+    }
+    if (off >= sizeof threads - 2) {
+        if (off > sizeof threads - 4) off = sizeof threads - 4;
+        std::snprintf(threads + off, sizeof threads - off, "...");
+    }
+
+    const char* by = g_rsx.unblocked_by.load(std::memory_order_relaxed);
+    LOG_WARN("stall",
+             "gap_ms=%.1f t=%.1f sample=%d rsx_silence_ms=%.1f rsx_wait=%s unblocked_by=%s unblocked_tid=%u "
+             "cpu=[%s] calls=[%s] threads=[%s]",
+             gap_ms, t_s, sample ? 1 : 0, double(sil_us) / 1000.0,
+             g_rsx.waiting_addr ? "sema_wait" : "fifo_empty", by ? by : "none",
+             g_rsx.unblocked_tid.load(std::memory_order_relaxed), cpu.c_str(), calls.c_str(), threads);
+}
+
 void flip_done(uint32_t buffer) {
     uint32_t h = head_addr(1);
     vm::write32(h + 8, vm::read32(h + 8) | 0x80000000u);
@@ -212,6 +376,8 @@ void flip_done(uint32_t buffer) {
     static uint32_t over50 = 0, over100 = 0;
     auto now = std::chrono::steady_clock::now();
     double ms = std::chrono::duration<double, std::milli>(now - last).count();
+    stall_tick();
+    stall_emit(ms, logging::uptime());
     last = now;
     worst = (std::max)(worst, ms);
     over50 += ms > 50.0;
@@ -687,6 +853,15 @@ void fifo_thread() {
         LineReader reader;
         uint32_t cmd = reader.read(ea);
         if (cmd) {
+            if (stallprobe_on()) {
+                const uint64_t nowq = host::qpc();
+                const uint64_t prev = g_stall_last_cmd_qpc.exchange(nowq, std::memory_order_relaxed);
+                if (prev && nowq > prev && host::qpf() > 0) {
+                    const uint64_t us = (nowq - prev) * 1000000ull / host::qpf();
+                    uint64_t cur = g_stall_max_us.load(std::memory_order_relaxed);
+                    while (us > cur && !g_stall_max_us.compare_exchange_weak(cur, us)) {}
+                }
+            }
             hist_get[hist_n & 63] = get;
             hist_cmd[hist_n & 63] = cmd;
             hist_put[hist_n & 63] = put;

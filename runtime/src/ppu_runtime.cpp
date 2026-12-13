@@ -1224,6 +1224,16 @@ void syscall(Context& ctx, uint8_t* base) {
         guest::Thread* t = guest::current();
         if (t) {
             t->in_syscall.store(n + 1, std::memory_order_relaxed);
+            /* STALLPROBE (ON par defaut, =0 coupe) : de quoi dire, sur la ligne
+             * stall, ou un thread attend et depuis quand. Hors sonde, rien. */
+            static const bool stallprobe_on = [] {
+                const char* e = std::getenv("PS3BASE_STALLPROBE");
+                return !(e && *e && e[0] == '0');
+            }();
+            if (stallprobe_on) {
+                t->stall_lr.store(static_cast<uint32_t>(ctx.cia), std::memory_order_relaxed);
+                t->stall_since_ms.store(static_cast<uint64_t>(logging::uptime() * 1000.0), std::memory_order_relaxed);
+            }
             t->syscalls.fetch_add(1, std::memory_order_relaxed);
             t->syscall_hist[n]++;
             /* Sampled at syscall entry: every thread passes here and r1 is the
@@ -1258,7 +1268,10 @@ void syscall(Context& ctx, uint8_t* base) {
                 ctx.gpr[3] = static_cast<uint64_t>(slot.fn(ctx, base));
             }
         }
-        if (t) t->in_syscall.store(0, std::memory_order_relaxed);
+        if (t) {
+            t->in_syscall.store(0, std::memory_order_relaxed);
+            t->stall_since_ms.store(0, std::memory_order_relaxed);
+        }
         if (cp0) critpath::syscall_done(n, cp0, static_cast<uint32_t>(ctx.lr), cp_arg, static_cast<uint32_t>(ctx.gpr[1]));
         /* How often each syscall answers ESRCH or EPERM. The task asks for "the
          * ESRCH/EPERM count"; the only honest denominator is the dispatcher,

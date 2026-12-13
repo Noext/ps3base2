@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace guest {
 
@@ -30,6 +31,10 @@ struct Thread {
     std::condition_variable cv;
     std::thread host;
     std::atomic<uint32_t> in_syscall{0};
+    /* STALLPROBE: dernier lr vu a l'entree du syscall en cours et instant
+     * (ms d'uptime) ou il a commence. Ecrits par le dispatcher seulement. */
+    std::atomic<uint32_t> stall_lr{0};
+    std::atomic<uint64_t> stall_since_ms{0};
     std::atomic<uint64_t> syscalls{0};
     uint64_t syscalls_seen = 0;
     uint32_t syscall_hist[1024] = {};
@@ -46,6 +51,9 @@ struct Thread {
 };
 
 Thread* current();
+/* Copie des threads vivants, pour les sondes qui doivent decrire l'etat de
+ * tous les threads sans tenir g_lock (stallprobe : CPU et appels par thread). */
+std::vector<std::shared_ptr<Thread>> snapshot();
 std::shared_ptr<Thread> find(uint32_t id);
 std::shared_ptr<Thread> create(const std::string& name, uint32_t entry_opd, uint64_t arg0, uint64_t arg1, int32_t prio, uint32_t stack_size, uint32_t tls, bool joinable);
 /* `creator_prio` is the priority of the caller of sys_ppu_thread_start, which is
