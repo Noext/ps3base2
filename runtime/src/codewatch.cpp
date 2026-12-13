@@ -153,7 +153,7 @@ void report(uint32_t addr, uint32_t value, const char* how) {
     }
     uint32_t n = g_reports.fetch_add(1, std::memory_order_relaxed);
     if (n >= cap) return;
-    Context c{0, 0, nullptr};
+    Context c{0, 0, nullptr, 0};
     if (current_context) c = current_context();
     LOG_ERROR("codewatch", "#%u t=%.2f %s put CODE WORD 0x%08x at 0x%08x (guest lr 0x%08x) thread %s",
               n, logging::uptime(), how, value, addr, c.lr, c.thread ? c.thread : host::thread_name().c_str());
@@ -167,6 +167,11 @@ void report(uint32_t addr, uint32_t value, const char* how) {
  * whole list's worth of node lines costs nothing at run time. */
 namespace {
 std::atomic<uint64_t> g_note_bits[(0x100000000ull >> 7) / 64];
+/* Exact word armed by note_put_line() (dma_control+0x40), and the last guest
+ * thread seen storing to it. Zero while the stall probe is not armed. */
+std::atomic<uint32_t> g_put_ea{0};
+std::atomic<uint32_t> g_put_tid{0};
+std::atomic<const char*> g_put_name{nullptr};
 }
 
 void note_line(uint32_t ea) {
@@ -183,6 +188,15 @@ void note_line(uint32_t ea) {
 }
 
 
+void note_put_line(uint32_t ea) {
+    g_put_ea.store(ea, std::memory_order_relaxed);
+    note_line(ea);
+}
+
+uint32_t put_tid() { return g_put_tid.load(std::memory_order_relaxed); }
+
+const char* put_name() { return g_put_name.load(std::memory_order_acquire); }
+
 void note_hit_armed(uint32_t addr, uint32_t size, const char* how, uint32_t value) {
     const uint32_t a0 = addr & ~127u;
     const uint32_t a1 = (addr + (size ? size : 1) - 1) & ~127u;
@@ -190,9 +204,23 @@ void note_hit_armed(uint32_t addr, uint32_t size, const char* how, uint32_t valu
     bool hit = (g_note_bits[k0 >> 6].load(std::memory_order_relaxed) >> (k0 & 63)) & 1;
     if (!hit) hit = (g_note_bits[k1 >> 6].load(std::memory_order_relaxed) >> (k1 & 63)) & 1;
     if (!hit) return;
+    /* Stall probe: the put word is attributed to its guest writer here, before
+     * the 2000-line budget, and the rest of that line (the host's own get) is
+     * dropped so it can neither flood the log nor evict the attribution. */
+    const uint32_t put = g_put_ea.load(std::memory_order_relaxed);
+    if (put) {
+        if (addr == put) {
+            Context c{0, 0, nullptr, 0};
+            if (current_context) c = current_context();
+            g_put_tid.store(c.tid, std::memory_order_relaxed);
+            g_put_name.store(c.thread, std::memory_order_release);
+            return;
+        }
+        if ((addr & ~127u) == (put & ~127u)) return;
+    }
     static std::atomic<uint32_t> n{0};
     if (n.fetch_add(1, std::memory_order_relaxed) >= 2000) return;
-    Context c{0, 0, nullptr};
+    Context c{0, 0, nullptr, 0};
     if (current_context) c = current_context();
     /* prev is what the field held BEFORE this store. The useful comparison is
      * "was a heap pointer, is now a code word"; a legal function pointer
@@ -306,7 +334,7 @@ bool blockwatch_hit(uint32_t addr, uint32_t size, const uint8_t* data, const cha
     } else {
         val = vm::range_mapped(w0, 4) ? vm::read32(w0) : 0;
     }
-    Context c{0, 0, nullptr};
+    Context c{0, 0, nullptr, 0};
     if (current_context) c = current_context();
     /* Scoped: a read of a trap page faults, and the handler must know this read
      * is the watch's, not the guest's. */

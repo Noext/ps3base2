@@ -39,7 +39,7 @@ extern std::atomic<uint32_t> g_line;
 
 /* Guest context for a report. Registered by the runtime so the watch itself
  * links into the small test binaries that only need reservation.cpp. */
-struct Context { uint32_t lr; uint32_t cia; const char* thread; };
+struct Context { uint32_t lr; uint32_t cia; const char* thread; uint32_t tid; };
 extern Context (*current_context)();
 
 /* Legal call targets: the lifted function table. A data word that equals one of
@@ -106,6 +106,21 @@ inline void note_hit(uint32_t addr, uint32_t size, const char* how, uint32_t val
     if (!g_note_on.load(std::memory_order_relaxed)) return;
     note_hit_armed(addr, size, how, value);
 }
+
+/* STALLPROBE-SPEC §4: which guest thread wrote the FIFO put word.
+ *
+ * The guest advances put with a direct store to dma_control+0x40, so the line
+ * watch is the only thing that names the writer. note_put_line() arms that line
+ * AND remembers the exact word: a store to the word records the guest thread's
+ * id and name (Context::tid/thread) and returns before the 2000-line budget, so
+ * the attribution neither floods the log nor gets evicted by the other traffic
+ * on the same line -- the FIFO's own get (ctrl+0x44), written by the host on
+ * every packet, is dropped by the address test. Nothing is armed until the
+ * caller's kill-switch is ON, and an unarmed run pays only the existing
+ * g_note_on branch on the store path. */
+void note_put_line(uint32_t ea);
+uint32_t put_tid();     /* 0 until the guest writes put */
+const char* put_name(); /* nullptr until the guest writes put */
 
 /* Byte-precise watch of ONE guest range, armed from PS3BASE_BLOCKWATCH=lo-hi.
  *

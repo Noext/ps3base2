@@ -249,12 +249,13 @@ int main(int argc, char** argv) {
     trace::init();
     bench_events::stage("trace");
     cw::current_context = [] {
-        cw::Context c{0, 0, nullptr};
+        cw::Context c{0, 0, nullptr, 0};
         guest::Thread* t = guest::current();
         if (t) {
             c.lr = static_cast<uint32_t>(t->ctx.lr);
             c.cia = static_cast<uint32_t>(t->ctx.cia);
             c.thread = t->name.c_str();
+            c.tid = t->id;
         }
         return c;
     };

@@ -324,6 +324,7 @@ int main(int argc, char** argv) {
         if (t) {
             c.lr = static_cast<uint32_t>(t->ctx.lr);
             c.thread = t->name.c_str();
+            c.tid = t->id;
         }
         return c;
     };

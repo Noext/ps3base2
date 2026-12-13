@@ -2,6 +2,7 @@
 #include "runtime/pgwrite.h"
 #include "runtime/rsx_iomap.h"
 #include "runtime/host.h"
+#include "runtime/codewatch.h"
 #include "runtime/regions.h"
 #include "runtime/placement.h"
 #include "runtime/hostsleep.h"
@@ -77,9 +78,24 @@ struct RsxState {
     std::atomic<uint32_t> waiting_addr{0};
     std::atomic<uint32_t> waiting_value{0};
     std::atomic<int64_t> pending_flip{-1};
+    /* STALLPROBE-SPEC §4: author of the guest store that last advanced the
+     * FIFO put, latched once per image by flip_done. Empty until armed. */
+    std::atomic<uint32_t> unblocked_tid{0};
+    std::atomic<const char*> unblocked_by{nullptr};
 };
 
 RsxState g_rsx;
+
+/* STALLPROBE-SPEC kill-switch: PS3BASE_STALLPROBE, default OFF. Evaluated once,
+ * on the first call; while OFF the put line is never armed, so no store is
+ * inspected and no clock is taken -- the only residue is this branch. */
+static bool stallprobe_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_STALLPROBE");
+        return e && *e && e[0] != '0';
+    }();
+    return on;
+}
 
 uint32_t io_to_ea(uint32_t io) {
     uint32_t page = g_rsx.io_table[(io >> 20) & 511];
@@ -181,6 +197,13 @@ void flip_done(uint32_t buffer) {
     vm::write32(h + 0x10, buffer);
     pgw::fill(g_rsx.reports + 0x10, 0, 16);
     g_rsx.flips++;
+    /* STALLPROBE-SPEC §4: name the guest thread whose put unblocked this image.
+     * cw::put_name()/put_tid() are the last store to dma_control+0x40, captured
+     * by the line watch armed in fifo_thread(); OFF leaves them untouched. */
+    if (stallprobe_on()) {
+        g_rsx.unblocked_by.store(cw::put_name(), std::memory_order_relaxed);
+        g_rsx.unblocked_tid.store(cw::put_tid(), std::memory_order_relaxed);
+    }
     rdcapture::maybe_capture(g_rsx.flips);
     if (critpath::g_on) critpath::flip(g_rsx.flips);
     if (trace::on(trace::RSX)) trace::emit(trace::T_FLIP, buffer, g_rsx.flips);
@@ -512,6 +535,10 @@ void fifo_thread() {
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
     LOG_INFO("rsx", "null RSX FIFO thread started");
     uint32_t ctrl = g_rsx.dma_control;
+    /* STALLPROBE-SPEC §4: arm the put word's line so every guest store that
+     * advances the FIFO is attributed to the writing thread. Snapshot now: the
+     * context allocation happened before this thread was created. */
+    if (ctrl && stallprobe_on()) cw::note_put_line(ctrl + 0x40);
     uint32_t idle = 0;
     static const uint64_t idle_us = std::getenv("GOWA_FIFO_IDLE_US") ? std::strtoull(std::getenv("GOWA_FIFO_IDLE_US"), nullptr, 0) : 1000;
     uint64_t idle_since = 0, idle_ticks = 0, sleeps = 0, window_start = host::qpc();
@@ -948,6 +975,17 @@ uint32_t rsx_address(uint32_t offset, uint32_t loc) { return get_address(offset,
 uint32_t rsx_io_to_ea(uint32_t io) { return io_to_ea(io); }
 
 uint64_t rsx_flip_count() { return std::atomic_ref<uint64_t>(g_rsx.flips).load(std::memory_order_relaxed); }
+
+/* STALLPROBE-SPEC §4, for the stall line: the guest thread whose store to
+ * dma_control+0x40 advanced put for the image that just flipped. "none" is the
+ * honest answer when nothing was captured (watch still OFF, or put never
+ * written since arming). */
+const char* rsx_unblocked_by() {
+    const char* n = g_rsx.unblocked_by.load(std::memory_order_relaxed);
+    return n ? n : "none";
+}
+
+uint32_t rsx_unblocked_tid() { return g_rsx.unblocked_tid.load(std::memory_order_relaxed); }
 
 void rsx_status() {
     if (!g_rsx.dma_control) return;
