@@ -1,43 +1,37 @@
 # XBOX-TEST-QUEUE — file des variantes armables (aucun run)
 
-> **RÈGLE DURE — un build-id = un run. `gta_walk` seulement. Aucune boucle automatique. Ne jamais soumettre deux DLL du même nom. Un build-id déjà consommé ne se relance pas. `gta_drive` est INTERDIT.**
+> **RÈGLE DURE — un build-id = un run, `gta_walk` seulement, aucune boucle automatique, un seul run en file à la fois. Jamais deux DLL du même nom ; un build-id déjà consommé ne se relance pas. `gta_drive` est INTERDIT.**
 
-Relevé en flux SMB (`smbclient get … /dev/stdout`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 16:40–16:55 CET. md5 recalculés sur les octets lus, tailles recoupées au `ls` SMB. `xbox-nas-verify.py` sur les 3 PRÊTES : **ARMABLE**, exit 0 (`SF+ GOWA+ ARM+ cpt`). Les builds annoncées `usleepprobe2-1610`, `stallprobe3-1630`, `storefast-1810` ne sont **pas encore sur le partage** à cette heure : sans md5 relu, elles ne peuvent pas être PRÊTES (voir À VENIR).
+Relevé en flux SMB (`smbclient -Tc - | tar -xOf - | md5sum`, aucune copie locale, aucun serveur HTTP, aucun run) le 13/12/2026 17:55–18:05 CET sur `//192.168.100.100/xbox-dev/_candidates/gta` (136 DLL). Tailles recoupées au `ls` SMB. `xbox-nas-verify.py` sur les 3 PRÊTES le 13/12 18:00 : **PRÊT**, exit 0 (`SF+ GOWA+ ARM+ cpt 3/3`).
 
-## PRÊTES — ≥2 exigées, md5 relus
+## PRÊTES — ≥2 exigées, md5 relus au 13/12 18:00
 
 | build-id | md5 relu (flux) | taille (o) | ce que ça teste | statut |
 |---|---|---|---|---|
-| `frustumcull-guards-0723` | `74341685dc4152106e337a3716bcb62d` | 63597056 | Cull exact ON par sentinelle `frustumcull_on` (gardes viewport/flot/MV/topo, `why[11]`/`vpwhy[3]`) — **seul levier « nombre de draws »** | **PRÊTE** — 1 run, décide du jalon |
-| `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résidus gatées OFF par défaut (`PS3BASE_RESID_PROBES=1` restaure l'historique), compteurs `residprobes:` | **PRÊTE** — 1 run de mesure (pas un levier) |
-| `slowdraw2-0649` | `f4913be67bedb762d2f34d532757743d` | 63601152 | Top des draws lents par image (`slowdraw:` draw_us, rank, topo, vcount, upload) | **PRÊTE** — 1 run de mesure (pas un levier) |
+| `frustumcull-guards-0723` | `74341685dc4152106e337a3716bcb62d` | 63597056 | Cull exact ON par sentinelle `frustumcull_on` (gardes viewport/flot/MV/topo, `why[11]`/`vpwhy[3]`) — seul levier « nombre de draws » | **PRÊTE** — 1 run, décide du jalon |
+| `residprobes-0641` | `d009d1c62c1ddd1d8dc681d3d2af6534` | 63592448 | Sondes résidus gatées OFF par défaut (`PS3BASE_RESID_PROBES=1` restaure l'historique), compteurs `residprobes:` | **PRÊTE** — 1 run de mesure |
+| `slowdraw2-0649` | `f4913be67bedb762d2f34d532757743d` | 63601152 | Top des draws lents par image (`slowdraw:` draw_us, rank, topo, vcount, upload) | **PRÊTE** — 1 run de mesure |
+
+`storefast2-2045` (md5 annoncé `9b932bae69d10feb3391f68b1db5f27c`) : **absent du NAS** au 13/12 18:03 (ni `.dll` ni `.json` dans `_candidates/gta`), introuvable localement (aucune copie ; build UWP clang-cl/MSVC Windows, non reproductible ici). **Non déposée, md5 non relu → ne peut pas être PRÊTE.** Dès qu'un `.dll` apparaît : `python3 scripts/xbox-nas-verify.py storefast2-2045`.
 
 ## EN COURS DE RUN — ne pas relancer
 
 | build-id | md5 relu (flux) | taille (o) | ce que ça teste | statut |
 |---|---|---|---|---|
-| `lwmux-wake1-1800` | `161c799cede74a3d375f91fa5f906c50` | 63580672 | Un seul attendeur réveillé (`notify_one`) au lieu de tous ; kill-switch `PS3BASE_LWMUX_WAKEONE=0`, compteurs `lwmux:` | **EN COURS DE RUN** — run unique déjà engagé, **ne pas resoumettre** ; vérif stricte : sentinelles `sessionframes` absentes (levier, pas sonde) |
+| `opt3-2100` | `e55c432469319e4d91207449fc3eb92f` | 66201600 | UN changement : compilation `-O3` du runtime et du code PPU (+ `-fno-semantic-interposition -fno-plt`) | **EN COURS DE RUN** — soumis, en file ; même image, 3–8 % CPU PPU en moins |
+| `ppuprof-1902` | `35d1f05ab990c148c3c4628b127214d3` | 62198272 | PURE MESURE, cible corrigée : sampler armé sur `MainThread` seulement ; top30 + pairs à 60 s | **EN COURS DE RUN** — soumis, en file ; attendant `ppuprof: samples= >10000`, `top=` non vide |
 
-## À VENIR — lancement interdit avant dépôt + ARMABLE relue
-
-| build-id | md5 relu | taille (o) | ce que ça teste | statut |
-|---|---|---|---|---|
-| `lwmuxprof-1830` | — (absente) | — | Profil + wake-one réunis | **À VENIR** |
-| `usleepprobe2-1610` | — (absente du NAS à 16:55) | — | Durée réellement honorée des `sys_timer_usleep` | **NON DÉPOSÉE** — pas PRÊTE sans md5 relu |
-| `stallprobe3-1630` | — (absente du NAS à 16:55) | — | Sonde stall v3, tranche A (PPU lent) vs B (privé de CPU) | **NON DÉPOSÉE** — pas PRÊTE sans md5 relu |
-| `storefast-1810` | — (absente) | — | `rsv` sans verrou de groupe si page sans waiter (`GOWA_RSV_FAST=0` coupe) | **NON DÉPOSÉE (si présente)** — pas PRÊTE sans md5 relu |
-
-Dès qu'un de ces dépôts apparaît : `python3 scripts/xbox-nas-verify.py <id>` ; deux ARMABLE suffisent à rouvrir la file. Ne jamais promouvoir sur la foi du JSON seul.
-
-## ARCHIVE (obsolète) — ne pas rejouer
+## ARCHIVE — ne pas rejouer
 
 | build-id | md5 relu | taille (o) | ce que ça teste | statut |
 |---|---|---|---|---|
-| `fps30-1740` | `db460af9ca6fb1df5a4373c60f08fb0f` | 63578112 | Limiteur `fps_limit=30` (`GOWA_FPS_UNLOCK=30`) | **ARCHIVE — ne pas rejouer** : mode 30 = attente ajoutée, aucun gain |
+| `storefast-1810` | `4f216c3dbb7f1d15d1a3898125646125` | 63605359 | `rsv` sans verrou de groupe si page sans waiter (`GOWA_RSV_FAST=0` coupe) | **ARCHIVE — gel, `flips=1`** ; correctif CAS = `storefast2` |
+| `schedfix-1930` | `b2ce8388572f53db76d4401e17212476` | 67831984 | Épinglage MainThread c0@3, FIFO c1@5, host c2, audio c3 | **ARCHIVE — spikes 11,9 %**, pas de gain |
+| `fps30-1740` | `db460af9ca6fb1df5a4373c60f08fb0f` | 63578112 | Limiteur `fps_limit=30` (`GOWA_FPS_UNLOCK=30`) | **ARCHIVE — inerte** : attente ajoutée, aucun gain |
+| `lwmux-wake1-1800` | `161c799cede74a3d375f91fa5f906c50` | 63580672 | `release()` réveille l'élu (`notify_one`), kill-switch `PS3BASE_LWMUX_WAKEONE=0` | **ARCHIVE — aucun gain** |
+| `ppuprof-1900` | `2901ab5a9449ce9645d95d05bf9c9838` | 62198784 | Sampler PPU sur `main_thread` (mauvais thread) | **ARCHIVE — mauvaise cible** |
+| `ppuprof-1901` | `54dea87323fca32c247e5fdf4e2e4ab7` | 62198784 | Sampler sur `MainThread`, top30 + pairs, `cpu_main` 10 s | **ARCHIVE — mauvaise cible** (remplacé par 1902) |
 | `stallprobe2b-170` | `e4d2bb86772fb5dc6418cffc81547927` | 63586304 | Sonde stall + CPU réel par thread (`cpu=[Nom:ms]`) | **ARCHIVE — consommé** (run seq 218, 14:35) |
-| `stallprobe2-1530` | `9dda5a84d0f34f477921308a7303d8f8` | 63581696 | Sonde stall v2 (`gap_ms`, `rsx_silence_ms`, `unblocked_by`) | **ARCHIVE — consommé** (seq 214) + NON-ARMABLE relue |
-| `frames-hist-vb2-0838` | `bcd3b1aec8c8050fd6978519c431e589` | 63596032 | Histogramme portable + `GVBS1` exact | **ARCHIVE — consommé** (seq 189/196) |
-| `methodprof-1325` | `f93e81a2acf7fc106572f781d24b5c1c` | 63600640 | Coût par méthode FIFO, top 20 toutes les 5 s | **ARCHIVE — consommé** (seq 210) |
 
 ## INTERDITES — ne jamais lancer
 
@@ -46,10 +40,16 @@ Dès qu'un de ces dépôts apparaît : `python3 scripts/xbox-nas-verify.py <id>`
 | famille / build-id | motif | statut |
 |---|---|---|
 | `smallcull-0502`, `smallcull16-0745` | Famille `smallcull*` : divergent attendu, aucun accord | **INTERDITE** |
-| `mirror-lite-hist-0452`, `mirror-vb2-0902`, `mirrorfrustum-0835`, `mirrorpipepre-0822`, `mirrorwin-0816`, `mirrormap-0714`, `stageu-lite-0617` | Famille mirror : aucun gain à l'œil (juge final) | **INTERDITE** |
-| `pipecache-disk-2350`, `pipecache-nofs-0039`, `pipecache-prod-0658`, `pipepre-0820`, `pipewarm-1320`, `pipememo-2128` | Famille pipe : aucun gain à l'œil | **INTERDITE** |
+| famille **mirror** : `mirror-lite-hist-0452`, `mirror-vb2-0902`, `mirrorfrustum-0835`, `mirrorpipepre-0822`, `mirrorwin-0816`, `mirrormap-0714`, `mirrorvb2-*`, `stageu-lite-0617` | Aucun gain à l'œil (juge final) | **INTERDITE** |
+| famille **pipe** : `pipecache-disk-2350`, `pipecache-nofs-0039`, `pipecache-prod-0658`, `pipepre-0820`, `pipewarm-1320`, `pipememo-2128`, `asyncpipe-*` | Aucun gain à l'œil | **INTERDITE** |
 | `spikestack1`…`spikestack5`, `stack-pdb-0721` | Piles de micro-leviers mirror/pipe | **INTERDITE** |
 | `runframes-1310` | NON-ARMABLE relue (aucune sentinelle) | **INTERDITE** |
 | `drawbatch-0329` | Crash en session, `merged` non prouvé | **INTERDITE** |
 | `ringmap-0455` | Code corrompu (re-map impossible ; `ringmap-fix-0638` seul prérequis) | **INTERDITE** |
 | `frustumcull-sentinel-0555` | Ne lit pas le viewport, un draw visible peut disparaître | **INTERDITE** |
+
+## PROCHAINE ACTION
+
+1. Lire `opt3-2100` (le plus récent, md5 `e55c…`) puis `ppuprof-1902` (md5 `35d1…`) dans le journal du run en file.
+2. Si le profil est valide (`ppuprof: samples= >10000`, `top=` non vide, `cpu_main` non nul), nommer le top 30 avec `python3 scripts/xbox-fn-map.py` (les lignes `ppuprof:` sont acceptées en entrée).
+3. Ne rien soumettre tant que la file n'est pas vide ; un seul run à la fois.
