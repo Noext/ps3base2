@@ -13,6 +13,7 @@
 #include "runtime/regions.h"
 #include "runtime/memory.h"
 #include "runtime/hooks.h"
+#include "runtime/backpressure.h"
 
 #include <algorithm>
 #include <atomic>
@@ -535,6 +536,15 @@ void begin_frame() {
         if (reported++ < 5) LOG_ERROR("gpu", "vkWaitForFences failed %d", int(wr));
     }
     b = host::qpc();
+    /* backpressure (mesure seule): attente fence Vulkan = le slot n'est pas
+     * libre tant que le GPU n'a pas termine; c'est l'equivalent du ring_wait
+     * sur le chemin Vulkan. Borne de trame: frame_tick sans queue_proxy
+     * (le chemin Vulkan n'a pas de compteur de submits). f (qpf) n'est lu
+     * qu'apres ce bloc dans le code d'origine: l'utiliser ici lirait 0. */
+    if (backpressure::enabled()) {
+        backpressure::fence_wait_sample(uint64_t(double(b - a) * 1e6 / double(host::qpf())));
+        backpressure::frame_tick(0);
+    }
     if (full) recycle(g.slots[prev].inflight_cmds);
     load_slot(next);
     snap_write();

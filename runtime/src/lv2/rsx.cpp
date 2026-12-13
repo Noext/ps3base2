@@ -14,6 +14,7 @@
 #include "runtime/reservation.h"
 #include "runtime/hooks.h"
 #include "runtime/hostsleep.h"
+#include "runtime/backpressure.h"
 
 #include <algorithm>
 #include <array>
@@ -412,8 +413,15 @@ void execute(uint32_t reg, uint32_t arg) {
             if (vm::read32(a) != arg) {
                 uint64_t t0 = host::qpc();
                 semaphore_wait(a, arg);
-                g_sema_ticks += host::qpc() - t0;
+                const uint64_t ticks_done = host::qpc() - t0;
+                g_sema_ticks += ticks_done;
                 g_sema_waits++;
+                /* backpressure (mesure seule): duree de l'acquire rate = le
+                 * thread FIFO (donc la production) attend le relachement GPU
+                 * du mot semaphore. Echantillon egalement quand ~0. */
+                if (backpressure::enabled())
+                    backpressure::sema_wait_sample(
+                        uint64_t(double(ticks_done) * 1e6 / double(host::qpf())));
             }
         }
         break;
@@ -621,10 +629,19 @@ void fifo_thread() {
         uint32_t get = vm::read32(ctrl + 0x44);
         if (get == put) {
             empty_n++;  /* 0.8.163.0 */
+            /* backpressure (mesure seule): ouvre l'etirement put_wait (famine
+             * FIFO, meme definition que frametimeline: premier get==put ->
+             * premier paquet suivant). idle_since est deja l'horloge de
+             * l'etirement (pose par idle_wait ci-dessous). */
+            if (backpressure::enabled() && !idle_since) idle_since = host::qpc();
             idle_wait(256);
             continue;
         }
         if (idle_since) {
+            /* backpressure: ferme l'etirement -> un echantillon put_wait. */
+            if (backpressure::enabled())
+                backpressure::put_wait_sample(
+                    uint64_t(double(host::qpc() - idle_since) * 1e6 / double(host::qpf())));
             idle_ticks += host::qpc() - idle_since;
             idle_since = 0;
         }

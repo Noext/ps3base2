@@ -29,6 +29,7 @@
  */
 #include "runtime/log.h"
 #include "runtime/host.h"
+#include "runtime/backpressure.h"
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
@@ -540,6 +541,10 @@ WGPUBuffer ring_take_pooled() {
         g.ring_pool.erase(g.ring_pool.begin() + i);
         return b;
     }
+    /* backpressure (mesure seule): pool sans ring libre = le moment ou le
+     * chemin chaud AURAIT attendu une fence (il cree a la place). Compte
+     * seulement quand le pool est plein (slots en vol), pas au demarrage. */
+    if (!g.ring_pool.empty()) backpressure::ring_miss_event();
     return nullptr;
 }
 /* 0.8.117.0: pose le fence de la soumission qui vient de lire g.ring. */
@@ -584,7 +589,18 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * que d attendre: jamais de fence dans le chemin chaud). */
         WGPUBuffer nb = ring_take_pooled();
         const bool ring_fresh = (nb == nullptr);  /* 0.8.160.0: reprise pool = meme buffer */
-        if (!nb) { nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; n_obj_buffer.fetch_add(1, std::memory_order_relaxed); }
+        if (!nb) {
+            /* backpressure (mesure seule): pas de ring libre = on paie la
+             * creation d'un buffer (le substitute observable de l'attente
+             * d'une fence). Chronometre seulement quand armé. */
+            const auto bp_c0 = backpressure::enabled() ? std::chrono::steady_clock::now()
+                                                       : std::chrono::steady_clock::time_point{};
+            nb = wgpuDeviceCreateBuffer(g.device, &d); g.ring_created_total++; g.ring_grown_total++; n_obj_buffer.fetch_add(1, std::memory_order_relaxed);
+            if (backpressure::enabled())
+                backpressure::ring_wait_sample(
+                    uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                 std::chrono::steady_clock::now() - bp_c0).count()));
+        }
         if (!nb || g.errors != before) {
             static std::atomic<uint32_t> nr{0};
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
@@ -5035,6 +5051,13 @@ void present_frame() {
     }
     end_pass();
     const auto tp0 = std::chrono::steady_clock::now();
+    /* backpressure (perf/backpressure, mesure seule): Finish+QueueSubmit de
+     * fin de trame = le point ou la production peut attendre le GPU sur le
+     * chemin wgpu (aucune attente fence bloquante ailleurs: le pool de rings
+     * cree au lieu d'attendre). Echantillon fence_wait horloge ici, fenetre
+     * de 60 present_frame geree par backpressure::frame_tick plus bas. */
+    const auto bp_t0 = backpressure::enabled() ? std::chrono::steady_clock::now()
+                                                : std::chrono::steady_clock::time_point{};
     if (g.encoder) {
         WGPUCommandBuffer cb = wgpuCommandEncoderFinish(g.encoder, nullptr);
         wgpuCommandEncoderRelease(g.encoder);
@@ -5047,6 +5070,11 @@ void present_frame() {
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
         }
+    }
+    if (backpressure::enabled()) {
+        backpressure::fence_wait_sample(
+            uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now() - bp_t0).count()));
     }
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
@@ -5119,6 +5147,12 @@ void present_frame() {
      * at 77 s with the process at 0 % CPU. The encoder above has been submitted, so
      * releasing now is safe: a submitted command buffer keeps its own reference. */
     release_frame_buffers();
+    /* backpressure: borne de trame wgpu -- fenetre de 60 present_frame,
+     * queue_proxy = submits sans fence terminee (pression de file). */
+    if (backpressure::enabled()) {
+        const uint64_t done = g.submits_done.load(std::memory_order_relaxed);
+        backpressure::frame_tick(g.submits_issued > done ? g.submits_issued - done : 0);
+    }
     { static uint64_t p_bg=0, p_ring=0, pn=0;
       const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
       if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu | ring pool %zu (crees %llu detruits %llu grandis %llu)", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size(), g.ring_pool.size() + (g.ring?1:0), (unsigned long long)g.ring_created_total, (unsigned long long)g.ring_destroyed_total, (unsigned long long)g.ring_grown_total);
