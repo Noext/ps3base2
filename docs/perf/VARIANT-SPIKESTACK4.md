@@ -57,12 +57,25 @@ dans `rsx::draw()`. L'histogramme portable est inerte sans sentinelle
   cumuls pipecache/mirror. La ligne `frustumcull:` par fenêtre de 60 presents
   reste celle du renderer (`fcull_dump_and_reset()`), inchangée.
 
-## Artefact déposé
+## Artefact déposé (vérifié sur le NAS)
 
-`_candidates/gta/spikestack4-0714.dll` (63 641 088 o, md5
-`4d77c528be5009f549afc9408c9b894b`, relu en flux NAS = bac) +
+`_candidates/gta/spikestack4-0714.dll` sur `//192.168.100.100/xbox-dev`
+(63 641 088 o, md5 `4d77c528be5009f549afc9408c9b894b`) +
 `spikestack4-0714.json` (md5 `391001b058072b4ffb01bac363f5a565`).
 Build-id `spikestack4-0714`, `PS3BASE_BUILD_ID=spikestack4-0714`.
+
+**Correction (13/12, après relecture NAS négative)** : le premier « dépôt »
+était un `curl` vers le lien signé Harbor `sandbox_repo_serve` — il a écrit
+une copie **locale** noext, jamais le NAS ; la relecture annoncée « flux
+NAS = bac » relisait en fait le même lien Harbor. Corrigé : bac
+`sbx_bx3hujycrc` repris, DLL vérifiée encore présente (mêmes md5/taille),
+auth SMB récupérée du bac témoin par lien signé, dépôt réel par
+`smbclient put` depuis le bac vers `xbox-dev/_candidates/gta/`, puis
+**relecture effective depuis le NAS** (`smbclient get … /dev/stdout | md5sum`
+= `4d77c528…` / `391001b0…`, taille 63 641 088 o) et
+`xbox-nas-verify.py spikestack4-0714` → **ARMABLE** (SF+ GOWA+ ARM+).
+Processus corrigé : un dépôt n'est livré qu'après md5+taille relus **sur le
+NAS** (jamais depuis le lien Harbor ni une copie locale).
 
 Bac neuf `gta-spikestack4-0714` (`sbx_bx3hujycrc`, xlarge, template
 `ps3-native`, toolchain POSIX installée dans le bac : cmake 3.31.6, ninja
