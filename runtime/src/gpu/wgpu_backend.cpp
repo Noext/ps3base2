@@ -32,6 +32,7 @@
 #include "gpu/wgpu_backend.h"
 #include "overlay.h"
 #include "gpu/presenter.h"
+#include "runtime/frametimeline.h"
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -151,6 +152,10 @@ bool bg_cache_enabled() {
     static const bool on = std::getenv("PS3BASE_WGPU_BG_CACHE") != nullptr;
     return on;
 }
+/* drawbatch: ONE declaration, in gpu::wgpu proper, before every caller.
+ * MUST precede the anonymous namespace below and stageu_flush(). */
+void drawbatch_flush(const char* why);
+bool drawbatch_enabled();
 
 namespace {
 
@@ -295,7 +300,21 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+/* drawbatch re-entrance guard: stageu_flush/drawbatch hooks nest. */
+static bool g_db_flush_active = false;
+/* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
+ * so every caller (chunk flush, frame-end flush, readback flush) is covered
+ * without touching each site. One branch when unarmed. */
 inline void stageu_flush() {
+    /* drawbatch: the flushed ring content feeds pending coalesced draws; any
+     * submit happening right after must see them recorded first. */
+    if (!g_db_flush_active) { g_db_flush_active = true; drawbatch_flush("stageu"); g_db_flush_active = false; }
+    struct StageuTimer {
+        int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
+        ~StageuTimer() {
+            if (t0) frametimeline::add_stageu_us((frametimeline::now_ns() - t0) / 1000);
+        }
+    } _st;
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
@@ -731,6 +750,19 @@ void release_frame_buffers() {
 
 void end_pass();
 
+}  // namespace (drawbatch helpers live in gpu::wgpu, see below)
+
+/* drawbatch (perf/drawbatch, RECORD-PLAN): coalesce consecutive draws of
+ * identical state into one DrawIndexed. The batch accumulates COPIES of the
+ * per-draw arrays (the DrawInputs pointers do not survive to the next call:
+ * rsx ring is append-only per frame, `conv` is thread-local reused, `vs`/`fs`
+ * live on the renderer stack), and the bind group is captured without being
+ * emitted. Emission replays bind group, vertex buffers, index buffer and the
+ * coalesced DrawIndexed in the recorded order. A barrier flush before every
+ * operation that ends or submits the pass preserves compositing order. */
+
+namespace {
+
 /* One render target per GUEST SURFACE, kept for the session (see
  * make_targets). Keyed by (offset, localisation, colour format, depth
  * format, width, height): two guest surfaces of the same size are distinct
@@ -804,6 +836,10 @@ const TargetKey* g_cur_target_key = nullptr;
  * MissingPipeline and wgpu-native panics inside QueueSubmit (measured in
  * stderr.log of 0.8.67.0: thread stops, panel frozen). */
 WGPURenderPipeline g_cur_pipeline = nullptr;
+static bool g_batch_capture = false;
+static WGPUBindGroup g_batch_group = nullptr;
+static uint32_t g_batch_dyn[4] = {0, 0, 0, 0};
+static uint32_t g_batch_dyn_count = 0;
 /* 0.8.276.0 PASSTRACE (diagnostic ombres): liste des passes ouvertes (cible
  * couleur, image depth, loadOp) + position des draws d'ombre, pour verifier si
  * la passe des ombres a bien le depth de la scene et son contenu, ou si une
@@ -1078,6 +1114,7 @@ void begin_pass() {
 }
 
 void end_pass() {
+    drawbatch_flush("end_pass");
     if (!g.pass) return;
     { static uint64_t ends = 0; ends++; if (ends <= 6) std::fprintf(stderr, "wgpu: end pass %llu\n", (unsigned long long)ends); }
     wgpuRenderPassEncoderEnd(g.pass);
@@ -3785,7 +3822,8 @@ bool bind_for(const DrawInputs& in) {
                 cit->second.last_tick = g_bg_tick.load(std::memory_order_relaxed);
                 /* 0.8.114.0: pas de poll ici (retire en 0.8.86.0 du chemin normal;
                  * le garder effacerait le gain et rejoue la confusion 0.8.15.0). */
-                if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data());  /* 0.8.220.0 */
+                if (g_batch_capture) { g_batch_group = cit->second.bg; g_batch_dyn_count = 4; for (uint32_t bi2 = 0; bi2 < 4; bi2++) g_batch_dyn[bi2] = dyn[bi2]; }
+                else if (ledger_probe_on) { const auto bf_s0 = std::chrono::steady_clock::now(); wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data()); t_bf_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bf_s0).count()), std::memory_order_relaxed); } else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, cit->second.bg, 4, dyn.data());  /* 0.8.220.0 */
                 return true;
             }
         }
@@ -3908,7 +3946,8 @@ bool bind_for(const DrawInputs& in) {
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
+        if (g_batch_capture) { g_batch_group = group; g_batch_dyn_count = bgc ? 4u : 0u; for (uint32_t bi2 = 0; bi2 < 4; bi2++) g_batch_dyn[bi2] = dyn[bi2]; }
+        else wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
         t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
     }
     return true;
@@ -4089,8 +4128,20 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+namespace { bool db_try_intake(const DrawInputs& in, bool& flushed_for_me); }
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
+    /* drawbatch intake: eligible draws are copied and deferred; the rest
+     * fall through to the historic body below unchanged. PS3BASE_DRAW_BATCH=0
+     * disables the intake entirely (exact historic path). */
+    if (drawbatch_enabled()) {
+        bool flushed_for_me = false;
+        if (db_try_intake(in, flushed_for_me)) return;
+        /* Refused draws fall through to the historic body; the pending batch
+         * must be emitted first or compositing order inverts. */
+        if (!flushed_for_me) drawbatch_flush("before-historic");
+    }
+
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
      * callbacks OnSubmittedWorkDone deja completes (sans jamais attendre).
      * Appele seulement quand aucun ring n est alloue (premier tirage). */
@@ -4815,11 +4866,446 @@ void draw(const DrawInputs& in) {
     }
 }
 
+/* ---- drawbatch: coalescing of consecutive same-state draws ----
+ * Intake copies vertex/index/uniform bytes (the caller's pointers die with
+ * its stack frame) and captures the bind group without emitting it. Flushes
+ * run before every barrier: clear, chunk submit, resize, present, readback,
+ * capture. Kill-switch PS3BASE_DRAW_BATCH=0 restores the historic emission. */
+namespace {
+constexpr uint32_t kBatchMaxDraws = 64;
+constexpr uint64_t kBatchMaxIndexBytes = 1ull << 20;   /* 1 MiB recoled index */
+constexpr uint64_t kBatchMaxVertexBytes = 4ull << 20;  /* 4 MiB recoled vertex per slot */
+struct DbSeg {
+    WGPURenderPipeline pipe = nullptr;
+    WGPUBuffer vb[16] = {};
+    uint64_t voff[16] = {};
+    uint32_t vlen[16] = {};
+    uint32_t bind_slot[16] = {};
+    uint32_t slot_count = 0;
+    uint64_t ioff_rec = 0;
+    WGPUBuffer ib_rec = nullptr;
+    uint32_t idx_count = 0;
+    int32_t base_vertex = 0;
+    uint32_t vertex_count = 0;
+    WGPUBindGroup bg = nullptr;
+    uint32_t dyn[4] = {0, 0, 0, 0};
+    uint32_t dyn_count = 0;
+    float blend[4] = {0, 0, 0, 0};
+    std::vector<uint8_t> vbytes[16];
+    std::vector<uint32_t> iwords;
+    std::vector<uint8_t> ubytes[4];
+    uint32_t usize[4] = {0, 0, 0, 0};
+};
+struct DbBatch {
+    bool active = false;
+    WGPURenderPipeline pipe = nullptr;
+    uint32_t vinputs = 0;
+    uint32_t bind_slots[16] = {};
+    uint32_t slot_count = 0;
+    uint64_t vp_hash = 0, fp_hash = 0;
+    float blend[4] = {0, 0, 0, 0};
+    int32_t base_vertex = 0;
+    std::vector<DbSeg> segs;
+    uint64_t para_bytes = 0;
+};
+DbBatch g_db;
+std::atomic<uint64_t> g_db_merged{0}, g_db_emitted{0}, g_db_refused{0}, g_db_saved{0};
+std::atomic<uint64_t> g_db_refused_state{0}, g_db_refused_size{0}, g_db_refused_other{0};
+constexpr uint64_t kDbWindow = 5000;
+
+bool db_env_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_DRAW_BATCH");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+void db_counters_reset() {
+    g_db_merged.store(0, std::memory_order_relaxed);
+    g_db_emitted.store(0, std::memory_order_relaxed);
+    g_db_refused.store(0, std::memory_order_relaxed);
+    g_db_saved.store(0, std::memory_order_relaxed);
+    g_db_refused_state.store(0, std::memory_order_relaxed);
+    g_db_refused_size.store(0, std::memory_order_relaxed);
+    g_db_refused_other.store(0, std::memory_order_relaxed);
+}
+void db_counters_log_window() {
+    static uint64_t last_m = 0, last_e = 0, last_r = 0, last_s = 0;
+    const uint64_t m = g_db_merged.load(std::memory_order_relaxed);
+    const uint64_t e = g_db_emitted.load(std::memory_order_relaxed);
+    const uint64_t r = g_db_refused.load(std::memory_order_relaxed);
+    const uint64_t c = g_db_saved.load(std::memory_order_relaxed);
+    LOG_INFO("wgpu", "drawbatch: merged=%llu emitted=%llu refused=%llu saved_calls=%llu (window: merged=%llu emitted=%llu refused=%llu saved_calls=%llu state=%llu size=%llu other=%llu)",
+             (unsigned long long)m, (unsigned long long)e, (unsigned long long)r, (unsigned long long)c,
+             (unsigned long long)(m - last_m), (unsigned long long)(e - last_e),
+             (unsigned long long)(r - last_r), (unsigned long long)(c - last_s),
+             (unsigned long long)g_db_refused_state.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused_size.load(std::memory_order_relaxed),
+             (unsigned long long)g_db_refused_other.load(std::memory_order_relaxed));
+    last_m = m; last_e = e; last_r = r; last_s = c;
+}
+void db_refuse_other(const char* why) {
+    g_db_refused.fetch_add(1, std::memory_order_relaxed);
+    g_db_refused_other.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<uint64_t> shown{0};
+    if (shown.fetch_add(1, std::memory_order_relaxed) < 20)
+        LOG_WARN("wgpu", "drawbatch refused: %s", why);
+}
+void db_refuse_size(const char* why) {
+    g_db_refused.fetch_add(1, std::memory_order_relaxed);
+    g_db_refused_size.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<uint64_t> shown{0};
+    if (shown.fetch_add(1, std::memory_order_relaxed) < 20)
+        LOG_WARN("wgpu", "drawbatch refused (size): %s", why);
+}
+void db_refuse_state(const char* why) {
+    g_db_refused.fetch_add(1, std::memory_order_relaxed);
+    g_db_refused_state.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<uint64_t> shown{0};
+    if (shown.fetch_add(1, std::memory_order_relaxed) < 20)
+        LOG_WARN("wgpu", "drawbatch refused (state): %s", why);
+}
+/* ring_upload takes a void* source; our CPU copies are uint8_t vectors, so
+ * this thin wrapper is all the emission needs. */
+bool db_ring_upload(const void* data, uint64_t size, WGPUBuffer& buf, uint64_t& offset) {
+    return ring_upload(size, data, buf, offset);
+}
+void db_emit_batch() {
+    if (!g_db.active || g_db.segs.empty()) return;
+    if (!g.pass) {
+        db_refuse_other("batch pending with no pass (dropped)");
+        g_db.segs.clear();
+        g_db.active = false;
+        g_db.pipe = nullptr;
+        return;
+    }
+    if (!bg_cache_enabled()) {
+        /* Outside the cache, bind_for mints a fresh group per draw at that
+         * draw's own ring offsets; the batch re-emits the FIRST segment's
+         * group, so dyn offsets would mismatch for later segments. Only the
+         * cached path can share (group, offsets). */
+        db_refuse_other("batch emitted without BG cache (dropped)");
+        g_db.segs.clear();
+        g_db.active = false;
+        g_db.pipe = nullptr;
+        return;
+    }
+    if (g_cur_pipeline != g_db.pipe) {
+        wgpuRenderPassEncoderSetPipeline(g.pass, g_db.pipe);
+        g_cur_pipeline = g_db.pipe;
+    }
+    {
+        const DbSeg& f = g_db.segs.front();
+        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, f.bg, f.dyn_count, (f.dyn_count ? f.dyn : nullptr));
+    }
+    {
+        const DbSeg& f = g_db.segs.front();
+        WGPUColor bc = {f.blend[0], f.blend[1], f.blend[2], f.blend[3]};
+        wgpuRenderPassEncoderSetBlendConstant(g.pass, &bc);
+        for (int i = 0; i < 4; i++) g_cur_blend[i] = f.blend[i];
+        g_cur_blend_valid = true;
+    }
+    struct SlotPos { WGPUBuffer buf = nullptr; uint64_t off = 0; uint32_t len = 0; };
+    SlotPos slotpos[16] = {};
+    bool ok = true;
+    for (uint32_t si = 0; si < g_db.slot_count && ok; si++) {
+        const uint32_t bs = g_db.bind_slots[si];
+        uint64_t total = 0;
+        for (const DbSeg& sgm : g_db.segs)
+            for (uint32_t j = 0; j < sgm.slot_count; j++)
+                if (sgm.bind_slot[j] == bs) total += sgm.vlen[sgm.bind_slot[j]];
+        if (total == 0) continue;
+        if (total > kBatchMaxVertexBytes) { ok = false; break; }
+        std::vector<uint8_t> buf;
+        buf.reserve(size_t(total));
+        for (const DbSeg& sgm : g_db.segs) {
+            for (uint32_t j = 0; j < sgm.slot_count; j++) {
+                if (sgm.bind_slot[j] != bs) continue;
+                buf.insert(buf.end(), sgm.vbytes[sgm.bind_slot[j]].begin(), sgm.vbytes[sgm.bind_slot[j]].end());
+            }
+        }
+        WGPUBuffer b = nullptr; uint64_t o = 0;
+        if (!db_ring_upload(buf.data(), buf.size(), b, o)) { ok = false; break; }
+        slotpos[si] = {b, o, uint32_t(buf.size())};
+    }
+    if (!ok) {
+        /* Fallback (upload failure only): emit each segment through its own
+         * recorded offsets. The copies still let us do so without the
+         * caller's pointers. */
+        for (const DbSeg& sgm : g_db.segs) {
+            if (g_cur_pipeline != sgm.pipe) {
+                wgpuRenderPassEncoderSetPipeline(g.pass, sgm.pipe);
+                g_cur_pipeline = sgm.pipe;
+            }
+            wgpuRenderPassEncoderSetBindGroup(g.pass, 0, sgm.bg, sgm.dyn_count, (sgm.dyn_count ? sgm.dyn : nullptr));
+            for (uint32_t j = 0; j < sgm.slot_count; j++) {
+                wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[sgm.bind_slot[j]], sgm.voff[sgm.bind_slot[j]], sgm.vlen[sgm.bind_slot[j]]);
+            }
+            wgpuRenderPassEncoderSetIndexBuffer(g.pass, sgm.ib_rec, WGPUIndexFormat_Uint32, sgm.ioff_rec, uint64_t(sgm.iwords.size()) * 4);
+            wgpuRenderPassEncoderDrawIndexed(g.pass, sgm.idx_count, 1, 0, sgm.base_vertex, 0);
+        }
+        g_db_emitted.fetch_add(1, std::memory_order_relaxed);
+        g_db.segs.clear();
+        g_db.active = false;
+        g_db.pipe = nullptr;
+        return;
+    }
+    {
+        uint64_t itotal = 0;
+        for (const DbSeg& sgm : g_db.segs) itotal += uint64_t(sgm.iwords.size()) * 4ull;
+        std::vector<uint32_t> idx;
+        idx.reserve(size_t(itotal / 4));
+        uint32_t vbase = 0;
+        for (const DbSeg& sgm : g_db.segs) {
+            for (uint32_t w : sgm.iwords) idx.push_back(w + vbase);
+            vbase += sgm.vertex_count;
+        }
+        const uint32_t idx_count = uint32_t(idx.size());
+        WGPUBuffer ib = nullptr; uint64_t ioff = 0;
+        if (!db_ring_upload(idx.data(), uint64_t(idx.size()) * 4, ib, ioff)) {
+            ok = false;
+        } else {
+            for (uint32_t si = 0; si < g_db.slot_count; si++) {
+                wgpuRenderPassEncoderSetVertexBuffer(g.pass, g_db.bind_slots[si],
+                    slotpos[si].buf, slotpos[si].off, slotpos[si].len);
+            }
+            wgpuRenderPassEncoderSetIndexBuffer(g.pass, ib, WGPUIndexFormat_Uint32, ioff, uint64_t(idx_count) * 4);
+            wgpuRenderPassEncoderDrawIndexed(g.pass, idx_count, 1, 0, g_db.segs[0].base_vertex, 0);
+            g_db_emitted.fetch_add(1, std::memory_order_relaxed);
+            if (g_db.segs.size() > 1)
+                g_db_saved.fetch_add(g_db.segs.size() - 1, std::memory_order_relaxed);
+        }
+        if (!ok) {
+            for (const DbSeg& sgm : g_db.segs) {
+                if (g_cur_pipeline != sgm.pipe) {
+                    wgpuRenderPassEncoderSetPipeline(g.pass, sgm.pipe);
+                    g_cur_pipeline = sgm.pipe;
+                }
+                wgpuRenderPassEncoderSetBindGroup(g.pass, 0, sgm.bg, sgm.dyn_count, (sgm.dyn_count ? sgm.dyn : nullptr));
+                for (uint32_t j = 0; j < sgm.slot_count; j++)
+                    wgpuRenderPassEncoderSetVertexBuffer(g.pass, sgm.bind_slot[j], sgm.vb[sgm.bind_slot[j]], sgm.voff[sgm.bind_slot[j]], sgm.vlen[sgm.bind_slot[j]]);
+                wgpuRenderPassEncoderSetIndexBuffer(g.pass, sgm.ib_rec, WGPUIndexFormat_Uint32, sgm.ioff_rec, uint64_t(sgm.iwords.size()) * 4);
+                wgpuRenderPassEncoderDrawIndexed(g.pass, sgm.idx_count, 1, 0, sgm.base_vertex, 0);
+            }
+        }
+    }
+    g_db.segs.clear();
+    g_db.active = false;
+    g_db.pipe = nullptr;
+}
+bool db_flush_pending() { return g_db.active && !g_db.segs.empty(); }
+}  // namespace
+
+bool drawbatch_enabled() { return db_env_on(); }
+
+namespace {
+/* Returns true when the draw was taken into the batch (historic emission
+ * skipped). Returns false with flushed_for_me=true when compatibility
+ * required a barrier flush followed by historic emission of THIS draw:
+ * the caller must then emit it through the normal body. flushed_for_me is
+ * always false on the true path. */
+bool db_try_intake(const DrawInputs& in, bool& flushed_for_me) {
+    flushed_for_me = false;
+    if (!db_env_on()) return false;
+    if (!g.ready || !g.color_view) return false;
+    /* --- eligibility refusals (logged, counted) --- */
+    if (in.index_count == 0 || !in.indices) { db_refuse_other("no indices"); return false; }
+    if (in.vertex_count == 0) { db_refuse_other("no vertices"); return false; }
+    if (!in.uniform[0] || !in.uniform[1] || !in.uniform[2] || !in.uniform[3]) { db_refuse_other("missing uniform block"); return false; }
+    if (in.uniform_size[0] == 0 || in.uniform_size[1] == 0 || in.uniform_size[2] == 0 || in.uniform_size[3] == 0) { db_refuse_other("empty uniform block"); return false; }
+    /* surface must be stable: a target switch reopens the pass */
+    if (in.target_offset != 0) {
+        const TargetKey want_key{in.target_offset, in.target_main,
+                                 in.color_format ? in.color_format : uint32_t(g.color_format),
+                                 in.depth_format ? in.depth_format : uint32_t(g.depth_format),
+                                 in.target_width, in.target_height};
+        const DepthKey want_depth{in.target_offset, in.target_main, in.zeta_offset, in.zeta_main,
+                                  in.depth_format ? in.depth_format : uint32_t(g.depth_format),
+                                  in.target_width, in.target_height};
+        if (!g_cur_target_key || *g_cur_target_key < want_key || want_key < *g_cur_target_key) {
+            db_refuse_other("target switch"); return false;
+        }
+        if (!g_cur_depth_key || *g_cur_depth_key < want_depth || want_depth < *g_cur_depth_key) {
+            db_refuse_other("depth target switch"); return false;
+        }
+        if (in.target_width && in.target_height && (in.target_width != g.width || in.target_height != g.height)) {
+            db_refuse_other("target resize"); return false;
+        }
+    }
+    /* pipeline must resolve without side effects we cannot replay: a null
+     * pipeline is historic-skipped (the body logs it); refuse intake so the
+     * historic accounting stays exact. */
+    WGPURenderPipeline p = pipeline_for(in);
+    if (!p) { db_refuse_other("null pipeline"); return false; }
+    /* dense slot map must match the historic bind loop exactly */
+    const bool dense_draw = !std::getenv("PS3BASE_WGPU_SPARSE_SLOTS");
+    uint32_t vhighest = 0;
+    for (uint32_t i = 0; i < 16; i++) if (in.vertex_inputs & (1u << i)) vhighest = i + 1;
+    if (!dense_draw) { db_refuse_other("sparse slots env"); return false; }
+    {
+        const char* a = std::getenv("PS3BASE_WGPU_ALIAS_SLOT");
+        if (a) { db_refuse_other("alias slot env"); return false; }
+        const char* c = std::getenv("PS3BASE_WGPU_CONST_ATTR");
+        if (c) { db_refuse_other("const attr env"); return false; }
+    }
+    if (std::getenv("PS3BASE_WGPU_SKIP_UNTEXTURED") && in.texture_mask == 0) {
+        db_refuse_other("skip untextured env"); return false;
+    }
+    if (!bg_cache_enabled()) { db_refuse_other("BG cache off: per-draw groups cannot share dyn offsets"); return false; }
+    /* every pipeline-declared slot must carry data (the historic path binds
+     * a zero stand-in for a hole; a batch cannot rebase a hole) */
+    uint32_t dense = 0;
+    uint32_t bind_slots[16] = {};
+    for (uint32_t i = 0; i < 16 && i < vhighest; i++) {
+        if (!(in.vertex_inputs & (1u << i))) continue;
+        if (!in.vertex[i]) { db_refuse_other("declared slot without data"); return false; }
+        bind_slots[dense++] = dense; /* dense numbering: bind_slot == order among declared */
+    }
+    if (dense == 0) { db_refuse_other("no declared slot"); return false; }
+    for (uint32_t i = 0; i < dense; i++) bind_slots[i] = i;
+    /* dense bind_slots are 0..dense-1 by construction */
+    const uint64_t vbytes_need = uint64_t(in.vertex_count) * 16ull;
+    if (vbytes_need > kBatchMaxVertexBytes) { db_refuse_size("single draw vertex bytes over cap"); return false; }
+    const uint64_t ibytes_need = uint64_t(in.index_count) * 4ull;
+    if (ibytes_need > kBatchMaxIndexBytes) { db_refuse_size("single draw index bytes over cap"); return false; }
+    /* --- batch compatibility --- */
+    if (g_db.active && !g_db.segs.empty()) {
+        const DbSeg& f = g_db.segs.front();
+        bool same = (p == g_db.pipe);
+        if (!same) { db_refuse_state("different pipeline"); return false; }
+        if (in.vp_hash != g_db.vp_hash || in.fp_hash != g_db.fp_hash) { db_refuse_state("different shader hash"); return false; }
+        if (in.vertex_inputs != g_db.vinputs) { db_refuse_state("different vertex inputs"); return false; }
+        if (in.base_vertex != g_db.base_vertex) { db_refuse_state("different base vertex"); return false; }
+        for (int i = 0; i < 4; i++)
+            if (in.blend_constant[i] != f.blend[i]) { db_refuse_state("different blend constant"); return false; }
+        for (uint32_t bi = 0; bi < 4; bi++) {
+            if (in.uniform_size[bi] != f.usize[bi]) { db_refuse_state("different uniform size"); return false; }
+            if (in.uniform_size[bi] && std::memcmp(in.uniform[bi], f.ubytes[bi].data(), f.usize[bi]) != 0) {
+                db_refuse_state("different uniform content"); return false;
+            }
+        }
+        if (g_db.segs.size() >= kBatchMaxDraws) { db_refuse_size("batch at max draws"); return false; }
+        const uint64_t para = g_db.para_bytes + vbytes_need * dense + ibytes_need;
+        if (para > kBatchMaxVertexBytes + kBatchMaxIndexBytes) { db_refuse_size("batch over byte cap"); return false; }
+        /* texture identity is implied by the captured bind group: two draws
+         * whose textures differ produce different groups and must not merge.
+         * bind_for below builds the group; comparison happens after capture
+         * (see capture-compare), so a different-texture draw is refused by
+         * flushing the batch and returning false. */
+    }
+    /* --- ensure the pass exists (historic begin_pass) --- */
+    begin_pass();
+    if (!g.pass) { db_refuse_other("no pass"); return false; }
+    /* --- copy payloads (caller's pointers die at return) --- */
+    DbSeg seg;
+    seg.pipe = p;
+    seg.base_vertex = in.base_vertex;
+    seg.vertex_count = in.vertex_count;
+    seg.idx_count = in.index_count;
+    for (int i = 0; i < 4; i++) seg.blend[i] = in.blend_constant[i];
+    /* vertex copies + recorded-offset captures (ring_upload at intake so the
+     * fallback path has valid per-draw offsets; stageu holds the bytes until
+     * the barrier flush) */
+    {
+        uint32_t dense2 = 0;
+        for (uint32_t i = 0; i < 16 && i < vhighest; i++) {
+            if (!(in.vertex_inputs & (1u << i))) continue;
+            const float* src = in.vertex[i];
+            seg.vbytes[i].assign(reinterpret_cast<const uint8_t*>(src),
+                                  reinterpret_cast<const uint8_t*>(src) + size_t(vbytes_need));
+            WGPUBuffer vb = nullptr; uint64_t voff = 0;
+            if (!ring_upload(vbytes_need, seg.vbytes[i].data(), vb, voff)) {
+                db_refuse_other("vertex ring_upload failed"); return false;
+            }
+            seg.vb[i] = vb; seg.voff[i] = voff; seg.vlen[i] = uint32_t(vbytes_need);
+            seg.bind_slot[seg.slot_count] = dense2++;
+            seg.slot_count++;
+        }
+    }
+    /* index copy + recorded offset */
+    seg.iwords.assign(in.indices, in.indices + in.index_count);
+    {
+        WGPUBuffer ib = nullptr; uint64_t ioff = 0;
+        if (!ring_upload(ibytes_need, seg.iwords.data(), ib, ioff)) {
+            db_refuse_other("index ring_upload failed"); return false;
+        }
+        seg.ib_rec = ib; seg.ioff_rec = ioff;
+    }
+    /* uniform copies (for compatibility compares) */
+    for (uint32_t bi = 0; bi < 4; bi++) {
+        seg.usize[bi] = in.uniform_size[bi];
+        seg.ubytes[bi].assign(static_cast<const uint8_t*>(in.uniform[bi]),
+                               static_cast<const uint8_t*>(in.uniform[bi]) + in.uniform_size[bi]);
+    }
+    /* --- capture bind group without emitting (side effects preserved:
+     * texture uploads, bind-group creation/caching happen exactly as the
+     * historic path; only the SetBindGroup call is suppressed) --- */
+    g_batch_group = nullptr; g_batch_dyn_count = 0;
+    for (int i = 0; i < 4; i++) g_batch_dyn[i] = 0;
+    g_batch_capture = true;
+    const bool bound = bind_for(in);
+    g_batch_capture = false;
+    if (!bound || !g_batch_group) {
+        db_refuse_other("bind_for failed under capture");
+        if (db_flush_pending()) { drawbatch_flush("bind-fail"); flushed_for_me = true; }
+        return false;
+    }
+    seg.bg = g_batch_group;
+    seg.dyn_count = g_batch_dyn_count;
+    for (int i = 0; i < 4; i++) seg.dyn[i] = g_batch_dyn[i];
+    g_batch_group = nullptr;
+    /* compatibility of the captured group with the open batch */
+    if (g_db.active && !g_db.segs.empty()) {
+        const DbSeg& f = g_db.segs.front();
+        if (seg.bg != f.bg || seg.dyn_count != f.dyn_count ||
+            (seg.dyn_count && std::memcmp(seg.dyn, f.dyn, 4 * sizeof(uint32_t)) != 0)) {
+            db_refuse_state("different bind group (textures/dynamic offsets)");
+            drawbatch_flush("bind-group-change");
+            flushed_for_me = true;
+            return false;
+        }
+    }
+    /* --- adopt into batch --- */
+    if (!g_db.active) {
+        g_db.active = true;
+        g_db.pipe = p;
+        g_db.vinputs = in.vertex_inputs;
+        g_db.vp_hash = in.vp_hash;
+        g_db.fp_hash = in.fp_hash;
+        g_db.slot_count = seg.slot_count;
+        for (uint32_t j = 0; j < seg.slot_count; j++) g_db.bind_slots[j] = seg.bind_slot[j];
+        for (int i = 0; i < 4; i++) g_db.blend[i] = in.blend_constant[i];
+        g_db.base_vertex = in.base_vertex;
+        g_db.para_bytes = 0;
+    }
+    g_db.para_bytes += vbytes_need * seg.slot_count + ibytes_need;
+    g_db.segs.push_back(std::move(seg));
+    g_db_merged.fetch_add(1, std::memory_order_relaxed);
+    g_draw_count.fetch_add(1, std::memory_order_relaxed);
+    s.draws++;
+    if ((g_draw_count.load(std::memory_order_relaxed) % kDbWindow) == 0)
+        db_counters_log_window();
+    return true;
+}
+}  // namespace
+
+/* Flush before every barrier. Safe to call anytime (no-op when empty or
+ * the batch is disabled). NOTE: counters log here on the draw window so a
+ * run without presents still reports. */
+void drawbatch_flush(const char* why) {
+    if (!db_env_on()) return;
+    if (db_flush_pending()) {
+        db_emit_batch();
+        (void)why;
+    }
+}
+
 void clear(uint32_t mask, const float color[4], float depth, uint32_t,
            uint32_t target_offset, bool target_main,
            uint32_t width, uint32_t height,
            uint32_t color_format, uint32_t depth_format,
            uint32_t zeta_offset, bool zeta_main) {
+    drawbatch_flush("clear");
     static uint64_t nclears = 0;
     nclears++;
     if (nclears <= 4) std::fprintf(stderr, "wgpu: clear %llu mask 0x%x color %.2f %.2f %.2f %.2f depth %.2f (draws %llu)\n",
@@ -5001,6 +5487,7 @@ void pipeplan_tick() {
 
 void present_frame() {
     StageTimer _st(&t_present_us);
+    drawbatch_flush("present_frame");
     if (!g.ready) return;
     g_bg_tick.fetch_add(1, std::memory_order_relaxed);
     {
@@ -5042,7 +5529,12 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
+            /* Per-image timeline: CPU submit window (queue serialization only,
+             * no GPU timestamp). One branch when unarmed. */
+            frametimeline::submit_begin();
+            const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */
+            frametimeline::submit_end(_sub_t0 ? (frametimeline::now_ns() - _sub_t0) / 1000 : 0);
             ring_note_submit();
             LOG_INFO("wgpu", "submit(frame): exit");
             wgpuCommandBufferRelease(cb);
@@ -5557,6 +6049,7 @@ bool read_frame(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     StageTimer _st(&t_read_us);
     TraceLine probe("read_frame");
     if (!g.ready || !g.color || !g.device) return false;
+    drawbatch_flush("read_frame");  /* pending batch recorded before the copy submit */
     width = g.width;
     height = g.height;
     if (!width || !height) return false;
