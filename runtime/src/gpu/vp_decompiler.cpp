@@ -159,6 +159,9 @@ public:
         info.input_mask = inputs_;
         info.texture_mask = textures_;
         info.valid = true;
+        finish_pos();
+        info.pos_slot = pos_slot_;
+        info.pos_matrix = pos_matrix_;
         return info;
     }
 
@@ -173,6 +176,73 @@ private:
     bool has_flow_ = false;
     uint32_t inputs_ = 0;
     uint32_t textures_ = 0;
+    /* Provenance de o[0] (position) pour le cull exact de draw() : voir
+     * VertexProgramInfo. Suivi par lane : les programmes RSX ecrivent
+     * typiquement o[0] lane par lane (MOV o.x, v.x ; DP4 o.y, v, c265 ...),
+     * pas en un seul vec4. On accumule donc la provenance lane par lane et
+     * on n'accepte le couple (slot, matrice) que si les quatre lanes
+     * concordent et qu'aucune autre ecriture o[0] n'est venue la contredire.
+     * Toute ecriture conditionnelle, saturee, partiellement masquee hors
+     * lane unique reconnue, ou d'un autre motif rend la provenance inconnue
+     * (-1) : draw() ne filtre alors jamais. */
+    int pos_slot_ = -1;
+    bool pos_matrix_ = false;
+    int pos_lane_slot_[4] = {-2, -2, -2, -2}; /* -2 = lane non ecrite */
+    bool pos_lane_mat_[4] = {false, false, false, false};
+    bool pos_bad_ = false;
+    struct SrcInfo { bool is_input = false; int input = -1; bool is_const = false; int cidx = -1; bool direct = false; int lane_of(int l) const { return lane_sw_[l & 3]; } int lane_sw_[4] = {0, 1, 2, 3}; };
+    SrcInfo src_info(const Insn& i, uint32_t n) const {
+        SrcInfo s;
+        uint32_t raw = 0;
+        if (n == 0) raw = ((i.d1 & 0xFF) << 9) | (i.d2 >> 23);
+        else if (n == 1) raw = (i.d2 >> 6) & 0x1FFFF;
+        else raw = ((i.d2 & 0x3F) << 11) | (i.d3 >> 21);
+        const uint32_t type = raw & 3;
+        /* Meme decodage que src() : swizzle lanes (raw>>14,12,10,8). */
+        s.lane_sw_[0] = int((raw >> 14) & 3); s.lane_sw_[1] = int((raw >> 12) & 3);
+        s.lane_sw_[2] = int((raw >> 10) & 3); s.lane_sw_[3] = int((raw >> 8) & 3);
+        const bool absf = n == 0 ? ((i.d0 >> 21) & 1) : n == 1 ? ((i.d0 >> 22) & 1) : ((i.d0 >> 23) & 1);
+        s.direct = !absf && !((raw >> 16) & 1) && s.lane_sw_[0] == 0 && s.lane_sw_[1] == 1 && s.lane_sw_[2] == 2 && s.lane_sw_[3] == 3;
+        if (type == 2) { s.is_input = true; s.input = int((i.d1 >> 8) & 0xF); }
+        else if (type == 3 && !(i.d3 & 2)) { s.is_const = true; s.cidx = int((i.d1 >> 12) & 0x3FF); }
+        return s;
+    }
+    /* Ecriture o[0] dans emit() : canonicalise une lane a la fois.
+     * - MOV (vec_op 0x01) : lane l <- v_in.lane_sw[l], exige direct et
+     *   lane_sw[l] == l (copie identite, pas de melange).
+     * - DP4/DOT4 (vec_op 0x07, replique sur les lanes masquees) : lane l <-
+     *   dot(v_in, c264+l) ou dot(c264+l, v_in), exige les deux sources
+     *   directes ; la ligne de matrice est imposee par la lane cible.
+     * Toute autre forme sur o[0] marque pos_bad_ (inconnu definitif). */
+    void note_pos_write(const Insn& i, bool vec_result, uint32_t dst, uint32_t vmask,
+                        uint32_t vop, bool cond, bool sat) {
+        if (!vec_result) return;
+        if (dst != 0) return;
+        if (vmask == 0) return;
+        if (cond || sat) { pos_bad_ = true; return; }
+        for (int l = 0; l < 4; l++) {
+            if (!(vmask & (8u >> uint32_t(l)))) continue;
+            int slot = -1; bool mat = false; bool ok = false;
+            if (vop == 0x01) {
+                SrcInfo a = src_info(i, 0);
+                if (a.is_input && a.direct && a.lane_of(l) == l) { slot = a.input; mat = false; ok = true; }
+            } else if (vop == 0x07) {
+                SrcInfo a = src_info(i, 0), b = src_info(i, 1);
+                auto row_ok = [&](const SrcInfo& s) { return s.is_const && s.direct && s.cidx == 264 + l; };
+                if (a.is_input && a.direct && row_ok(b)) { slot = a.input; mat = true; ok = true; }
+                else if (b.is_input && b.direct && row_ok(a)) { slot = b.input; mat = true; ok = true; }
+            }
+            if (!ok) { pos_bad_ = true; return; }
+            if (pos_lane_slot_[l] != -2 && (pos_lane_slot_[l] != slot || pos_lane_mat_[l] != mat)) { pos_bad_ = true; return; }
+            pos_lane_slot_[l] = slot; pos_lane_mat_[l] = mat;
+        }
+    }
+    void finish_pos() {
+        if (pos_bad_) { pos_slot_ = -1; pos_matrix_ = false; return; }
+        for (int l = 0; l < 4; l++) if (pos_lane_slot_[l] < 0) { pos_slot_ = -1; pos_matrix_ = false; return; }
+        for (int l = 1; l < 4; l++) if (pos_lane_slot_[l] != pos_lane_slot_[0] || pos_lane_mat_[l] != pos_lane_mat_[0]) { pos_slot_ = -1; pos_matrix_ = false; return; }
+        pos_slot_ = pos_lane_slot_[0]; pos_matrix_ = pos_lane_mat_[0];
+    }
 
     Insn at(uint32_t s) const {
         if (!code_ || s >= SLOTS) return {};
@@ -333,8 +403,10 @@ private:
         std::string vexpr = vop == 0x0D ? "" : vec_expr(i, vop);
         std::string sexpr = is_flow(sop) ? "" : sca_expr(i, sop);
         if (!vexpr.empty()) o << in << "vec4 vr = " << (sat ? "clamp(" + vexpr + ", 0.0, 1.0)" : vexpr) << ";\n";
+        note_pos_write(i, vec_result, dst, vmask, vop, cond, sat);
         if (vop == 0x0D) o << in << "ivec4 ar = ivec4(floor(" << src(i, 0) << "));\n";
         if (!sexpr.empty()) o << in << "vec4 sr = " << (sat ? "clamp(" + sexpr + ", 0.0, 1.0)" : sexpr) << ";\n";
+        if (!sexpr.empty() && !vec_result && dst == 0) pos_bad_ = true;
         if (vop == 0x0D) {
             std::string a = "A[" + std::to_string(vtmp & 1) + "]";
             for (uint32_t l = 0; l < 4; l++) {

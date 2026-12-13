@@ -467,7 +467,8 @@ static StageU g_stageu;
 std::atomic<uint64_t> g_undef_window_bytes{0};
 inline void stageu_flush() {
     /* Per-image timeline (frametimeline.cpp): timed inside stageu_flush itself,
-     * so every caller is covered. One branch when unarmed. */
+     * so every caller (chunk flush, frame-end flush, readback flush) is covered
+     * without touching each site. One branch when unarmed. */
     struct StageuTimer {
         int64_t t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
         ~StageuTimer() {
@@ -5886,7 +5887,8 @@ void present_frame() {
         if (cb) {
             stageu_flush();  /* 0.8.157.0: tampon verse avant le submit de fin de trame */
             LOG_INFO("wgpu", "submit(frame): enter");
-            /* Per-image timeline: CPU submit window. One branch when unarmed. */
+            /* Per-image timeline: CPU submit window (queue serialization only,
+             * no GPU timestamp). One branch when unarmed. */
             frametimeline::submit_begin();
             const int64_t _sub_t0 = frametimeline::armed() ? frametimeline::now_ns() : 0;
             { if (call_counters_on) c_submit.fetch_add(1, std::memory_order_relaxed); wgpuQueueSubmit(g.queue, 1, &cb); }  /* 0.8.151.0 */

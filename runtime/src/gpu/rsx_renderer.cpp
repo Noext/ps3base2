@@ -276,6 +276,13 @@ struct VpEntry {
     uint64_t hash = 0;
     VkShaderModule module = VK_NULL_HANDLE;
     uint32_t inputs = 0;
+    /* Position (o[0]) provenance du microcode VP, remplie par le
+     * decompilateur (vp_decompiler.cpp) : -1 = inconnu/ambigu. C'est CE
+     * slot qui alimente la position clip, jamais une hypothese « slot 0 ».
+     * pos_matrix = o[0] vient d'un DP4(v_pos, c264..c267) : la position
+     * clip est alors M * v_pos. Sinon copie directe v_pos (deja clip). */
+    int pos_slot = -1;
+    bool pos_matrix = false;
     /* The words this module was built from. Kept because the WebGPU mirror
      * replays the SAME SPIR-V: if it recompiled the GLSL itself the two
      * backends would differ by more than the API, and the image difference
@@ -932,6 +939,7 @@ VpEntry* vertex_program() {
         std::vector<uint32_t> canon(g_vp_canon, g_vp_canon + 544 * 4);
         g_compile_pool.submit([&e, canon = std::move(canon), st = g_vp_canon_start] {
             VertexProgramInfo vp = decompile_vertex_program(canon.data(), st);
+            e.pos_slot = vp.pos_slot; e.pos_matrix = vp.pos_matrix;
             /* 0.8.106.0 FLIP Y PERDU (voie async): le GLSL wgpu (avec -xy.y) etait
              * ecrit dans la globale partagee g_vp_wgpu_glsl mais jamais recopie
              * dans e.wgpu_glsl, donc finish_vp retombait sur le GLSL Vulkan sans
@@ -951,6 +959,7 @@ VpEntry* vertex_program() {
         vp = decompile_vertex_program(g_vp_canon, g_vp_canon_start);
         if (wgpu::enabled() && vp.valid) g_vp_wgpu_glsl = decompile_vertex_program_wgpu(g_vp_canon, g_vp_canon_start).glsl;
     }
+    e.pos_slot = vp.pos_slot; e.pos_matrix = vp.pos_matrix;
     e.inputs = vp.input_mask | 1u;
     /* The wgpu form of this program, decompiled in the same call above from the
      * same words. Carried on the entry so the compile worker reaches it without
@@ -3314,6 +3323,62 @@ bool skip(int line) {
     return false;
 }
 
+/* frustumcull (perf/frustumcull) : cull EXACT, OFF par defaut.
+ * PS3BASE_FRUSTUMCULL=1 active ; 0/absent = chemin historique octet pour
+ * octet (aucun compteur, aucune lecture). Aucun faux negatif possible :
+ * un draw n'est saute que si la bbox clip des sommets REELLEMENT indexes
+ * est entierement du mauvais cote d'UN plan (x>w, x<-w, y>w, y<-w, z>w,
+ * z<-w, w>0) -- alors clip-space entier hors frustum, image identique par
+ * construction. Le slot position vient du microcode VP (vp.pos_slot,
+ * provenance DP4/MOV par lane, cf. vp_decompiler.cpp) : jamais une
+ * hypothese « slot 0 » (v0 est constant ici, vstrides[0]==0) ni « pos*c264 »
+ * suppose. VP non reconnu affine simple -> vp_nonaffine, jamais cull.
+ * Gardes d'etat -> skipped_state, jamais cull : zpass/occlusion actif
+ * (R(0x17CC) ou requete en file), report en attente (requetes compteur),
+ * zcull actif (SET_ZCULL_STATS_ENABLE 0x1804 / SET_ZCULL_EN 0x1D84),
+ * user clip planes actifs (SET_USER_CLIP_PLANE_CONTROL 0x1478 != 0),
+ * depth clamp/bounds actif (DEPTH_BOUNDS_ENABLE), cible autre que le RT
+ * principal ou masque partiel (prepass depth-only, MRT, stream-out : dans
+ * ce runtime toute cible est un Surface du RT, verifier main + masque
+ * plein), immediat/inline, slot sans donnees ou stride constant. */
+namespace {
+struct FrustumCull {
+    uint64_t tested = 0, skipped = 0, skipped_state = 0, vp_nonaffine = 0, us = 0;
+    uint64_t planes[6] = {};
+};
+FrustumCull g_fcull;
+bool fcull_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_FRUSTUMCULL");
+        return e && *e && e[0] == '1';
+    }();
+    return on;
+}
+bool fcull_state_ok(const std::vector<Surface*>& colors) {
+    if (R(0x17CC)) return false;                 /* SET_ZPASS_PIXEL_COUNT_ENABLE */
+    if (!g_counter_queries.empty()) return false; /* report/query en attente */
+    if (R(0x1804) || R(0x1D84)) return false;     /* zcull stats/en */
+    if (R(0x1478)) return false;                  /* user clip planes */
+    if (R(DEPTH_BOUNDS_ENABLE)) return false;     /* depth clamp */
+    if (colors.size() != 1 || !colors[0] || !colors[0]->main) return false;
+    if (color_write_mask(0) != 0xFu) return false;
+    return true;
+}
+void fcull_dump_and_reset() {
+    const uint64_t denom = g_fcull.tested ? g_fcull.tested : 1;
+    LOG_INFO("frustumcull",
+             "frustumcull: tested=%llu skipped=%llu skipped_state=%llu vp_nonaffine=%llu us=%llu planes=x+:%llu x-:%llu y+:%llu y-:%llu z+:%llu z-:%llu",
+             (unsigned long long)g_fcull.tested, (unsigned long long)g_fcull.skipped,
+             (unsigned long long)g_fcull.skipped_state, (unsigned long long)g_fcull.vp_nonaffine,
+             (unsigned long long)g_fcull.us,
+             (unsigned long long)g_fcull.planes[0], (unsigned long long)g_fcull.planes[1],
+             (unsigned long long)g_fcull.planes[2], (unsigned long long)g_fcull.planes[3],
+             (unsigned long long)g_fcull.planes[4], (unsigned long long)g_fcull.planes[5]);
+    (void)denom;
+    g_fcull = FrustumCull{};
+}
+}  // namespace
+
 bool g_mv_done = false;
 std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
@@ -3842,6 +3907,74 @@ bool draw() {
         for (uint32_t k = 0; k < npending; k++) {
             const PendingDecode& d = pending[k];
             decode_vertices(d.type, d.size, d.src + size_t(v0) * d.stride, d.stride, nv, d.out + size_t(v0) * 4);
+        }
+    }
+    /* frustumcull : test EXACT sur les sommets reellement indexes, apres
+     * decodage vdata[] (les binds textures de cette fonction les precedent
+     * deja dans l'ordre du code : le gain porte donc sur pipeline/record/
+     * draw/mirror, pas sur le bind). OFF par defaut (PS3BASE_FRUSTUMCULL=1
+     * requis) : desactive, une seule branche predite, chemin historique
+     * octet pour octet. Actif : rejet seulement si TOUS les sommets indexes
+     * (idx_out/indices, rebiases par vmin) violent le MEME plan a clip w>0 --
+     * alors tout le clip-space est hors frustum, aucun faux negatif, image
+     * identique par construction. Slot position = provenance microcode VP
+     * (vp->pos_slot, jamais suppose slot 0) ; pos_matrix reutilise les
+     * quatre lignes c264..c267 que le shader multiplie (meme convention que
+     * le log tri0 plus bas). VP non affine connu ou etat bloque : jamais de
+     * cull (vp_nonaffine / skipped_state). */
+    if (fcull_enabled()) {
+        if (!fcull_state_ok(colors)) {
+            g_fcull.skipped_state++;
+        } else if (vp->pos_slot < 0 || vp->pos_slot > 15 || !vdata[vp->pos_slot] ||
+                   vstrides[vp->pos_slot] != 16) {
+            g_fcull.vp_nonaffine++;
+        } else {
+            const uint64_t fc_t0 = ticks();
+            const float* pos = vdata[vp->pos_slot];
+            const float* m = &g_vp_constants[264 * 4];
+            const uint32_t* src_idx = fast_ib ? reinterpret_cast<const uint32_t*>(ib.ptr)
+                                              : indices.data();
+            const size_t n_idx = fast_ib ? size_t(index_count) : indices.size();
+            bool xp = true, xn = true, yp = true, yn = true, zp = true, zn = true;
+            bool any_vertex = false;
+            for (size_t k = 0; k < n_idx; k++) {
+                const uint32_t iv = src_idx[k];
+                if (iv < vmin || iv > vmax) continue; /* RESTART et hors-bornes : pas un sommet */
+                any_vertex = true;
+                const float* v = pos + size_t(iv - vmin) * 4;
+                float cx, cy, cz, cw;
+                if (vp->pos_matrix) {
+                    cx = v[0] * m[0] + v[1] * m[4] + v[2] * m[8] + v[3] * m[12];
+                    cy = v[0] * m[1] + v[1] * m[5] + v[2] * m[9] + v[3] * m[13];
+                    cz = v[0] * m[2] + v[1] * m[6] + v[2] * m[10] + v[3] * m[14];
+                    cw = v[0] * m[3] + v[1] * m[7] + v[2] * m[11] + v[3] * m[15];
+                } else {
+                    cx = v[0]; cy = v[1]; cz = v[2]; cw = v[3];
+                }
+                if (!(cw > 0.0f)) { xp = xn = yp = yn = zp = zn = false; break; }
+                if (!(cx > cw)) xp = false;
+                if (!(cx < -cw)) xn = false;
+                if (!(cy > cw)) yp = false;
+                if (!(cy < -cw)) yn = false;
+                if (!(cz > cw)) zp = false;
+                if (!(cz < -cw)) zn = false;
+                if (!xp && !xn && !yp && !yn && !zp && !zn) break;
+            }
+            g_fcull.tested++;
+            g_fcull.us += uint64_t(double(ticks() - fc_t0) * 1e6 / tick_hz());
+            /* Zero sommet reellement indexe : aucun plan ne peut etre
+             * « universellement viole » (vacuite), on ne saute rien. */
+            if (!any_vertex) { /* draw garde */ }
+            const bool rej[6] = {any_vertex && xp, any_vertex && xn, any_vertex && yp,
+                                  any_vertex && yn, any_vertex && zp, any_vertex && zn};
+            for (int p = 0; p < 6; p++) {
+                if (!rej[p]) continue;
+                /* Tout sommet indexe est du mauvais cote de ce plan (et w>0
+                 * partout, sinon la boucle aurait tout annule) : rejet certain. */
+                g_fcull.skipped++;
+                g_fcull.planes[p]++;
+                return skip(__LINE__);
+            }
         }
     }
     /* COMPOSITE QUAD PROBE (log only). fp d962a5a2efcab5cd is one slot, and
@@ -5837,6 +5970,7 @@ bool present(uint32_t buffer_id) {
     if (g_trace) g_trace_serial++;
     if (g_trace) g_trace_draws = 0;
     if (presents % 60 == 0) {
+        if (fcull_enabled()) fcull_dump_and_reset();
         double ms = 1000.0 / tick_hz() / 60.0;
         LOG_INFO("rsx", "renderer per frame: draw %.2f ms (textures %.2f ms), present %.2f ms, frame complete %.2f ms, copy engine %.2f ms", g_stats.draw_ticks * ms, g_stats.tex_ticks * ms,
                  g_stats.present_ticks * ms, g_stats.complete_ticks * ms, g_stats.copy_ticks * ms);
