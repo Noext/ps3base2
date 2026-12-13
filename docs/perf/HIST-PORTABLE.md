@@ -13,9 +13,8 @@ git apply docs/perf/hist-portable.patch
 # conflit wgpu : git apply --exclude=runtime/src/gpu/wgpu_backend.cpp, puis hunk ci-dessous
 ```
 
-Fichiers : `frametimeline.{h,cpp}` (nouveaux, glob CMake), hooks
-`rsx_renderer.cpp`, `wgpu_backend.cpp`, `lv2/rsx.cpp`, sentinelle
-`uwp_entry.cpp`, `session.cpp`.
+Fichiers : `frametimeline.{h,cpp}` (glob CMake), hooks `rsx_renderer.cpp`,
+`wgpu_backend.cpp`, `lv2/rsx.cpp`, sentinelle `uwp_entry.cpp`, `session.cpp`.
 Sorties : `LocalState\session\{frames.bin,frametimeline.csv,frametimeline-summary.txt}`.
 
 ## Tests réels (`git apply`, worktrees jetables)
