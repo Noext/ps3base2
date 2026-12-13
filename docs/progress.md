@@ -1830,3 +1830,10 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## Analytique: borne de coût du frustumcull (`96284a9c`, aucun run)
+
+`docs/perf/FRUSTUM-COST.md` : test par draw sur les entrées d'index (28 FMA/sommet
+si `pos_matrix`, sorties tôt sur draw visible ~0,2 µs, balayage complet ~8 µs à
+`vcount`≈86 sur draw cullé) ⇒ 0,4–1,0 ms/image à 10 % cullés ; point d'équilibre
+`p*`≈3 % (central) à 9–12 % (pessimiste) ; levier abandonné si `skipped/tested`<10 %.
