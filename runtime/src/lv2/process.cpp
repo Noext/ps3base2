@@ -6,11 +6,15 @@
 #include "runtime/vfs.h"
 #include "runtime/log.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -131,8 +135,82 @@ LV2_SYSCALL(144, sys_time_get_timezone) {
     return CELL_OK;
 }
 
+namespace {
+
+/* usleepprobe2, with the site resolved instead of the PC.
+ *
+ * At 0x1a71c ctx.cia is the title's wrapper f_0001a6f4 (yield 43, then
+ * usleep(r3 + 100)) for 35 call sites, so the PC says nothing about who waits.
+ * The wrapper saves its caller LR at [r1+144] (prologue: stdu r1,-128(r1);
+ * std r0,144(r1)); at the second syscall that word is still the site. An
+ * unmapped frame is not guessed: those calls are counted as site_unknown and
+ * kept out of the table.
+ *
+ * Environment: PS3BASE_USLEEP_PROBE=0 kills the probe; any other value runs it.
+ * Output: one `usleep:` line per (thr, lr) snapshot plus a `usleep: total` line,
+ * read by scripts/xbox-usleep-report.py. */
+struct UsleepEntry {
+    uint32_t thr = 0;
+    uint32_t site = 0;
+    std::string name;
+    uint64_t n = 0, req_sum = 0, got_sum = 0, over_max = 0;
+    std::vector<uint32_t> req, got;
+};
+
+std::mutex g_usleep_mu;
+UsleepEntry g_usleep_page[96];
+int g_usleep_used = 0;
+std::atomic<uint64_t> g_usleep_calls{0};
+std::atomic<uint64_t> g_usleep_unknown{0};
+
+uint32_t usleep_median(std::vector<uint32_t> v) {
+    if (v.empty()) return 0;
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
+
+void usleep_record(uint32_t thr, const char* name, uint32_t site, uint32_t req_us, uint32_t got_us) {
+    std::lock_guard<std::mutex> lock(g_usleep_mu);
+    UsleepEntry* e = nullptr;
+    for (int i = 0; i < g_usleep_used; ++i)
+        if (g_usleep_page[i].thr == thr && g_usleep_page[i].site == site) { e = &g_usleep_page[i]; break; }
+    if (!e && g_usleep_used < 96) {
+        e = &g_usleep_page[g_usleep_used++];
+        e->thr = thr; e->site = site; e->name = name ? name : "?";
+    }
+    if (!e) return;
+    e->n++; e->req_sum += req_us; e->got_sum += got_us;
+    const uint64_t over = got_us > req_us ? got_us - req_us : 0;
+    if (over > e->over_max) e->over_max = over;
+    /* Bounded sample, so a long run cannot grow the table without limit; the
+     * medians are read from these and the sums stay exact. */
+    if (e->req.size() < 4096) { e->req.push_back(req_us); e->got.push_back(got_us); }
+}
+
+void usleep_dump() {
+    std::lock_guard<std::mutex> lock(g_usleep_mu);
+    uint64_t n = 0, req = 0, got = 0;
+    for (int i = 0; i < g_usleep_used; ++i) {
+        const UsleepEntry& e = g_usleep_page[i];
+        const uint32_t rmed = usleep_median(e.req), gmed = usleep_median(e.got);
+        n += e.n; req += e.req_sum; got += e.got_sum;
+        LOG_INFO("usleep", "lr=0x%08x thr=%s n=%llu req_med_us=%u got_med_us=%u over_med_us=%u over_max_us=%llu",
+                 e.site, e.name.c_str(), (unsigned long long)e.n, rmed, gmed,
+                 gmed > rmed ? gmed - rmed : 0, (unsigned long long)e.over_max);
+    }
+    LOG_INFO("usleep", "total n=%llu req_sum_us=%llu got_sum_us=%llu over_sum_us=%llu site_unknown=%llu",
+             (unsigned long long)n, (unsigned long long)req, (unsigned long long)got,
+             (unsigned long long)(got > req ? got - req : 0), (unsigned long long)g_usleep_unknown.load());
+}
+
+}  // namespace
+
 LV2_SYSCALL(141, sys_timer_usleep) {
     uint64_t us = u64arg(ctx, 0);
+    static const bool probe_killed = [] {
+        const char* e = std::getenv("PS3BASE_USLEEP_PROBE");
+        return e && e[0] == '0' && e[1] == '\0';
+    }();
     /* caller probe: WHO sleeps and for how long. The guest stalls in this
      * syscall (14 720 calls in 17 s on the console) and the return address says
      * which loop it is -- cheaper and safer than reading guest memory blind. */
@@ -263,6 +341,14 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         }();
         (void)once;
     }
+    /* The site: the wrapper PC stands for 35 callers, so read the LR it saved
+     * on the guest stack. Unmapped frame => unknown, never site 0. */
+    uint32_t site = static_cast<uint32_t>(ctx.cia);
+    if (site == 0x0001a71cu) {
+        const uint32_t sp = static_cast<uint32_t>(ctx.gpr[1]);
+        site = (sp && vm::range_mapped(sp, 152)) ? static_cast<uint32_t>(vm::read64(sp + 144)) : 0u;
+        if (!site) g_usleep_unknown.fetch_add(1);
+    }
     guest::open_start_gate(guest::current());
     /* Requested versus ACTUAL sleep. The guest paces itself with 30 us sleeps in
      * poll loops; if the host turns 30 us into 1 ms the guest runs twenty times
@@ -278,6 +364,12 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         const uint64_t n = calls.fetch_add(1) + 1;
         req.fetch_add(us);
         act.fetch_add(got);
+        if (!probe_killed && site) {
+            const guest::Thread* t = guest::current();
+            usleep_record(t ? t->id : 0, t ? t->name.c_str() : "?", site,
+                          static_cast<uint32_t>(us), static_cast<uint32_t>(got));
+            if ((g_usleep_calls.fetch_add(1) + 1) % 100000 == 0) usleep_dump();
+        }
         if ((n % 20000) == 0) {
             const double r = double(req.load()), a = double(act.load());
             LOG_INFO("usleepprof", "%llu calls: requested %.1f ms, actual %.1f ms, average %.1f us asked / %.1f us taken",
