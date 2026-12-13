@@ -351,6 +351,31 @@ void semaphore_wait(uint32_t addr, uint32_t value) {
 std::atomic<uint64_t> g_method_counts[0x4000];
 uint64_t g_sema_ticks = 0, g_sema_waits = 0;
 
+/* PS3BASE_METHODPROF: coût par méthode RSX (quelle méthode coûte, pas quelle
+ * classe). Le thread FIFO est occupé 70-88 % et avale ~39 000 méthodes par
+ * image pour ~530 draws : le classement par paquet (kind_*) ne dit pas où le
+ * temps passe à l'intérieur d'un paquet groupé. Cette sonde horodate chaque
+ * argument exécuté et publie le top 20 toutes les 5 s.
+ *
+ * Défaut OFF : sans la variable, rien n'est horodaté et le chemin d'exécution
+ * reste celui de 76ae9448 (une comparaison de pointeur par argument, aucun
+ * appel d'horloge). ON : une horloge TSC autour de chaque argument -- coût
+ * accepté, c'est une sonde de mesure, pas une variante de perf. */
+struct MethodProf {
+    double ns_per_cycle = 0.0;
+    uint64_t ns[0x4000] = {};   /* temps cumulé par (reg >> 2) */
+    uint64_t n[0x4000] = {};    /* nombre d'arguments exécutés */
+    uint64_t total_ns = 0, methods = 0;
+    void add(uint32_t reg, uint64_t cycles, uint32_t count) {
+        const uint32_t k = (reg >> 2) & 0x3FFF;
+        const uint64_t t = static_cast<uint64_t>(double(cycles) * ns_per_cycle);
+        ns[k] += t;
+        n[k] += count;
+        total_ns += t;
+        methods += count;
+    }
+};
+
 void execute(uint32_t reg, uint32_t arg) {
     /* 0.8.205.0: compteurs de diagnostic (histogramme par registre +
      * dernier registre/arg) derriere un drapeau lu une fois. En production
@@ -537,6 +562,29 @@ void fifo_thread() {
     uint64_t window_tsc = __rdtsc(), exec_tsc = 0, methods = 0;
     uint64_t store_last = 0;
     uint64_t kind_tsc[5] = {}, kind_n[5] = {};
+    /* PS3BASE_METHODPROF (défaut OFF) : sonde de coût par méthode. OFF = aucun
+     * horodatage ajouté, chemin d'exécution de 76ae9448 exact. */
+    static const bool methodprof = [] {
+        const char* e = std::getenv("PS3BASE_METHODPROF");
+        return e && *e && std::string(e) != "0";
+    }();
+    MethodProf& mprof = *[] {
+        /* 512 Ko : sur le tas, pas sur la pile du thread FIFO (1 Mo sous
+         * Windows). Un seul thread FIFO, une seule instance. */
+        static MethodProf* p = new MethodProf();
+        return p;
+    }();
+    if (methodprof) {
+        /* TSC -> ns, calibré une fois sur 30 ms : même méthode que jobsys::tsc_hz,
+         * sans dépendre de ce module. */
+        const uint64_t t0 = __rdtsc();
+        const uint64_t q0 = host::qpc();
+        host::sleep_ms(30);
+        const uint64_t t1 = __rdtsc();
+        const uint64_t q1 = host::qpc();
+        mprof.ns_per_cycle = q1 > q0 ? double(q1 - q0) / double(t1 - t0) : 0.0;
+        LOG_INFO("methodprof", "probe on (tsc %.3f GHz)", mprof.ns_per_cycle ? 1.0 / mprof.ns_per_cycle : 0.0);
+    }
     /* 0.8.163.0 SONDE RESIDU (3): temps FIFO hors execution de paquets
      * (boucle, lectures, classement) et boucles sans paquet. Permet de
      * nommer le residu slowframe ~=36 ms/trame hors draw/fence/present. */
@@ -599,6 +647,33 @@ void fifo_thread() {
                 kind_tsc[k] = kind_n[k] = 0;
             }
             LOG_INFO("rsx", "fifo 5s packets:%s", split.c_str());
+            if (methodprof) {
+                /* Top 20 par temps cumulé dans la fenêtre. Les entrées non
+                 * classées sont remises à zéro aussi : sinon elles
+                 * s'accumuleraient sur les fenêtres suivantes et le classement
+                 * mélangerait des durées de 5 s et de 30 s. */
+                std::vector<std::pair<uint64_t, uint32_t>> ranked;
+                ranked.reserve(1024);
+                for (uint32_t k = 0; k < 0x4000; k++)
+                    if (mprof.n[k]) ranked.emplace_back(mprof.ns[k], k);
+                const size_t keep = ranked.size() < 20 ? ranked.size() : 20;
+                std::partial_sort(ranked.begin(), ranked.begin() + keep, ranked.end(),
+                                  [](const auto& a, const auto& b) { return a.first > b.first; });
+                std::string top;
+                for (size_t r = 0; r < keep; r++) {
+                    char b[64];
+                    std::snprintf(b, sizeof b, "%s%x:%llu:%llu", r ? "," : "", ranked[r].second * 4,
+                                  static_cast<unsigned long long>(ranked[r].first),
+                                  static_cast<unsigned long long>(mprof.n[ranked[r].second]));
+                    top += b;
+                }
+                LOG_INFO("methodprof", "top=%s total_ns=%llu methods=%llu", top.c_str(),
+                         static_cast<unsigned long long>(mprof.total_ns), static_cast<unsigned long long>(mprof.methods));
+                std::memset(mprof.ns, 0, sizeof mprof.ns);
+                std::memset(mprof.n, 0, sizeof mprof.n);
+                mprof.total_ns = 0;
+                mprof.methods = 0;
+            }
             /* 0.8.163.0 SONDE RESIDU: part hors paquets = 100 - methods - idle - sema. */
             {
                 const double dtsc = double(tsc - window_tsc);
@@ -749,15 +824,35 @@ void fifo_thread() {
         if (!noninc && !trace && (method == 0x0100 || (method >= 0x0B80 && method < 0x0C00) || (method >= 0x1EFC && method < 0x2000))) {
             uint32_t args[2048];
             for (uint32_t i = 0; i < count; i++) args[i] = reader.read(ea + 4 + i * 4);
-            for (uint32_t i = 0; i < count;) {
-                uint32_t reg = method + i * 4;
-                if (uint32_t k = gpu::rsx::method_run(reg, args + i, count - i)) {
-                    i += k;
-                    continue;
+            if (methodprof) {
+                /* Chemin sonde : une horloge autour de chaque argument. */
+                for (uint32_t i = 0; i < count;) {
+                    uint32_t reg = method + i * 4;
+                    const uint64_t a0 = __rdtsc();
+                    uint32_t step = 1;
+                    if (uint32_t k = gpu::rsx::method_run(reg, args + i, count - i)) {
+                        step = k;
+                    } else if (unknown_method(reg, args[i], method, count, get, i)) {
+                        mprof.add(reg, __rdtsc() - a0, 1);
+                        break;
+                    } else {
+                        execute(reg, args[i]);
+                    }
+                    mprof.add(reg, __rdtsc() - a0, step);
+                    i += step;
                 }
-                if (unknown_method(reg, args[i], method, count, get, i)) break;
-                execute(reg, args[i]);
-                i++;
+            } else {
+                /* Chemin de 76ae9448, inchangé : aucune horloge, aucun compteur. */
+                for (uint32_t i = 0; i < count;) {
+                    uint32_t reg = method + i * 4;
+                    if (uint32_t k = gpu::rsx::method_run(reg, args + i, count - i)) {
+                        i += k;
+                        continue;
+                    }
+                    if (unknown_method(reg, args[i], method, count, get, i)) break;
+                    execute(reg, args[i]);
+                    i++;
+                }
             }
         } else if (!noninc || method != 0x0100) {
             for (uint32_t i = 0; i < count; i++) {
@@ -768,6 +863,7 @@ void fifo_thread() {
                  * and a desynchronised header is exactly a count nobody checked. */
                 uint32_t reg = (noninc ? method : method + i * 4) & 0xFFFF;
                 uint32_t arg = reader.read(ea + 4 + i * 4);
+                const uint64_t a0 = methodprof ? __rdtsc() : 0;
                 if (unknown_method(reg, arg, method, count, get, i)) break;
                 if (!full_dispatch && !special[reg >> 2]) {
                     regs[reg >> 2] = arg;
@@ -789,9 +885,11 @@ void fifo_thread() {
                                      reg, arg, c, maxv[i].load());
                     }
 #endif
+                    if (methodprof) mprof.add(reg, __rdtsc() - a0, 1);
                     continue;
                 }
                 execute(reg, arg);
+                if (methodprof) mprof.add(reg, __rdtsc() - a0, 1);
             }
         }
         uint64_t dx = __rdtsc() - x0;
