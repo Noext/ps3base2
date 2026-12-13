@@ -499,6 +499,52 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\fifoprio_off found, PS3BASE_FIFO_PRIO=0 (FIFO stays HIGHEST)");
         }
     }
+    /* Per-image session probe, same sentinel mechanism: LocalState\sessionframes
+     * arms session::begin() (frames.bin GFRM1 + frametimeline.csv, one
+     * steady_clock), sets the slow-frame threshold to 0 (measured on the
+     * 17:56 console session: 1183 slowframe lines in 56 s perturbing the very
+     * gaps being measured; frames.bin remains the per-image source), and
+     * forces critpath OFF (its cost would perturb the gaps it measures).
+     * Measurement only: nothing here touches the render, the chunk size or
+     * any binding. */
+    if (writable_dir) {
+        wchar_t sf[1024];
+        swprintf(sf, 1024, L"%ls\\sessionframes", writable_dir);
+        void* h = CreateFileW(sf, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            wchar_t sdir[1024];
+            swprintf(sdir, 1024, L"%ls\\session", writable_dir);
+            {
+                char narrow[2048];
+                size_t k = 0;
+                for (; sdir[k] && k + 1 < sizeof narrow; ++k) narrow[k] = char(sdir[k]);
+                narrow[k] = 0;
+                SetEnvironmentVariableW(L"GOWA_SESSION", L"1");
+                _putenv_s("GOWA_SESSION", "1");
+                SetEnvironmentVariableW(L"GOWA_SESSION_DIR", sdir);
+                _putenv_s("GOWA_SESSION_DIR", narrow);
+            }
+            /* Canonical GOWA_FRAMES_HIST + historical GOWA_FRAMETIMELINE,
+             * both from frametimeline.h constants (wide forms kept literal:
+             * the binary must carry the canonical name in UTF-16LE too, for
+             * the session scripts' pre-check). Sentinel alone arms: this
+             * runtime never reads env.txt, so no external setter is needed. */
+            SetEnvironmentVariableW(L"GOWA_FRAMES_HIST", L"1");
+            _putenv_s("GOWA_FRAMES_HIST", "1");
+            SetEnvironmentVariableW(L"GOWA_FRAMETIMELINE", L"1");
+            _putenv_s("GOWA_FRAMETIMELINE", "1");
+            SetEnvironmentVariableW(L"GOWA_SLOW_FRAME_MS", L"0");
+            _putenv_s("GOWA_SLOW_FRAME_MS", "0");
+            SetEnvironmentVariableW(L"GOWA_CRITPATH", L"0");
+            _putenv_s("GOWA_CRITPATH", "0");
+            /* say() goes to the shell logger (gowa.log), not to the session
+             * mirror (session/ps3base.log, which only receives LOG_* after
+             * session::begin() calls logging::mirror_to). The session log
+             * therefore carries its own armed line from session::begin(). */
+            say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
