@@ -1,10 +1,10 @@
 # LEVERS-FINAL — tableau final des leviers
 
-Deux leviers sont prouvés sur Xbox. La colonne « valeur Xbox » donne ce que chaque levier vaut réellement sur console, mesuré dans la même session.
+Un seul levier est prouvé sur Xbox (`mirror-lite`, 2 plans) ; `pipecache` est révisé à **à refaire** le 13/12 (`PIPECACHE-REVISED`, voir ci-dessous). La colonne « valeur Xbox » donne ce que chaque levier vaut réellement sur console, mesuré dans la même session.
 
 | Levier | État | Preuve / chiffre | Valeur réelle sur Xbox |
 |---|---|---|---|
-| `pipecache` | **Prouvé** | −1,83 ms de gap ; max 581→180 ms ; p99,9 172→139 | À conserver |
+| `pipecache` | **À refaire** (révisé 13/12) | Poolé ABBA : Δgap apparié −0,25 ms [−1,27 ; +0,79] nul ; ajusté @1000 Δ +3,2 pts (≥20 s) / −1,9 pt (mi-fenêtre), IC ∋ 0 ou > 0 ; max 581→198 (pic A1 isolé), p99,9 A1 172/B1 139. L'acquis ne tient que B2 exclue. Voir `PIPECACHE-REVISED` | 0 ms prouvé en poolé ; mécanisme conservé, effet vb/gap non mesuré à charge égale |
 | `mirror-lite` | **Prouvé (2 plans)** | Mécanisme −4,6 µs/draw, Δdraw −4,37 ms (`drawprof2 mirror`, même session, post-init) ; vb apparié ±10 % ≥3 vb 26,0 % → 12,7 %, Δ −13,3 pts [−17,6 ; −9,0] (attendu −14,4 = 3,3 pts/ms × −4,37 ms) ; `hash_hit_pct` 99 %, `memo_hits` 11 % ; ≥4 vb brut +1,7 pt, apparié neutre +0,5 [−1,3 ; +2,2] | Gain acquis : à conserver |
 | `unifone` | Mesuré nul | Δ nul en session | 0 ms |
 | `counterbatch` | Mesuré nul | ~15 M d'updates épargnées, Δdraw IC95 inclut 0, compteur actif | 0 ms |
@@ -30,4 +30,4 @@ L'erreur initiale comparait un **cumul** µs/draw contaminé par l'initialisatio
 
 ## Conclusion
 
-Prouvé : `pipecache` −1,83 + `mirror-lite` −4,37 = **−6,2 ms**. Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **8,2–10,2 ms**, dans le bas de la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb. Le jalon redevient atteignable si la pile `spikestack3` tient.
+Prouvé : `mirror-lite` seul = **−4,37 ms** (`pipecache` révisé à 0 ms prouvé en poolé, `PIPECACHE-REVISED` : ne plus compter ses anciens −1,83 ms). Avec `stageu-lite` (1–2) et `frustumcull` (1–2) si confirmés : **6,4–8,4 ms**, sous la fourchette 9–16 ms requise pour ≤5 % d'images ≥3 vb — le jalon exige un levier supplémentaire ou une cible révisée.
