@@ -33,7 +33,7 @@
 #include "overlay.h"
 #include "gpu/presenter.h"
 #include "runtime/frametimeline.h"
-#include "gpu/rsx.h"  /* spikestack5: fcull_on_for_stack() pour stack5: */
+#include "gpu/rsx.h"  /* mirrorfrustum: fcull_on_for_stack() pour mirrorfrustum: */
 
 #if defined(PS3BASE_UWP)
 #include "runtime/uwp.h"
@@ -53,7 +53,6 @@
 #include <cstdlib>
 #include <vector>
 #include <chrono>
-#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <climits>
@@ -347,9 +346,9 @@ struct Device {
         float depth_bias_slope = 0.0f;
         uint32_t cw = 0;
         uint32_t inputs = 0;
-        /* Zero the tail padding [92,96) so the pipeplan file and the disk
-         * pipecache are deterministic (and any memcmp-based order is stable).
-         * Fields end at inputs [88,92); sizeof is 96 for 8-byte alignment. */
+        /* Zero the tail padding [92,96) so the pipeplan file is deterministic
+         * (and any memcmp-based order is stable). Fields end at inputs [88,92);
+         * sizeof is 96 for 8-byte alignment. */
         void canon_padding() {
             unsigned char* p = reinterpret_cast<unsigned char*>(this);
             std::memset(p + 92, 0, sizeof *this - 92);
@@ -1458,376 +1457,6 @@ void pipeplan_save() {
 std::map<uint64_t, std::vector<uint32_t>> g_vs_words, g_fs_words;
 WGPURenderPipeline pipeline_for(const DrawInputs& in);
 
-/* ---- pipecache disque (perf/pipecache-disk) -------------------------------
- *
- * Priorite Maxime : les spikes viennent de la compilation des pipelines en
- * jeu (CreateRenderPipeline ~139 ms, max ~700 ms, 81 creations en rafale).
- * wgpu-native v29 n'expose AUCUN cache natif exploitable en D3D12 (prouve
- * dans VARIANT-PIPECACHE / perf/pipecache : 0 type WGPUPipelineCache, DX12
- * "unimplemented", issue wgpu #8526 ouverte), donc la seule voie est la
- * notre : persister la CLE D'ETAT COMPLETE de chaque pipeline cree, plus les
- * mots SPIR-V des deux programmes, puis recreer ces pipelines a l'initiali-
- * sation du device, avant le premier draw du monde.
- *
- * Un fichier par etat : pipecache/key-<hash>.bin dans LocalState (le CWD du
- * runtime sous UWP est le dossier inscriptible, cf. uwp_entry.cpp), hash =
- * FNV-1a sur tous les champs de la cle canonique. En-tete "PCD1" + version +
- * taille de cle + hash stocke : tout fichier illisible, tronque, d'une autre
- * version ou dont le hash ne correspond pas a la cle est ignore proprement
- * (warn + compteur missed) et recree a la demande par pipeline_for, qui
- * reste le chemin de repli inchange. Ecriture tmp + rename filesystem
- * (std::rename CRT refuse d'ecraser sur Windows : c'est le bug qui gelait
- * le plan, corrige ci-dessus pour pipeplan aussi).
- *
- * Aucun changement de rendu : memes pipelines, crees plus tot, sur le thread
- * d'init. Passe bornee PS3BASE_PIPE_CACHE_BUDGET_MS (def. 20000 ms ; le reste
- * reste on-demand, journalise). Kill-switch PS3BASE_PIPE_CACHE_DISK=0.
- * Compteurs : "pipecache: loaded=N created=N missed=N hits=N" (loaded =
- * recrees au chargement depuis le disque, created = fichiers ecrits ce
- * lancement, missed = cles inconnues du disque creees a la demande ou
- * fichiers illisibles, hits = cles distinctes precreees puis reellement
- * servies par pipeline_for). */
-static_assert(sizeof(Device::PipeKey) == 96,
-              "pipecache-disk format assumes the 96-byte PipeKey of base 76ae9448");
-
-bool pipecache_disk_enabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("PS3BASE_PIPE_CACHE_DISK");
-        bool v = !(e && e[0] == '0');
-        /* Les sondes qui remplacent un module (TRIVIAL_FS / WGSL_VS) creent un
-         * pipeline different sous la meme cle : ne rien persister dans ce cas. */
-        if (std::getenv("PS3BASE_WGPU_TRIVIAL_FS") || std::getenv("PS3BASE_WGPU_WGSL_VS")) v = false;
-        LOG_INFO("wgpu", "pipecache-disk: %s (PS3BASE_PIPE_CACHE_DISK=%s)", v ? "on" : "OFF",
-                 e ? e : "(unset)");
-        return v;
-    }();
-    return on;
-}
-
-std::atomic<uint64_t> g_pc_loaded{0}, g_pc_created{0}, g_pc_missed{0}, g_pc_hits{0};
-std::set<Device::PipeKey> g_pc_disk_keys, g_pc_precreated_keys, g_pc_hit_keys;
-bool g_pc_index_loaded = false;
-bool g_pc_precreating = false;  /* true inside pipeline_for during the load pass */
-
-void pipecache_disk_log_counters() {
-    LOG_INFO("wgpu", "pipecache: loaded=%llu created=%llu missed=%llu hits=%llu",
-             (unsigned long long)g_pc_loaded.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_created.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_missed.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed));
-}
-
-/* Compteur hits: cles distinctes precreees puis reellement servies par
- * pipeline_for (memo ou map). */
-void pipecache_disk_note_hit(const Device::PipeKey& k) {
-    if (!pipecache_disk_enabled()) return;
-    if (g_pc_precreated_keys.count(k) && g_pc_hit_keys.insert(k).second)
-        g_pc_hits.fetch_add(1, std::memory_order_relaxed);
-}
-
-const std::string& pipecache_disk_dir() {
-    static const std::string d = [] {
-        const char* e = std::getenv("PS3BASE_PIPE_CACHE_DIR");
-        return (e && e[0]) ? std::string(e) : std::string("pipecache");
-    }();
-    return d;
-}
-
-void pipecache_disk_ensure_dir() {
-    static bool done = false;
-    if (done) return;
-    done = true;
-    std::error_code ec;
-    std::filesystem::create_directories(pipecache_disk_dir(), ec);
-    if (ec) LOG_WARN("wgpu", "pipecache: cannot create %s (%s)",
-                     pipecache_disk_dir().c_str(), ec.message().c_str());
-}
-
-uint64_t pipecache_disk_mix(uint64_t h, uint64_t v) {
-    for (int i = 0; i < 8; i++) {
-        h ^= (v >> (8 * i)) & 0xFFu;
-        h *= 0x100000001b3ULL;
-    }
-    return h;
-}
-
-uint64_t pipecache_disk_key_hash(const Device::PipeKey& k) {
-    uint64_t h = 1469598103934665603ULL;
-    h = pipecache_disk_mix(h, k.vs);
-    h = pipecache_disk_mix(h, k.fs);
-    h = pipecache_disk_mix(h, k.color_format);
-    h = pipecache_disk_mix(h, k.depth_format);
-    h = pipecache_disk_mix(h, k.topology);
-    h = pipecache_disk_mix(h, k.cull);
-    h = pipecache_disk_mix(h, k.blend_enable);
-    h = pipecache_disk_mix(h, k.sfactor);
-    h = pipecache_disk_mix(h, k.dfactor);
-    h = pipecache_disk_mix(h, k.equation);
-    h = pipecache_disk_mix(h, k.sfactor_alpha);
-    h = pipecache_disk_mix(h, k.dfactor_alpha);
-    h = pipecache_disk_mix(h, k.equation_alpha);
-    h = pipecache_disk_mix(h, k.write_mask);
-    h = pipecache_disk_mix(h, k.depth_test);
-    h = pipecache_disk_mix(h, k.depth_write);
-    h = pipecache_disk_mix(h, k.depth_compare);
-    h = pipecache_disk_mix(h, uint64_t(uint32_t(k.depth_bias)));
-    uint32_t sb = 0;
-    std::memcpy(&sb, &k.depth_bias_slope, sizeof sb);
-    if (k.depth_bias_slope == 0.0f) sb = 0;  /* -0.0f == +0.0f */
-    h = pipecache_disk_mix(h, sb);
-    h = pipecache_disk_mix(h, k.cw);
-    h = pipecache_disk_mix(h, k.inputs);
-    return h;
-}
-
-std::string pipecache_disk_path(uint64_t hash) {
-    char name[64];
-    std::snprintf(name, sizeof name, "key-%016llx.bin", (unsigned long long)hash);
-    return pipecache_disk_dir() + "/" + name;
-}
-
-bool pipecache_disk_put(std::FILE* f, const void* p, size_t n) {
-    return n == 0 || std::fwrite(p, 1, n, f) == n;
-}
-bool pipecache_disk_get(std::FILE* f, void* p, size_t n) {
-    return n == 0 || std::fread(p, 1, n, f) == n;
-}
-
-/* Ecriture atomique : tmp dans le meme dossier puis rename filesystem
- * (remplace la destination, contrairement a std::rename sous CRT Windows),
- * repli remove+retry. Tout echec est journalise, jamais silencieux. */
-bool pipecache_disk_write_file(const Device::PipeKey& k, uint64_t hash,
-                               const std::vector<uint32_t>& vs_words,
-                               const std::vector<uint32_t>& fs_words) {
-    pipecache_disk_ensure_dir();
-    const std::string fin = pipecache_disk_path(hash);
-    const std::string tmp = fin + ".tmp";
-    Device::PipeKey c = k;
-    c.canon_padding();
-    std::FILE* f = std::fopen(tmp.c_str(), "wb");
-    if (!f) {
-        LOG_WARN("wgpu", "pipecache: write failed: cannot open %s", tmp.c_str());
-        return false;
-    }
-    const uint32_t version = 1;
-    const uint32_t key_bytes = uint32_t(sizeof(Device::PipeKey));
-    const uint32_t nvs = uint32_t(vs_words.size());
-    const uint32_t nfs = uint32_t(fs_words.size());
-    bool ok = pipecache_disk_put(f, "PCD1", 4) &&
-              pipecache_disk_put(f, &version, sizeof version) &&
-              pipecache_disk_put(f, &key_bytes, sizeof key_bytes) &&
-              pipecache_disk_put(f, &hash, sizeof hash) &&
-              pipecache_disk_put(f, &k.vs, sizeof k.vs) &&
-              pipecache_disk_put(f, &k.fs, sizeof k.fs) &&
-              pipecache_disk_put(f, &nvs, sizeof nvs) &&
-              pipecache_disk_put(f, &nfs, sizeof nfs) &&
-              pipecache_disk_put(f, &c, sizeof c) &&
-              pipecache_disk_put(f, vs_words.data(), size_t(nvs) * sizeof(uint32_t)) &&
-              pipecache_disk_put(f, fs_words.data(), size_t(nfs) * sizeof(uint32_t));
-    ok = (std::fclose(f) == 0) && ok;
-    if (!ok) {
-        LOG_WARN("wgpu", "pipecache: write failed: short write to %s", tmp.c_str());
-        std::remove(tmp.c_str());
-        return false;
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, fin, ec);
-    if (ec) {
-        std::remove(fin.c_str());
-        ec.clear();
-        std::filesystem::rename(tmp, fin, ec);
-    }
-    if (ec) {
-        std::remove(tmp.c_str());
-        LOG_WARN("wgpu", "pipecache: write failed: %s", ec.message().c_str());
-        return false;
-    }
-    return true;
-}
-
-/* Garde complete : magie, version, taille de cle, hashes programme, hash de
- * cle recalcule, mots SPIR-V non vides et bien formes, EOF exacte. Tout
- * ecart => false, l'appelant ignore le fichier et continue. */
-bool pipecache_disk_read_file(const std::string& path, Device::PipeKey& out_key,
-                              std::vector<uint32_t>& vs_words,
-                              std::vector<uint32_t>& fs_words) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    char magic[4] = {};
-    uint32_t version = 0, key_bytes = 0, nvs = 0, nfs = 0;
-    uint64_t hash = 0, vs_hash = 0, fs_hash = 0;
-    bool ok = pipecache_disk_get(f, magic, 4) &&
-              pipecache_disk_get(f, &version, sizeof version) &&
-              pipecache_disk_get(f, &key_bytes, sizeof key_bytes) &&
-              pipecache_disk_get(f, &hash, sizeof hash) &&
-              pipecache_disk_get(f, &vs_hash, sizeof vs_hash) &&
-              pipecache_disk_get(f, &fs_hash, sizeof fs_hash) &&
-              pipecache_disk_get(f, &nvs, sizeof nvs) &&
-              pipecache_disk_get(f, &nfs, sizeof nfs);
-    Device::PipeKey k{};
-    if (ok) ok = std::memcmp(magic, "PCD1", 4) == 0 && version == 1 &&
-                 key_bytes == sizeof(Device::PipeKey) && nvs != 0 && nfs != 0 &&
-                 nvs <= (8u << 20) && nfs <= (8u << 20) &&
-                 pipecache_disk_get(f, &k, sizeof k);
-    if (ok) {
-        k.canon_padding();
-        k.depth_bias_slope = (k.depth_bias_slope == 0.0f) ? 0.0f : k.depth_bias_slope;
-        ok = k.vs == vs_hash && k.fs == fs_hash &&
-             pipecache_disk_key_hash(k) == hash;
-    }
-    if (ok) {
-        vs_words.assign(nvs, 0);
-        fs_words.assign(nfs, 0);
-        ok = pipecache_disk_get(f, vs_words.data(), size_t(nvs) * sizeof(uint32_t)) &&
-             pipecache_disk_get(f, fs_words.data(), size_t(nfs) * sizeof(uint32_t)) &&
-             vs_words[0] == 0x07230203u && fs_words[0] == 0x07230203u &&
-             std::fgetc(f) == EOF;
-    }
-    std::fclose(f);
-    if (ok) out_key = k;
-    return ok;
-}
-
-/* Index disque : scan une fois du dossier, cles valides seulement. Un
- * fichier illisible est nomme et ignore, jamais fatal. */
-void pipecache_disk_load_index() {
-    if (g_pc_index_loaded) return;
-    g_pc_index_loaded = true;
-    if (!pipecache_disk_enabled()) return;
-    std::error_code ec;
-    if (!std::filesystem::exists(pipecache_disk_dir(), ec)) return;
-    std::filesystem::directory_iterator it(pipecache_disk_dir(), ec);
-    const std::filesystem::directory_iterator end;
-    size_t files = 0, bad = 0;
-    for (; !ec && it != end; it.increment(ec)) {
-        std::error_code ec2;
-        if (!it->is_regular_file(ec2)) continue;
-        const std::string name = it->path().filename().string();
-        if (name.rfind("key-", 0) != 0 || name.size() != 24 ||
-            name.compare(name.size() - 4, 4, ".bin") != 0)
-            continue;
-        Device::PipeKey k{};
-        std::vector<uint32_t> vw, fw;
-        const uint64_t want = std::strtoull(name.c_str() + 4, nullptr, 16);
-        if (!pipecache_disk_read_file(it->path().string(), k, vw, fw) ||
-            pipecache_disk_key_hash(k) != want) {
-            bad++;
-            LOG_WARN("wgpu", "pipecache: ignored unreadable/obsolete %s", name.c_str());
-            continue;
-        }
-        if (g_pc_disk_keys.insert(k).second) files++;
-    }
-    LOG_INFO("wgpu", "pipecache: %zu keys on disk (%zu unreadable ignored)", files, bad);
-}
-
-bool pipecache_disk_known(const Device::PipeKey& k) {
-    if (!pipecache_disk_enabled()) return false;
-    pipecache_disk_load_index();
-    return g_pc_disk_keys.count(k) != 0;
-}
-
-/* Persiste un etat nouvellement cree (mots SPIR-V deja en memoire par hash
- * programme). Retourne true seulement si un fichier a ete ecrit. */
-bool pipecache_disk_save(const Device::PipeKey& k) {
-    if (!pipecache_disk_enabled()) return false;
-    pipecache_disk_load_index();
-    if (g_pc_disk_keys.count(k)) return false;
-    auto vw = g_vs_words.find(k.vs), fw = g_fs_words.find(k.fs);
-    if (vw == g_vs_words.end() || fw == g_fs_words.end() || vw->second.empty() ||
-        fw->second.empty())
-        return false;
-    const uint64_t hash = pipecache_disk_key_hash(k);
-    if (!pipecache_disk_write_file(k, hash, vw->second, fw->second)) return false;
-    g_pc_disk_keys.insert(k);
-    const uint64_t n = g_pc_created.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (n % 64 == 0) pipecache_disk_log_counters();
-    return true;
-}
-
-/* Prechauffage au chargement : recree chaque pipeline persiste, sur le
- * thread d'init (device + pipe_layout existent, aucun draw en vol), via le
- * meme pipeline_for. Borne PS3BASE_PIPE_CACHE_BUDGET_MS (def. 20000 ms) :
- * au-dela, le reste est cree a la demande et journalise. Snapshot des cles
- * avant la boucle : pipeline_for peut inserer dans l'index disque. */
-void pipecache_disk_precreate_at_load() {
-    if (!g.ready || !g.device || !g.pipe_layout) return;
-    if (!pipecache_disk_enabled()) {
-        LOG_INFO("wgpu", "pipecache: disabled by PS3BASE_PIPE_CACHE_DISK=0");
-        return;
-    }
-    pipecache_disk_load_index();
-    const std::vector<Device::PipeKey> keys(g_pc_disk_keys.begin(), g_pc_disk_keys.end());
-    static const double budget_ms = [] {
-        const char* e = std::getenv("PS3BASE_PIPE_CACHE_BUDGET_MS");
-        return e ? std::atof(e) : 20000.0;
-    }();
-    const auto t0 = std::chrono::steady_clock::now();
-    size_t deferred = 0, bad = 0;
-    for (const Device::PipeKey& k : keys) {
-        if (g.pipelines.count(k)) continue;
-        if (g_pc_loaded.load(std::memory_order_relaxed) &&
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0).count() >= budget_ms) {
-            deferred++;
-            continue;
-        }
-        Device::PipeKey rk{};
-        std::vector<uint32_t> vw, fw;
-        if (!pipecache_disk_read_file(pipecache_disk_path(pipecache_disk_key_hash(k)),
-                                      rk, vw, fw) ||
-            !(rk == k)) {
-            bad++;
-            g_pc_disk_keys.erase(k);  /* un prochain save pourra le reparer */
-            g_pc_missed.fetch_add(1, std::memory_order_relaxed);
-            LOG_WARN("wgpu", "pipecache: unreadable entry for vp %016llx fp %016llx, on demand",
-                     (unsigned long long)k.vs, (unsigned long long)k.fs);
-            continue;
-        }
-        if (!g_vs_words.count(rk.vs)) g_vs_words[rk.vs] = vw;
-        if (!g_fs_words.count(rk.fs)) g_fs_words[rk.fs] = fw;
-        DrawInputs x{};
-        x.vp_hash = rk.vs; x.fp_hash = rk.fs;
-        x.vs_spirv = g_vs_words[rk.vs].data(); x.vs_words = g_vs_words[rk.vs].size();
-        x.fs_spirv = g_fs_words[rk.fs].data(); x.fs_words = g_fs_words[rk.fs].size();
-        x.color_format = rk.color_format; x.depth_format = rk.depth_format;
-        x.topology = rk.topology; x.cull = rk.cull; x.front_face_cw = rk.cw != 0;
-        x.blend_enable = rk.blend_enable;
-        x.sfactor = rk.sfactor; x.dfactor = rk.dfactor; x.equation = rk.equation;
-        x.sfactor_alpha = rk.sfactor_alpha; x.dfactor_alpha = rk.dfactor_alpha;
-        x.equation_alpha = rk.equation_alpha;
-        x.write_mask = rk.write_mask;
-        x.depth_test = rk.depth_test != 0; x.depth_write = rk.depth_write != 0;
-        x.depth_compare = rk.depth_compare;
-        x.depth_bias = rk.depth_bias; x.depth_bias_slope = rk.depth_bias_slope;
-        x.vertex_inputs = rk.inputs;
-        const uint64_t before = g_pipe_created.load(std::memory_order_relaxed);
-        g_pc_precreating = true;
-        pipeline_for(x);
-        g_pc_precreating = false;
-        if (g_pipe_created.load(std::memory_order_relaxed) > before ||
-            g.pipelines.count(k)) {
-            g_pc_loaded.fetch_add(1, std::memory_order_relaxed);
-            g_pc_precreated_keys.insert(k);
-        } else {
-            g_pc_missed.fetch_add(1, std::memory_order_relaxed);
-            LOG_WARN("wgpu", "pipecache: precreate failed for vp %016llx fp %016llx, on demand",
-                     (unsigned long long)k.vs, (unsigned long long)k.fs);
-        }
-    }
-    pipecache_disk_log_counters();
-    if (deferred || bad)
-        LOG_INFO("wgpu", "pipecache: %zu deferred by budget (%.0f ms; on demand), "
-                         "%zu unreadable ignored",
-                 deferred, budget_ms, bad);
-}
-
-/* Journalisation periodique des compteurs pendant le run (appele au bord de
- * trame par pipeplan_tick, sans appel device). */
-void pipecache_disk_tick() {
-    if (!pipecache_disk_enabled()) return;
-    static uint64_t ticks = 0;
-    if (++ticks % 900 == 0) pipecache_disk_log_counters();
-}
 /* Pre-creation des cles du plan pour la paire que ce draw vient de creer. Les
  * cles sont creees ICI, par grappes bornees a 8, avec un curseur de reprise par
  * paire -- c'est la forme qui a tourne jusqu'au monde. Le report hors trame
@@ -1951,12 +1580,10 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      */
     k.inputs = in.vertex_inputs;
     if (g.pipe_memo && g.pipe_memo_key == k) {
-        pipecache_disk_note_hit(k);
         return g.pipe_memo;  /* 0.8.201.0 */
     }
     auto it = g.pipelines.find(k);
     if (it != g.pipelines.end()) {
-        pipecache_disk_note_hit(k);
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
          * never runs, so the previous probe placed after it never fired. Print
          * the cached pipeline actually returned for fp d962a5a2… */
@@ -2326,10 +1953,6 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
         g.pipe_memo_key = k; g.pipe_memo = p;  /* 0.8.201.0 */
         g_pipe_created.fetch_add(1, std::memory_order_relaxed);
         gpu::overlay::stats::pipeline_created();
-        if (!g_pc_precreating && pipecache_disk_enabled() &&
-            !pipecache_disk_known(k))
-            g_pc_missed.fetch_add(1, std::memory_order_relaxed);
-        pipecache_disk_save(k);  /* no-op if already on disk / disabled */
         pipeplan_add(k);
         precreate_planned(k.vs, k.fs);
         s.pipelines++;
@@ -3946,7 +3569,6 @@ bool init(uint32_t width, uint32_t height) {
 
     g.ready = true;
     start_watchdog();
-    pipecache_disk_precreate_at_load();
     /* Prove the mirror pipeline can paint BEFORE the game draws: a magenta
      * full-screen triangle. If the target becomes non-black, the pipeline and
      * the draw path are fine and any black image comes from the game data. */
@@ -5839,39 +5461,33 @@ bool readback(std::vector<uint8_t>& out, uint32_t& width, uint32_t& height) {
  * tue le processus, donc le plan doit etre ecrit pendant le run et pas dans un
  * destructeur. Le drain de cles, lui, est ecarte (mesure : il bloque le
  * chargement du monde). */
-/* spikestack5: ligne de pile, publiee 1/900 frontieres a la meme cadence que
- * pipecache (via pipeplan_tick). Facteurs effectifs 0/1 des trois leviers,
- * relus a la publication : pipecache=PS3BASE_PIPE_CACHE_DISK
- * (pipecache_disk_enabled), mirror=PS3BASE_MIRROR_LITE (ml_lite_cached,
+/* mirrorfrustum: ligne de pile a deux leviers, publiee 1/900 frontieres
+ * (via pipeplan_tick). Facteurs effectifs 0/1 des deux leviers acquis,
+ * relus a la publication : mirror=PS3BASE_MIRROR_LITE (ml_lite_cached,
  * _STAGEU deja inclus), frustumcull=PS3BASE_FRUSTUMCULL effectif
- * (fcull_on_for_stack, sentinelle posee au boot incluse). Cumuls :
- * pipecache loaded/created/missed/hits, mirror candidates/hash_hits/
- * hash_miss/memo_hits + undef. frustumcull reste publie par sa propre ligne
- * "frustumcull:" toutes les 60 presents. */
-static void stack5_log_counters() {
-    LOG_INFO("wgpu", "stack5: pipecache=%llu mirror=%llu frustumcull=%llu loaded=%llu created=%llu missed=%llu hits=%llu candidates=%llu hash_hits=%llu hash_miss=%llu memo_hits=%llu undef=%llu",
-             (unsigned long long)(pipecache_disk_enabled() ? 1 : 0),
+ * (fcull_on_for_stack, sentinelle posee au boot incluse). Cumuls mirror :
+ * candidates/hash_hits/hash_miss/memo_hits + undef. frustumcull reste
+ * publie par sa propre ligne "frustumcull:" toutes les 60 presents
+ * (compteurs tested/skipped/.../why=/vpwhy=). Aucun pipecache ici :
+ * PS3BASE_PIPE_CACHE_DISK n'existe plus dans ce build (levier retire). */
+static void mirrorfrustum_log_counters() {
+    LOG_INFO("wgpu", "mirrorfrustum: mirror=%llu frustumcull=%llu candidates=%llu hash_hits=%llu hash_miss=%llu memo_hits=%llu undef=%llu",
              (unsigned long long)(ml_lite_cached() ? 1 : 0),
              (unsigned long long)(gpu::rsx::fcull_on_for_stack() ? 1 : 0),
-             (unsigned long long)g_pc_loaded.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_created.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_missed.load(std::memory_order_relaxed),
-             (unsigned long long)g_pc_hits.load(std::memory_order_relaxed),
              (unsigned long long)ml_candidates.load(std::memory_order_relaxed),
              (unsigned long long)ml_hash_hits.load(std::memory_order_relaxed),
              (unsigned long long)ml_hash_miss.load(std::memory_order_relaxed),
              (unsigned long long)ml_memo_hits.load(std::memory_order_relaxed),
              (unsigned long long)g_undef_window_bytes.load(std::memory_order_relaxed));
 }
-void stack5_tick() {
+void mirrorfrustum_tick() {
     static uint64_t ticks = 0;
-    if (++ticks % 900 == 0) stack5_log_counters();
+    if (++ticks % 900 == 0) mirrorfrustum_log_counters();
 }
 void pipeplan_tick() {
     if (!g.ready) return;
     if (g_pipeplan_dirty) pipeplan_save();
-    pipecache_disk_tick();
-    stack5_tick();
+    mirrorfrustum_tick();
 }
 
 void present_frame() {
