@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# test_xbox_pixel_campaign.sh — tests synthétiques xbox-pixel-campaign.sh.
+# Aucune console, aucun SMB, aucun http.server. Fixtures PNG 8x8
+# synthétiques (même fabrique que test_xbox_pixel_proof.py) sous
+# /root/Dev/ps3/moteur/.pixel-campaign-test-$$ (purgés en trap EXIT).
+# Vérifie : bash -n, --dry-run sans contact (séquence OFF->ON, captures
+# img-XXXX.png, intervalles, preuve --min 200, verdicts), refus
+# COUNT<200 / levier invalide / DLL sans compteur, et une exécution sur
+# fixtures (mode CAPTURE_DIR_ON/OFF) : 200 paires identiques => preuve
+# OK (0), 1 pixel différent => divergent (1), 199 paires => preuve
+# insuffisante (2).
+set -uo pipefail
+export LC_ALL=C
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+SCRIPT="$HERE/xbox-pixel-campaign.sh"
+TMPBASE="/root/Dev/ps3/moteur/.pixel-campaign-test-$$"
+mkdir -p "$TMPBASE"
+cleanup_tmp() { rm -rf "$TMPBASE"; }
+trap cleanup_tmp EXIT
+
+FAILS=0; CASES=0
+pass() { CASES=$((CASES+1)); printf 'ok %s - %s\n' "$CASES" "$1"; }
+fail() { CASES=$((CASES+1)); printf 'FAIL %s - %s\n' "$CASES" "$1" >&2; }
+expect_rc() { # $1=nom $2=attendu $3=obtenu
+    if [ "$3" = "$2" ]; then pass "$1 (exit=$3)"; else fail "$1 (exit=$3 attendu=$2)"; fi
+}
+
+# 1 — syntaxe
+bash -n "$SCRIPT" 2>"$TMPBASE/bash-n.err"; rc=$?
+expect_rc "bash -n script pixel-campaign" 0 "$rc"
+[ -s "$TMPBASE/bash-n.err" ] && cat "$TMPBASE/bash-n.err" >&2 || true
+
+A_DLL="/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll"
+OUT_DRY="$TMPBASE/out-dry"
+
+# DLL factice portant le compteur frustumcull (chaine ASCII).
+printf 'MZ\x90\x00\x03\x00\x00\x00frustumcull: tested=%%llu skipped=%%llu stub\x00\x01\x02' > "$TMPBASE/with-frustum.dll"
+
+# 2 — dry-run : plan affiche, aucun contact, aucun dossier de sortie
+out=$(env OUT="$OUT_DRY" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run "$TMPBASE/with-frustum.dll" testdry 2>&1); rc=$?
+expect_rc "dry-run accepte DLL avec compteur frustumcull:" 0 "$rc"
+case "$out" in
+    *"DRY-RUN"*) pass "dry-run affiche le plan" ;;
+    *) fail "dry-run sans plan — sortie: $out" ;;
+esac
+case "$out" in
+    *"OFF"*ON*|*ON*OFF*) pass "dry-run documente OFF/ON" ;;
+    *) fail "dry-run sans OFF/ON — sortie: $out" ;;
+esac
+case "$out" in
+    *"img-0001"*) pass "dry-run documente img-0001.png" ;;
+    *) fail "dry-run sans img-0001 — sortie: $out" ;;
+esac
+case "$out" in
+    *"--min 200"*) pass "dry-run documente --min 200" ;;
+    *) fail "dry-run sans --min 200 — sortie: $out" ;;
+esac
+case "$out" in
+    *"0.2"*) pass "dry-run documente l'intervalle 0.2s" ;;
+    *) fail "dry-run sans intervalle — sortie: $out" ;;
+esac
+[ ! -e "$OUT_DRY" ] && pass "dry-run n'a créé aucun dossier de sortie" \
+    || fail "dry-run a créé $OUT_DRY (contact ou écriture suspecte)"
+
+# 3 — dry-run --reverse : ON d'abord
+out=$(env OUT="$TMPBASE/out-rev" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --reverse "$TMPBASE/with-frustum.dll" testrev 2>&1); rc=$?
+expect_rc "dry-run --reverse accepte" 0 "$rc"
+case "$out" in
+    *"manche ON"*) pass "dry-run --reverse documente ON d'abord" ;;
+    *) fail "dry-run --reverse sans ON d'abord — sortie: $out" ;;
+esac
+
+# 4 — refus : DLL sans compteur frustumcull
+printf 'MZ\x90\x00\x03\x00\x00\x00fake-pe-no-frustumcull-string-here' > "$TMPBASE/no-frustum.dll"
+out=$(env OUT="$TMPBASE/out-no" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run "$TMPBASE/no-frustum.dll" testno 2>&1); rc=$?
+expect_rc "dry-run refuse DLL sans compteur frustumcull:" 2 "$rc"
+case "$out" in
+    *"frustumcull: tested="*) pass "message de refus cite le compteur frustumcull:" ;;
+    *) fail "message de refus sans mention frustumcull: — sortie: $out" ;;
+esac
+
+# 5 — refus : COUNT < 200 (preuve impossible, refus de conclure)
+out=$(env OUT="$TMPBASE/out-c" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --count 199 "$TMPBASE/with-frustum.dll" testc 2>&1); rc=$?
+expect_rc "dry-run refuse --count 199 (<200)" 2 "$rc"
+
+# 6 — refus : levier invalide
+out=$(env OUT="$TMPBASE/out-l" A_DLL="$A_DLL" bash "$SCRIPT" --dry-run --levier nope "$TMPBASE/with-frustum.dll" testl 2>&1); rc=$?
+expect_rc "dry-run refuse --levier nope" 2 "$rc"
+
+# 7 — fixtures : fabrique de series PNG 8x8 deterministes (img-XXXX.png)
+python3 - "$TMPBASE" <<'PYEOF'
+import os, struct, sys, zlib
+tmp = sys.argv[1]
+def write_png(path, w, h, pixels):
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            raw.extend(pixels[y*w+x])
+    def chunk(tag, data):
+        c = tag + data
+        return (struct.pack(">I", len(data)) + c
+                + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF))
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(raw)))
+    png += chunk(b"IEND", b"")
+    open(path, "wb").write(png)
+def synth(seed, flip=False):
+    px = []
+    for y in range(8):
+        for x in range(8):
+            px.append(((x*31+y*17+seed*7) % 256, (x*13+y*41+seed*3) % 256,
+                       (x*7+y*23+seed*11) % 256))
+    if flip:
+        r, g, b = px[3*8+5]
+        px[3*8+5] = (r, (g+1) % 256, b)
+    return px
+def series(d, n, flip_at=None):
+    os.makedirs(d, exist_ok=True)
+    for i in range(1, n+1):
+        write_png(os.path.join(d, "img-%04d.png" % i), 8, 8,
+                  synth(i, flip=(i == flip_at)))
+series(os.path.join(tmp, "fix-on"), 200)
+series(os.path.join(tmp, "fix-off"), 200)
+series(os.path.join(tmp, "fix-off-flip"), 200, flip_at=137)
+series(os.path.join(tmp, "fix-off-199"), 199)
+PYEOF
+rc=$?
+expect_rc "fixtures PNG fabriquées (200/200/200flip/199)" 0 "$rc"
+
+# 8 — execution fixtures : 200 paires identiques => preuve OK (0)
+out=$(env CAPTURE_DIR_ON="$TMPBASE/fix-on" CAPTURE_DIR_OFF="$TMPBASE/fix-off" bash "$SCRIPT" 2>&1); rc=$?
+expect_rc "fixtures 200 identiques => preuve OK" 0 "$rc"
+case "$out" in
+    *"preuve OK"*) pass "fixtures 200 identiques : verdict preuve OK" ;;
+    *) fail "fixtures 200 identiques sans preuve OK — sortie: $out" ;;
+esac
+
+# 9 — execution fixtures : 1 pixel different => divergent (1)
+out=$(env CAPTURE_DIR_ON="$TMPBASE/fix-on" CAPTURE_DIR_OFF="$TMPBASE/fix-off-flip" bash "$SCRIPT" 2>&1); rc=$?
+expect_rc "fixtures 1 pixel => divergent" 1 "$rc"
+case "$out" in
+    *"divergent"*) pass "fixtures 1 pixel : verdict divergent" ;;
+    *) fail "fixtures 1 pixel sans divergent — sortie: $out" ;;
+esac
+
+# 10 — execution fixtures : 199 paires => preuve insuffisante (2, refus de conclure)
+out=$(env CAPTURE_DIR_ON="$TMPBASE/fix-on" CAPTURE_DIR_OFF="$TMPBASE/fix-off-199" bash "$SCRIPT" 2>&1); rc=$?
+expect_rc "fixtures 199 paires => preuve insuffisante" 2 "$rc"
+case "$out" in
+    *"preuve insuffisante"*) pass "fixtures 199 paires : verdict preuve insuffisante" ;;
+    *) fail "fixtures 199 paires sans insuffisante — sortie: $out" ;;
+esac
+
+echo
+printf '%d cas, %d échec(s)\n' "$CASES" "$FAILS"
+[ "$FAILS" = 0 ]
