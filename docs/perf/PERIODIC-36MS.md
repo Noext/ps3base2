@@ -25,4 +25,4 @@ invité** → blocage hôte, pas timer.
 | zpass / frame timing | rsx_renderer.cpp:5344 | 120 img ≈ 4,8 s | µs | 0 % |
 | flip 60 | lv2/rsx.cpp:198 | 2,68 s | µs | 0 % |
 | fflush frames.bin | rsx_renderer.cpp:5805 | 120 img ≈ 4,8 s | écriture | — |
-| rsvfast | (variante storefast) | ~3–5 s | compteur | — |
+| rsvfast | (variante storefast, store invité) | 3,03 s (sf2-266) | 4 lectures atomiques | — |
