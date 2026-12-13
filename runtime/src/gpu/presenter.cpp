@@ -13,6 +13,7 @@
 #include "runtime/regions.h"
 #include "runtime/memory.h"
 #include "runtime/hooks.h"
+#include "runtime/frametimeline.h"
 
 #include <algorithm>
 #include <atomic>
@@ -118,6 +119,12 @@ State g;
 std::atomic<bool> g_enabled{false};
 double g_last_fence_ms = 0.0;
 double g_last_gpu_ms = 0.0;
+/* presentq3: last measured waits published for frametimeline (us). Written
+ * by acquire()/submit_and_present() on the presenter thread, read by the
+ * FIFO thread at emit time; plain doubles (same pattern as g_last_*_ms). */
+double g_presentq_acquire_us = 0.0;
+double g_presentq_present_us = 0.0;
+uint32_t g_presentq_images = 0;
 constexpr uint32_t kTimestamps = 256;
 
 void ts_mark(bool end) {
@@ -226,7 +233,14 @@ bool create_swapchain() {
     g.swap_extent = caps.currentExtent;
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = g.surface;
-    ci.minImageCount = caps.minImageCount + 1;
+    /* presentq3: PS3BASE_PRESENT_IMAGES borne [2,4], defaut 2 (= min+1
+     * historique). 3 = file plus profonde, mode Fifo inchange. */
+    uint32_t want_images = caps.minImageCount + 1;
+    if (const char* e = std::getenv("PS3BASE_PRESENT_IMAGES")) {
+        const long n = std::atol(e);
+        if (n >= 2 && n <= 4) want_images = uint32_t(n);
+    }
+    ci.minImageCount = want_images;
     if (caps.maxImageCount && ci.minImageCount > caps.maxImageCount) ci.minImageCount = caps.maxImageCount;
     ci.imageFormat = g.swap_format;
     ci.imageColorSpace = space;
@@ -257,6 +271,7 @@ bool create_swapchain() {
     if (g.swapchain) vkDestroySwapchainKHR(g.device, g.swapchain, nullptr);
     g.swapchain = sc;
     vkGetSwapchainImagesKHR(g.device, g.swapchain, &n, nullptr);
+    g_presentq_images = n;
     g.swap_images.resize(n);
     vkGetSwapchainImagesKHR(g.device, g.swapchain, &n, g.swap_images.data());
     dlssg::set_backbuffer(g.swap_extent.width, g.swap_extent.height);
@@ -1087,6 +1102,9 @@ void end_frame_host() {
 /* Frames the display actually received: successful vkQueuePresentKHR calls,
  * not guest flips and not queued submits. */
 uint64_t presented_count() { return bench_events::present_count(); }
+double presentq_acquire_us() { return g_presentq_acquire_us; }
+double presentq_present_us() { return g_presentq_present_us; }
+uint32_t presentq_images() { return g_presentq_images; }
 
 VkCommandBuffer frame_cmd() {
     begin_frame();
@@ -1186,7 +1204,9 @@ void submit_and_present(uint32_t index) {
     pi.pImageIndices = &index;
     dlssg::post_submit();
     dlssg::present_begin();
+    const int64_t pq_a = frametimeline::armed() ? frametimeline::now_ns() : 0;
     VkResult r = vkQueuePresentKHR(g.queue, &pi);
+    if (pq_a) g_presentq_present_us = double(frametimeline::now_ns() - pq_a) * 1e-3;
     dlssg::present_end();
     /* Count what the display actually received. A flip is a guest request; the
      * present is the frame that reached the swapchain. VK_SUBOPTIMAL still
@@ -1235,7 +1255,9 @@ bool acquire(uint32_t& index) {
         g.resized = false;
         begin_frame();
     }
+    const int64_t pq_a = frametimeline::armed() ? frametimeline::now_ns() : 0;
     VkResult r = vkAcquireNextImageKHR(g.device, g.swapchain, UINT64_MAX, g.acquired, VK_NULL_HANDLE, &index);
+    if (pq_a) g_presentq_acquire_us = double(frametimeline::now_ns() - pq_a) * 1e-3;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         g.resized = true;
         flush_without_present();

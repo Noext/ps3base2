@@ -185,6 +185,9 @@ struct Device {
      * renders offscreen and is compared by capture. */
     WGPUSurface surface = nullptr;
     WGPUTextureFormat surface_format = WGPUTextureFormat_BGRA8Unorm;
+    /* presentq3: images demandees (desiredMaximumFrameLatency) relues pour
+     * la sonde; 0 tant que la surface n a pas ete configuree. */
+    uint32_t present_images = 0;
     WGPUTextureFormat depth_format = WGPUTextureFormat_Depth24PlusStencil8;
     /* THE FORMATS OF THE TARGET THE OPEN PASS RENDERS INTO, not the defaults.
      * A render pipeline must declare exactly the attachment formats of the pass
@@ -3208,8 +3211,9 @@ bool init(uint32_t width, uint32_t height) {
             /* presentmode (PC/Wine only: on console the wgpu surface is never
              * created -- preinit stays disabled, see our_app.cpp -- so this
              * selection is inert there; the living swapchain is panel_dx).
-             * PS3BASE_PRESENT_MODE: "0" or "fifo" keeps the historic Fifo;
-             * otherwise Immediate if caps offer it, else Mailbox, else Fifo.
+             * presentq3: Fifo par defaut, comme la coquille; Immediate seulement
+             * si PS3BASE_PRESENT_MODE=immediate explicite. PS3BASE_PRESENT_MODE:
+             * "0" or absent keeps the historic Fifo.
              * PS3BASE_PRESENT_IMAGES bounds desiredMaximumFrameLatency
              * (1=min latency, 2=default, 3+=throughput) -- this header has
              * no desiredImageCount, caps carry no min/max images. */
@@ -3217,7 +3221,7 @@ bool init(uint32_t width, uint32_t height) {
             const char* pm_env = std::getenv("PS3BASE_PRESENT_MODE");
             const bool pm_off = pm_env && std::strcmp(pm_env, "0") == 0;
             WGPUPresentMode pm_got = WGPUPresentMode_Fifo;
-            if (!pm_off && !(pm_env && std::strcmp(pm_env, "fifo") == 0)) {
+            if (!pm_off && pm_env && std::strcmp(pm_env, "immediate") == 0) {
                 pm_req = WGPUPresentMode_Immediate;
                 bool has_immediate = false, has_mailbox = false;
                 for (size_t i = 0; i < caps.presentModeCount; ++i) {
@@ -3234,6 +3238,7 @@ bool init(uint32_t width, uint32_t height) {
                 if (pm_n >= 2 && pm_n <= 4) pm_latency = uint32_t(pm_n);
             }
             if (pm_off) pm_latency = 2;
+            g.present_images = pm_latency;
             WGPUSurfaceConfigurationExtras pm_ext{};
             pm_ext.chain.sType = static_cast<WGPUSType>(WGPUSType_SurfaceConfigurationExtras);
             pm_ext.chain.next = nullptr;
@@ -5183,7 +5188,13 @@ void present_frame() {
       const uint64_t bd=g.m_bg_destroyed.load(std::memory_order_relaxed), rd=g.m_ring_destroyed.load(std::memory_order_relaxed);
       if (pn && (pn % 10)==0) LOG_INFO("wgpu", "destroy counts #%llu: bg destroyed (10 frames) %llu | ring destroyed %llu | bg retiring %zu/%zu/%zu | ring pool %zu (crees %llu detruits %llu grandis %llu)", (unsigned long long)pn, (unsigned long long)(bd-p_bg), (unsigned long long)(rd-p_ring), g.bg_retiring[0].size(), g.bg_retiring[1].size(), g.bg_retiring[2].size(), g.ring_pool.size() + (g.ring?1:0), (unsigned long long)g.ring_created_total, (unsigned long long)g.ring_destroyed_total, (unsigned long long)g.ring_grown_total);
       p_bg=bd; p_ring=rd; pn++; }
-    if (!g.surface) return;
+    if (!g.surface) {
+        /* presentq: surface absente (console) -- l attente Present1 vit dans
+         * la coquille; ici on alimente quand meme la fenetre (acquire=0
+         * honnete) pour que presentq: sorte aussi cote DLL. */
+        frametimeline::presentq_note(0.0, 0.0, 0.0, 0);
+        return;
+    }
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     /* No surface, nothing to present -- and wgpu-native PANICS on a null one.
      * Measured: the app died within seconds of starting, with the panel kept
@@ -5399,6 +5410,8 @@ void present_frame() {
         pw_ring[pw_head] = std::chrono::duration<double, std::micro>(pw_b - pw_a).count();
         pw_head = (pw_head + 1) % 600;
         pw_seen++;
+        /* presentq3: alimente la fenetre frametimeline (presentq:). */
+        frametimeline::presentq_note(pw_ring[(pw_head + 599) % 600], 0.0, 0.0, g.present_images);
         if (pw_b - pw_t0 >= std::chrono::seconds(1)) {
             const size_t nn = pw_seen < 600 ? size_t(pw_seen) : size_t(600);
             if (nn) {

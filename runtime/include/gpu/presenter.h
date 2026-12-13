@@ -22,6 +22,12 @@ bool enabled();
 /* Monotonic count of presentations vkQueuePresentKHR accepted, including
  * VK_SUBOPTIMAL_KHR; a flip that produced no present is not counted. */
 uint64_t presented_count();
+/* presentq3 probe: last measured acquire/queuePresent waits (us) and the
+ * swapchain image count read back by create_swapchain(). 0 while unarmed
+ * or never measured. */
+double presentq_acquire_us();
+double presentq_present_us();
+uint32_t presentq_images();
 bool display_buffer(uint32_t id, uint32_t& offset, uint32_t& pitch, uint32_t& width, uint32_t& height);
 
 }

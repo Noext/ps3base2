@@ -60,5 +60,10 @@ void add_live_flush_us(int64_t us);
 void flip_done(uint32_t buffer);
 /* VBlank thread, one tick. */
 void vblank_tick();
+/* presentq3 probe: record one measured display wait for the presentq:
+ * window summary (FIFO thread, called from emit). images: shell BufferCount
+ * or presenter image count (0 = unknown side). No-op while unarmed. */
+void presentq_note(double present_us, double acquire_us, double flip_us,
+                   uint32_t images);
 
 }  // namespace frametimeline

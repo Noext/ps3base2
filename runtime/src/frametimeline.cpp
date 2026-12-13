@@ -1,6 +1,7 @@
 #include "runtime/frametimeline.h"
 #include "runtime/session.h"
 #include "runtime/log.h"
+#include "gpu/presenter.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -72,6 +73,53 @@ bool g_open_tried = false;
 uint64_t g_frame_no = 0;
 int64_t g_prev_fd_ns = 0;
 std::vector<int64_t> g_gaps; /* flip-to-flip ns, for the summary histogram */
+
+/* presentq3 window (FIFO thread only, via presentq_note from emit):
+ * sliding rings of the three measured display waits. images is the last
+ * non-zero count seen (shell BufferCount side passes 0 and cannot win). */
+constexpr size_t kPqWin = 600;
+double g_pq_present[kPqWin] = {};
+double g_pq_acquire[kPqWin] = {};
+double g_pq_flip[kPqWin] = {};
+size_t g_pq_head = 0;
+uint64_t g_pq_seen = 0;
+uint32_t g_pq_images = 0;
+
+double pq_pct(const double* ring, size_t n, size_t num, size_t den) {
+    if (!n) return 0.0;
+    static double sorted[kPqWin];
+    for (size_t i = 0; i < n; ++i) sorted[i] = ring[i];
+    std::sort(sorted, sorted + n);
+    size_t idx = (n * num) / den;
+    if (idx >= n) idx = n - 1;
+    return sorted[idx];
+}
+
+double pq_max(const double* ring, size_t n) {
+    double m = 0.0;
+    for (size_t i = 0; i < n; ++i) if (ring[i] > m) m = ring[i];
+    return m;
+}
+
+/* presentq: 1x/s window emit, called from emit_pending. The refutation
+ * line is printed verbatim in the log (and in VARIANT-PRESENTQ3.md):
+ * present_wait_us p50~0 in mode 2 => queue never full => hypothesis dead. */
+void pq_maybe_log() {
+    static int64_t t0 = 0;
+    const int64_t now = now_ns();
+    if (!t0) { t0 = now; return; }
+    if (now - t0 < 1000000000) return;
+    t0 = now;
+    const size_t n = g_pq_seen < kPqWin ? size_t(g_pq_seen) : kPqWin;
+    if (!n) return;
+    LOG_INFO("frametimeline",
+             "presentq: images=%u present_wait_us p50=%.0f p95=%.0f max=%.0f "
+             "acquire_wait_us p50=%.0f flip_wait_us p50=%.0f n=%llu",
+             unsigned(g_pq_images),
+             pq_pct(g_pq_present, n, 50, 100), pq_pct(g_pq_present, n, 95, 100),
+             pq_max(g_pq_present, n), pq_pct(g_pq_acquire, n, 50, 100),
+             pq_pct(g_pq_flip, n, 50, 100), (unsigned long long)n);
+}
 
 double ms_of(int64_t a, int64_t b) { return (a && b) ? double(b - a) * 1e-6 : 0.0; }
 
@@ -203,6 +251,11 @@ void emit_pending(int64_t vb_after) {
      * satisfies "at least every 60 images (and at each flip)". */
     std::fflush(g_out);
     if (g_frame_no % 600 == 0) write_summary();
+    /* presentq3: feed the window probe (presenter waits are the last
+     * measured values; flip_wait is this row's own segment). */
+    presentq_note(gpu::presentq_present_us(), gpu::presentq_acquire_us(),
+                  flip_wait_ms * 1000.0, gpu::presentq_images());
+    pq_maybe_log();
 }
 
 int64_t read_pending() {
@@ -329,6 +382,17 @@ void vblank_tick() {
     if (!env_on()) return;
     g_vb_last.store(now_ns(), std::memory_order_release);
     g_vb_seq.fetch_add(1, std::memory_order_release);
+}
+
+void presentq_note(double present_us, double acquire_us, double flip_us,
+                   uint32_t images) {
+    if (!env_on()) return;
+    g_pq_present[g_pq_head] = present_us;
+    g_pq_acquire[g_pq_head] = acquire_us;
+    g_pq_flip[g_pq_head] = flip_us;
+    g_pq_head = (g_pq_head + 1) % kPqWin;
+    g_pq_seen++;
+    if (images) g_pq_images = images;
 }
 
 }  // namespace frametimeline

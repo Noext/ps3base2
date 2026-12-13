@@ -141,9 +141,12 @@ double g_ov_pres = 0.0, g_ov_nouv = 0.0, g_ov_ms = 0.0;  /* 0.8.121.0 texte comp
 
 /* presentmode: mode de presentation + nombre d images du swapchain vivant.
  * PS3BASE_PRESENT_MODE: "0" = historique exact (SyncInterval 1, 2 buffers).
- * Sinon absente: defaut Immediate (SyncInterval 0) -- le swapchain plein n
- * attend plus un vblank avec FlipModel. "fifo" garde SyncInterval 1.
- * PS3BASE_PRESENT_IMAGES: nombre de buffers demande, borne [2,4], defaut 2.
+ * presentq3: le defaut NON pose est Fifo (SyncInterval 1) -- le seul levier
+ * mesure est PS3BASE_PRESENT_IMAGES, Present1(1) inchange (Fifo, ordre et
+ * vblank preserves, ni drop ni tear). "immediate" explicite garde
+ * SyncInterval 0 (risque tearing connu).
+ * PS3BASE_PRESENT_IMAGES: nombre de buffers demande, borne [2,4], defaut 2;
+ * 2 = historique exact (76ae9448), 3 = file plus profonde (presentq3).
  * Le kill-switch et l env restent lus tard (une fois), comme GOWA_REC. */
 bool g_pm_off = false;         /* PS3BASE_PRESENT_MODE=0 */
 UINT g_pm_sync = 1;            /* SyncInterval effectif: 0=Immediate, 1=Fifo */
@@ -159,10 +162,10 @@ void presentmode_read_env() {
     if (mode && std::strcmp(mode, "0") == 0) {
         g_pm_off = true;
         g_pm_sync = 1;
-    } else if (mode && std::strcmp(mode, "fifo") == 0) {
-        g_pm_sync = 1;
+    } else if (mode && std::strcmp(mode, "immediate") == 0) {
+        g_pm_sync = 0;  /* Immediate explicite seulement */
     } else {
-        g_pm_sync = 0;  /* Immediate par defaut */
+        g_pm_sync = 1;  /* presentq3: Fifo par defaut, Present1(1) inchange */
     }
     if (const char* im = std::getenv("PS3BASE_PRESENT_IMAGES")) {
         const long n = std::strtol(im, nullptr, 10);
@@ -948,7 +951,11 @@ DWORD WINAPI present_loop(LPVOID param) {
                 snprintf(pm2, sizeof pm2, "dx: pres=%.1f/s lues=%.1f/s nouv=%.1f/s ms=%.1f pire=%.0f lect=%.1fms copie=%.1fms pres1=%.1fms", double(pres_n) / win, double(cnt_reads) / win, double(cnt_new) / win, pres_n ? pres_ms_sum / double(pres_n) : 0.0, pres_worst, cnt_reads ? sum_read_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_copy_ms / double(cnt_reads) : 0.0, cnt_reads ? sum_pres_ms / double(cnt_reads) : 0.0);
                 grove_log_appdata(pm2);
                 /* presentmode: p50/p95/max des attentes Present1 (us) sur la
-                 * fenetre 600. Tri d'insertion sur une copie fixe (1x/s). */
+                 * fenetre 600. Tri d'insertion sur une copie fixe (1x/s).
+                 * presentq: meme fenetre, une ligne par fenetre portant
+                 * images= (BufferCount reel demande) + les trois attentes.
+                 * acquire/flip vivent cote DLL (presenter/frametimeline):
+                 * 0 ici est honnete, la sonde DLL porte les vraies valeurs. */
                 {
                     const size_t nn = pw_seen < 600 ? size_t(pw_seen) : size_t(600);
                     if (nn) {
@@ -969,6 +976,15 @@ DWORD WINAPI present_loop(LPVOID param) {
                         char pwm[160];
                         snprintf(pwm, sizeof pwm, "present_wait_us p50=%.0f p95=%.0f max=%.0f n=%llu", p50, p95, mx, (unsigned long long)nn);
                         grove_log_appdata(pwm);
+                        /* presentq: images + present_wait p50/p95/max;
+                         * acquire_wait_us/flip_wait_us p50 = 0 cote coquille
+                         * (mesures DLL), presents tels quels ici. */
+                        char pqm[220];
+                        snprintf(pqm, sizeof pqm,
+                                 "presentq: images=%u present_wait_us p50=%.0f p95=%.0f max=%.0f acquire_wait_us p50=0 flip_wait_us p50=0 n=%llu",
+                                 unsigned(g_pm_buffers), p50, p95, mx,
+                                 (unsigned long long)nn);
+                        grove_log_appdata(pqm);
                     }
                 }
                 g_ov_pres = double(pres_n) / win; g_ov_nouv = double(cnt_new) / win; g_ov_ms = pres_n ? pres_ms_sum / double(pres_n) : 0.0;  /* 0.8.121.0 texte TV */
