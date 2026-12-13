@@ -1,0 +1,38 @@
+# LEDGER — grand livre de la nuit (12→13 déc.)
+
+Δgap = B−A apparié, fenêtre marche `ly-` +5,2→+62,2 s. Décision : IC95 excluant 0 et |Δ| ≥ 1 ms/image (`MECHANISM-VERDICT.md`). Mesure : 📏 `frames.bin` GFRM1 par image · 📋 compteurs log · 📐 analyse fenêtrée · — aucune session. Sources : `FAMILY-STATUS.md`, `REPORT-NIGHT-20261213.md`, `ARTIFACTS-INDEX.md`.
+
+| Levier | Famille | Statut | Preuve chiffrée | Reste à faire |
+|---|---|---|---|---|
+| `pipecache` | pipelines | prouvé | Δgap −1,83 ms [−3,19 ; −0,66] ; max 581→180 ms ; p99.9 172→139 ms 📏 | deux-boots `pipecache-disk-2350` : boot2 `loaded>0` exigé |
+| `finishgate` | attente | rejeté | Δgap +4,06 ms [3,05 ; 5,02] (+10,2 %) ; spikes 77,9→141,3/min (+81 %) ; p99 66,85→69,65 ms 📋 | clos ; seule issue : variante N chunks (`finishgate-nth`, en attente) |
+| `gridanchor` | attente | écarté (mesure invalide) | err p50 ≈300 µs, p95 ≈800 µs — grille <1 ms ; `k_resync` 27,8 % >10 % ; GVBS1 absent 📐 | ne pas relancer : réfaction exigerait GVBS1 apparié, sans objet (cause écartée) |
+| `pollless` | draw | rejeté | 226 vs 48 spikes/min en session 📋 | clos, ne pas empiler ; `pollonce` (S6) sans objet |
+| uploads / `texbudget` | uploads | rejeté — réfuté | 83–95 % des spikes sans upload ; r poolé +0,01 ; 0/880 attribuées 📏 | rien — famille close |
+| `chunk800` | draw | rejeté | −4 % en session 📋 | rien ; `chunk1600`/`chunk0` prédits ≤, non testés |
+| `interleave` / `vtxoffload` | draw | rejeté (provisoire) | doublon : une seule mesure ; rejet provisoire 📋 | retest seulement si session 0 invalide les BA |
+| `lodcull` | draw | étude seule | gain estimé −10…−25 % draws ≈ −3…−8 ms ; requis −27…−35 % (médiane) 📐 | accord Maxime + captures t0/t30/t60 ; prototype figé, éteint par défaut |
+| `timeres` (-hist) | attente | en attente | — aucune session | livrer paquet hist NAS (relu 02:30 : absent) ; critère `wake_err_us` p95/max |
+| `fifospin` (-hist) | attente | en attente | — | livrer paquet + rejeu préflight ; `pending_flip` seulement |
+| `fifoprobe` | attente | en attente | — | sonde à créer : déscheduling thread FIFO vs ≥4 vb |
+| `nopace` (-hist) | attente | en attente | — | livrer paquet NAS ; test de famille n°2 attente ; captures obligatoires |
+| `fifoprio` | attente | en attente | — | build + dépôt NAS + sonde hist à porter ; prédiction `prio=15 set=ok` et ≥4 vb ↓ |
+| `chunksmall` | draw | en attente | — | build + dépôt NAS (branche sur `dev` seulement au relu) ; ne pas lancer avant paquet |
+| `finishgate-nth` | attente | en attente | — | balayage N=1-2-4-8 ; buckets vérifiés dans le binaire avant session ; reprise si Δgap IC95<0 et `waits50` ↓ |
+| `spikestack2` | pile (a/e) | en attente | — | livrer v2 (relu 02:30 : aucune DLL NAS) ; `spikestack1-0120` prête en attendant |
+
+## Ce qui a changé dans notre compréhension
+
+Fenêtre de marche corrigée (n=1 187) : 37,0 % à 2 vb, 29,2 % à 3 vb (draw : 13,8→21,5 ms, attente ~21 ms inchangée), 26,8 % à ≥4 vb (image prête, tick manqué). Les 18 %/8,6 % du log entier diluaient boot/menus. Draw ≈ attente en nombre en marche ; l'attente domine en sévérité. Submit 0,1–0,8 ms, négligeable.
+
+Bruit : |Δmoy| ≤ 4,6 ms sur le gap moyen = bande de référence (n=4). Cette fenêtre : 48,0 ms contre 42,12 ± 1,67 ms → +5,88 ms, hors bande (scène ou build, non tranché). Tout verdict le rappelle.
+
+Critères : Δgap moyen + IC95 décide ; `spikes/min` secondaire (CV 35–55 % ; pipecache +5,5 %/min neutre malgré Δgap confirmé) ; max/p99.9 garde-fou de non-régression, jamais critère seul. Sans `frames.bin` apparié : session invalide.
+
+Fond : médiane ≈1049 draws/image vs ≈700 tenables à 33,4 ms ; leviers coût/draw cumulés 11,4 ms contre 122–500 ms requis. « 100 % ≤33,4 ms » infaisable sans retirer des draws.
+
+## Questions ouvertes pour Maxime
+
+1. **Objectif mesurable** — adoptes-tu (d) « 0 image ≥50 ms » sans « 100 % ≤33,4 ms », ou « 0 image ≥3 vb » / « ≤2 vb + X ms » ?
+2. **Budget visuel** — autorises-tu le pop visible d'un culling/LOD (queue : −44…−51 % de draws) ? Captures t0/t30/t60 avant tout run `lodcull`.
+3. **Priorité** — attente (26,8 %, la plus visible) ou draw (29,2 %) d'abord ? `nopace-hist` est le test de famille en tête de la file attente (`WAIT-ROADMAP.md`).
