@@ -3365,9 +3365,13 @@ void draw_begin_dump() {
 }  // namespace
 
 /* mirrorwin: cache statique unique du facteur winlite (env lu une fois,
- * paresseusement au premier draw mirror). winlite_on_for_stack() expose ce
- * meme cache a la ligne mirrorwin: du backend wgpu (patron fcull_on_for_stack
- * de spikestack4) : aucune lecture d'env supplementaire par processus. */
+ * paresseusement au premier draw mirror) dans le namespace anonyme (lien
+ * interne, meme TU que draw()). winlite_on_for_stack() en gpu::rsx
+ * (ci-dessous, apres draw()) expose ce meme cache a la ligne mirrorwin: du
+ * backend wgpu (patron fcull_on_for_stack de spikestack4) : aucune lecture
+ * d'env supplementaire par processus. NE PAS definir winlite_on_for_stack()
+ * ici : le namespace anonyme lui donnerait un lien interne et le backend
+ * ne le trouverait pas (undefined reference au link). */
 static bool winlite_on_cached() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_WINLITE");
@@ -3375,7 +3379,6 @@ static bool winlite_on_cached() {
     }();
     return on;
 }
-bool winlite_on_for_stack() { return winlite_on_cached(); }
 
 bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
@@ -5432,6 +5435,10 @@ bool immediate_method(uint32_t reg, uint32_t arg) {
 }
 
 uint32_t reg(uint32_t method) { return R(method); }
+
+/* mirrorwin: meme cache statique que winlite_on_cached() (namespace anonyme
+ * ci-dessus, meme TU) -- expose pour la ligne mirrorwin: du backend wgpu. */
+bool winlite_on_for_stack() { return winlite_on_cached(); }
 
 std::atomic<uint32_t> g_zpass_draws{0};
 
