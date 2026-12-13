@@ -86,7 +86,9 @@ RsxState g_rsx;
  * wgpu_backend.cpp (ligne chunksmall: flip_wait_ms). Mesure seule : aucune
  * ligne d attente ni de flip n est alteree. Kill-switch PS3BASE_CHUNK_SMALL=0
  * (meme lecture paresseuse que wgpu_backend.cpp). */
-namespace ::gpu { namespace wgpu { extern std::atomic<uint64_t> cs_flipwait_us; } }
+}  // namespace lv2
+namespace gpu { namespace wgpu { extern std::atomic<uint64_t> cs_flipwait_us; } }
+namespace lv2 {
 static bool chunksmall_rsx_on() {
     static const bool on = [] {
         const char* e = std::getenv("PS3BASE_CHUNK_SMALL");
