@@ -1,7 +1,7 @@
 # VARIANCE-TARGET — ≥3 vb : ni travail seul, ni attente seule
 
 Marche `ly-` +5→for ; `gap>50 ms` = ≥3 vb estimé (26 % mal classés vs tick).
-Poolé 20 manches, n=19 818, lentes 1 936 (9,8 %). Exact `framebudget/B`
+Poolé : 20 manches, n=19 818, lentes 1 936 (9,8 %). Exact `framebudget/B`
 (n=1 187) : 665 lentes. `critpath.bin` vide partout.
 
 | | n | % | draw | attente |
