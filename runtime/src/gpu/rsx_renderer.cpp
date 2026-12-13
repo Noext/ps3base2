@@ -3323,53 +3323,57 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
  * wgpu::draw() itself. Printed every 1200 draws, in the readable log. */
 static std::atomic<uint64_t> t_rdraw_before_us{0}, t_rdraw_mirror_us{0}, n_rdraw{0};
 
-/* drawgroups (perf/drawgroups, mesure seule): classer chaque draw par taille
- * (vcount) et par distance clip-space (~profondeur w, depuis les constantes
- * VP 264), cumuler le temps CPU de draw() par tranche, journaliser par fenetre
- * de 60 presents. Aucun changement de rendu : compteurs uniquement, lus en
- * tete de fenetre dans present(). Tranches taille : <16, 16-64, 64-256,
- * 256-1024, >1024. Tranches distance : wclip <1, 1-10, 10-100, >100, inconnu
- * (vdata[0] absent, w non fini ou <=0, ou constantes VP nulles). */
+/* drawgroups-fix (perf/drawgroups, mesure seule): classer chaque draw par
+ * taille (vcount), cumuler le temps CPU de draw() PAR CLASSE DE TAILLE,
+ * journaliser par fenetre de 60 presents. Aucun changement de rendu :
+ * compteurs uniquement, lus en tete de fenetre dans present(). Tranches
+ * taille : <16, 16-64, 64-256, 256-1024, >1024. La dimension distance
+ * (w clip-space depuis VP 264) est RETIRER : sur la session drawgroups-0152
+ * elle etait a 100 % inconnue (constantes VP 264 nulles, w=0 -- cf.
+ * DRAWGROUPS-RESULT/VARIANT-DRAWGROUPS-FIX), donc incalculable sur ce proxy.
+ * Le correctif supprime les tranches distance au lieu de les laisser a zero.
+ * Controles de coherance portes par la ligne : Σ v_us == total_us ;
+ * draws == Σ v ; done+skipped == total_us de draw()). */
 struct DrawGroups {
     uint64_t v[5] = {};
-    uint64_t d[5] = {};
     uint64_t v_us[5] = {};
-    uint64_t d_us[5] = {};
-    uint64_t total = 0;
+    uint64_t done = 0;      /* draws arrives a dg_finish(true) : draw() reussi */
+    uint64_t skipped = 0;   /* draws arrives a dg_finish(false) : skip() apres classification */
+    uint64_t done_us = 0;
+    uint64_t skipped_us = 0;
 };
 DrawGroups g_drawgroups;
 int drawgroups_vbin(uint32_t vcount) {
     return vcount < 16 ? 0 : vcount < 64 ? 1 : vcount < 256 ? 2 : vcount <= 1024 ? 3 : 4;
 }
-void drawgroups_classify(uint32_t vcount, int dbin) {
+void drawgroups_charge(uint32_t vcount, uint64_t us, bool ok) {
     g_drawgroups.v[drawgroups_vbin(vcount)]++;
-    g_drawgroups.d[dbin < 0 ? 4 : dbin]++;
-}
-void drawgroups_charge(uint32_t vcount, int dbin, uint64_t us) {
     g_drawgroups.v_us[drawgroups_vbin(vcount)] += us;
-    g_drawgroups.d_us[dbin < 0 ? 4 : dbin] += us;
-    g_drawgroups.total += us;
+    if (ok) {
+        g_drawgroups.done++;
+        g_drawgroups.done_us += us;
+    } else {
+        g_drawgroups.skipped++;
+        g_drawgroups.skipped_us += us;
+    }
 }
 void drawgroups_dump_and_reset() {
+    const uint64_t total_us = g_drawgroups.done_us + g_drawgroups.skipped_us;
     LOG_INFO("drawgroups",
              "drawgroups: v1=%llu v2=%llu v3=%llu v4=%llu v5=%llu draws=%llu "
-             "d_lt1=%llu d_1_10=%llu d_10_100=%llu d_gt100=%llu d_unk=%llu "
              "vus1=%llu vus2=%llu vus3=%llu vus4=%llu vus5=%llu "
-             "dus_lt1=%llu dus_1_10=%llu dus_10_100=%llu dus_gt100=%llu dus_unk=%llu total_us=%llu",
+             "done=%llu done_us=%llu skipped=%llu skipped_us=%llu total_us=%llu",
              (unsigned long long)g_drawgroups.v[0], (unsigned long long)g_drawgroups.v[1],
              (unsigned long long)g_drawgroups.v[2], (unsigned long long)g_drawgroups.v[3],
-             (unsigned long long)g_drawgroups.v[4], (unsigned long long)g_drawgroups.total,
-             (unsigned long long)g_drawgroups.d[0], (unsigned long long)g_drawgroups.d[1],
-             (unsigned long long)g_drawgroups.d[2], (unsigned long long)g_drawgroups.d[3],
-             (unsigned long long)g_drawgroups.d[4],
+             (unsigned long long)g_drawgroups.v[4],
+             (unsigned long long)(g_drawgroups.v[0] + g_drawgroups.v[1] + g_drawgroups.v[2] +
+                                  g_drawgroups.v[3] + g_drawgroups.v[4]),
              (unsigned long long)g_drawgroups.v_us[0], (unsigned long long)g_drawgroups.v_us[1],
              (unsigned long long)g_drawgroups.v_us[2], (unsigned long long)g_drawgroups.v_us[3],
              (unsigned long long)g_drawgroups.v_us[4],
-             (unsigned long long)g_drawgroups.d_us[0], (unsigned long long)g_drawgroups.d_us[1],
-             (unsigned long long)g_drawgroups.d_us[2], (unsigned long long)g_drawgroups.d_us[3],
-             (unsigned long long)g_drawgroups.d_us[4],
-             (unsigned long long)(g_drawgroups.v_us[0] + g_drawgroups.v_us[1] + g_drawgroups.v_us[2] +
-                                  g_drawgroups.v_us[3] + g_drawgroups.v_us[4]));
+             (unsigned long long)g_drawgroups.done, (unsigned long long)g_drawgroups.done_us,
+             (unsigned long long)g_drawgroups.skipped, (unsigned long long)g_drawgroups.skipped_us,
+             (unsigned long long)total_us);
     g_drawgroups = DrawGroups{};
 }
 
@@ -3412,15 +3416,13 @@ bool draw() {
     const auto _rd_t0 = std::chrono::steady_clock::now();
     const uint64_t dg_t0 = ticks();
     uint32_t dg_vcount = 0;
-    int dg_dbin = -1;
     bool dg_done = false;
-    auto dg_finish = [&]() {
+    auto dg_finish = [&](bool ok) {
         if (dg_done) return;
         dg_done = true;
         if (dg_vcount == 0) return;
-        drawgroups_classify(dg_vcount, dg_dbin);
         const uint64_t us = uint64_t(double(ticks() - dg_t0) * 1e6 / tick_hz());
-        drawgroups_charge(dg_vcount, dg_dbin, us);
+        drawgroups_charge(dg_vcount, us, ok);
     };
     /* PS3BASE_DRAW_LOG: is draw() reached at all? "skipped at line" answers
      * where the decode gives up, but a run where nothing is logged needs the
@@ -3562,11 +3564,14 @@ bool draw() {
     }
     if (vmin > vmax || vmax - vmin > (1u << 20)) return skip(__LINE__);
     uint32_t vcount = vmax - vmin + 1;
+    /* drawgroups-fix: classe de taille connue des maintenant ; tous les
+     * return skip() suivants chargent leur temps CPU dans cette classe. */
+    dg_vcount = vcount;
 
     uint32_t sx = R(SCISSOR_HORIZONTAL) & 0xFFFF, sw = R(SCISSOR_HORIZONTAL) >> 16;
     uint32_t sy = R(SCISSOR_VERTICAL) & 0xFFFF, sh = R(SCISSOR_VERTICAL) >> 16;
     uint32_t x0 = std::min(sx, w), y0 = std::min(sy, h), x1 = std::min(sx + sw, w), y1 = std::min(sy + sh, h);
-    if (x1 <= x0 || y1 <= y0) return skip(__LINE__);
+    if (x1 <= x0 || y1 <= y0) { dg_finish(false); return skip(__LINE__); }
 
     g_stats.phase[1] += ticks() - ph;
     ph = ticks();
@@ -3708,7 +3713,7 @@ bool draw() {
     uint64_t serial = frame_serial();
     VkDescriptorBufferInfo ubo[4];
     if (g_vp_constants_dirty || g_vp_constants_serial != serial) {
-        if (!ring_alloc(sizeof g_vp_constants, 256, g_vp_constants_alloc)) return skip(__LINE__);
+        if (!ring_alloc(sizeof g_vp_constants, 256, g_vp_constants_alloc)) { dg_finish(false); return skip(__LINE__); }
         std::memcpy(g_vp_constants_alloc.ptr, g_vp_constants, sizeof g_vp_constants);
         g_vp_constants_dirty = false;
         g_vp_constants_serial = serial;
@@ -3732,7 +3737,7 @@ bool draw() {
     vs.flags[1] = R(TWO_SIDE_LIGHT) ? 1 : 0;
     vs.flags[2] = R(POINT_SIZE);
     vs.flags[3] = R(BRANCH_BITS);
-    if (!upload_uniform_cached(1, &vs, sizeof vs, ubo[1])) return skip(__LINE__);
+    if (!upload_uniform_cached(1, &vs, sizeof vs, ubo[1])) { dg_finish(false); return skip(__LINE__); }
     static std::vector<float> lits;
     lits.assign(std::max<size_t>(1, fp->literal_slots.size()) * 4, 0.0f);
     for (size_t i = 0; i < fp->literal_slots.size(); i++) {
@@ -3743,7 +3748,7 @@ bool draw() {
             std::memcpy(&lits[i * 4 + k], &v, 4);
         }
     }
-    if (!upload_uniform_cached(2, lits.data(), lits.size() * 4, ubo[2])) return skip(__LINE__);
+    if (!upload_uniform_cached(2, lits.data(), lits.size() * 4, ubo[2])) { dg_finish(false); return skip(__LINE__); }
     if (mv::enabled() && fp->hash == mv::kCameraVelocityFp && !colors.empty()) mv::set_camera(lits.data(), lits.size() / 4, colors[0]->offset, texture_regs(1).offset);
     struct FragmentState {
         float window[4];
@@ -3772,7 +3777,7 @@ bool draw() {
     fs.flags[2] = R(ALPHA_FUNC) & 7;
     static uint32_t fp_debug = std::getenv("GOWA_FP_DEBUG") ? std::atoi(std::getenv("GOWA_FP_DEBUG")) : 0;
     fs.flags[3] = fp_debug;
-    if (!upload_uniform_cached(3, &fs, sizeof fs, ubo[3])) return skip(__LINE__);
+    if (!upload_uniform_cached(3, &fs, sizeof fs, ubo[3])) { dg_finish(false); return skip(__LINE__); }
     for (uint32_t i = 0; i < 4; i++) {
         writes[nw] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, i, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &ubo[i], nullptr};
         nw++;
@@ -3825,7 +3830,7 @@ bool draw() {
             if (!base) constant = true;
         }
         if (constant) {
-            if (!ring_alloc(16, 16, a)) return skip(__LINE__);
+            if (!ring_alloc(16, 16, a)) { dg_finish(false); return skip(__LINE__); }
             /* An attribute with no array (or an unresolvable base) takes its value
              * from the immediate registers NV4097_SET_VERTEX_DATA4F_M, which the
              * title sets. Falling back to a literal (0,0,0,1) instead discards
@@ -3856,7 +3861,7 @@ bool draw() {
                 check_ea[i] = base;
             }
         }
-        if (!ring_alloc(uint64_t(vcount) * 16, 16, a)) return skip(__LINE__);
+        if (!ring_alloc(uint64_t(vcount) * 16, 16, a)) { dg_finish(false); return skip(__LINE__); }
         float* out = reinterpret_cast<float*>(a.ptr);
         if (imv_draw) {
             /* Value of attribute i for vertex v, straight out of the immediate
@@ -3876,7 +3881,7 @@ bool draw() {
             }
         } else {
             uint32_t last = stride == 0 ? 0 : freq > 1 ? ((div_ops >> i) & 1 ? freq - 1 : vmax / freq) : vmax;
-            if (!readable(base, uint64_t(last) * stride + attribute_bytes(type, size))) return skip(__LINE__);
+            if (!readable(base, uint64_t(last) * stride + attribute_bytes(type, size))) { dg_finish(false); return skip(__LINE__); }
             if (stride && freq <= 1) {
                 pending[npending++] = {type, size, stride, vm::ptr(base + vmin * stride), out};
             } else {
@@ -4023,26 +4028,14 @@ bool draw() {
     g_stats.phase[3] += ticks() - ph;
     ph = ticks();
     if (!fast_ib) {
-        if (!ring_alloc(indices.size() * 4, 16, ib)) return skip(__LINE__);
+        if (!ring_alloc(indices.size() * 4, 16, ib)) { dg_finish(false); return skip(__LINE__); }
         std::memcpy(ib.ptr, indices.data(), indices.size() * 4);
     }
     uint32_t* idx_out = reinterpret_cast<uint32_t*>(ib.ptr);
-    /* drawgroups : taille deja connue ; distance = w clip-space du 1er sommet
-     * indexe via les constantes VP 264 (meme lecture que le tri0 ci-dessous,
-     * mais sans division ni acces si vdata[0] manque : classe inconnue). */
-    dg_vcount = vcount;
-    if (vdata[0] && vstrides[0] == 16 && index_count >= 1) {
-        const float* m = &g_vp_constants[264 * 4];
-        bool mzero = true;
-        for (int i = 0; i < 16; i++)
-            if (m[i] != 0.0f) { mzero = false; break; }
-        const uint32_t vi0 = idx_out[0];
-        if (!mzero && vi0 != RESTART && vi0 >= vmin && vi0 <= vmax) {
-            const float* v = vdata[0] + size_t(vi0 - vmin) * 4;
-            const double wc = double(v[0]) * m[3] + double(v[1]) * m[7] + double(v[2]) * m[11] + double(v[3]) * m[15];
-            if (std::isfinite(wc) && wc > 0.0) dg_dbin = wc < 1.0 ? 0 : wc < 10.0 ? 1 : wc < 100.0 ? 2 : 3;
-        }
-    }
+    /* drawgroups-fix: la classe de taille est posee depuis vcount (plus haut) ;
+     * la dimension distance VP 264 est retiree (constantes nulles, w=0 sur la
+     * session 0152 -- cf. VARIANT-DRAWGROUPS-FIX). idx_out reste utilise plus
+     * bas (tri0, geom) ; rien d'autre ne lit dg_dbin. */
     static const char* geom_dir = std::getenv("GOWA_DUMP_GEOM");
     if (g_trace && geom_dir && vdata[0]) {
         char fn[512];
@@ -4080,7 +4073,7 @@ bool draw() {
      * draw (measured: 1201 of them on a Series X). */
     const bool need_pipe = vk().device != VK_NULL_HANDLE;
     VkPipeline pipe = need_pipe ? pipeline(k, vp->module, fp->module) : VK_NULL_HANDLE;
-    if (need_pipe && !pipe) return skip(__LINE__);
+    if (need_pipe && !pipe) { dg_finish(false); return skip(__LINE__); }
     { static const bool on = std::getenv("PS3BASE_PHASE_LOG") != nullptr; static std::atomic<uint32_t> n{0};
       if (on && (n.fetch_add(1) % 400) == 0) LOG_INFO("rsx", "phase post-pipeline"); }
 
@@ -4708,6 +4701,7 @@ bool draw() {
             if (no_shader.fetch_add(1) < 10)
                 LOG_WARN("wgpu", "no wgpu module for vp %016llx fp %016llx; draw not mirrored",
                          (unsigned long long)vp->hash, (unsigned long long)fp->hash);
+            dg_finish(false);
             return skip(__LINE__);
         }
         {
@@ -4791,7 +4785,7 @@ bool draw() {
     if (g_pass.depth) g_pass.depth->generation++;
     g_stats.draws++;
     g_stats.vertices += vcount;
-    dg_finish();
+    dg_finish(true);
     if (g_trace) {
         static const uint32_t dump_at = std::getenv("GOWA_TRACE_DUMP_DRAW") ? std::atoi(std::getenv("GOWA_TRACE_DUMP_DRAW")) : 0;
         static const uint32_t dump_target = std::getenv("GOWA_TRACE_DUMP_TARGET") ? static_cast<uint32_t>(std::strtoul(std::getenv("GOWA_TRACE_DUMP_TARGET"), nullptr, 16)) : ~0u;
