@@ -75,6 +75,13 @@ const bool g_rsv_fast = [] {
 namespace {
 
 std::atomic<uint64_t> g_fast_calls{0}, g_fast_hits{0}, g_fast_bytes{0};
+/* storefast2: how often a slow-path mark had to retry because the line was
+ * already marked (a lock-free writer in flight) or because the version moved
+ * between our load and our CAS. Relaxed load/store, like the counters above. */
+std::atomic<uint64_t> g_mark_cas_fail{0};
+inline void mark_cas_fail() {
+    g_mark_cas_fail.store(g_mark_cas_fail.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
 std::atomic<int64_t> g_fast_logged_us{0};
 
 inline void fast_count(std::atomic<uint64_t>& c, uint64_t add) {
@@ -89,9 +96,10 @@ void fast_report() {
     g_fast_logged_us.store(now, std::memory_order_relaxed);
     const uint64_t hits = g_fast_hits.load(std::memory_order_relaxed);
     const uint64_t calls = g_fast_calls.load(std::memory_order_relaxed);
-    LOG_INFO("rsvfast", "rsvfast: hits=%llu slow=%llu bytes=%llu",
+    LOG_INFO("rsvfast", "rsvfast: hits=%llu slow=%llu mark_cas_fail=%llu bytes=%llu",
              static_cast<unsigned long long>(hits),
              static_cast<unsigned long long>(calls - hits),
+             static_cast<unsigned long long>(g_mark_cas_fail.load(std::memory_order_relaxed)),
              static_cast<unsigned long long>(g_fast_bytes.load(std::memory_order_relaxed)));
 }
 
@@ -177,24 +185,46 @@ void lock_group(Group& g) {
 void unlock_group(Group& g) { g.lock.store(0, std::memory_order_release); }
 
 uint64_t mark_line(Entry& e) {
-    /* storefast: the fast path in store_range claims the 64 mark with a CAS and
-     * does not hold the group lock, so a caller that does hold it can find the
-     * line marked by a writer it is not serialised against. Wait for that writer
-     * to finish before marking: marking on top of it would clear the mark while
-     * it is still copying, and a reader that re-checks the version would then
-     * accept a line torn between the two writes; it would also publish a version
-     * derived from a value the fast writer is about to overwrite, running the
-     * counter backwards, which can make a stale rtime match again.
+    /* storefast2: the mark is claimed with a CAS, never test-then-store.
      *
-     * The fast writer never waits on a group lock, so this terminates. With
-     * GOWA_RSV_FAST=0 the mark can only belong to a group-lock holder, which
-     * cannot be running here, so the loop does not spin (one load, no pause). */
+     * storefast-1810 waited for the mark to clear and then did
+     * v = load; store(v + 64). Between the load and the store a fast writer
+     * could claim the mark itself (CAS v -> v + 64), copy, and publish v + 128;
+     * the slow writer's store then landed on top with v + 64, so the mark stayed
+     * armed with no writer left to clear it and every reader spun on &64 for
+     * ever -- the freeze reported as flips=1. The same window let the fast
+     * writer claim the mark under a slow writer that believed it owned the line,
+     * i.e. two owners inside the marked section, tearing it.
+     *
+     * One CAS from an unmarked version closes the window: the mark is taken
+     * exactly once or not at all, and nothing is ever stored over a mark we did
+     * not claim. A failed CAS leaves the observed value in v; we count it and
+     * retry on that value.
+     *
+     * With GOWA_RSV_FAST=0 there is no lock-free writer, so the mark can only
+     * belong to a group-lock holder, which cannot be running here: the
+     * historical test-then-store path is kept, unchanged. */
+    if (!g_rsv_fast) {
+        uint32_t spins = 0;
+        while (e.ver.load(std::memory_order_acquire) & 64) spin_wait(spins);
+        uint64_t v = e.ver.load(std::memory_order_relaxed);
+        e.ver.store(v + 64, std::memory_order_relaxed);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        return v;
+    }
     uint32_t spins = 0;
-    while (e.ver.load(std::memory_order_acquire) & 64) spin_wait(spins);
-    uint64_t v = e.ver.load(std::memory_order_relaxed);
-    e.ver.store(v + 64, std::memory_order_relaxed);
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-    return v;
+    uint64_t v = e.ver.load(std::memory_order_acquire);
+    for (;;) {
+        if (!(v & 64) &&
+            e.ver.compare_exchange_strong(v, v + 64, std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+            std::atomic_signal_fence(std::memory_order_seq_cst);
+            return v;
+        }
+        mark_cas_fail();
+        spin_wait(spins);
+        v = e.ver.load(std::memory_order_acquire);
+    }
 }
 
 uint64_t lock_line(Entry& e) {
