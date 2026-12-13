@@ -72,7 +72,21 @@ Méthode : **une mesure qui ne s'arme pas n'est pas un résultat ; vérifier la 
 | `ppuprof-1900/1901` | clos — mauvaise cible | sampler armé sur `main_thread` (thread d'init) au lieu de `MainThread` ; aucune ligne `samples=` ; `-1902` refuse `main_thread` |
 | `opt3-2100` / `opt3b-2200` | **second plan (médiane) — non validé** | `-O3` runtime + PPU, images identiques : p50 42,6 (base `lwmux-wake1`) → 39,1 ms ; 25,3 img/s ; p95 45,2, p99 54,0 ; ≤33,4 ms 3 % ; ≥50 ms 21/min, ≥60 ms 11/min — base ≥50 ms 48/min, ≥60 ms 11/min, pics ≥60 **strictement inchangés** |
 | `ppureg2-2400` | **second plan (médiane) — mesurée, pics inchangés** | run #266 `run-1797186373614386284-374516`, **0 trap**, monde rendu, `device_lost=0` ; n=4 597 ; **25,5 img/s** ; p50 **38,7 ms** (base 42,6, **≈3,9 ms**), p95 45,0, p99 54,6, ≤33,4 ms 3,7 % ; ≥50 ms 22,7/min (base 48), ≥60 ms **9,3/min (base 11, bruit)** ; max 107,5 ; forge 26,03 fps / 60 s |
+| `hostprio-3000` (#270) | **non interprétable** | audio-off + priorité dans le même build ; **37,5 ms ne peut pas être attribué à la priorité** ; trois points appariés ci-dessous (`AUDIOOFF-VS-HOSTPRIO`, `BUILD-CONFIG-DIFF`, `FIDELITY-NOTE`) |
 | `ppuprof-1902` | en file | profil corrigé ; attendu `samples= >10000`, `top=` non vide |
+
+### `hostprio-3000` (#270) — NON INTERPRÉTABLE : deux changements dans un build
+
+Le build contient la priorité hôte **et** l'audio-off (patch non commité) : un run, deux changements, donc aucune attribution possible. Points appariés (intervalles `wgpu: submit(frame): enter`, 180 s) :
+
+| build | contenu | p50 |
+|---|---|---|
+| `hostprio-3000` (#270) | audio-off **+** priorité hôte | **37,5 ms** |
+| `gta-523aa5cf79d6` (#271) | priorité hôte **seule** | **47,1 ms** |
+| priorité + `-O3` | priorité hôte + `-O3` | **40,5 ms** |
+| base vanilla contemporaine | rien | **en cours de mesure** |
+
+Lecture : l'audio coupé porte l'essentiel des 9,6 ms (37,5 contre 47,1) ; la priorité seule ne fait pas mieux que la base `lwmux-wake1` (42,4 ms). **Aucun gain de priorité n'est établi.**
 
 Aucun de ces runs n'ajoute de levier validé. `-O3` abaisse la médiane de ≈3,5 ms (8 %), images identiques, mais laisse les pics ≥60 ms à 11/min : il est conservé dans la base parce qu'il ne coûte rien, pas comme victoire. Piste mutex fermée par la mesure (0,18 % du run, même avec 1 361 attentes sur `MainThread`), réveil de l'élu sans effet, épinglage des threads et limiteur 30 fps écartés (dégradation / inerte), `storefast-1810` invalide par un gel. `storefast2-2045` corrige le gel mais **régresse la médiane (49,9 ms contre 42,6 / 39,1) et les pics (587 et 41/min contre 48/21 et 11/11)** : **rejeté**. Conséquence : **le travail par instruction hors mémoire ne gagne que sur la médiane (`-O3` ≈3,5 ms, `ppureg2` ≈3,9 ms) sans toucher aux pics ; le chemin mémoire est clos.** `stackos-2500` et `stack3-2700` embarquent ce chemin clos : condamnées par construction, à ne jamais soumettre. `ppureg2-2400` est **mesurée** (médiane seule, pics ≥60 ms 9,3 contre 11/min, `PPUREG2-RESULT`) ; `stackop-2600` (pile `-O3` + GPR) est **prête non soumise**, seul cumul image identique encore vivant, et son intérêt est justement de trancher l'additivité ; les mesures `ppuprof-1903` et `fncount-2130` restent prêtes, hors leviers.
 
