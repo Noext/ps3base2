@@ -4,13 +4,16 @@
 Usage :
   xbox-drawcost.py --arms DIR_A DIR_B [--json] [--bootstrap N] [--block L]
   xbox-drawcost.py SESSION [--exclude NOM ...] [--json] ...
+  xbox-drawcost.py --all [ROOT ...] [--json] ...   sessions archivées, tableau unique
 
 Critère primaire des leviers de draw : le **coût par draw**, pas le total
 bruité. Une scène plus légère ferait baisser `draw` sans aucun levier ;
 ce outil sépare les deux effets.
 
 Par image fenêtrée avec `draws > 0` :
-  us_per_draw = draw_ms * 1000 / draws     (GFRM1 `<d12f6I` : draw@2, draws@13)
+  ms_per_draw = draw_ms / draws            (critère primaire normalisé)
+  us_per_draw = ms_per_draw * 1000         (conservé pour compatibilité)
+  (GFRM1 `<d12f6I` : draw@2, draws@13)
 Fenêtre marche identique pour tous les bras : `ly-` +5,2 → +62,2 s
 (t_ly+at+5,0 .. t_ly+at+for) ; sans ly-, span observé, signalé.
 
@@ -30,6 +33,13 @@ Verdict (un seul) :
   `nombre de draws en baisse` — idem sur draws/image, coût non en baisse
   `scène différente`         — les deux baisses significatives ensemble
   sinon `non concluant` (raisons précisées : IC, seuil 2 %, données).
+
+Critère normalisé (champ `verdict_cout`, 3 voies, sur ms/draw) :
+  `coût par draw en baisse` — Δ ≤ −2 % et IC95 < 0 ; `coût par draw en hausse`
+  — Δ ≥ +2 % et IC95 > 0 ; sinon `coût par draw neutre` (`non concluant` sans
+  données). `n_required` : images/bras requis pour détecter ±5 %/±2 %
+  (α 5 % bilatéral, puissance 80 %, × DEFF blocs). `--all` : tableau unique
+  de toutes les sessions archivées découvertes sous les racines données.
 `--exclude NOM` (répétable) écarte une manche du pool (ex. B2 à
 draws/flip divergent) ; elle reste tracée, marquée EXCLUE, dans la preuve.
 
@@ -54,6 +64,10 @@ SIMPLE = ("A", "B")
 BLOCK = 10            # longueur de bloc bootstrap (φ≈10, LIVE-POWER)
 SEED = 20261213
 COST_MIN_PCT = 2.0    # |Δ| minimal (%) pour un verdict « en baisse »
+NREQ_PCTS = (5.0, 2.0)  # effets (%) visés par n_required (images/bras)
+Z975 = 1.959963984540054
+Z80 = 0.8416212335729143
+ZSUM = Z975 + Z80       # α 5 % bilatéral, puissance 80 % (xbox-aa-variance)
 
 LOG_CANDIDATES = ("ps3base.log", "nav.log", "ps3base-session.log")
 GFRM_MAGIC = b"GFRM1\x00\x00\x00"
@@ -64,7 +78,9 @@ REC_SIZE = 80
 RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
 RE_LY = re.compile(
     r"vpad file:\s*ly-\s*at\s+([0-9]+(?:\.[0-9]+)?)s\s*for\s+([0-9]+(?:\.[0-9]+)?)s")
-METRICS = ("us_per_draw", "draws_per_image", "draw_ms")
+METRICS = ("ms_per_draw", "us_per_draw", "draws_per_image", "draw_ms")
+DEFAULT_ALL_ROOTS = ("/root/Dev/ps3/xbox-proof/sessions",
+                     "/root/Dev/ps3/xbox-proof")
 
 
 def fmt(v, nd=3):
@@ -145,6 +161,71 @@ def bootstrap_delta_ci(a_vals, b_vals, n_iter, seed, block=BLOCK):
 
 def ci_excludes_zero_neg(ci):
     return ci is not None and ci[1] < 0
+
+
+def _sd(vals):
+    if len(vals) < 2:
+        return None
+    m = sum(vals) / len(vals)
+    return math.sqrt(sum((v - m) ** 2 for v in vals) / (len(vals) - 1))
+
+
+def n_required_images(a_vals, b_vals, pct, block=BLOCK, n_ai=None, n_bi=None):
+    """Images/bras requis pour détecter ±pct % (α 5 % bilat., puiss. 80 %).
+
+    n = Z²·(σA²+σB²)/Δ² avec Δ = pct % de moy(A). Corrélation par blocs
+    (L) : DEFF = 1+2·Σ_{k=1..L−1}(1−k/L)·ρ̂(k) (ρ̂ poolé, paires ≥30), n
+    effectif gonflé par DEFF. Retourne None si données insuffisantes.
+
+    `n_ai`/`n_bi` : n effectif déjà corrigé (mode poolé par manche) ;
+    `a_vals`/`b_vals` : σ et moyenne par bras. Sans eux, DEFF = ρ̂ des pools.
+    """
+    if not a_vals or not b_vals or len(a_vals) < 2 or len(b_vals) < 2:
+        return None
+    ma = sum(a_vals) / len(a_vals)
+    sa, sb = _sd(a_vals), _sd(b_vals)
+    if not ma or sa is None or sb is None:
+        return None
+    delta = abs(pct) / 100.0 * abs(ma)
+    if delta <= 0:
+        return None
+    if sa == 0 and sb == 0:
+        return 1
+    if n_ai is not None and n_bi is not None:
+        deff = 1.0
+    else:
+        deff = 1.0
+        try:
+            pairs = 0
+            num = den = 0.0
+            for vals in (a_vals, b_vals):
+                m = sum(vals) / len(vals)
+                v0 = sum((v - m) ** 2 for v in vals)
+                if v0 <= 0:
+                    continue
+                for k in range(1, max(1, min(int(block), len(vals) - 1))):
+                    w = 1.0 - k / float(block)
+                    num += w * sum((vals[i] - m) * (vals[i + k] - m)
+                                   for i in range(len(vals) - k))
+                    den += w * v0
+                    pairs += len(vals) - k
+            rho = num / den if den else 0.0
+            deff = max(1.0, 1.0 + 2.0 * rho) if pairs >= 30 else 1.0
+        except Exception:
+            deff = 1.0
+    n_eff = deff * (ZSUM ** 2) * (sa * sa + sb * sb) / (delta * delta)
+    return int(math.ceil(n_eff))
+
+
+def cost_verdict(delta_pct, ci):
+    """Verdict coût à 3 voies (ms/draw) : baisse / neutre / hausse."""
+    if delta_pct is None or ci is None:
+        return "non concluant"
+    if delta_pct <= -COST_MIN_PCT and ci[1] < 0:
+        return "coût par draw en baisse"
+    if delta_pct >= COST_MIN_PCT and ci[0] > 0:
+        return "coût par draw en hausse"
+    return "coût par draw neutre"
 
 
 # ------------------------------------------------------------------- sources
@@ -269,6 +350,7 @@ def analyze_leg(legdir):
         if r["draws"] <= 0:
             d["n_zero_draws"] += 1
             continue
+        d["values"]["ms_per_draw"].append(r["draw_ms"] / r["draws"])
         d["values"]["us_per_draw"].append(r["draw_ms"] * 1000.0 / r["draws"])
         d["values"]["draws_per_image"].append(float(r["draws"]))
         d["values"]["draw_ms"].append(r["draw_ms"])
@@ -313,6 +395,13 @@ def compare(pools, n_iter, block):
                      "ci95": bootstrap_delta_ci(pools["A"][m], pools["B"][m],
                                                 n_iter, SEED + mi * 17, block),
                      "mean_A": ma, "mean_B": mb}
+    # n requis (ms/draw, pools bruts) + verdict coût normalisé (3 voies).
+    nreq = {}
+    for pct in NREQ_PCTS:
+        nreq["n_%d" % int(pct)] = n_required_images(
+            pools["A"]["ms_per_draw"], pools["B"]["ms_per_draw"], pct, block)
+    verdict_cout = cost_verdict(deltas["ms_per_draw"]["delta_pct"],
+                                deltas["ms_per_draw"]["ci95"])
     # Décomposition exacte (moyennes par image, mêmes images utilisables).
     cA, cB = arms["A"]["us_per_draw"]["mean"], arms["B"]["us_per_draw"]["mean"]
     nA = arms["A"]["draws_per_image"]["mean"]
@@ -356,7 +445,7 @@ def compare(pools, n_iter, block):
                                % (lbl, fmt_pct(dd["delta_pct"]), COST_MIN_PCT))
             else:
                 raisons.append("%s IC95 inclut 0" % lbl)
-    return arms, deltas, decomp, verdict, raisons
+    return arms, deltas, decomp, verdict, raisons, nreq, verdict_cout
 
 
 def build_session(session, n_iter, block, exclude):
@@ -370,7 +459,8 @@ def build_session(session, n_iter, block, exclude):
         arm = "A" if n.startswith("A") else "B"
         for m in METRICS:
             pools[arm][m].extend(legs[n]["values"][m])
-    arms, deltas, decomp, verdict, raisons = compare(pools, n_iter, block)
+    arms, deltas, decomp, verdict, raisons, nreq, verdict_cout = compare(
+        pools, n_iter, block)
     issues = []
     for n in expected:
         if not legs[n]["present"]:
@@ -380,13 +470,15 @@ def build_session(session, n_iter, block, exclude):
     return {"mode": "session", "expected": expected, "expected_all": expected_all,
             "excluded": excluded, "legs": legs, "pools": pools, "arms": arms,
             "deltas": deltas, "decomposition": decomp, "verdict": verdict,
+            "verdict_cout": verdict_cout, "n_required": nreq,
             "verdict_reasons": raisons, "issues": issues}
 
 
 def build_arms(dir_a, dir_b, n_iter, block):
     la, lb = analyze_leg(dir_a), analyze_leg(dir_b)
     pools = {"A": la["values"], "B": lb["values"]}
-    arms, deltas, decomp, verdict, raisons = compare(pools, n_iter, block)
+    arms, deltas, decomp, verdict, raisons, nreq, verdict_cout = compare(
+        pools, n_iter, block)
     legs = {la["leg"]: la, lb["leg"]: lb}
     issues = []
     for leg in (la, lb):
@@ -398,14 +490,110 @@ def build_arms(dir_a, dir_b, n_iter, block):
             "expected_all": [la["leg"], lb["leg"]], "excluded": [],
             "legs": legs, "pools": pools, "arms": arms,
             "deltas": deltas, "decomposition": decomp, "verdict": verdict,
+            "verdict_cout": verdict_cout, "n_required": nreq,
             "verdict_reasons": raisons, "issues": issues,
             "arm_dirs": {"A": os.path.abspath(dir_a), "B": os.path.abspath(dir_b)}}
 
 
+def _is_session_dir(path):
+    try:
+        subs = {n for n in os.listdir(path)
+                if os.path.isdir(os.path.join(path, n))}
+    except Exception:
+        return False
+    return bool(subs & set(ABBA)) or ("A" in subs and "B" in subs)
+
+
+def discover_sessions(roots):
+    """Sessions archivées sous `roots` (profondeur ≤2), triées, dédupliquées.
+
+    Sautées : segments `fixtures` (jeux de test synthétiques, pas des archives).
+    """
+    found = set()
+    sig_seen = set()
+    for root in roots:
+        if not root or not os.path.isdir(root):
+            continue
+        cands = [os.path.abspath(root)]
+        try:
+            lvl1 = [os.path.join(root, e) for e in sorted(os.listdir(root))]
+        except Exception:
+            lvl1 = []
+        cands.extend(lvl1)
+        for d in lvl1:
+            try:
+                cands.extend(os.path.join(d, e) for e in sorted(os.listdir(d)))
+            except Exception:
+                pass
+        for path in cands:
+            if "fixtures" in path.split(os.sep):
+                continue
+            if _is_session_dir(path):
+                # Dédoublonnage : même signature de manches (md5 frames.bin)
+                # sous deux racines → une seule entrée (premier chemin trié).
+                sig = []
+                ok = True
+                hit = False
+                for leg in list(ABBA) + list(SIMPLE):
+                    fp = os.path.join(path, leg, "frames.bin")
+                    if os.path.isfile(fp):
+                        hit = True
+                        try:
+                            st = os.stat(fp)
+                            sig.append("%s:%d:%d" % (leg, st.st_size,
+                                                     int(st.st_mtime)))
+                        except Exception:
+                            ok = False
+                key = tuple(sig) if (ok and hit) else None
+                ap = os.path.abspath(path)
+                if key is not None:
+                    if key in sig_seen:
+                        continue
+                    sig_seen.add(key)
+                found.add(ap)
+    return sorted(found)
+
+
+def build_all(roots, n_iter, block):
+    """Tableau unique : une ligne par session archivée (aucun pool inter-session)."""
+    rows = []
+    for path in discover_sessions(roots):
+        name = os.path.basename(path) or path
+        try:
+            res = build_session(path, n_iter, block, ())
+        except Exception as exc:
+            rows.append({"session": name, "path": path, "issues": [str(exc)],
+                         "verdict_cout": "non concluant", "verdict": "non concluant"})
+            continue
+        dc = res["decomposition"]
+        dm = res["deltas"]["ms_per_draw"]
+        rows.append({
+            "session": name, "path": path,
+            "n_A": res["arms"]["A"]["ms_per_draw"]["n"],
+            "n_B": res["arms"]["B"]["ms_per_draw"]["n"],
+            "ms_per_draw_A": res["arms"]["A"]["ms_per_draw"]["mean"],
+            "ms_per_draw_B": res["arms"]["B"]["ms_per_draw"]["mean"],
+            "ms_per_draw_A_p50": res["arms"]["A"]["ms_per_draw"]["p50"],
+            "ms_per_draw_B_p50": res["arms"]["B"]["ms_per_draw"]["p50"],
+            "ms_per_draw_A_p95": res["arms"]["A"]["ms_per_draw"]["p95"],
+            "ms_per_draw_B_p95": res["arms"]["B"]["ms_per_draw"]["p95"],
+            "delta_ms": dm["delta"], "delta_pct": dm["delta_pct"],
+            "ci95_ms": dm["ci95"],
+            "effet_cout_ms": dc["effet_cout_ms"],
+            "effet_nombre_ms": dc["effet_nombre_ms"],
+            "residu_ms": dc["residu_ms"], "delta_draw_ms": dc["delta_draw_ms"],
+            "n_5": (res.get("n_required") or {}).get("n_5"),
+            "n_2": (res.get("n_required") or {}).get("n_2"),
+            "verdict_cout": res.get("verdict_cout", NA),
+            "verdict": res["verdict"], "issues": res["issues"]})
+    return {"mode": "all", "roots": [os.path.abspath(r) for r in roots],
+            "sessions": rows}
+
+
 # -------------------------------------------------------------------- rendu
 
-UNITS = {"us_per_draw": "µs/draw", "draws_per_image": "draws/image",
-         "draw_ms": "ms/image"}
+UNITS = {"ms_per_draw": "ms/draw", "us_per_draw": "µs/draw",
+         "draws_per_image": "draws/image", "draw_ms": "ms/image"}
 
 
 def fmt_ci(ci):
@@ -427,7 +615,7 @@ def build_text(res, n_iter, block):
                else "Δ = %s − %s" % (res["arm_dirs"]["B"], res["arm_dirs"]["A"]))
     if res.get("excluded"):
         cmp_txt += " (hors pool : %s)" % ", ".join(res["excluded"])
-    out.append("coût par draw (µs/draw) — %s ; bootstrap blocs L=%d, %d itérations, graine fixe"
+    out.append("coût par draw (ms/draw, µs/draw) — %s ; bootstrap blocs L=%d, %d itérations, graine fixe"
                % (cmp_txt, block, n_iter))
     out.append("fenêtre ly- +5,2..+62,2 s identique tous bras (repli span signalé).")
     for n in res["expected_all"]:
@@ -460,6 +648,10 @@ def build_text(res, n_iter, block):
                   fmt_signed(dc["residu_ms"]), fmt_signed(dc["delta_draw_ms"])))
     out.append("  (prédit c·n/1000 : A %s ms, B %s ms ; écart au résidu ci-dessus)"
                % (fmt(dc["pred_A_ms"]), fmt(dc["pred_B_ms"])))
+    nr = res.get("n_required") or {}
+    out.append("n requis ms/draw (images/bras, alpha 5 pct, puiss. 80 pct) : "
+               "+-5 pct=%s +-2 pct=%s" % (nr.get("n_5") or NA, nr.get("n_2") or NA))
+    out.append("verdict coût (ms/draw) : %s" % res.get("verdict_cout", NA))
     v = res["verdict"]
     if v == "non concluant":
         out.append("verdict : non concluant — " + "; ".join(res["verdict_reasons"] or ["n/a"]))
@@ -467,6 +659,26 @@ def build_text(res, n_iter, block):
         out.append("verdict : %s" % v)
     if res["issues"]:
         out.append("problèmes : " + "; ".join(res["issues"]))
+    return "\n".join(out)
+
+
+def build_all_text(res, n_iter, block):
+    out = ["ms/draw par session archivée — Δ = B−A ; bootstrap blocs L=%d, "
+           "%d itérations ; n requis alpha 5 pct/puissance 80 pct."
+           % (block, n_iter),
+           "| session | n A/B | ms/draw A | ms/draw B | Δ % | IC95 Δ (ms/draw) | "
+           "effet coût (ms) | effet nombre (ms) | n requis ±5 % | ±2 % | verdict coût |",
+           "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|"]
+    for r in res["sessions"]:
+        na = r.get("n_A") if r.get("n_A") is not None else NA
+        nb = r.get("n_B") if r.get("n_B") is not None else NA
+        out.append("| %s | %s/%s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"
+                   % (r["session"], na, nb, fmt(r.get("ms_per_draw_A"), 5),
+                      fmt(r.get("ms_per_draw_B"), 5), fmt_pct(r.get("delta_pct")),
+                      fmt_ci(r.get("ci95_ms")), fmt_signed(r.get("effet_cout_ms")),
+                      fmt_signed(r.get("effet_nombre_ms")),
+                      r.get("n_5") or NA, r.get("n_2") or NA,
+                      r.get("verdict_cout", NA)))
     return "\n".join(out)
 
 
@@ -480,19 +692,43 @@ def main(argv=None):
                     help="comparer deux manches choisies : Δ = DIR_B − DIR_A")
     ap.add_argument("--exclude", action="append", default=[], metavar="NOM",
                     help="écarter une manche du pool (répétable, ex. --exclude B2)")
+    ap.add_argument("--all", nargs="*", metavar="ROOT", default=None,
+                    help="sessions archivées sous ROOT… (défaut : xbox-proof) ; "
+                         "tableau unique, un verdict coût par session")
     ap.add_argument("--json", action="store_true", help="sortie JSON au lieu du texte")
     ap.add_argument("--bootstrap", type=int, default=2000,
                     help="itérations bootstrap (défaut 2000)")
     ap.add_argument("--block", type=int, default=BLOCK,
                     help="longueur de bloc bootstrap (défaut 10)")
     args = ap.parse_args(argv)
+    if args.all is not None:
+        if args.session is not None or args.arms:
+            ap.error("--all est exclusif de SESSION et --arms")
+        if args.exclude:
+            ap.error("--exclude est sans objet avec --all")
+        roots = list(args.all) or list(DEFAULT_ALL_ROOTS)
+        try:
+            res_all = build_all(roots, max(0, args.bootstrap), max(1, args.block))
+        except Exception as exc:  # jamais de traceback
+            res_all = {"mode": "all", "roots": roots, "sessions": [],
+                       "error": str(exc)}
+        if args.json:
+            print(json.dumps(dict(res_all, bootstrap={"iterations": max(0, args.bootstrap),
+                                                       "block": max(1, args.block),
+                                                       "seed": SEED}),
+                             indent=2, ensure_ascii=False))
+        else:
+            print(build_all_text(res_all, max(0, args.bootstrap), max(1, args.block)))
+            if res_all.get("error"):
+                print("problèmes : %s" % res_all["error"])
+        return 0
     if args.arms:
         if args.session is not None:
             ap.error("SESSION et --arms sont exclusifs")
         if args.exclude:
             ap.error("--exclude est sans objet avec --arms")
     elif not args.session:
-        ap.error("il faut SESSION ou --arms DIR_A DIR_B")
+        ap.error("il faut SESSION, --arms DIR_A DIR_B ou --all [ROOT…]")
     n_iter = max(0, args.bootstrap)
     block = max(1, args.block)
     try:
@@ -523,7 +759,8 @@ def main(argv=None):
                    "threshold_pct": COST_MIN_PCT,
                    "legs": legs_json, "arms": res["arms"], "deltas": res["deltas"],
                    "decomposition": res["decomposition"],
-                   "verdict": res["verdict"],
+                   "verdict": res["verdict"], "verdict_cout": res.get("verdict_cout"),
+                   "n_required": res.get("n_required"),
                    "verdict_reasons": res["verdict_reasons"],
                    "issues": res["issues"],
                    "text": build_text(res, n_iter, block)}
