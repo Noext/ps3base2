@@ -18,19 +18,20 @@ les deux chiffres `% ≥3 vb` et `% ≥4 vb` (fenêtre et n), jamais le fps.
 1. `gridanchor-hist-0025` **écarté** (session 02:24–02:31,
    `rejete`/`neutre`, outil INVALIDE : grille déjà précise <1 ms,
    resyncs pendant les stalls ; `GRIDANCHOR-RESULT.md`).
-2. `nopace-hist` : **test de famille** — succès ⇒ `timeres`/
-   `fifospin` inutiles (plus de grille ; reste le verdict
-   captures/tearing) ; échec net ⇒ les trois tests de précision
-   d'attente sont disculpés sans être courus. Seul cas où ils
-   restent utiles : `nopace` prouvé mais inadoptable.
-3. `timeres-hist` (chemin gouvernant fps-unlock). `fifospin-hist`
-   **écarté** : inopérant par construction — la branche fps-unlock
-   (`sleep_until_ns(next_flip)`) sort avant le bloc spin `pending_flip` ;
-   71 fenêtres `spins=0 sleeps=0` en session 0214 (`FIFOSPIN-NOOP.md`).
-   Recâblage dans la branche fps-unlock seulement si `nopace` échoue.
-4. `fifoprio` : paquet absent, sonde hist à porter ; cousin de
-   `fifospin`. Puis `presentmode-hist-0157` (swapchain) et
-   `fifoprobe` (déscheduling du thread) si les précédents échouent.
+2. `nopace-hist-0124` **rejeté** (session 03:02–03:08,
+   `NOPACE-RESULT.md`) : `waits=0` confirmé, ≥3 vb 24,2 %→61,3 %
+   (Δ +37,1 pts [33,6 ; 40,4], z=19,7), ≥4 vb 1,7 %→2,5 %. La grille
+   n'est pas la cause — elle aligne sur 2 vb, la supprimer dégrade.
+   La famille attente-precision est disculpée : grille déjà précise
+   (`gridanchor` <1 ms) + `nopace` pire ⇒ `timeres`/`fifospin` sans
+   objet, ne pas les courir. Priorité au corps du `draw`/`record`.
+3. `timeres-hist`/`fifospin-hist` : **sans objet** (`nopace` rejeté
+   disculpe la famille précision ; `fifospin` en outre inopérant par
+   construction, `FIFOSPIN-NOOP.md`). Ne pas courir.
+4. Reste possible côté attente, non testé : `fifoprio` (réveil du
+   thread FIFO ; paquet absent, sonde hist à porter) et
+   `presentmode-hist-0157` (swapchain). Puis `fifoprobe`
+   (déscheduling du thread) si les précédents échouent.
 
 ## Instrumentation obligatoire
 

@@ -8,19 +8,19 @@
 images ≥50 ms appariées, somme vérifiée
 ├─ wait_ms dominant → tick manqué (image prête, pas du travail) — ordre des discriminateurs
 │  ├─ 1. nopace-2342 (attente de grille supprimée) — BA ≤480 s — ⚠ captures obligatoires
-│  │    prouve : ≥4 vb disparaissent ⇒ la grille 59,94 Hz est la cause (tick visé raté)
-│  │    risque : présentation hors grille → à-coups/tearing, à juger sur captures+log nopace:
-│  │    disculpé si ≥4 vb persistent alors que waits=0 (la grille n'est pas le tick raté)
+│  │    REJETÉ (session 03:02–03:08, NOPACE-RESULT.md) : waits=0, ≥3 vb 24,2 %→61,3 %
+│  │    (Δ +37,1 pts [33,6 ; 40,4]), ≥4 vb 1,7 %→2,5 % ⇒ la grille n'est pas la cause,
+│  │    elle aligne sur 2 vb ; la famille précision d'attente est disculpée
 │  ├─ 2. fifoprio (réveil du thread FIFO) — session mécanisme, BA ≤480 s — ⛔ paquet absent
 │  │    accuse : idle_sleeps élevé sur les ≥50 ms, wait corrélé
 │  │    succès : idle_sleeps↓ et wait_ms↓ · disculpé si idle_sleeps≈0/inchangé
 │  ├─ 3. presentmode-0012 (swapchain, captures t0/t30/t60 obligatoires) — BA ≤480 s
 │  │    accuse : present_wait_us≈wait_ms ⇒ la swapchain fait rater le tick
 │  │    succès : present_wait_us↓, wait_ms↓ · disculpé si present_wait_us≈0/got≠requested expliqué
-│  │    (fifospin-2304 en réserve : spin borné, préflight rejoué ; disculpé si sleeps→0 sans wait↓)
+│  │    (fifospin-2304 écarté : inopérant par construction ; sans objet vu le rejet nopace)
 │  └─ 4. gridanchor-0011 / timeres-2345 (précision/dérive du réveil) — BA ≤480 s
-│       accuse : err_us p95/max≈wait_ms (gridanchor) / wake_err_us p95/max grand (timeres)
-│       succès : err_us↓ ou wake_err_us↓ et wait_ms↓ · disculpé si déjà petit/inchangé
+│       DISCULPÉE : grille déjà précise <1 ms et nopace (grille supprimée) dégrade
+│       ⇒ ne pas courir ; priorité au corps du draw/record
 ├─ submit_ms dominant
 │  ├─ submitbatch2-2126 (soumission groupée, P2 pixel avant verdict) — BA ≤480 s
 │  │    accuse : submits/trame élevé, submit_span grand
@@ -62,4 +62,4 @@ Succès **mécanisme** = le compteur de la feuille bouge sur les images ≥50 ms
 
 **Aucun poste dominant.** Ne forcer aucune branche : la cause est hors des compteurs actuels. Ajouter la sonde supplémentaire ci-dessus, revérifier la jointure, puis seulement rouvrir l'arbre.
 
-**Reste inexpliqué.** Les stalls à ≥4 vb en marche (318/1 187 = 26,8 % de la fenêtre `ly-` ; 359/4 173 = 8,6 % sur B entier, individuels 14,9–141,4 ms) et l'absence de cause événementielle : ni `SLOWCREATE`, ni `shader dumped`, ni uploads, ni `fs: open` ne prédisent le tick raté. Tant qu'elle n'est pas nommée, ne pas conclure la branche `wait` sur un seul discriminateur.
+**Reste inexpliqué.** Les stalls à ≥4 vb en marche (318/1 187 = 26,8 % de la fenêtre `ly-` ; 359/4 173 = 8,6 % sur B entier, individuels 14,9–141,4 ms) et l'absence de cause événementielle : ni `SLOWCREATE`, ni `shader dumped`, ni uploads, ni `fs: open` ne prédisent le tick raté. La famille attente est en grande partie disculpée (`nopace` rejeté, grille précise <1 ms) : ne restent côté attente, non testés, que `presentmode` (swapchain) et `fifoprio` (réveil). Priorité au corps du `draw`/`record`.
