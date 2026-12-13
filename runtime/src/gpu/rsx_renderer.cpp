@@ -3348,6 +3348,16 @@ namespace {
 struct FrustumCull {
     uint64_t tested = 0, skipped = 0, skipped_state = 0, vp_nonaffine = 0, us = 0;
     uint64_t planes[6] = {};
+    /* why[i] : compteurs par garde rejetante de fcull_state_ok (code 0..kFCullGuards-1),
+     * repli "pourquoi un draw n'est pas cule". */
+    uint64_t why[10] = {};
+    /* vpwhy[i] : sous-cas de vp_nonaffine (0=slot range, 1=slot sans donnees, 2=stride != 16). */
+    uint64_t vpwhy[3] = {};
+};
+enum {
+    FCULL_OK = 0, FCULL_WHY_ZPASS, FCULL_WHY_QUERIES, FCULL_WHY_ZCULL, FCULL_WHY_CLIP,
+    FCULL_WHY_BOUNDS, FCULL_WHY_TARGET, FCULL_WHY_MASK, FCULL_WHY_VIEWPORT,
+    FCULL_WHY_MV, FCULL_WHY_TOPO, kFCullGuards
 };
 FrustumCull g_fcull;
 bool fcull_enabled() {
@@ -3357,26 +3367,41 @@ bool fcull_enabled() {
     }();
     return on;
 }
-bool fcull_state_ok(const std::vector<Surface*>& colors) {
-    if (R(0x17CC)) return false;                 /* SET_ZPASS_PIXEL_COUNT_ENABLE */
-    if (!g_counter_queries.empty()) return false; /* report/query en attente */
-    if (R(0x1804) || R(0x1D84)) return false;     /* zcull stats/en */
-    if (R(0x1478)) return false;                  /* user clip planes */
-    if (R(DEPTH_BOUNDS_ENABLE)) return false;     /* depth clamp */
-    if (colors.size() != 1 || !colors[0] || !colors[0]->main) return false;
-    if (color_write_mask(0) != 0xFu) return false;
-    return true;
+uint32_t fcull_state_ok(const std::vector<Surface*>& colors) {
+    if (R(0x17CC)) return FCULL_WHY_ZPASS;                 /* SET_ZPASS_PIXEL_COUNT_ENABLE */
+    if (!g_counter_queries.empty()) return FCULL_WHY_QUERIES; /* report/query en attente */
+    if (R(0x1804) || R(0x1D84)) return FCULL_WHY_ZCULL;     /* zcull stats/en */
+    if (R(0x1478)) return FCULL_WHY_CLIP;                  /* user clip planes */
+    if (R(DEPTH_BOUNDS_ENABLE)) return FCULL_WHY_BOUNDS;     /* depth clamp */
+    if (colors.size() != 1 || !colors[0] || !colors[0]->main) return FCULL_WHY_TARGET;
+    if (color_write_mask(0) != 0xFu) return FCULL_WHY_MASK;
+    {
+        const float sx=RF(0x0A30),sy=RF(0x0A34),sz=RF(0x0A38);
+        const float ox=RF(0x0A20),oy=RF(0x0A24),oz=RF(0x0A28);
+        const float W=float(clip_w()),H=float(clip_h());
+        if(!(sx>0&&sy>0&&sz>0&&ox-sx<=0&&sx+ox>=W&&oy-sy<=0&&sy+oy>=H
+             &&oz-sz<=0&&sz+oz>=1)) return FCULL_WHY_VIEWPORT;
+    }
+    if (mv::enabled()) return FCULL_WHY_MV;
+    return FCULL_OK;
 }
 void fcull_dump_and_reset() {
     const uint64_t denom = g_fcull.tested ? g_fcull.tested : 1;
     LOG_INFO("frustumcull",
-             "frustumcull: tested=%llu skipped=%llu skipped_state=%llu vp_nonaffine=%llu us=%llu planes=x+:%llu x-:%llu y+:%llu y-:%llu z+:%llu z-:%llu",
+             "frustumcull: tested=%llu skipped=%llu skipped_state=%llu vp_nonaffine=%llu us=%llu planes=x+:%llu x-:%llu y+:%llu y-:%llu z+:%llu z-:%llu why=zpass:%llu queries:%llu zcull:%llu clip:%llu bounds:%llu target:%llu mask:%llu viewport:%llu mv:%llu topo:%llu vpwhy=range:%llu nodata:%llu stride:%llu",
              (unsigned long long)g_fcull.tested, (unsigned long long)g_fcull.skipped,
              (unsigned long long)g_fcull.skipped_state, (unsigned long long)g_fcull.vp_nonaffine,
              (unsigned long long)g_fcull.us,
              (unsigned long long)g_fcull.planes[0], (unsigned long long)g_fcull.planes[1],
              (unsigned long long)g_fcull.planes[2], (unsigned long long)g_fcull.planes[3],
-             (unsigned long long)g_fcull.planes[4], (unsigned long long)g_fcull.planes[5]);
+             (unsigned long long)g_fcull.planes[4], (unsigned long long)g_fcull.planes[5],
+             (unsigned long long)g_fcull.why[FCULL_WHY_ZPASS], (unsigned long long)g_fcull.why[FCULL_WHY_QUERIES],
+             (unsigned long long)g_fcull.why[FCULL_WHY_ZCULL], (unsigned long long)g_fcull.why[FCULL_WHY_CLIP],
+             (unsigned long long)g_fcull.why[FCULL_WHY_BOUNDS], (unsigned long long)g_fcull.why[FCULL_WHY_TARGET],
+             (unsigned long long)g_fcull.why[FCULL_WHY_MASK], (unsigned long long)g_fcull.why[FCULL_WHY_VIEWPORT],
+             (unsigned long long)g_fcull.why[FCULL_WHY_MV], (unsigned long long)g_fcull.why[FCULL_WHY_TOPO],
+             (unsigned long long)g_fcull.vpwhy[0], (unsigned long long)g_fcull.vpwhy[1],
+             (unsigned long long)g_fcull.vpwhy[2]);
     (void)denom;
     g_fcull = FrustumCull{};
 }
@@ -3926,11 +3951,22 @@ bool draw() {
      * le log tri0 plus bas). VP non affine connu ou etat bloque : jamais de
      * cull (vp_nonaffine / skipped_state). */
     if (fcull_enabled()) {
-        if (!fcull_state_ok(colors)) {
+        const uint32_t fwhy = fcull_state_ok(colors);
+        if (fwhy != FCULL_OK) {
             g_fcull.skipped_state++;
-        } else if (vp->pos_slot < 0 || vp->pos_slot > 15 || !vdata[vp->pos_slot] ||
-                   vstrides[vp->pos_slot] != 16) {
+            g_fcull.why[fwhy]++;
+        } else if (topology_class(topo) != 2) {
+            g_fcull.skipped_state++;
+            g_fcull.why[FCULL_WHY_TOPO]++;
+        } else if (vp->pos_slot < 0 || vp->pos_slot > 15) {
             g_fcull.vp_nonaffine++;
+            g_fcull.vpwhy[0]++;
+        } else if (!vdata[vp->pos_slot]) {
+            g_fcull.vp_nonaffine++;
+            g_fcull.vpwhy[1]++;
+        } else if (vstrides[vp->pos_slot] != 16) {
+            g_fcull.vp_nonaffine++;
+            g_fcull.vpwhy[2]++;
         } else {
             const uint64_t fc_t0 = ticks();
             const float* pos = vdata[vp->pos_slot];
