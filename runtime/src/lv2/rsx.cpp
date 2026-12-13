@@ -357,10 +357,11 @@ uint64_t g_sema_ticks = 0, g_sema_waits = 0;
  * temps passe à l'intérieur d'un paquet groupé. Cette sonde horodate chaque
  * argument exécuté et publie le top 20 toutes les 5 s.
  *
- * Défaut OFF : sans la variable, rien n'est horodaté et le chemin d'exécution
- * reste celui de 76ae9448 (une comparaison de pointeur par argument, aucun
- * appel d'horloge). ON : une horloge TSC autour de chaque argument -- coût
- * accepté, c'est une sonde de mesure, pas une variante de perf. */
+ * Actif PAR DEFAUT : forge n'injecte aucune variable d'environnement, donc un
+ * opt-in ne s'executerait jamais en run reel. Une ligne toutes les 5 s est le
+ * prix accepte. PS3BASE_METHODPROF=0 coupe la sonde : aucune horloge, chemin
+ * d'execution de 76ae9448 exact. Sinon une horloge TSC autour de chaque
+ * argument -- cout accepte, c'est une sonde de mesure, pas une variante de perf. */
 struct MethodProf {
     double ns_per_cycle = 0.0;
     uint64_t ns[0x4000] = {};   /* temps cumulé par (reg >> 2) */
@@ -562,11 +563,14 @@ void fifo_thread() {
     uint64_t window_tsc = __rdtsc(), exec_tsc = 0, methods = 0;
     uint64_t store_last = 0;
     uint64_t kind_tsc[5] = {}, kind_n[5] = {};
-    /* PS3BASE_METHODPROF (défaut OFF) : sonde de coût par méthode. OFF = aucun
+    /* PS3BASE_METHODPROF (actif par défaut) : sonde de coût par méthode. =0 = aucun
      * horodatage ajouté, chemin d'exécution de 76ae9448 exact. */
     static const bool methodprof = [] {
+        /* ACTIF PAR DEFAUT : forge n'injecte aucune variable d'environnement,
+         * donc un opt-in ne s'executerait jamais en run reel. PS3BASE_METHODPROF=0
+         * coupe la sonde (aucune horloge, chemin de 76ae9448 exact). */
         const char* e = std::getenv("PS3BASE_METHODPROF");
-        return e && *e && std::string(e) != "0";
+        return !(e && *e && std::string(e) == "0");
     }();
     MethodProf& mprof = *[] {
         /* 512 Ko : sur le tas, pas sur la pile du thread FIFO (1 Mo sous
