@@ -1849,3 +1849,15 @@ invalidé (`finish_pos()` : `has_flow_` => `pos_bad_`), gardes motion-vectors
 granulaire `why[11]` + `vpwhy[3]` journalisés. OFF strict historique.
 Fiche : `docs/perf/VARIANT-FRUSTUMCULL-GUARDS.md`. Interdiction de lancer
 l'ancienne `-0555` (viewport jamais lu, VP à flot accepté).
+
+## Spikestack5 (branche `perf/spikestack5` depuis `perf/spikestack4`, aucun run)
+
+Pile pipecache-disk + mirror-lite + frustumcull **gardé** : cherry-pick
+`1f0ebfc3` (gardes viewport/flot/MV/topo, `why[11]`+`vpwhy[3]` journalisés)
+sur `perf/spikestack4` — zéro conflit —, sentinelle `frustumcull_on` conservée,
+ligne `stack4:` renommée `stack5:`, kill-switches inchangés
+(`PS3BASE_PIPE_CACHE_DISK=0`, `PS3BASE_MIRROR_LITE=0`, `PS3BASE_FRUSTUMCULL=0` +
+sentinelle retirée = `76ae9448` exact). Artefact `spikestack5-0750.dll`
+(md5 `c55e3e94…`, relu flux NAS = bac ; preflight OK 12 DLL `KERNEL32=77` ;
+ARMABLE). Fiche : `docs/perf/VARIANT-SPIKESTACK5.md`. Ne pas lancer avant la
+manche ON `frustumcull-guards` (`skipped/tested ≥ 10 %`).
