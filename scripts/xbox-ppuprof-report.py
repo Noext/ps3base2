@@ -317,6 +317,13 @@ def aggregate(windows, stats, symbols, top_n, pair_n):
     top.sort(key=lambda e: (-e["share"], e["addr"]))
     listed = sum(e["share"] for e in top)
 
+    # Cumul sur le temps listé : la dernière ligne vaut 100 % du top, pas du
+    # run (le top= de la DLL est tronqué à 30 entrées par fenêtre).
+    run = 0.0
+    for entry in top:
+        run += entry["share"]
+        entry["cumul"] = (100.0 * run / listed) if listed > 0 else None
+
     classes = {cls: 0.0 for cls in CLASS_ORDER}
     for entry in top:
         classes[entry["class"]] += entry["share"]
@@ -448,14 +455,16 @@ def render_text(res):
         L.append("inv_pure/syscall : %s (aucune fenêtre ne les porte)" % NA)
     L.append("")
 
-    L.append("top %d fonctions (part moyenne du temps listé) :"
+    L.append("top %d fonctions (part moyenne du temps listé, cumul sur le top) :"
              % len(res["top"]))
-    L.append("  %-11s %7s  %-16s %s" % ("adresse", "part %", "classe", "nom"))
+    L.append("  %-11s %7s %7s  %-10s %s"
+             % ("adresse", "part %", "cumul %", "module", "nom"))
     for entry in res["top"]:
-        L.append("  %-11s %7s  %-16s %s"
+        L.append("  %-11s %7s %7s  %-10s %s"
                  % (entry["addr"], fmt(entry["share"]),
-                    entry["class_label"],
-                    entry["name"] or entry.get("module") or "—"))
+                    fmt(entry.get("cumul")),
+                    entry.get("module") or "—",
+                    entry["name"] or entry["class_label"]))
     L.append("  listé %s %% ; hors top (tronqué par fenêtre) %s %%"
              % (fmt(res["listed"]), fmt(res["hors_top"])))
     L.append("")
@@ -485,6 +494,100 @@ def render_text(res):
     return "\n".join(L)
 
 
+def selftest():
+    """30 échantillons synthétiques → top 30 nommé, parts et cumul cohérents.
+
+    La ligne imite la sortie réelle du journal : `logging::write` préfixe
+    `ppuprof: ` devant le corps, qui commence lui-même par `ppuprof: samples=`,
+    d'où le préfixe doublé. Aucun fichier de run, aucune console.
+    """
+    import tempfile
+
+    addrs = [0x00010200 + 0x40 * i for i in range(28)]
+    addrs.append(0x300054EC)   # liblv2
+    addrs.append(0x32F10000)   # driver Sony
+    shares = [71.0] + [1.0] * 29   # somme = 100.0
+    entries = ",".join("0x%08x:%.1f" % (a, s) for a, s in zip(addrs, shares))
+    body = ("ppuprof: samples=60000 inv_pure=98.0 syscall=2.0 top=" + entries)
+    real_line = "I  123.456789 [ 1234] ppuprof: " + body
+
+    errors = []
+
+    def check(cond, msg):
+        if not cond:
+            errors.append(msg)
+
+    # 1. La ligne réelle du journal (préfixe doublé) doit se lire.
+    win = parse_line(real_line)
+    check(win is not None, "parse_line ne reconnaît pas la ligne du journal")
+    check(win and win["samples"] == 60000, "samples mal lu")
+    check(win and len(win["top"]) == 30, "top: %d entrées lues au lieu de 30"
+          % (len(win["top"]) if win else -1))
+
+    # 2. Cumul / tri / somme sur une fenêtre.
+    with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False,
+                                     encoding="utf-8") as fh:
+        fh.write(real_line + "\n")
+        logpath = fh.name
+    try:
+        windows, stats = read_windows([logpath])
+    finally:
+        import os
+        os.unlink(logpath)
+    check(stats["ppu"] == 1, "ligne ppuprof non comptée")
+
+    res = aggregate(windows, stats, {}, 30, 10)
+    top = res["top"]
+    check(len(top) == 30, "top rendu: %d lignes au lieu de 30" % len(top))
+    check(abs(res["listed"] - 100.0) < 0.5,
+          "somme des parts %.2f != 100" % res["listed"])
+    prev = None
+    for i, e in enumerate(top):
+        if prev is not None:
+            check(e["share"] <= prev + 1e-9, "tri non décroissant à la ligne %d" % i)
+            check(e["cumul"] >= prev_cumul - 1e-9,
+                  "cumul non monotone à la ligne %d" % i)
+        prev, prev_cumul = e["share"], e["cumul"]
+    check(abs(top[-1]["cumul"] - 100.0) < 0.01,
+          "cumul final %.2f != 100" % top[-1]["cumul"])
+    check(abs(top[0]["cumul"] - top[0]["share"]) < 1e-9,
+          "cumul de la 1re ligne != sa part")
+
+    # 3. Classification des adresses.
+    check(classify(0x00010200) == "jeu", "0x00010200 non classé jeu")
+    check(classify(0x300054EC) == "liblv2", "0x300054ec non classé liblv2")
+    check(classify(0x32F10000) == "drivers", "0x32f10000 non classé drivers")
+
+    # 4. Les plages modules (FN-MAP) renseignent la colonne module.
+    with tempfile.NamedTemporaryFile("w", suffix=".map", delete=False,
+                                     encoding="utf-8") as fh:
+        fh.write("gta 0x00010200 0x006fdb5c\nliblv2 0x30000000 0x30013b68\n")
+        mappath = fh.name
+    try:
+        load_module_map(mappath)
+    finally:
+        import os
+        os.unlink(mappath)
+    check(module_of(0x00010200) == "gta", "module gta non résolu")
+    res2 = aggregate(windows, stats, {}, 30, 10)
+    named = [e for e in res2["top"] if e.get("module")]
+    check(len(named) >= 1, "aucune ligne du top ne porte de module")
+
+    # 5. Rendu texte : entête avec cumul et 30 lignes de données.
+    text = render_text(res2)
+    check("cumul %" in text, "colonne cumul absente du rendu")
+    rows = [ln for ln in text.splitlines() if ln.startswith("  0x")]
+    check(len(rows) == 30, "rendu: %d lignes de top au lieu de 30" % len(rows))
+
+    if errors:
+        for e in errors:
+            print("ECHEC selftest : %s" % e)
+        return 1
+    print("selftest OK : 30/30 lignes, parts=100,00 %, cumul final=100,00 %, "
+          "classes et module résolus")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Dépouillement des lignes ppuprof: (parts par fonction, "
@@ -492,8 +595,10 @@ def main(argv=None):
     parser.add_argument("files", nargs="*", metavar="FICHIER",
                         help="journaux à lire ; `-` ou absent = stdin")
     parser.add_argument("--json", action="store_true", help="sortie JSON")
-    parser.add_argument("--top", type=int, default=15,
-                        help="fonctions affichées (défaut 15)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="vérifie l'analyse sur 30 échantillons synthétiques")
+    parser.add_argument("--top", type=int, default=30,
+                        help="fonctions affichées (défaut 30, ce que la DLL émet)")
     parser.add_argument("--pairs", type=int, default=10,
                         help="couples affichés (défaut 10)")
     parser.add_argument("--symbols", metavar="FICHIER",
@@ -502,6 +607,9 @@ def main(argv=None):
                         help="plages réelles des modules "
                              "(docs/perf/FN-MAP.md) pour classer juste")
     args = parser.parse_args(argv)
+
+    if args.selftest:
+        return selftest()
 
     if args.module_map:
         load_module_map(args.module_map)
