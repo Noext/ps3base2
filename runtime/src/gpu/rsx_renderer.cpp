@@ -3324,7 +3324,10 @@ bool skip(int line) {
 }
 
 /* frustumcull (perf/frustumcull) : cull EXACT, OFF par defaut.
- * PS3BASE_FRUSTUMCULL=1 active ; 0/absent = chemin historique octet pour
+ * PS3BASE_FRUSTUMCULL=1 active (ou sentinelle LocalState\frustumcull_on posee
+ * au boot par uwp_entry.cpp, perf/frustumcull-sentinel : presence = ON, pose
+ * l'env avant ps3base_main -- meme DLL, bascule ON/OFF sans redeploiement pour
+ * la campagne pixel 200 images) ; 0/absent = chemin historique octet pour
  * octet (aucun compteur, aucune lecture). Aucun faux negatif possible :
  * un draw n'est saute que si la bbox clip des sommets REELLEMENT indexes
  * est entierement du mauvais cote d'UN plan (x>w, x<-w, y>w, y<-w, z>w,

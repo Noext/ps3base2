@@ -1830,3 +1830,12 @@ trames (création asynchrone, ou une clé par trame au lieu de huit d'un coup),
 soit enregistrer les mots SPIR-V dans le plan pour assembler les modules sans
 draw. Les deux sont des changements mesurables, et aucun n'est déclaré correct
 avant le run console qui les compare à extent égal.
+
+## Sentinelle frustumcull (branche `perf/frustumcull-sentinel` depuis `96284a9c`, aucun run)
+
+`LocalState\frustumcull_on` (présence = ON, relue au démarrage dans
+`uwp_entry.cpp` après `sessionframes`) pose `PS3BASE_FRUSTUMCULL=1` avant
+`ps3base_main` et journalise `frustumcull: sentinel=found|absent env=<valeur|absent> mode=ON|OFF` ;
+le renderer garde son env seul. Sans sentinelle ni env, historique exact —
+`xbox-pixel-campaign.sh` peut basculer ON/OFF même DLL sur la preuve 200 images.
+Fiche : `docs/perf/VARIANT-FRUSTUMCULL-SENTINEL.md`.

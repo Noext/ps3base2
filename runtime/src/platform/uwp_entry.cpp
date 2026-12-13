@@ -530,6 +530,39 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\sessionframes found, sessionframes armed: frames.bin + frametimeline.csv, slowframe off");
         }
     }
+    /* Frustum-cull sentinel (perf/frustumcull-sentinel, 2026-12-13): presence-only
+     * LocalState\frustumcull_on arms the exact cull by posing PS3BASE_FRUSTUMCULL=1
+     * before ps3base_main, exactly like sessionframes above. The renderer keeps
+     * reading only that env var (static init once, le cache au premier draw), so
+     * the pixel-proof campaign can flip ON/OFF between boots with the same DLL and
+     * no redeployment: absent sentinel + no env = history exactly. The wide literal
+     * keeps `frustumcull_on` in UTF-16LE too, for the binary pre-check. The log
+     * line carries the required sentinel=/env=/mode= triple : the log tells the
+     * `frustumcull: tested=...` test which heat that boot actually ran. */
+    {
+        bool fc_sentinel = false;
+        if (writable_dir) {
+            wchar_t fc[1024];
+            swprintf(fc, 1024, L"%ls\\frustumcull_on", writable_dir);
+            void* h = CreateFileW(fc, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+            if (h && h != (void*)-1) { CloseHandle(h); fc_sentinel = true; }
+        }
+        const char* fc_env = std::getenv("PS3BASE_FRUSTUMCULL");
+        const bool fc_env_on = fc_env && *fc_env && fc_env[0] == '1';
+        if (fc_sentinel && !fc_env_on) {
+            SetEnvironmentVariableW(L"PS3BASE_FRUSTUMCULL", L"1");
+            _putenv_s("PS3BASE_FRUSTUMCULL", "1");
+            fc_env = std::getenv("PS3BASE_FRUSTUMCULL"); /* valeur effectivement lue */
+            fc_env = fc_env ? fc_env : "absent";
+        } else if (!fc_env) {
+            fc_env = "absent";
+        }
+        char fcmsg[256];
+        std::snprintf(fcmsg, sizeof fcmsg, "frustumcull: sentinel=%s env=%s mode=%s",
+                      fc_sentinel ? "found" : "absent", fc_env,
+                      (fc_sentinel || fc_env_on) ? "ON" : "OFF");
+        say(fcmsg);
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
