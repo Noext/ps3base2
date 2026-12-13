@@ -72,6 +72,19 @@
 #   --match-draws PCT : seuil d'appariement des sous-fenêtres draws/flip
 #                pour le verdict fps du crosscheck (défaut 10) ; 0 = désactivé
 #                (même effet que FAIR_MATCH_DRAWS=0, l'option prime).
+#   --no-purge (PURGE_MODE=none, NO_PURGE=1) : AUCUNE purge du cache ;
+#                journal « PURGE SAUTEE (--no-purge) » + inventaire des
+#                fichiers de cache (taille/date/md5 si petit) avant chaque
+#                manche. Requis par les leviers qui lisent des mots shader
+#                persistés (precreate, precreate-walk, pipecache) : avec la
+#                purge par défaut ils obtiennent missed≈105, created≈0
+#                (PRECREATE-WALK-SESSION.md §3, hasards 7f7f1cb3).
+#   --purge-first-only (PURGE_MODE=first) : purge prouvée avant la PREMIÈRE
+#                manche seule, aucune après — modèle amorce→mesure (le
+#                joueur lance le jeu une fois, le cache se remplit, puis il
+#                joue) ; manche 1 froide mesurée, suivantes chaudes.
+#                Le verdict REFUSE de comparer des manches d'états de purge
+#                différents (froid vs chaud) — voir docs/perf/NO-PURGE-MODE.md.
 #   --dry-run  : pré-contrôles seuls (fichiers, md5, outils), AUCUN contact
 #                console/SMB, aucun verrou pris ; source B absente/illisible,
 #                md5 manquant (lien) ⇒ exit 2. Affiche le plan.
@@ -153,6 +166,8 @@ while [ $# -gt 0 ]; do
         --probe)   PROBE="${2:?--probe attend frames-hist}"; shift ;;
         --probe=*) PROBE="${1#--probe=}" ;;
         --require-aa) REQUIRE_AA=1 ;;
+        --no-purge) PURGE_MODE=none ;;
+        --purge-first-only) PURGE_MODE=first ;;
         --order)   ORDER="${2:?--order attend ABBA, ABA, AB ou BA}"; shift ;;
         --order=*) ORDER="${1#--order=}" ;;
         --match-draws)   FAIR_MATCH_DRAWS="${2:?--match-draws attend un PCT (0 = désactivé)}"; shift ;;
@@ -201,6 +216,27 @@ AGENT="gta-fair-ab${TAG:+:$TAG}"
 FAIR_MAX_DPF="${FAIR_MAX_DPF:-25}"   # ALERTE draws/flip entre bras (%) : contrôle affiché, jamais invalide
 FAIR_MAX_WIN="${FAIR_MAX_WIN:-10}"   # écart de fenêtre effective max (%)
 FAIR_MAX_AA="${FAIR_MAX_AA:-2}"      # écart A1 vs A2 max (%) après --require-aa
+# purge du cache (avant chaque manche par défaut ; levier words persistés) :
+#   all  = purge prouvée avant CHAQUE manche (défaut, protocole §6)
+#   none = AUCUNE purge (--no-purge / NO_PURGE=1) : le cache survit entre
+#          manches, journal « PURGE SAUTEE (--no-purge) » + inventaire ;
+#          indispensable aux leviers précreate/pipecache (mots persistés),
+#          sinon missed≈les clés, created≈0 (PRECREATE-WALK-SESSION.md §3).
+#   first = purge avant la PREMIÈRE manche seule (--purge-first-only /
+#          PURGE_MODE=first) : amorce→mesure (le joueur lance le jeu une
+#          fois, le cache se remplit, puis il joue) — manche 1 froide
+#          mesurée, manches suivantes chaudes à cache conservé.
+# Le verdict REFUSE toute comparaison de manches d'états de purge différents
+# (froid vs chaud) : purge_mode écrit par manche, relue par le verdict.
+PURGE_MODE="${PURGE_MODE:-all}"
+[ "${NO_PURGE:-0}" = 1 ] && PURGE_MODE=none
+case "$PURGE_MODE" in
+    all|none|first) ;;
+    *) echo "PURGE_MODE invalide: '$PURGE_MODE' (all, none ou first attendu ; --no-purge / --purge-first-only)" >&2; exit 2 ;;
+esac
+# première manche de l'ordre effectif (même mapping que run_one, plus bas) :
+# sert à PURGE_MODE=first (purge de cette manche seule). Calculée après ORDER.
+PURGE_FIRST_LABEL="A1"
 FAIR_VPAD_FILE="${FAIR_VPAD_FILE:-}" # vpad.txt figé local ; vide = WALK_SCHED
 FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
 AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
@@ -219,6 +255,8 @@ esac
 if [ "$WALK_SCHED_FIXE" = 1 ]; then WALK_SCHED_FIXED_ACTIVE=1; else WALK_SCHED_FIXED_ACTIVE=0; fi
 ORDER="${ORDER:-ABBA}"
 case "$ORDER" in ABBA|ABA|AB|BA) ;; *) echo "ORDER invalide: $ORDER (ABBA, ABA, AB ou BA)" >&2; exit 2 ;; esac
+# 1re manche de l'ordre effectif (PURGE_MODE=first) — même mapping que run_one
+case "$ORDER" in ABBA|ABA) PURGE_FIRST_LABEL=A1 ;; AB) PURGE_FIRST_LABEL=A ;; BA) PURGE_FIRST_LABEL=B ;; esac
 # mode sonde « frames-hist » (--probe frames-hist ou PROBE=frames-hist) :
 # distribution PAR IMAGE depuis LocalState\session (frametimeline.csv,
 # frames.bin, frametimeline-summary.txt) armée par la sentinelle
@@ -562,7 +600,11 @@ if [ "$DRY_RUN" = 1 ]; then
     [ "$WITNESS" = 1 ] && echo "  MODE A/A (--aa) : même binaire deux fois ; |Δfps|, |Δdraw|, |Δslowframes| écrits dans aa-noise.json = seuil des A/B suivants"
     echo "  garde-fous : flock -n fd9, porte d entree c36ba73b exigée, md5 relu par flux"
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
-    echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
+    case "$PURGE_MODE" in
+        all)    echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée)," ;;
+        none)   echo "               PURGE SAUTEE (--no-purge) avant CHAQUE manche : cache conserve, inventaire des fichiers de cache (taille/date/md5 si petit) avant chaque manche," ;;
+        first)  echo "               PURGE prouvée avant la PREMIÈRE manche ($PURGE_FIRST_LABEL) seule (--purge-first-only), puis PURGE SAUTEE (amorce→mesure : manche 1 froide mesurée, suivantes chaudes à cache conservé) ; verdict refuse tout melange froid/chaud," ;;
+    esac
     echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
         echo "  SONDE frames-hist (--probe frames-hist) : sentinelle LocalState\\sessionframes (vide) +"
@@ -849,6 +891,14 @@ budget_left() { echo $(( DEADLINE - $(date +%s) )); }
 build_id_of() { # $1=log -> premier 'build: id <X>' (même regex que xbox-metrics.py) ou vide
     grep -a -oE 'build:[[:space:]]*id[[:space:]]+[^[:space:]]+' "$1" 2>/dev/null | head -n1 | awk '{print $NF}'
 }
+# purge_mode par manche : le verdict équité (plus bas) compare les
+# purge_mode LUS depuis chaque
+# dossier de manche ($rdir/purge-state.txt, écrit AVANT la purge/saut) et
+# refuse (invalide) toute comparaison de manches d'états différents :
+# en mode `first`, la 1re manche est froide/purgee, les suivantes chaudes/
+# non purgees — les comparer comme equivalentes serait malhonnete.
+# En mode `none`, toutes les manches sont chaudes (cache conserve) :
+# comparable entre elles, mais JAMAIS comparables a une session purgee.
 # ---- purge du cache shaders/pipelines avant chaque manche -----------------------
 # Piège central du protocole (§6) : shader_cache/ (SPIR-V wgpu <key>.spv,
 # wgpu-pipeplan.bin PPK2, wgpu-words.bin PPW1 du levier) et les shader_<hash>.spv
@@ -860,6 +910,60 @@ build_id_of() { # $1=log -> premier 'build: id <X>' (même regex que xbox-metric
 # vaut ne pas mesurer que mesurer un cache étranger.
 # Noms purgés (tous sous LocalState\shader_cache ou racine LocalState selon le
 # chemin relatif du runtime ; on tente les deux emplacements via path=) :
+# Inventaire des fichiers de cache PRESENTS (purge sautee / mode mixte) :
+# taille lue sur le partage (listage portail), date et md5 si le fichier est
+# petit (flux, sans copie locale durable ; md5 seulement si <= 1 Mo).
+# Journalise dans $1/cache-inventory.txt et dans session.log (say).
+# Le listage portail ne donne pas la date : la date = horloge de session.
+cache_inventory() { # $1=dossier de manche/boot (preuve écrite dans cache-inventory.txt)
+    local rdir="$1" inv="$1/cache-inventory.txt" nm sz md5out
+    : > "$inv"
+    say "inventaire cache avant manche $label ($(date -Iseconds)) :"
+    for nm in wgpu-pipeplan.bin wgpu-pipeplan.tmp wgpu-words.bin; do
+        sz=$(list_dir '\LocalState\shader_cache' 2>/dev/null | awk -F'\t' -v n="$nm" '$1==n {print $2; exit}')
+        case "${sz:-}" in
+            ''|*[!0-9]*)
+                printf 'shader_cache/%s ABSENT\n' "$nm" | tee -a "$inv" >> "$LOG"; continue ;;
+        esac
+        md5out=""
+        if [ "$sz" -le 1048576 ] 2>/dev/null; then
+            printf '%s' "$sz" > "$rdir/cache-probe-size"
+            get_file_sc "$nm" "$rdir/cache-probe" 30 2>/dev/null || true
+            if [ -s "$rdir/cache-probe" ]; then md5out=$(md5sum "$rdir/cache-probe" 2>/dev/null | cut -d' ' -f1); fi
+            rm -f "$rdir/cache-probe" "$rdir/cache-probe-size" 2>/dev/null || true
+        fi
+        printf 'shader_cache/%s taille=%s date_session=%s md5=%s\n' "$nm" "$sz" "$(date -Iseconds)" "${md5out:-non-calculé (>1Mo ou illisible)}" \
+            | tee -a "$inv" >> "$LOG"
+    done
+    # pipecache disque (clés key-*.bin) : comptage + tailles cumulees
+    local _n=0 _tot=0 _nm _sz
+    list_dir '\LocalState\pipecache' > "$rdir/cache-pipecache-list.txt" 2>/dev/null || true
+    while IFS=$'\t' read -r _nm _sz; do
+        case "${_nm:-}" in
+            key-*.bin|key-*.bin.tmp)
+                case "${_sz:-}" in ''|*[!0-9]*) _sz=0 ;; esac
+                _n=$((_n+1)); _tot=$((_tot + _sz))
+                printf 'pipecache/%s taille=%s\n' "$_nm" "$_sz" >> "$inv" ;;
+        esac
+    done < "$rdir/cache-pipecache-list.txt"
+    printf 'pipecache: %s cle(s) presente(s), cumul=%s o\n' "$_n" "$_tot" >> "$inv"
+    cat "$inv" | tee -a "$LOG" >/dev/null || true
+}
+# list_dir $1=chemin portail (\LocalState[...]) : "nom<TAB>taille" (vide si
+# illisible) — listage portail, jamais de copie locale durable.
+list_dir() {
+    curl -sS -k --connect-timeout 10 --max-time 30 -b "$JAR" -G \
+        "$BASE/api/filesystem/apps/files" \
+        --data-urlencode knownfolderid=LocalAppData \
+        --data-urlencode "packagefullname=$PFN" \
+        --data-urlencode "path=$1" 2>/dev/null | python3 -c '
+import json, sys
+try: d = json.load(sys.stdin)
+except Exception: raise SystemExit(0)
+for i in d.get("Items") or []:
+    print("%s\t%s" % (i.get("Name") or "", i.get("FileSize") or 0))
+' 2>/dev/null || true
+}
 purge_cache() { # $1=dossier de manche (preuve écrite dans purge.log)
     local rdir="$1" name probe ok=1
     : > "$rdir/purge.log"
@@ -1202,7 +1306,29 @@ run_round() {
     # hérite du pipeplan/words écrit par A (ou B2 de B1) et le critère
     # « 0 dump / created plat » est déjà gagné d'avance. Prouvée dans
     # $rdir/purge.log ; non prouvée ⇒ die (restauration rejouée par le trap).
-    purge_cache "$rdir"
+    # Exceptions --no-purge / --purge-first-only (leviers à mots persistés,
+    # PRECREATE-WALK-SESSION.md §3) : purge SAUTEE, journal explicite +
+    # inventaire des fichiers de cache présents avant cette manche ;
+    # purge_first journalise la manche (1re) ou non. Le verdict compare les
+    # états par manche et refuse tout mélange froid/chaud.
+    local purge_this=1
+    case "$PURGE_MODE" in
+        none) purge_this=0 ;;
+        first) [ "$label" = "$PURGE_FIRST_LABEL" ] && purge_this=1 || purge_this=0 ;;
+    esac
+    # purge_mode = mode de SESSION ; purge_first = 1re manche de l'ordre ;
+    # differe = cette manche a effectivement ete purgee (1) ou sautee (0).
+    # Le verdict relit differe par manche : etats differents => invalide.
+    printf 'purge_mode=%s\npurge_first=%s\ndiffere=%s\n' \
+        "$PURGE_MODE" \
+        "$([ "$label" = "$PURGE_FIRST_LABEL" ] && echo 1 || echo 0)" \
+        "$([ "$purge_this" = 1 ] && echo 1 || echo 0)" > "$rdir/purge-state.txt"
+    if [ "$purge_this" = 1 ]; then
+        purge_cache "$rdir"
+    else
+        say "PURGE SAUTEE (--no-purge) manche $label (PURGE_MODE=$PURGE_MODE, 1re manche = $PURGE_FIRST_LABEL) : cache conserve, inventaire ci-dessous"
+        cache_inventory "$rdir"
+    fi
 
     # déploiement + md5 relu en flux (avant lancement)
     # source : local:<chemin> (fichier durable) ou smb:<chemin NAS> ; sans
@@ -1602,11 +1728,28 @@ fi
 # JAMAIS un motif d'invalidité (décision superviseur).
 # En mode --aa le bruit (Δfps apparié + Δdraws/flip + Δslowframes) est écrit
 # dans aa-noise.json et devient le seuil de significativité des A/B suivants.
+# ---- garde anti-mélange froid/chaud (PURGE_MODE) --------------------------------
+# Le verdict REFUSE de comparer deux manches dont l'etat de purge differe
+# (purge-state.txt: differe=1 purgee / 0 sautee, ecrit avant chaque manche).
+# En `first` la 1re manche est froide, les suivantes chaudes : les mélanger
+# reviendrait a comparer froid et chaud comme equivalents. En `none` toutes
+# sont chaudes (comparables entre elles dans CETTE session, jamais a une
+# session purgee). Absence de purge-state = session historique consideree
+# purgee (differe=1 par defaut, compat anterieure).
+# Toutes purgees (all) ou toutes sautees (none) : comparables entre elles
+# dans CETTE session seulement — jamais contre une session d'autre mode.
+PURGE_STATES=""
+for _lab in A1 B1 B2 A2 A B; do
+    [ -f "$OUT/$_lab/purge-state.txt" ] || continue
+    _d=$(grep -a '^differe=' "$OUT/$_lab/purge-state.txt" 2>/dev/null | tail -n1 | cut -d= -f2-)
+    PURGE_STATES="${PURGE_STATES:+$PURGE_STATES }$_lab:${_d:-?}"
+done
+say "etats de purge par manche (differe=1 purgee / 0 sautee) : ${PURGE_STATES:-aucun (session historique purgee)}"
 say "verdict équité (inline ; voir $OUT/verdict.json)"
-if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MAX_WIN" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
+if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MAX_WIN" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" "$PURGE_MODE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
 import json, os, sys
 out, max_dpf, max_win, max_aa = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
-a_src, a_md5, expect_a, a_ovr = sys.argv[5:9]
+a_src, a_md5, expect_a, a_ovr, purge_mode = sys.argv[5:10]
 def rd(p):
     try: return dict(l.split("=", 1) for l in open(p).read().splitlines() if "=" in l)
     except Exception: return {}
@@ -1622,6 +1765,21 @@ A = rows_of(["A1", "A", "A2"]); B = rows_of(["B1", "B", "B2"])
 reasons = []
 if not A or not B:
     reasons.append("extractions fair manquantes")
+# --- etat de purge par manche (purge-state.txt) : melange froid/chaud refuse ---
+def purge_state(d):
+    try:
+        kv = dict(l.split("=", 1) for l in open(os.path.join(out, d, "purge-state.txt")) if "=" in l)
+        return kv.get("differe", "1")   # absence de cle = session historique purgee
+    except Exception:
+        return "1"
+purge_by_label = {d: purge_state(d) for d in ("A1", "B1", "B2", "A2", "A", "B")
+                  if os.path.exists(os.path.join(out, d, "fair-extract.txt"))}
+purge_states = sorted(set(purge_by_label.values()))
+# Refus sur MELANGE d'etats seulement : toutes purgees (all) ou toutes
+# sautees (none) restent comparables ENTRE ELLES dans cette session ;
+# froid contre chaud (first : 1 froide + chaudes) est refuse par le gate.
+if len(purge_states) > 1:
+    reasons.append("etats de purge differents entre manches %s — comparaison froid/chaud refusee (purge_mode=%s)" % (purge_by_label, purge_mode))
 def mean(rows, k):
     vals = [fv(r, k) for _, r in rows]; vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
@@ -1650,6 +1808,7 @@ if len(A) >= 2:
 res = {"verdict": "invalide" if reasons else "comparable", "reasons": reasons, "alerts": alerts,
        "bras_A": {"source": a_src, "md5": a_md5, "build_id_attendu": expect_a,
                   "override": a_ovr == "1"},
+       "purge_mode": purge_mode, "purge_par_manche": purge_by_label,
        "seuils_pct": {"draws_per_flip_alerte": max_dpf, "fenetre": max_win, "aa": max_aa},
        "A_draws_per_flip": dpf_a, "B_draws_per_flip": dpf_b, "delta_draws_per_flip_pct": d_dpf,
        "A_window_span_s": win_a, "B_window_span_s": win_b, "delta_window_pct": d_win,

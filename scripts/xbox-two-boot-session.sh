@@ -15,7 +15,17 @@
 # de boot2 ; N==0 (ou ligne absente) => INVALIDE (code 4), jamais lu
 # comme un résultat froid.
 # Usage : xbox-two-boot-session.sh [--dry-run] [--probe frames-hist]
+#                                   [--no-purge | --purge-first-only]
 #                                   [candidate-source] [tag]
+#   --no-purge (PURGE_MODE=none) : AUCUNE purge avant boot1 ; journal
+#                « PURGE SAUTEE (--no-purge) » + inventaire du cache avant
+#                chaque boot (leviers à mots persistés : precreate-walk /
+#                pipecache obtiennent sinon missed≈105, created≈0). Entre
+#                boot1/boot2 il n'y a DÉJÀ jamais de purge ; ce flag gouverne
+#                boot1 seul. --purge-first-only = purge avant boot1 seul
+#                (défaut explicite). Voir docs/perf/NO-PURGE-MODE.md.
+#   Le verdict REFUSE toute comparaison de boots d'états de purge différents
+#   (froid vs chaud) : purge_mode écrit par boot, relu au verdict.
 #   source : smb:_candidates/gta/<id>.dll (CAND_MD5 requis), lien signé
 #            http(s) (CAND_MD5 requis), ou DLL locale durable.
 #            Omis : /root/Dev/ps3/artifacts/xbox/pipecache-disk-2350.dll
@@ -40,6 +50,8 @@ DRY_RUN=0; CAND_SRC_ARG=""; TAG=""; PROBE="${PROBE:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
+        --no-purge) PURGE_MODE=none ;;
+        --purge-first-only) PURGE_MODE=first ;;
         --probe)   PROBE="${2:?--probe attend frames-hist}"; shift ;;
         --probe=*) PROBE="${1#--probe=}" ;;
         -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
@@ -84,6 +96,23 @@ WALK_SCHED="${WALK_SCHED:-ly-@0.20:62}"
 NAV_SECONDS="${NAV_SECONDS:-120}"        # ≤120 s exigé (budget ci-dessous)
 BUDGET="${BUDGET:-960}"                  # ≤16 min exigé (2 boots + restauration)
 DEADLINE=0
+# purge du cache (boot1 pur ou pas ; entre boot1/boot2 JAMAIS de purge) :
+#   all  = purge prouvée avant boot1 (défaut, modèle froid→chaud)
+#   none = AUCUNE purge (--no-purge / NO_PURGE=1) : cache existant conservé,
+#          journal « PURGE SAUTEE (--no-purge) » + inventaire avant chaque
+#          boot ; indispensable aux leviers qui lisent des mots persistés
+#          (precreate-web : missed≈105 sinon, PRECREATE-WALK-SESSION §3).
+#   first = purge avant boot1 seul (même comportement que le défaut ici :
+#          entre boot1/boot2 il n'y a déjà jamais de purge) — alias explicite.
+# Le verdict REFUSE toute comparaison froid vs chaud d'états de purge
+# différents : purge_mode écrit par boot, relu par le verdict (manifest).
+PURGE_MODE="${PURGE_MODE:-all}"
+[ "${NO_PURGE:-0}" = 1 ] && PURGE_MODE=none
+case "$PURGE_MODE" in
+    all|none|first) ;;
+    *) echo "PURGE_MODE invalide: '$PURGE_MODE' (all, none ou first attendu ; --no-purge / --purge-first-only)" >&2; exit 2 ;;
+esac
+[ "$PURGE_MODE" = none ] && PURGE_FIRST_LABEL="" || PURGE_FIRST_LABEL=boot1
 
 A_DLL="${A_DLL:-/root/Dev/ps3/artifacts/gta/dll-gta-ref-c36ba73b.dll}"
 A_MD5=c36ba73beeb2ce327c031a3249c4a6ff
@@ -215,7 +244,11 @@ if [ "$DRY_RUN" = 1 ]; then
         echo "  candidate : $CAND_SRC md5=$CAND_MD5 size=${CAND_SIZE:-$cand_size_now}"
     fi
     echo "  référence : $A_DLL md5=$A_MD5 size=$A_SIZE (= c36ba73b, restaurée et prouvée en fin de session)"
-    echo "  séquence : PURGE prouvée (avant boot1 seul) -> déploiement unique md5 flux"
+    case "$PURGE_MODE" in
+        all)    echo "  séquence : PURGE prouvée (avant boot1 seul) -> déploiement unique md5 flux" ;;
+        none)   echo "  séquence : PURGE SAUTEE (--no-purge) avant boot1 (cache conserve, inventaire avant chaque boot) -> déploiement unique md5 flux" ;;
+        first)  echo "  séquence : PURGE prouvée (avant boot1 seul, --purge-first-only) -> déploiement unique md5 flux" ;;
+    esac
     echo "             -> boot1 froid MESURÉ (nav≤${NAV_SECONDS}s, marche '$WALK_SCHED' 60 s)"
     echo "             -> arrêt app SANS purge ni redéploiement"
     echo "             -> boot2 chaud MESURÉ (même nav/marche) -> restauration c36ba73b prouvée"
@@ -568,6 +601,43 @@ PY
 # puis PREUVE par relecture vide. Le cache pipelines disque vit dans
 # LocalState\pipecache\key-<hash>.bin (VARIANT-PIPECACHE-DISK) : sans
 # purge prouvée, boot1 serait déjà chaud et la comparaison fausse.
+# Inventaire des fichiers de cache PRESENTS (purge sautee) : taille lue sur
+# le partage (listage portail), date de session, md5 si petit (flux, sans
+# copie locale durable ; md5 seulement si <= 1 Mo). Écrit dans
+# $1/cache-inventory.txt et journalise (say). Le listage portail ne donne
+# pas de date de fichier : la date = horloge de session.
+cache_inventory() { # $1=dossier boot (preuve écrite dans cache-inventory.txt)
+    local rdir="$1" inv="$1/cache-inventory.txt" nm sz md5out
+    : > "$inv"
+    say "inventaire cache avant boot $BOOT_LABEL ($(date -Iseconds)) :"
+    for nm in wgpu-pipeplan.bin wgpu-pipeplan.tmp wgpu-words.bin; do
+        sz=$(list_dir '\LocalState\shader_cache' 2>/dev/null | awk -F'\t' -v n="$nm" '$1==n {print $2; exit}')
+        case "${sz:-}" in
+            ''|*[!0-9]*)
+                printf 'shader_cache/%s ABSENT\n' "$nm" | tee -a "$inv" >> "$LOG"; continue ;;
+        esac
+        md5out=""
+        if [ "$sz" -le 1048576 ] 2>/dev/null; then
+            get_file_sc "$nm" "$rdir/cache-probe" 30 2>/dev/null || true
+            if [ -s "$rdir/cache-probe" ]; then md5out=$(md5sum "$rdir/cache-probe" 2>/dev/null | cut -d' ' -f1); fi
+            rm -f "$rdir/cache-probe" 2>/dev/null || true
+        fi
+        printf 'shader_cache/%s taille=%s date_session=%s md5=%s\n' "$nm" "$sz" "$(date -Iseconds)" "${md5out:-non-calculé (>1Mo ou illisible)}" \
+            | tee -a "$inv" >> "$LOG"
+    done
+    local _n=0 _tot=0 _nm _sz
+    list_dir '\LocalState\pipecache' > "$rdir/cache-pipecache-list.txt" 2>/dev/null || true
+    while IFS=$'\t' read -r _nm _sz; do
+        case "${_nm:-}" in
+            key-*.bin|key-*.bin.tmp)
+                case "${_sz:-}" in ''|*[!0-9]*) _sz=0 ;; esac
+                _n=$((_n+1)); _tot=$((_tot + _sz))
+                printf 'pipecache/%s taille=%s\n' "$_nm" "$_sz" >> "$inv" ;;
+        esac
+    done < "$rdir/cache-pipecache-list.txt"
+    printf 'pipecache: %s cle(s) presente(s), cumul=%s o\n' "$_n" "$_tot" >> "$inv"
+    cat "$inv" | tee -a "$LOG" >/dev/null || true
+}
 purge_cache() { # $1=dossier boot1 (preuve dans purge.log)
     local rdir="$1" name probe ok=1 n_pc=0
     : > "$rdir/purge.log"
@@ -871,8 +941,23 @@ del_file env.txt >/dev/null 2>&1 || true
 say "LocalState nettoyé des sentinelles/sondes précédentes"
 
 # ---- purge + déploiement UNIQUE de la candidate --------------------------------
+# Entre boot1 et boot2 il n'y a JAMAIS de purge (c'est le coeur du protocole
+# froid→chaud) ; PURGE_MODE gouverne boot1 seul : all/first = purge prouvée
+# avant boot1, none = purge SAUTEE avant boot1 (cache conservé, inventaire
+# journalisé) — leviers à mots persistés (PRECREATE-WALK-SESSION.md §3).
+# purge_mode ecrit par boot AVANT lancement ; le verdict refuse tout
+# melange d'etats (froid vs chaud) entre boot1 et boot2.
 BOOT_LABEL=boot1
-purge_cache "$OUT/boot1"
+printf 'purge_mode=%s\npurge_first=%s\ndiffere=%s\n' \
+    "$PURGE_MODE" \
+    "$([ "$PURGE_MODE" = none ] && echo 0 || echo 1)" \
+    "$([ "$PURGE_MODE" = none ] && echo 0 || echo 1)" > "$OUT/boot1/purge-state.txt"
+if [ "$PURGE_MODE" = none ]; then
+    say "PURGE SAUTEE (--no-purge) boot1 (PURGE_MODE=none) : cache conserve, inventaire avant boot1 ci-dessous"
+    cache_inventory "$OUT/boot1"
+else
+    purge_cache "$OUT/boot1"
+fi
 
 if [ "$CAND_KIND" = url ]; then
     put_share_url "$CAND_SRC" || die "déploiement candidate par lien signé échoué 3 fois"
@@ -901,6 +986,12 @@ run_boot "$OUT/boot1" $(( NAV_SECONDS + 62 + 340 ))
 say "boot1->boot2 sans purge ni redéploiement (cache pipelines conservé, DLL toujours déployée)"
 sleep 2
 BOOT_LABEL=boot2
+# entre boot1 et boot2 : JAMAIS de purge — boot2 differe=0 toujours.
+printf 'purge_mode=%s\npurge_first=0\ndiffere=0\n' "$PURGE_MODE" > "$OUT/boot2/purge-state.txt"
+if [ "$PURGE_MODE" = none ]; then
+    say "PURGE SAUTEE (--no-purge) boot2 (PURGE_MODE=none) : cache conserve, inventaire avant boot2 ci-dessous"
+    cache_inventory "$OUT/boot2"
+fi
 run_boot "$OUT/boot2" 180
 
 # ---- preuve : le cache a survécu entre boot1 et boot2 ---------------------------
@@ -911,6 +1002,24 @@ loaded1=$(pipecache_loaded "$OUT/boot1/ps3base.log")
 created1=$(pipecache_max "$OUT/boot1/ps3base.log" created)
 say "pipecache boot1 : loaded=${loaded1:-absent} created_max=${created1:-absent} ; boot2 loaded=${loaded2:-absent}"
 INVALID=""
+# garde anti-melange froid/chaud : etats de purge differents entre boot1 et
+# boot2 (purge-state.txt, differe=1 purgee / 0 sautee) => INVALIDE.
+# Chaud/chaud (`none`) et froid/froid restent comparables entre eux dans
+# CETTE session ; l'absence de purge-state = session historique purgee.
+purge_differe() { # $1=boot (boot1|boot2) -> differe lu (1 si absent/illisible)
+    local d=""
+    [ -f "$OUT/$1/purge-state.txt" ] || { echo 1; return 0; }
+    d=$(grep -a '^differe=' "$OUT/$1/purge-state.txt" 2>/dev/null | tail -n1 | cut -d= -f2-)
+    [ -n "$d" ] && echo "$d" || echo 1
+}
+_pd1=$(purge_differe boot1); _pd2=$(purge_differe boot2)
+say "etats de purge (differe=1 purgee / 0 sautee) : boot1=${_pd1} boot2=${_pd2} (PURGE_MODE=$PURGE_MODE)"
+# Refus sur MELANGE d'etats seulement (boot1 purgee / boot2 sautee ou
+# l'inverse) : les deux chauds (`none`) restent comparables entre eux dans
+# CETTE session ; les deux froids le sont aussi. Jamais l'un contre l'autre.
+if [ "$_pd1" != "$_pd2" ]; then
+    INVALID="${INVALID:+$INVALID ; }etats de purge differents boot1(differe=${_pd1}) vs boot2(differe=${_pd2}) — comparaison froid/chaud refusee (PURGE_MODE=$PURGE_MODE)"
+fi
 if [ -z "${loaded1:-}" ]; then
     INVALID="boot1 sans ligne 'pipecache: loaded=' — compteur de mécanisme absent du log froid, mesure injugeable"
 fi
