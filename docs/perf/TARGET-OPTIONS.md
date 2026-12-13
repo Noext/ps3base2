@@ -8,9 +8,9 @@ Recalculé sur `frames.bin` GFRM1 (fenêtre marche `ly-`, vb estimé, apparié
 | pipecache A→B | 53,0→36,5 % brut ; 32,0→27,6 % adj@1000 | 3,1→2,5 % | 581→180 / 77→66 ms | 125→70–179 |
 | mirror-lite A→B | 36,3→31,0 % brut ; 26,0→12,7 % apparié | 3,0→4,7 % ; 2,6→2,6 % app. | 177→156 / 88→83 ms | 108–126→198–231 |
 
-<prose>Δgap : pipecache −1,83 ms ; mirror-lite −0,7 à −2,0 ms (ratio 0,46).
+Δgap : pipecache −1,83 ms ; mirror-lite −0,7 à −2,0 ms (ratio 0,46).
 Cumul gap réaliste −2,5 à −4 ms, pas −6,3 ms (cumul de draw). Spikes
-inchangés. ≤5 % exige 11,6 ms de gap @1000 : coût seul clos.</prose>
+inchangés. ≤5 % exige 11,6 ms de gap @1000 : coût seul clos.
 
 | Cible | Joueur | Acquis ? | En plus |
 |---|---|---|---|
