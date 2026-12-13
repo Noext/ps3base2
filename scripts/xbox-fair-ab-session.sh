@@ -77,19 +77,6 @@
 #   --match-draws PCT : seuil d'appariement des sous-fenêtres draws/flip
 #                pour le verdict fps du crosscheck (défaut 10) ; 0 = désactivé
 #                (même effet que FAIR_MATCH_DRAWS=0, l'option prime).
-#   --no-purge (PURGE_MODE=none, NO_PURGE=1) : AUCUNE purge du cache ;
-#                journal « PURGE SAUTEE (--no-purge) » + inventaire des
-#                fichiers de cache (taille/date/md5 si petit) avant chaque
-#                manche. Requis par les leviers qui lisent des mots shader
-#                persistés (precreate, precreate-walk, pipecache) : avec la
-#                purge par défaut ils obtiennent missed≈105, created≈0
-#                (PRECREATE-WALK-SESSION.md §3, hasards 7f7f1cb3).
-#   --purge-first-only (PURGE_MODE=first) : purge prouvée avant la PREMIÈRE
-#                manche seule, aucune après — modèle amorce→mesure (le
-#                joueur lance le jeu une fois, le cache se remplit, puis il
-#                joue) ; manche 1 froide mesurée, suivantes chaudes.
-#                Le verdict REFUSE de comparer des manches d'états de purge
-#                différents (froid vs chaud) — voir docs/perf/NO-PURGE-MODE.md.
 #   --dry-run  : pré-contrôles seuls (fichiers, md5, outils), AUCUN contact
 #                console/SMB, aucun verrou pris ; source B absente/illisible,
 #                md5 manquant (lien) ⇒ exit 2. Affiche le plan.
@@ -103,6 +90,10 @@
 #                FAIR_MAX_DPF = seuil d'ALERTE draws/flip, jamais invalide)
 #   FAIR_MATCH_DRAWS=0|PCT (appariement annexe crosscheck draws/flip,
 #                défaut 10 ; 0 = désactivé ; --match-draws prime)
+#   FAIR_ALLOW_SAME_ID=1 (désactivé par défaut) : MODE A/A même build-id
+#                autorisé — variance de boot ; lève uniquement les trois
+#                refus build-id identiques (pré-vol md5, manche B, verdict
+#                exit 4). Voir docs/perf/AA-SAME-ID.md.
 #   AA_NOISE_FILE= (défaut : $OUT/aa-noise.json) REQUIRE_AA=0|1 (--require-aa)
 #   B_DLL B_MD5= B_SIZE= (vide = non exigé en local, OBLIGATOIRE si lien)
 #   A_SRC=local:<chemin>|smb:<chemin NAS> A_MD5= A_SIZE= (override bras A ;
@@ -113,9 +104,14 @@
 #                dll-gta-ref-c36ba73b.dll, md5 c36ba73bee…/69076418 figés)
 #   RESTAURATION : TOUJOURS c36ba73b locale (REF_DLL/REF_MD5/REF_SIZE figés),
 #                quel que soit le bras A — docs/perf/A-ARM-OVERRIDE.md)
-#   --probe frames-hist : les deux bras doivent porter la sonde (A override
-#                c36ba73b+sonde, ex. frames-hist-2155) sinon p99 A-vs-B
-#                n'existe pas — refus du log-averaged par manche.
+#   --probe frames-hist : les deux bras doivent porter la sonde (A en
+#                override c36ba73b+sonde). Un build local est accepté si
+#                au moins un mécanisme est présent dans la DLL : sentinelle
+#                « sessionframes » OU variable « GOWA_FRAMES_HIST »/« env.txt ».
+#                Les deux dépôts sont faits dans tous les cas et la preuve
+#                « sessionframes armed » reste exigée par manche ; sinon
+#                p99 A-vs-B n'existe pas et l'histogramme serait
+#                log-averaged — refus par manche (PROBE-IN-SESSION.md).
 #   EXPECT_A_ID=unversioned (défaut = bras A ; requis si override, ex.
 #       frames-hist-2155)  EXPECT_B_ID= (vide = tout sauf bras A ;
 #       à fixer dès le build scellé, ex. precreate-XXXX, sinon refus si = A)
@@ -139,7 +135,8 @@
 #   1 abort en cours (restauration tentée par le trap) ;
 #   2 pré-contrôle refusé (rien touché, aucun contact si --dry-run) ;
 #   3 restauration c36ba73b NON prouvée (alarme) ;
-#   4 verdict invalide/indeterminé (build-id identiques inclus).
+#   4 verdict invalide/indeterminé (build-id identiques inclus, sauf
+#                FAIR_ALLOW_SAME_ID=1 — MODE A/A même build-id autorisé).
 #
 # Restauration manuelle si la machine est perdue en cours de route :
 #   smbclient -A /root/.config/xbox-smb-rw.auth //192.168.100.100/xbox-dev \
@@ -162,6 +159,7 @@ DRY_RUN=0
 PROBE="${PROBE:-}"
 REQUIRE_AA="${REQUIRE_AA:-0}"
 WITNESS="${WITNESS:-0}"
+FAIR_ALLOW_SAME_ID="${FAIR_ALLOW_SAME_ID:-0}"
 FAIR_MATCH_DRAWS="${FAIR_MATCH_DRAWS:-10}"
 B_SRC=""
 TAG=""
@@ -173,8 +171,6 @@ while [ $# -gt 0 ]; do
         --probe)   PROBE="${2:?--probe attend frames-hist}"; shift ;;
         --probe=*) PROBE="${1#--probe=}" ;;
         --require-aa) REQUIRE_AA=1 ;;
-        --no-purge) PURGE_MODE=none ;;
-        --purge-first-only) PURGE_MODE=first ;;
         --order)   ORDER="${2:?--order attend ABBA, ABA, AB ou BA}"; shift ;;
         --order=*) ORDER="${1#--order=}" ;;
         --match-draws)   FAIR_MATCH_DRAWS="${2:?--match-draws attend un PCT (0 = désactivé)}"; shift ;;
@@ -234,27 +230,6 @@ AGENT="gta-fair-ab${TAG:+:$TAG}"
 FAIR_MAX_DPF="${FAIR_MAX_DPF:-25}"   # ALERTE draws/flip entre bras (%) : contrôle affiché, jamais invalide
 FAIR_MAX_WIN="${FAIR_MAX_WIN:-10}"   # écart de fenêtre effective max (%)
 FAIR_MAX_AA="${FAIR_MAX_AA:-2}"      # écart A1 vs A2 max (%) après --require-aa
-# purge du cache (avant chaque manche par défaut ; levier words persistés) :
-#   all  = purge prouvée avant CHAQUE manche (défaut, protocole §6)
-#   none = AUCUNE purge (--no-purge / NO_PURGE=1) : le cache survit entre
-#          manches, journal « PURGE SAUTEE (--no-purge) » + inventaire ;
-#          indispensable aux leviers précreate/pipecache (mots persistés),
-#          sinon missed≈les clés, created≈0 (PRECREATE-WALK-SESSION.md §3).
-#   first = purge avant la PREMIÈRE manche seule (--purge-first-only /
-#          PURGE_MODE=first) : amorce→mesure (le joueur lance le jeu une
-#          fois, le cache se remplit, puis il joue) — manche 1 froide
-#          mesurée, manches suivantes chaudes à cache conservé.
-# Le verdict REFUSE toute comparaison de manches d'états de purge différents
-# (froid vs chaud) : purge_mode écrit par manche, relue par le verdict.
-PURGE_MODE="${PURGE_MODE:-all}"
-[ "${NO_PURGE:-0}" = 1 ] && PURGE_MODE=none
-case "$PURGE_MODE" in
-    all|none|first) ;;
-    *) echo "PURGE_MODE invalide: '$PURGE_MODE' (all, none ou first attendu ; --no-purge / --purge-first-only)" >&2; exit 2 ;;
-esac
-# première manche de l'ordre effectif (même mapping que run_one, plus bas) :
-# sert à PURGE_MODE=first (purge de cette manche seule). Calculée après ORDER.
-PURGE_FIRST_LABEL="A1"
 FAIR_VPAD_FILE="${FAIR_VPAD_FILE:-}" # vpad.txt figé local ; vide = WALK_SCHED
 FAIR_SAVE_DIR="${FAIR_SAVE_DIR:-}"   # sauvegarde restaurée avant chaque manche
 AA_NOISE_FILE="${AA_NOISE_FILE:-$OUT/aa-noise.json}"
@@ -274,14 +249,16 @@ esac
 if [ "$WALK_SCHED_FIXE" = 1 ]; then WALK_SCHED_FIXED_ACTIVE=1; else WALK_SCHED_FIXED_ACTIVE=0; fi
 ORDER="${ORDER:-ABBA}"
 case "$ORDER" in ABBA|ABA|AB|BA) ;; *) echo "ORDER invalide: $ORDER (ABBA, ABA, AB ou BA)" >&2; exit 2 ;; esac
-# 1re manche de l'ordre effectif (PURGE_MODE=first) — même mapping que run_one
-case "$ORDER" in ABBA|ABA) PURGE_FIRST_LABEL=A1 ;; AB) PURGE_FIRST_LABEL=A ;; BA) PURGE_FIRST_LABEL=B ;; esac
 # mode sonde « frames-hist » (--probe frames-hist ou PROBE=frames-hist) :
 # distribution PAR IMAGE depuis LocalState\session (frametimeline.csv,
-# frames.bin, frametimeline-summary.txt) armée par la sentinelle
-# LocalState\sessionframes (même mécanisme que fps_overlay : fichier déposé
-# et relu par seed() AVANT lancement). Sans --probe : AUCUN changement
-# (aucune sentinelle, aucun env.txt, extraction log-averaged historique).
+# frames.bin, frametimeline-summary.txt) armée par les DEUX dépôts
+# (env.txt + sentinelle LocalState\sessionframes, même mécanisme que
+# fps_overlay : fichiers déposés et relus par seed() AVANT lancement).
+# Certains builds (frames-hist-2155) n'arment que par la sentinelle :
+# env.txt reste déposé mais journalisé ignoré — jamais invoqué comme
+# preuve, « sessionframes armed » reste exigée. Sans --probe : AUCUN
+# changement (aucune sentinelle, aucun env.txt, extraction log-averaged
+# historique).
 case "${PROBE:-}" in
     ''|frames-hist) ;;
     *) echo "PROBE invalide: '$PROBE' ('' ou frames-hist attendu)" >&2; exit 2 ;;
@@ -308,6 +285,16 @@ esac
 # En A/A le refus « build-id identiques » du verdict normal est LEVÉ (même
 # code des deux côtés voulu) et le verdict produit est Δfps/draw témoin :
 # |Δfps| >= 2 % => biais d'ordre soupçonné (voir docs/perf/ORDER-BIAS.md).
+# FAIR_ALLOW_SAME_ID=1 (désactivé par défaut) : variance de boot — même DLL
+# des deux bras, sans passer par witness-1950. Lève UNIQUEMENT les trois
+# refus build-id identiques : (1) pré-vol md5 A==B, (2) manche B (EXPECT_B_ID
+# vide accepté si = bras A ; EXPECT_B_ID explicite reste exigé), (3) verdict
+# exit 4. Hors ces trois gardes, tout est inchangé (md5 relus, restauration
+# c36ba73b, garde de tour, append-only). Journal explicite « MODE A/A (même
+# build-id autorisé) — variance de boot » en tête et dans le verdict. En
+# plus du verdict normal, le verdict produit A1 vs A2, B1 vs B2 et A poolé vs
+# B poolé sur gap moyen et % ≥3 vb/% ≥4 vb, et signale INVALIDE si
+# |A1-A2| > 5 pts sur ≥3 vb (voir docs/perf/AA-SAME-ID.md).
 WITNESS_MD5=078a9bb5926204a7d0c6e8a62d18beab
 WITNESS_SIZE=63578112
 WITNESS_ID=witness-1950
@@ -448,7 +435,7 @@ case "$B_SRC" in
         [ -z "$B_SIZE" ] || [ "$b_size" = "$B_SIZE" ] || preflight_fail "DLL B taille=$b_size != attendue $B_SIZE"
         ;;
 esac
-{ [ "$B_MD5" != "$A_MD5" ] || [ "$WITNESS" = 1 ]; } || preflight_fail "B et A ont le même md5 ($B_MD5) — build-id forcément identiques, A/B invalide d'avance"
+{ [ "$B_MD5" != "$A_MD5" ] || [ "$WITNESS" = 1 ] || [ "$FAIR_ALLOW_SAME_ID" = 1 ]; } || preflight_fail "B et A ont le même md5 ($B_MD5) — build-id forcément identiques, A/B invalide d'avance"
 [ "$A_OVERRIDE" = 0 ] || [ "$WITNESS" != 1 ] || preflight_fail "bras A en mode témoin A/A : A_OVERRIDE interdit (--aa fige A=c36ba73b)"
 [ "$WITNESS" = 1 ] || case "$B_SRC" in */ps3base_uwp-precreate-*.dll) ;; *) echo "AVERTISSEMENT: source B hors motif ps3base_uwp-precreate-*.dll ($B_SRC) — vérifier qu'il s'agit bien de 76ae9448 + levier seul, pas d'un autre levier" >&2 ;; esac
 
@@ -459,15 +446,18 @@ command -v flock >/dev/null || preflight_fail "flock absent du PATH"
 
 # ---- mode sonde frames-hist : pré-contrôle binaire de la DLL DÉPLOYÉE ----------
 # Repris tel quel du script live (live_has_string) : strings ASCII + UTF-16LE
-# sur le fichier local, jamais sur le partage. La DLL sonde doit contenir
-# « sessionframes » (sentinelle lue par uwp_entry) ET « GOWA_FRAMES_HIST »
-# (variable qui arme en principe l'histogramme par image) — sinon l'armement
-# serait SILENCIEUX (sentinelle/env sans effet, histogramme log-averaged
-# pris pour une preuve). Refus exit 2 AVANT tout contact. Vérifié sur le
-# binaire NAS frames-hist-2155, dont la source 6f405d1b ne contient pas,
-# hélas, cette variable : la sonde de référence est donc refusée tant que
-# le build ne la pose pas (voir docs/perf/PROBE-IN-SESSION.md). Sources
-# lien/smb : non vérifiables localement — la preuve exigée est alors
+# sur le fichier local, jamais sur le partage. Un build local est ACCEPTÉ
+# si au moins UN mécanisme d'armement est présent :
+#   (a) sentinelle « sessionframes » (chaîne lue par uwp_entry, ex.
+#       frames-hist-2155 : seul mécanisme réel de ce build), OU
+#   (b) variable « GOWA_FRAMES_HIST » ou lecteur « env.txt ».
+# Refus seulement si AUCUN des deux n'est présent (armement impossible,
+# pas seulement silencieux) — exit 2 AVANT tout contact. Les deux dépôts
+# (env.txt + sentinelle) sont faits dans tous les cas et « sessionframes
+# armed » reste exigée par manche (voir PROBE-IN-SESSION.md). Un build
+# sans b) est journalisé « probe: armement par sentinelle seule » (au
+# pré-contrôle et au dépôt), jamais présenté comme variable active.
+# Sources lien/smb : non vérifiables localement — la preuve exigée est alors
 # « sessionframes armed » dans LocalState\session\ps3base.log (LOG_INFO de
 # session::begin(), après logging::mirror_to ; le say() de uwp_entry va
 # dans gowa.log, jamais dans le ps3base.log racine relue en nav) — vérifiée
@@ -486,34 +476,45 @@ probe_has_string() { # $1=fichier local $2=chaîne -> 0 si présente (ASCII ou U
     [ "$hits" = 1 ]
 }
 PROBE_WARN_STR=""
+PROBE_ARMED_INFO=""
 probe_dll_fail=""
 if [ "$FRAMES_HIST_PROBE" = 1 ]; then
     command -v strings >/dev/null || preflight_fail "strings absent du PATH (contrôle binaire sonde frames-hist)"
-    for _dbl in "$B_SRC" ${A_OVERRIDE:+$A_DLL}; do
+    _probe_dlls=("$B_SRC")
+    [ "$A_OVERRIDE" = 1 ] && _probe_dlls+=("$A_DLL")
+    for _dbl in "${_probe_dlls[@]}"; do
         case "$_dbl" in
             http://*|https://*|smb:*|'') continue ;;
             *)
                 [ -r "$_dbl" ] || continue
-                if ! probe_has_string "$_dbl" "sessionframes"; then
-                    probe_dll_fail="${probe_dll_fail:+$probe_dll_fail }$_dbl(sans sessionframes)"
-                fi
-                if ! probe_has_string "$_dbl" "GOWA_FRAMES_HIST"; then
-                    probe_dll_fail="${probe_dll_fail:+$probe_dll_fail }$_dbl(sans GOWA_FRAMES_HIST)"
+                _has_sent=0; _has_var=0
+                probe_has_string "$_dbl" "sessionframes" && _has_sent=1
+                { probe_has_string "$_dbl" "GOWA_FRAMES_HIST" || probe_has_string "$_dbl" "env.txt"; } && _has_var=1
+                if [ "$_has_sent" = 0 ] && [ "$_has_var" = 0 ]; then
+                    probe_dll_fail="${probe_dll_fail:+$probe_dll_fail }$_dbl(ni sessionframes ni GOWA_FRAMES_HIST/env.txt)"
+                elif [ "$_has_sent" = 1 ] && [ "$_has_var" = 0 ]; then
+                    PROBE_ARMED_INFO="${PROBE_ARMED_INFO:+$PROBE_ARMED_INFO ; }$_dbl : probe: armement par sentinelle seule (env.txt ignoré par ce build, GOWA_FRAMES_HIST inactive)"
                 fi
                 ;;
         esac
     done
-    [ -z "$probe_dll_fail" ] || preflight_fail "DLL sans chaîne sonde frames-hist: $probe_dll_fail — sentinelle/env sans effet (armement silencieux), session refusée"
+    [ -z "$probe_dll_fail" ] || preflight_fail "DLL sans mécanisme sonde frames-hist: $probe_dll_fail — ni sentinelle sessionframes ni GOWA_FRAMES_HIST/env.txt (armement impossible), session refusée"
+    # --probe exige la sonde des DEUX côtés (p99 A vs B) : sans override le
+    # bras A est c36ba73b (sans sonde par construction) ⇒ refuser ICI
+    # (exit 2) plutôt qu'à la fin de la manche A (die après nav). Passer A
+    # en override (A_SRC=local|smb: + A_MD5 + EXPECT_A_ID).
+    [ "$A_OVERRIDE" = 1 ] || preflight_fail "--probe frames-hist sans override du bras A : A=c36ba73b (sans sonde) — passer A en override (A_SRC=local|smb: + A_MD5 + EXPECT_A_ID)"
     case "$B_SRC" in
         http://*|https://*|smb:*)
-            PROBE_WARN_STR="source B $B_KIND : chaînes sonde non vérifiables localement — preuve exigée : 'sessionframes armed' dans LocalState\\session\\ps3base.log (voir run_round)" ;;
+            PROBE_WARN_STR="source B $B_KIND : mécanismes sonde non vérifiables localement — preuve exigée : 'sessionframes armed' dans LocalState\\session\\ps3base.log (voir run_round)" ;;
     esac
+    [ -n "$PROBE_ARMED_INFO" ] && PROBE_WARN_STR="${PROBE_WARN_STR:+$PROBE_WARN_STR ; }$PROBE_ARMED_INFO"
     [ "$WITNESS" != 1 ] || preflight_fail "mode témoin A/A (--aa) incompatible avec --probe frames-hist (la référence c36ba73b n'a pas la sonde)"
     if [ "$A_OVERRIDE" = 1 ]; then
         case "$A_SRC" in
             smb:*)
                 [ -n "$PROBE_WARN_STR" ] && PROBE_WARN_STR="$PROBE_WARN_STR ; bras A smb ($A_SRC) : idem — preuve 'sessionframes armed' par manche A" \
-                                          || PROBE_WARN_STR="bras A smb ($A_SRC) : chaînes sonde non vérifiables localement — preuve exigée : 'sessionframes armed' dans LocalState\\session\\ps3base.log (voir run_round)" ;;
+                                          || PROBE_WARN_STR="bras A smb ($A_SRC) : mécanismes sonde non vérifiables localement — preuve exigée : 'sessionframes armed' dans LocalState\\session\\ps3base.log (voir run_round)" ;;
         esac
     fi
 fi
@@ -590,6 +591,7 @@ if [ "$DRY_RUN" = 1 ]; then
     turn_guard_check gta --dry-run || true
     echo "  Grove.exe: préflight md5 relu en flux AVANT/APRES les manches (8014db23…/295424 o) ; écart ⇒ GROVE-DIRTY.txt + exit 3 ; presentmode=$( [ "${GROVE_PRESENTMODE:-0}" = 1 ] && echo OUI-gta-unif-seul || echo non)"
     echo "DRY-RUN precreate A/B — aucun contact console/SMB, aucun verrou pris"
+    [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "  MODE A/A (même build-id autorisé) — variance de boot"
     [ "$WITNESS" = 1 ] && echo "  MODE TEMOIN A/A : B=witness-1950 (meme code que A), mesure du biais d'ordre — docs/perf/ORDER-BIAS.md"
     echo "  ordre des manches : $ORDER ($NROUNDS manches, UNE session de ${BUDGET}s)"
     if [ "$A_OVERRIDE" = 1 ]; then
@@ -620,12 +622,8 @@ if [ "$DRY_RUN" = 1 ]; then
     [ "$WITNESS" = 1 ] && echo "  MODE A/A (--aa) : même binaire deux fois ; |Δfps|, |Δdraw|, |Δslowframes| écrits dans aa-noise.json = seuil des A/B suivants"
     echo "  garde-fous : flock -n fd9, porte d entree c36ba73b exigée, md5 relu par flux"
     echo "               avant/après chaque manche, restauration A après chaque manche + trap EXIT,"
-    case "$PURGE_MODE" in
-        all)    echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée)," ;;
-        none)   echo "               PURGE SAUTEE (--no-purge) avant CHAQUE manche : cache conserve, inventaire des fichiers de cache (taille/date/md5 si petit) avant chaque manche," ;;
-        first)  echo "               PURGE prouvée avant la PREMIÈRE manche ($PURGE_FIRST_LABEL) seule (--purge-first-only), puis PURGE SAUTEE (amorce→mesure : manche 1 froide mesurée, suivantes chaudes à cache conservé) ; verdict refuse tout melange froid/chaud," ;;
-    esac
-    echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
+    echo "               PURGE shader_cache/pipeplan/words/spv.* avant chaque manche (relecture prouvée),"
+    [ "$FAIR_ALLOW_SAME_ID" = 1 ] && echo "               MODE A/A (même build-id autorisé) — variance de boot : build-id identiques acceptés (avec journal explicite)," || echo "               build-id identiques refusés, frameprof.csv/critpath.bin interdits (DLL prod)"
     echo "               NAV ROBUSTE : 3 étapes draws/flips figées => nav retry 1: extra cross (cross@1:0.8,cross@2:0.8,start@3:0.8),"
     echo "               puis nav retry 2: restart app (stop+launch, md5+build-id revérifiés) ; abandon => ABORT monde non atteint"
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
@@ -635,6 +633,7 @@ if [ "$DRY_RUN" = 1 ]; then
         echo "      récupérés en fin de manche depuis LocalState\\session : frametimeline.csv, frames.bin,"
         echo "      frametimeline-summary.txt ; histogramme par image = frames.bin, sinon"
         echo "      hist_source=log-averaged(INTERDIT comme preuve) ⇒ manche invalide (code 4)"
+        [ -n "$PROBE_ARMED_INFO" ] && echo "  $PROBE_ARMED_INFO"
         [ -n "$PROBE_WARN_STR" ] && echo "  $PROBE_WARN_STR"
     fi
     exit 0
@@ -650,7 +649,7 @@ alarm() { printf 'ALARME: %s\n' "$*" | tee -a "$LOG" >&2; }
 
 LOCKED=0; APP_PID=""; TOK=""; RESULT="unknown"; LAUNCHED=0
 SHARE_TOUCHED=0; GROVE_DIRTY=""
- RESTORED=0; CLEANUP_DONE=0
+RESTORED=0; CLEANUP_DONE=0
 SMB_AUTH="${SMB_AUTH:-/root/.config/xbox-smb-rw.auth}"
 die() { say "ABORT: $*"; exit 1; }
 
@@ -714,6 +713,14 @@ get_file() { # $1=nom distant $2=destination [timeout] [chemin portail, defaut \
 # cf. xbox-frametimeline-session.sh SESSION_REL=session, FIXED_PORTAL).
 get_session_file() {
     get_file "$1" "$2" "${3:-180}" '\LocalState\session'
+}
+del_session_file() { # $1=nom sous LocalState\session (sorties sonde périmées)
+    curl -sS -k --max-time 20 -b "$JAR" -G -X DELETE "$BASE/api/filesystem/apps/file" \
+        -H "X-CSRF-Token: $TOK" -H "Cookie: CSRF-Token=$TOK" \
+        --data-urlencode knownfolderid=LocalAppData \
+        --data-urlencode "packagefullname=$PFN" \
+        --data-urlencode 'path=\LocalState\session' \
+        --data-urlencode "filename=$1" -o /dev/null -w "delete session/$1 http %{http_code}\n" || true
 }
 del_file() { # $1=nom distant : supprime un fichier de LocalState (nettoyage sentinelles/sondes)
     curl -sS -k --max-time 20 -b "$JAR" -G -X DELETE "$BASE/api/filesystem/apps/file" \
@@ -889,6 +896,13 @@ cleanup() {
         stop_ours "$APP_PID" || say "cleanup: arrêt non confirmé"
         APP_PID=""
     fi
+    # mode sonde : sentinelle+env.txt retirés en trap (best-effort, comme le
+    # live) — sans --probe, aucun fichier touché (sessionframes déjà purgé
+    # en tête de manche suivante si un crash l'a laissé).
+    if [ "$FRAMES_HIST_PROBE" = 1 ] && [ -n "${TOK:-}" ]; then
+        del_file sessionframes >/dev/null 2>&1 || true
+        del_file env.txt >/dev/null 2>&1 || true
+    fi
     if [ "$SHARE_TOUCHED" = 1 ] && [ "$RESTORED" != 1 ]; then
         say "cleanup: restauration c36ba73b (lancée=$LAUNCHED)"
         restore_ref || alarm "c36ba73b NON restaurée sur $SHARE/$SHARE_DIR — intervention manuelle requise (voir l'en-tête de ce script)"
@@ -922,14 +936,6 @@ budget_left() { echo $(( DEADLINE - $(date +%s) )); }
 build_id_of() { # $1=log -> premier 'build: id <X>' (même regex que xbox-metrics.py) ou vide
     grep -a -oE 'build:[[:space:]]*id[[:space:]]+[^[:space:]]+' "$1" 2>/dev/null | head -n1 | awk '{print $NF}'
 }
-# purge_mode par manche : le verdict équité (plus bas) compare les
-# purge_mode LUS depuis chaque
-# dossier de manche ($rdir/purge-state.txt, écrit AVANT la purge/saut) et
-# refuse (invalide) toute comparaison de manches d'états différents :
-# en mode `first`, la 1re manche est froide/purgee, les suivantes chaudes/
-# non purgees — les comparer comme equivalentes serait malhonnete.
-# En mode `none`, toutes les manches sont chaudes (cache conserve) :
-# comparable entre elles, mais JAMAIS comparables a une session purgee.
 # ---- purge du cache shaders/pipelines avant chaque manche -----------------------
 # Piège central du protocole (§6) : shader_cache/ (SPIR-V wgpu <key>.spv,
 # wgpu-pipeplan.bin PPK2, wgpu-words.bin PPW1 du levier) et les shader_<hash>.spv
@@ -941,60 +947,6 @@ build_id_of() { # $1=log -> premier 'build: id <X>' (même regex que xbox-metric
 # vaut ne pas mesurer que mesurer un cache étranger.
 # Noms purgés (tous sous LocalState\shader_cache ou racine LocalState selon le
 # chemin relatif du runtime ; on tente les deux emplacements via path=) :
-# Inventaire des fichiers de cache PRESENTS (purge sautee / mode mixte) :
-# taille lue sur le partage (listage portail), date et md5 si le fichier est
-# petit (flux, sans copie locale durable ; md5 seulement si <= 1 Mo).
-# Journalise dans $1/cache-inventory.txt et dans session.log (say).
-# Le listage portail ne donne pas la date : la date = horloge de session.
-cache_inventory() { # $1=dossier de manche/boot (preuve écrite dans cache-inventory.txt)
-    local rdir="$1" inv="$1/cache-inventory.txt" nm sz md5out
-    : > "$inv"
-    say "inventaire cache avant manche $label ($(date -Iseconds)) :"
-    for nm in wgpu-pipeplan.bin wgpu-pipeplan.tmp wgpu-words.bin; do
-        sz=$(list_dir '\LocalState\shader_cache' 2>/dev/null | awk -F'\t' -v n="$nm" '$1==n {print $2; exit}')
-        case "${sz:-}" in
-            ''|*[!0-9]*)
-                printf 'shader_cache/%s ABSENT\n' "$nm" | tee -a "$inv" >> "$LOG"; continue ;;
-        esac
-        md5out=""
-        if [ "$sz" -le 1048576 ] 2>/dev/null; then
-            printf '%s' "$sz" > "$rdir/cache-probe-size"
-            get_file_sc "$nm" "$rdir/cache-probe" 30 2>/dev/null || true
-            if [ -s "$rdir/cache-probe" ]; then md5out=$(md5sum "$rdir/cache-probe" 2>/dev/null | cut -d' ' -f1); fi
-            rm -f "$rdir/cache-probe" "$rdir/cache-probe-size" 2>/dev/null || true
-        fi
-        printf 'shader_cache/%s taille=%s date_session=%s md5=%s\n' "$nm" "$sz" "$(date -Iseconds)" "${md5out:-non-calculé (>1Mo ou illisible)}" \
-            | tee -a "$inv" >> "$LOG"
-    done
-    # pipecache disque (clés key-*.bin) : comptage + tailles cumulees
-    local _n=0 _tot=0 _nm _sz
-    list_dir '\LocalState\pipecache' > "$rdir/cache-pipecache-list.txt" 2>/dev/null || true
-    while IFS=$'\t' read -r _nm _sz; do
-        case "${_nm:-}" in
-            key-*.bin|key-*.bin.tmp)
-                case "${_sz:-}" in ''|*[!0-9]*) _sz=0 ;; esac
-                _n=$((_n+1)); _tot=$((_tot + _sz))
-                printf 'pipecache/%s taille=%s\n' "$_nm" "$_sz" >> "$inv" ;;
-        esac
-    done < "$rdir/cache-pipecache-list.txt"
-    printf 'pipecache: %s cle(s) presente(s), cumul=%s o\n' "$_n" "$_tot" >> "$inv"
-    cat "$inv" | tee -a "$LOG" >/dev/null || true
-}
-# list_dir $1=chemin portail (\LocalState[...]) : "nom<TAB>taille" (vide si
-# illisible) — listage portail, jamais de copie locale durable.
-list_dir() {
-    curl -sS -k --connect-timeout 10 --max-time 30 -b "$JAR" -G \
-        "$BASE/api/filesystem/apps/files" \
-        --data-urlencode knownfolderid=LocalAppData \
-        --data-urlencode "packagefullname=$PFN" \
-        --data-urlencode "path=$1" 2>/dev/null | python3 -c '
-import json, sys
-try: d = json.load(sys.stdin)
-except Exception: raise SystemExit(0)
-for i in d.get("Items") or []:
-    print("%s\t%s" % (i.get("Name") or "", i.get("FileSize") or 0))
-' 2>/dev/null || true
-}
 purge_cache() { # $1=dossier de manche (preuve écrite dans purge.log)
     local rdir="$1" name probe ok=1
     : > "$rdir/purge.log"
@@ -1313,7 +1265,7 @@ check_build_id() { # $1=label $2=attendu $3=vu
     [ -n "$vu" ] || return 1
     if [ "$lab" = A* ]; then [ "$vu" = "$EXPECT_A_ID" ]; return $?; fi
     if [ -n "$exp" ]; then [ "$vu" = "$exp" ]; return $?; fi
-    [ "$vu" != "$EXPECT_A_ID" ]   # EXPECT_B_ID non fixé : tout sauf le bras A (pas seulement c36ba73b)
+    [ "$vu" != "$EXPECT_A_ID" ] || [ "$FAIR_ALLOW_SAME_ID" = 1 ]   # EXPECT_B_ID non fixé : tout sauf le bras A (sauf MODE A/A même id)
 }
 
 # ---- une manche (A ou B), dans la prise de verrou courante ---------------------
@@ -1332,35 +1284,24 @@ run_round() {
     del_file ledger >/dev/null 2>&1 || true
     del_file frameprof.csv >/dev/null 2>&1 || true
     del_file critpath.bin >/dev/null 2>&1 || true
+    # mode sonde (--probe frames-hist) : sorties périmées sous
+    # LocalState\session purgées AVANT la manche, sinon un frames.bin d'une
+    # manche antérieure passerait pour la preuve de CETTE manche (même
+    # raison que live) ; un env.txt périmé partirait aussi (variable héritée).
+    # Sans --probe : rien (sessions inchangées).
+    if [ "$FRAMES_HIST_PROBE" = 1 ]; then
+        del_file env.txt >/dev/null 2>&1 || true
+        for _stale in frametimeline.csv frames.bin frametimeline-summary.txt ps3base.log; do
+            del_session_file "$_stale" >/dev/null 2>&1 || true
+        done
+    fi
 
     # PURGE cache shaders/pipelines (§6) : avant CHAQUE manche, sinon B
     # hérite du pipeplan/words écrit par A (ou B2 de B1) et le critère
     # « 0 dump / created plat » est déjà gagné d'avance. Prouvée dans
     # $rdir/purge.log ; non prouvée ⇒ die (restauration rejouée par le trap).
-    # Exceptions --no-purge / --purge-first-only (leviers à mots persistés,
-    # PRECREATE-WALK-SESSION.md §3) : purge SAUTEE, journal explicite +
-    # inventaire des fichiers de cache présents avant cette manche ;
-    # purge_first journalise la manche (1re) ou non. Le verdict compare les
-    # états par manche et refuse tout mélange froid/chaud.
-    local purge_this=1
-    case "$PURGE_MODE" in
-        none) purge_this=0 ;;
-        first) [ "$label" = "$PURGE_FIRST_LABEL" ] && purge_this=1 || purge_this=0 ;;
-    esac
-    # purge_mode = mode de SESSION ; purge_first = 1re manche de l'ordre ;
-    # differe = cette manche a effectivement ete purgee (1) ou sautee (0).
-    # Le verdict relit differe par manche : etats differents => invalide.
-    printf 'purge_mode=%s\npurge_first=%s\ndiffere=%s\n' \
-        "$PURGE_MODE" \
-        "$([ "$label" = "$PURGE_FIRST_LABEL" ] && echo 1 || echo 0)" \
-        "$([ "$purge_this" = 1 ] && echo 1 || echo 0)" > "$rdir/purge-state.txt"
     NAV_RESTART_MD5=""
-    if [ "$purge_this" = 1 ]; then
-        purge_cache "$rdir"
-    else
-        say "PURGE SAUTEE (--no-purge) manche $label (PURGE_MODE=$PURGE_MODE, 1re manche = $PURGE_FIRST_LABEL) : cache conserve, inventaire ci-dessous"
-        cache_inventory "$rdir"
-    fi
+    purge_cache "$rdir"
 
     # déploiement + md5 relu en flux (avant lancement)
     # source : local:<chemin> (fichier durable) ou smb:<chemin NAS> ; sans
@@ -1392,15 +1333,23 @@ run_round() {
     printf '3' > "$rdir/fps_overlay"
     seed "$rdir/fps_overlay" fps_overlay '3' || die "fps_overlay manche $label non déposé"
     # sonde histogramme PAR IMAGE (opt-in --probe frames-hist) : même patron
-    # que fps_overlay (_putenv_s au démarrage), déposé et relu AVANT le
-    # lancement. (a) env.txt « GOWA_FRAMES_HIST=1 » : variable d'environnement
-    # de l'app (le runtime lit env.txt avec _putenv_s avant ps3base_main) ;
-    # (b) sentinelle vide LocalState\sessionframes. Sans --probe : rien.
+    # que fps_overlay, déposé et relu AVANT le lancement — les DEUX dépôts
+    # dans tous les cas : (a) env.txt « GOWA_FRAMES_HIST=1 » (variable
+    # d'environnement lue par certains builds) ; (b) sentinelle vide
+    # LocalState\sessionframes (seul mécanisme de frames-hist-2155).
+    # Si le build déployé ignore env.txt (aucune chaîne GOWA_FRAMES_HIST/
+    # env.txt au pré-contrôle), on le journalise : probe: armement par
+    # sentinelle seule — env.txt déposé mais jamais invoqué comme preuve,
+    # « sessionframes armed » reste exigée en fin de manche. Sans --probe :
+    # rien.
     if [ "$FRAMES_HIST_PROBE" = 1 ]; then
         printf 'GOWA_FRAMES_HIST=1\n' > "$rdir/env.txt"
         seed "$rdir/env.txt" env.txt 'GOWA_FRAMES_HIST=1' || die "env.txt (GOWA_FRAMES_HIST=1) manche $label non déposé"
         : > "$rdir/sessionframes"
         seed "$rdir/sessionframes" sessionframes '' || die "sentinelle sessionframes manche $label non déposée"
+        if [ -n "$PROBE_ARMED_INFO" ]; then
+            say "probe: armement par sentinelle seule — env.txt/GOWA_FRAMES_HIST ignorés par le build déployé (manche $label) ; preuve exigée : 'sessionframes armed'"
+        fi
     fi
     # mode fixe : vpad.txt VIDE (aucune entrée) ; sinon trajet ly- déposé
     printf '%s' "${WALK_SCHED_EFFECTIF:-}" > "$rdir/vpad.txt"
@@ -1625,9 +1574,12 @@ run_round() {
         rm -f "$rdir/ps3base-session.log"
         get_session_file ps3base.log "$rdir/ps3base-session.log" 180
         if [ -s "$rdir/ps3base-session.log" ] && grep -aq 'sessionframes armed' "$rdir/ps3base-session.log"; then
-            say "sonde manche $label : 'sessionframes armed' vérifié (LocalState\\session\\ps3base.log)"
+            say "probe: armement confirmé — 'sessionframes armed' vérifié (LocalState\\session\\ps3base.log, manche $label)${PROBE_ARMED_INFO:+ ; env.txt ignoré par ce build (sentinelle seule)}"
         else
-            alarm "sonde manche $label : 'sessionframes armed' ABSENT de LocalState\\session\\ps3base.log — sonde non armée, preuve refusée"
+            # Preuve « armed » absente = sonde non armée dans CETTE manche :
+            # on refuse ici (même refus que hist_source=log-averaged, ligne
+            # plus bas) plutôt que de conclure sur un histogramme lissé.
+            die "sonde manche $label : 'sessionframes armed' ABSENT de LocalState\\session\\ps3base.log — sonde non armée, manche refusée"
         fi
     fi
     extract_precreate "$rdir"
@@ -1680,6 +1632,7 @@ lock_mirror acquire            # copie durable des 5 dernières lignes
 DEADLINE=$(( $(date +%s) + BUDGET ))
 say "verrou pris (ordre=$ORDER), budget ${BUDGET}s jusqu'à $(date -d "@$DEADLINE" +%H:%M:%S)"
 say "loadavg: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+[ "$FAIR_ALLOW_SAME_ID" = 1 ] && say "MODE A/A (même build-id autorisé) — variance de boot"
 say "bras A: src=$A_SRC kind=$A_KIND md5=$A_MD5 size=${A_SIZE:-?} build-id attendu='$EXPECT_A_ID' (override=$A_OVERRIDE) ; restauration (toujours) : $REF_DLL md5=$REF_MD5"
 say "B source=$B_SRC kind=$B_KIND md5=$B_MD5"
 say "auth SMB: $SMB_AUTH en direct (-A, aucun fichier temporaire)"
@@ -1791,6 +1744,9 @@ A2_LOG=$(first_log A2 || true)
 id_a=$(build_id_of "${A_LOG:-/nonexistent}"); id_b=$(build_id_of "${B_LOG:-/nonexistent}")
 say "build-id A='$id_a' B='$id_b' (logs: A=${A_LOG:-?} B=${B_LOG:-?})"
 [ "$A_OVERRIDE" = 1 ] && say "bras A utilisé (override): $A_SRC md5=$A_MD5 build-id attendu='$EXPECT_A_ID' — restauration toujours $REF_ID md5=$REF_MD5 (voir docs/perf/A-ARM-OVERRIDE.md)"
+# MODE A/A (même build-id autorisé) — variance de boot : FAIR_ALLOW_SAME_ID=1
+# lève le refus verdict (exit 4) ci-dessous ; journal explicite en tête.
+[ "$FAIR_ALLOW_SAME_ID" = 1 ] && say "MODE A/A (même build-id autorisé) — variance de boot"
 # Mode témoin A/A : même code des deux côtés voulu — le refus
 # « build-id identiques » ne s'applique pas, on exige au contraire
 # A=unversioned et B=witness-1950 (déploiement prouvé par manche).
@@ -1802,12 +1758,13 @@ if [ "$WITNESS" = 1 ]; then
         exit 4
     fi
 else
-    if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ]; then
+    if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$FAIR_ALLOW_SAME_ID" != 1 ]; then
         RESULT="verdict=invalide build-id-identiques=$id_a"
         say "VERDICT: invalide (build-id identiques: $id_a) — même binaire des deux côtés, A/B refusé"
         printf '%s\n' '{"verdict":"invalide","reasons":["build-id identiques"]}' > "$OUT/verdict.json"
         exit 4
     fi
+    [ "$FAIR_ALLOW_SAME_ID" != 1 ] || say "MODE A/A (même build-id autorisé) — variance de boot : build-id A/B identiques ($id_a) acceptés, verdict exit 4 levé"
 fi
 # annexe fps appariée (informatif, ne tranche pas seule)
 if [ -n "${A_LOG:-}" ] && [ -n "${B_LOG:-}" ]; then
@@ -1911,28 +1868,11 @@ fi
 # JAMAIS un motif d'invalidité (décision superviseur).
 # En mode --aa le bruit (Δfps apparié + Δdraws/flip + Δslowframes) est écrit
 # dans aa-noise.json et devient le seuil de significativité des A/B suivants.
-# ---- garde anti-mélange froid/chaud (PURGE_MODE) --------------------------------
-# Le verdict REFUSE de comparer deux manches dont l'etat de purge differe
-# (purge-state.txt: differe=1 purgee / 0 sautee, ecrit avant chaque manche).
-# En `first` la 1re manche est froide, les suivantes chaudes : les mélanger
-# reviendrait a comparer froid et chaud comme equivalents. En `none` toutes
-# sont chaudes (comparables entre elles dans CETTE session, jamais a une
-# session purgee). Absence de purge-state = session historique consideree
-# purgee (differe=1 par defaut, compat anterieure).
-# Toutes purgees (all) ou toutes sautees (none) : comparables entre elles
-# dans CETTE session seulement — jamais contre une session d'autre mode.
-PURGE_STATES=""
-for _lab in A1 B1 B2 A2 A B; do
-    [ -f "$OUT/$_lab/purge-state.txt" ] || continue
-    _d=$(grep -a '^differe=' "$OUT/$_lab/purge-state.txt" 2>/dev/null | tail -n1 | cut -d= -f2-)
-    PURGE_STATES="${PURGE_STATES:+$PURGE_STATES }$_lab:${_d:-?}"
-done
-say "etats de purge par manche (differe=1 purgee / 0 sautee) : ${PURGE_STATES:-aucun (session historique purgee)}"
 say "verdict équité (inline ; voir $OUT/verdict.json)"
-if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MAX_WIN" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" "$PURGE_MODE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
+if python3 - "$OUT" "$FAIR_MAX_DPF" "$FAIR_MAX_WIN" "$FAIR_MAX_AA" "$A_SRC" "$A_MD5" "$EXPECT_A_ID" "$A_OVERRIDE" <<'PYEOF' | tee "$OUT/fair-verdict.md"
 import json, os, sys
 out, max_dpf, max_win, max_aa = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
-a_src, a_md5, expect_a, a_ovr, purge_mode = sys.argv[5:10]
+a_src, a_md5, expect_a, a_ovr = sys.argv[5:9]
 def rd(p):
     try: return dict(l.split("=", 1) for l in open(p).read().splitlines() if "=" in l)
     except Exception: return {}
@@ -1948,21 +1888,6 @@ A = rows_of(["A1", "A", "A2"]); B = rows_of(["B1", "B", "B2"])
 reasons = []
 if not A or not B:
     reasons.append("extractions fair manquantes")
-# --- etat de purge par manche (purge-state.txt) : melange froid/chaud refuse ---
-def purge_state(d):
-    try:
-        kv = dict(l.split("=", 1) for l in open(os.path.join(out, d, "purge-state.txt")) if "=" in l)
-        return kv.get("differe", "1")   # absence de cle = session historique purgee
-    except Exception:
-        return "1"
-purge_by_label = {d: purge_state(d) for d in ("A1", "B1", "B2", "A2", "A", "B")
-                  if os.path.exists(os.path.join(out, d, "fair-extract.txt"))}
-purge_states = sorted(set(purge_by_label.values()))
-# Refus sur MELANGE d'etats seulement : toutes purgees (all) ou toutes
-# sautees (none) restent comparables ENTRE ELLES dans cette session ;
-# froid contre chaud (first : 1 froide + chaudes) est refuse par le gate.
-if len(purge_states) > 1:
-    reasons.append("etats de purge differents entre manches %s — comparaison froid/chaud refusee (purge_mode=%s)" % (purge_by_label, purge_mode))
 def mean(rows, k):
     vals = [fv(r, k) for _, r in rows]; vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
@@ -1991,7 +1916,6 @@ if len(A) >= 2:
 res = {"verdict": "invalide" if reasons else "comparable", "reasons": reasons, "alerts": alerts,
        "bras_A": {"source": a_src, "md5": a_md5, "build_id_attendu": expect_a,
                   "override": a_ovr == "1"},
-       "purge_mode": purge_mode, "purge_par_manche": purge_by_label,
        "seuils_pct": {"draws_per_flip_alerte": max_dpf, "fenetre": max_win, "aa": max_aa},
        "A_draws_per_flip": dpf_a, "B_draws_per_flip": dpf_b, "delta_draws_per_flip_pct": d_dpf,
        "A_window_span_s": win_a, "B_window_span_s": win_b, "delta_window_pct": d_win,
@@ -2128,7 +2052,158 @@ else
 fi
 RESULT="verdict=$verdict id_a=$id_a id_b=$id_b ordre=$ORDER"
 say "VERDICT: $verdict"
+# ---- annexe variance de boot (FAIR_ALLOW_SAME_ID=1) -------------------------
+# En plus du verdict normal : A1 vs A2, B1 vs B2, A poolé vs B poolé sur
+# gap moyen, % >=3 vb, % >=4 vb ; INVALIDE si |A1-A2| > 5 pts sur >=3 vb.
+# Sources : frames.bin GFRM1 par manche (gap moyen, vb = round(gap/16,6667),
+# source estimée) ; repli hist_total/hist_ge50 de precreate-extract. INVALIDE
+# signalé dans le journal, verdict.json et sortie 4 (session instable).
+aa_same_id_invalide=0
+if [ "$FAIR_ALLOW_SAME_ID" = 1 ]; then
+    say "MODE A/A (même build-id autorisé) — variance de boot"
+    if python3 - "$OUT" <<'PYEOF' | tee "$OUT/aa-same-id.md"
+import json, math, os, struct, sys
+out = sys.argv[1]
+VB_MS = 1000.0 / 60.0
+def rd_labels(labels):
+    res = {}
+    for lab in labels:
+        d = os.path.join(out, lab)
+        if not os.path.isdir(d): continue
+        rec = {"label": lab}
+        p = os.path.join(d, "frames.bin")
+        vals = []
+        try:
+            data = open(p, "rb").read()
+            if data[:5] == b"GFRM1" and len(data) > 88:
+                body = data[8:]
+                rec_sz = struct.Struct("<d12f6I").size
+                n = len(body) // rec_sz
+                for i in range(n):
+                    g = struct.unpack_from("<d12f6I", body, i * rec_sz)[1]
+                    if g == g and g != float("inf") and g >= 0: vals.append(float(g))
+        except Exception:
+            pass
+        if vals:
+            rec["gap_values"] = vals
+            rec["gap_mean_ms"] = sum(vals) / len(vals)
+            rec["vb_n"] = len(vals)
+            rec["vb_ge3_n"] = sum(1 for g in vals if int(round(g / VB_MS)) >= 3)
+            rec["vb_ge4_n"] = sum(1 for g in vals if int(round(g / VB_MS)) >= 4)
+            rec["gap_source"] = "frames.bin (vb estimé round(gap/16,6667))"
+        else:
+            pe = {}
+            try:
+                for l in open(os.path.join(d, "precreate-extract.txt")):
+                    if "=" in l:
+                        k, v = l.strip().split("=", 1)
+                        pe[k] = v
+            except Exception:
+                pass
+            def _i(k):
+                try: return int(float(pe.get(k, 0) or 0))
+                except Exception: return 0
+            tot = _i("hist_total")
+            rec["gap_source"] = "precreate-extract (repli, gap moyen n/a)"
+            rec["gap_mean_ms"] = None
+            rec["vb_n"] = tot
+            rec["vb_ge3_n"] = _i("hist_ge50")
+            rec["vb_ge4_n"] = None
+        res[lab] = rec
+    return res
+legs = rd_labels(["A1", "A2", "B1", "B2"])
+def pct_pt(k, n):
+    return None if (k is None or not n) else 100.0 * k / n
+def gap_pool(labs):
+    vals = []
+    for lab in labs:
+        r = legs.get(lab)
+        if r and r.get("gap_values"): vals.extend(r["gap_values"])
+    return (sum(vals) / len(vals)) if vals else None
+def vb_pool(labs, key):
+    n = sum(legs[l]["vb_n"] for l in labs if l in legs and legs[l].get("vb_n") is not None)
+    k = sum(legs[l][key] for l in labs if l in legs and legs[l].get(key) is not None)
+    return (k, n, pct_pt(k, n) if n else None)
+def stats(lab):
+    r = legs.get(lab, {"label": lab})
+    n = r.get("vb_n") or 0
+    return {"gap_mean_ms": r.get("gap_mean_ms"),
+            "ge3_pct": pct_pt(r.get("vb_ge3_n"), n) if n else (r.get("vb_ge3_n") is not None and pct_pt(r.get("vb_ge3_n"), n)),
+            "ge4_pct": pct_pt(r.get("vb_ge4_n"), n) if r.get("vb_ge4_n") is not None else None,
+            "n": n, "ge3_n": r.get("vb_ge3_n"), "ge4_n": r.get("vb_ge4_n"),
+            "gap_source": r.get("gap_source", "absent")}
+def cmp_pair(x, y):
+    return {"gap_mean_ms_a": x["gap_mean_ms"], "gap_mean_ms_b": y["gap_mean_ms"],
+            "gap_mean_delta_ms": (None if x["gap_mean_ms"] is None or y["gap_mean_ms"] is None else y["gap_mean_ms"] - x["gap_mean_ms"]),
+            "ge3_pct_a": x["ge3_pct"], "ge3_pct_b": y["ge3_pct"],
+            "ge3_delta_pts": (None if x["ge3_pct"] is None or y["ge3_pct"] is None else y["ge3_pct"] - x["ge3_pct"]),
+            "ge4_pct_a": x["ge4_pct"], "ge4_pct_b": y["ge4_pct"],
+            "ge4_delta_pts": (None if x["ge4_pct"] is None or y["ge4_pct"] is None else y["ge4_pct"] - x["ge4_pct"])}
+legs_s = {lab: stats(lab) for lab in ("A1", "A2", "B1", "B2")}
+a1a2 = cmp_pair(legs_s["A1"], legs_s["A2"])
+b1b2 = cmp_pair(legs_s["B1"], legs_s["B2"])
+poolA_gap, poolB_gap = gap_pool(["A1", "A2"]), gap_pool(["B1", "B2"])
+_, _, poolA_ge3 = vb_pool(["A1", "A2"], "vb_ge3_n")
+_, _, poolB_ge3 = vb_pool(["B1", "B2"], "vb_ge3_n")
+_, _, poolA_ge4 = vb_pool(["A1", "A2"], "vb_ge4_n")
+_, _, poolB_ge4 = vb_pool(["B1", "B2"], "vb_ge4_n")
+pool = {"gap_mean_ms": {"A": poolA_gap, "B": poolB_gap,
+                        "delta_ms": (None if poolA_gap is None or poolB_gap is None else poolB_gap - poolA_gap)},
+        "ge3_pct": {"A": poolA_ge3, "B": poolB_ge3,
+                    "delta_pts": (None if poolA_ge3 is None or poolB_ge3 is None else poolB_ge3 - poolA_ge3)},
+        "ge4_pct": {"A": poolA_ge4, "B": poolB_ge4,
+                    "delta_pts": (None if poolA_ge4 is None or poolB_ge4 is None else poolB_ge4 - poolA_ge4)}}
+drift_pts = a1a2["ge3_delta_pts"]
+invalide = drift_pts is not None and abs(drift_pts) > 5.0
+res = {"mode": "MODE A/A (même build-id autorisé) — variance de boot",
+       "verdict_annexe": "INVALIDE" if invalide else "comparable",
+       "seuil_pts_ge3": 5.0, "legs": legs_s,
+       "A1_vs_A2": a1a2, "B1_vs_B2": b1b2, "pool": pool,
+       "drift_ge3_pts": drift_pts,
+       "sources": {lab: legs_s[lab]["gap_source"] for lab in legs_s}}
+json.dump(res, open(os.path.join(out, "aa-same-id.json"), "w"), indent=2, ensure_ascii=False)
+try:
+    v = json.load(open(os.path.join(out, "verdict.json")))
+    v["aa_same_id"] = {"mode": res["mode"], "verdict_annexe": res["verdict_annexe"],
+                       "A1_vs_A2": a1a2, "B1_vs_B2": b1b2, "pool": pool,
+                       "drift_ge3_pts": drift_pts}
+    json.dump(v, open(os.path.join(out, "verdict.json"), "w"), indent=2, ensure_ascii=False)
+except Exception:
+    pass
+def f(v, n=2):
+    return "n/a" if v is None else ("%%.%df" % n) % v
+print("# MODE A/A (même build-id autorisé) — variance de boot")
+print("# Annexe variance : **%s** (seuil |A1-A2| > 5 pts sur ≥3 vb, écart = %s pts)" % (
+    res["verdict_annexe"], f(drift_pts, 1)))
+for lab in ("A1", "A2", "B1", "B2"):
+    s = legs_s[lab]
+    print("- %s : gap moyen %s ms, ≥3 vb %s %%, ≥4 vb %s %% (n=%s, source %s)" % (
+        lab, f(s["gap_mean_ms"], 2), f(s["ge3_pct"], 1), f(s["ge4_pct"], 1), s["n"] or "?", s["gap_source"]))
+print("- A1 vs A2 : gap %s ms, ≥3 vb %s pts, ≥4 vb %s pts" % (
+    f(a1a2["gap_mean_delta_ms"], 2), f(a1a2["ge3_delta_pts"], 1), f(a1a2["ge4_delta_pts"], 1)))
+print("- B1 vs B2 : gap %s ms, ≥3 vb %s pts, ≥4 vb %s pts" % (
+    f(b1b2["gap_mean_delta_ms"], 2), f(b1b2["ge3_delta_pts"], 1), f(b1b2["ge4_delta_pts"], 1)))
+print("- A poolé vs B poolé : gap %s vs %s ms (Δ %s), ≥3 vb %s vs %s %% (Δ %s pts), ≥4 vb %s vs %s %% (Δ %s pts)" % (
+    f(poolA_gap, 2), f(poolB_gap, 2), f(pool["gap_mean_ms"]["delta_ms"], 2),
+    f(poolA_ge3, 1), f(poolB_ge3, 1), f(pool["ge3_pct"]["delta_pts"], 1),
+    f(poolA_ge4, 1), f(poolB_ge4, 1), f(pool["ge4_pct"]["delta_pts"], 1)))
+PYEOF
+    then
+        [ -r "$OUT/aa-same-id.json" ] && aa_same_id_invalide=$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("verdict_annexe")=="INVALIDE" else 0)' "$OUT/aa-same-id.json" 2>/dev/null || echo 0)
+        if [ "$aa_same_id_invalide" = 1 ]; then
+            RESULT="verdict=INVALIDE variance-boot id_a=$id_a id_b=$id_b ordre=$ORDER"
+            say "MODE A/A (même build-id autorisé) — variance de boot : INVALIDE (|A1-A2| > 5 pts sur ≥3 vb, voir $OUT/aa-same-id.md)"
+        else
+            say "MODE A/A (même build-id autorisé) — variance de boot : annexe variance comparable (voir $OUT/aa-same-id.md)"
+        fi
+    else
+        alarm "annexe variance de boot (MODE A/A même build-id) a échoué — voir $OUT/aa-same-id.md"
+    fi
+fi
 xbox_immutable_check verdict
+if [ "$aa_same_id_invalide" = 1 ]; then
+    exit 4
+fi
 case "$verdict" in
     "gain prouve"|neutre|perte) exit 0 ;;
     rejete) exit 0 ;;
