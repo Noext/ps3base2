@@ -8,7 +8,7 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 
 | build-id | md5 relu | taille (o) | déposé | ce que ça teste / statut |
 |---|---|---|---|---|
-| `opt3b-2200` | `61564186d1f182e6a361cdc1fe158785` | 66 201 600 | 18:38 | Idem `opt3-2100` (-O3), build neuf pour la 2ᵉ session — **EN FILE, position 2, priorité 2** ; confirme ou infirme p50 ≤ 40 ms et pics ≤ 2,5 % |
+| `opt3b-2200` | `61564186d1f182e6a361cdc1fe158785` | 66 201 600 | 18:38 | Idem `opt3-2100` (-O3), build neuf pour la 2ᵉ session — **EN FILE, position 2, priorité 2** ; peut confirmer la médiane, **ne peut pas valider** : pics ≥60 ms inchangés |
 | `storefast2-2045` | `9b932bae69d10feb3391f68b1db5f27c` | 63 580 160 | 18:42 | `rsv::store_range` rapide, `mark_line` par CAS (`GOWA_RSV_FAST=0` restaure) ; le gel de `storefast-1810` n'est plus constructible — **EN FILE** (position non fournie) |
 | `ppureg2-2400` | `13fa13365c3258ce5be34e77f40a87f6` | 71 956 480 | 19:26 | GPR en variables locales (81,5 % des accès) + correctifs d'audit (appel terminal rend sa valeur, trap sous accolades, reload) — **EN FILE** (position non fournie) |
 
@@ -21,11 +21,11 @@ Relevé en flux SMB le 13/12/2026 19:45–19:51 CET sur `//192.168.100.100/xbox-
 | `ppuprof-1903` | `ca89c8afe03a9f3f666cb1c22ac10679` | 62 223 471 | 18:41 | Mesure : `emit` passe par `LOG_INFO`, top30/pairs visibles — **PRÊTE, non soumise** |
 | `fncount-2130` | `1aff5ffa18dd128aaa6c6dfcc62a86fe` | 64 999 424 | 18:29 | Mesure plan B : compteurs par fonction, paires appelant→appelé — **PRÊTE, non soumise** |
 
-## MESURÉE (à confirmer)
+## MESURÉE
 
 | build-id | md5 relu | taille (o) | résultat |
 |---|---|---|---|
-| `opt3-2100` | `e55c432469319e4d91207449fc3eb92f` | 66 201 600 | -O3 runtime + PPU : **p50 39,5 ms, pics 2,06 %**, ~1 chance sur 3 d'atteindre 33,4 ms — **à confirmer**, ne se relance pas tel quel (build-id consommé) |
+| `opt3-2100` | `e55c432469319e4d91207449fc3eb92f` | 66 201 600 | -O3 runtime + PPU : **mesurée (médiane), pics inchangés, non validée** — p50 42,6 → 39,1 ms (≈3,5 ms, 8 %), ≥50 ms 48 → 21/min, **≥60 ms 11 → 11/min**, images identiques ; ne se relance pas tel quel (build-id consommé) |
 
 ## INTERDITES — ne jamais lancer
 
@@ -49,4 +49,4 @@ La file forge est **saturée par LEGO** : **4 runs de priorité 2 devant**, à *
 
 ## PROCHAINE ACTION
 
-Attendre la libération d'un créneau, puis lire le run d'`opt3b-2200` (confirmation p50/pics) — rien d'autre en parallèle.
+Attendre la libération d'un créneau, puis lire le run d'`opt3b-2200` (médiane seule ; aucun verdict de validation possible tant que les pics ≥60 ms ne baissent pas) — rien d'autre en parallèle.

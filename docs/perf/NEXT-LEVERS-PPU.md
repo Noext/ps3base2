@@ -1,8 +1,8 @@
 # NEXT-LEVERS-PPU — après `storefast2` (13/12, aucun run)
 
-`MainThread` = 84–94 % d'un cœur, 0,18 % `lwmutex` : le PPU calcule. `-O3` acquis
-(p50 41,4 → 39,5 ms) ; il manque **6,1 ms de gap ≈ 5,5 ms de CPU** (16 % de 35 ms)
-pour p50 < 33,4. Seul un levier ≥ −5,5 ms change la classe à lui seul.
+`MainThread` = 84–94 % d'un cœur, 0,18 % `lwmutex` : le PPU calcule. `-O3` mesuré,
+non validé (médiane 42,6 → 39,1 ms, pics ≥60 ms inchangés) ; il manque **5,7 ms de gap ≈ 5,1 ms de CPU**
+pour p50 < 33,4. Seul un levier ≥ −5,1 ms change la classe à lui seul.
 
 **Audit de `storefast2`.** La branche garde la comparaison exacte et paie un CAS
 par ligne ; les −5 à −8 ms de `PPU-FIX` supposent la comparaison supprimée sur
