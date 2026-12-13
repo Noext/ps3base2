@@ -1,3 +1,4 @@
+⚠ SNAPSHOT DATÉ — ne pas utiliser comme état courant ; voir STATE-0800.md / DELIVERABLE-V2.md
 # HANDOVER-0500 — passation perf Xbox (2026-12-13, aucun run)
 
 ## 1. Objectif
@@ -10,7 +11,7 @@
 
 ## 3. Prouvé / rejeté / fermé
 
-`pipecache` prouvé (max 581→180, Δgap −1,83 ms). `finishgate`, `nopace` rejetés ; `unifone` nul. Bundles/command buffers rejouables **fermés**. `statememo` inopérant par construction.
+`pipecache` prouvé (max 581→180, Δgap −1,83 ms) — chiffre rétracté le 13/12 — voir PIPECACHE-REVISED.md. `finishgate`, `nopace` rejetés ; `unifone` nul. Bundles/command buffers rejouables **fermés**. `statememo` inopérant par construction.
 
 ## 4. En cours
 
