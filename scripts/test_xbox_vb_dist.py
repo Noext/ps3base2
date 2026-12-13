@@ -296,6 +296,89 @@ def main():
         check("sources différentes -> Δ refusé sur les lignes vb",
               "Δ refusé" in out and "source=" in out, out)
 
+        # --- Appariement draws (REGIMES) : composition pure, couverture,
+        #     verdict non concluant, bras unique, draws absent
+        def write_draws_leg(root, name, spec, ly_t=10.0):
+            """spec : [(nb_images, draws, vb)] ; t croissants dès ly_t+6."""
+            leg = os.path.join(root, name)
+            os.makedirs(leg, exist_ok=True)
+            rows, t = [], ly_t + 6.0
+            for (cnt, draws, vb) in spec:
+                for _i in range(cnt):
+                    rows.append((t, float(vb) * VB_MS, draws, None))
+                    t += 0.05
+            write_frames_bin(os.path.join(leg, "frames.bin"), rows,
+                             paired=False)
+            with open(os.path.join(leg, "ps3base.log"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("I   %.6f [ 100] input: vpad file: ly- at 0.20s "
+                         "for 62.00s\n" % ly_t)
+            return leg
+
+        # composition pure : même taux ≥3vb (60 %) à draws=1000 des deux
+        # côtés ; brut A=48 % (200×1000 + 50×2000@2vb) B=92 % (50×1000 +
+        # 200×2000@3vb) ; bande commune [900..1100] → 60/60, couverture
+        # B=20 % < 50 % ⇒ non concluant (charge non comparable), exit 3
+        rootm = os.path.join(tmp, "match1")
+        os.makedirs(rootm)
+        ra = [(120, 1000, 3), (80, 1000, 2), (50, 2000, 2)]
+        rb = [(30, 1000, 3), (20, 1000, 2), (200, 2000, 3)]
+        write_draws_leg(rootm, "A", ra)
+        write_draws_leg(rootm, "B", rb)
+        rc, out = run_tool([rootm, "--match-draws"])
+        check("apparié compositionnel 60/60 mais couverture B<50 % "
+              "-> non concluant (exit 3)",
+              rc == 3 and "non concluant (charge non comparable)" in out
+              and "60.0%" in out and "92.0%" in out
+              and "couverture" in out, out)
+        rc, out = run_tool([rootm, "--match-draws", "--json"])
+        try:
+            doc = json.loads(out)
+            m = doc["appariement_draws"]
+            am, bm = m["arms"]["A"], m["arms"]["B"]
+            ok = (m["median_commune"] == 1000.0
+                  and am["dist"]["ge3vb"]["pct"] == 60.0
+                  and bm["dist"]["ge3vb"]["pct"] == 60.0
+                  and am["coverage_pct"] == 80.0
+                  and bm["coverage_pct"] == 20.0
+                  and m["verdict"] == "non concluant (charge non comparable)"
+                  and len(doc["vb_lines"]) == 5
+                  and doc["legs"]["A"]["late_draws"] is not None)
+        except Exception:
+            ok = False
+        check("--json appariement : médiane/bande/couvertures/verdict",
+              ok, out)
+        # draws tardif toujours affiché (contrôle REGIMES) même sans flag
+        rc, out = run_tool([rootm])
+        check("draws/img tardif systématique (sans --match-draws)",
+              "draws/img tardif=" in out and "verdict apparié" not in out,
+              out)
+        # bras unique + appariement (médiane du bras)
+        leg_u = write_draws_leg(tmp, "uniq", [(120, 1000, 3), (80, 1000, 2),
+                                              (50, 2000, 2)])
+        rc, out = run_tool([leg_u, "--match-draws", "--json"])
+        try:
+            doc = json.loads(out)
+            m = doc["appariement_draws"]
+            ok = (doc["verdict"].startswith("indéterminée")
+                  and len(doc["vb_lines"]) == 4
+                  and "apparié" in doc["vb_lines"][2])
+        except Exception:
+            ok = False
+        check("bras unique + appariement descriptif (pas de Δ)", ok, out)
+        # draws absent (0) : appariement refusé, jamais inventé
+        leg_z = write_draws_leg(tmp, "zero", [(120, 0, 2), (80, 0, 2)])
+        rc, out = run_tool([leg_z, "--match-draws", "--json"])
+        try:
+            doc = json.loads(out)
+            m = doc["appariement_draws"]
+            ok = (m["verdict"] == "non concluant (charge non comparable)"
+                  and "inexploitable" in m["raison"] and rc == 3)
+        except Exception:
+            ok = False
+        check("draws=0 -> appariement refusé (non concluant, exit 3)",
+              ok, out)
+
         # --- Usage / manche absente
         rc, out = run_tool([])
         check("aucun argument -> exit 1", rc == 1, out)

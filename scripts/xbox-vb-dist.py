@@ -3,7 +3,7 @@
 
 Usage :
   xbox-vb-dist.py SESSION [--window marche|conduite|all] [--source auto|
-      gvbs|log|gap|csv] [--impair N] [--json]
+      gvbs|log|gap|csv] [--match-draws PCT] [--json]
   xbox-vb-dist.py MANCHE [MANCHE2] [...]        (bras unique ou A puis B)
 
 SESSION contient A1/ B1/ B2/ A2/ (ABBA) ou A/ B/. MANCHE est un dossier de
@@ -48,6 +48,18 @@ Statistiques (stdlib uniquement) :
     par somme des comptes. `indéterminée` si sources incomparables
     (exact vs estimé, ou ids différents hors classe exacte), effectif
     poolé < 100/bras, ou manche sans vb exploitable.
+  - `--match-draws PCT` (défaut 10, opt-in) : contrôle de composition
+    (REGIMES `0bde05a6`). Ne retient que les images dont `draws` ∈
+    médiane commune ±PCT % (ancre = médiane du bras le moins chargé :
+    commune aux deux bras sans tomber dans le vide entre deux charges
+    bimodales ; médiane du bras en bras unique ; appariement par date au
+    plus proche pour la source `log`, source `csv` inexploitable pour
+    l'appariement), recalcule `% ≥3 vb`/`% ≥4 vb` sur ces images et
+    affiche la couverture (retenues/total). `draws/image` tardif (≥20 s dans
+    la fenêtre, sinon span) est toujours affiché par bras. Couverture < 50 %
+    (l'un des bras, ou poolée) ⇒ verdict `non concluant (charge non
+    comparable)` au lieu de conclure. `draws` absente/`0` ⇒ images exclues
+    de l'appariement, comptées ; jamais d'appariement silencieux.
 
 Cohérence `hist_*` : les buckets déclarés (hist_lt16_7, hist_16_7_33_4,
 hist_33_4_50, hist_50_66_7, hist_ge66_7 — buckets de gap en ms, pas des vb)
@@ -61,6 +73,7 @@ Exit : 0 = distribution/verdict rendus, 1 = usage/IO, 3 = indéterminée.
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import csv
 import json
@@ -78,6 +91,9 @@ WALK_GUARD_S = 5.0               # ly- : +at+5,0 (standard +5,2 → +62,2 s)
 DRIVE_GUARD_S = 5.2              # r2 : +at+5,2 (DRIVE-PROTOCOL)
 ABBA = ("A1", "B1", "B2", "A2")
 SIMPLE = ("A", "B")
+LATE_S = 20.0                # « tardif » REGIMES : ≥20 s dans la fenêtre
+MATCH_MIN_COVERAGE = 0.5     # couverture appariée minimale (verdict sinon)
+MATCH_JOIN_TOL_S = 0.05      # jointure log↔frames par date (±50 ms)
 LOG_CANDIDATES = ("ps3base.log", "nav.log", "ps3base-session.log")
 HIST_KEYS = ("lt16_7", "16_7_33_4", "33_4_50", "50_66_7", "ge66_7")
 HIST_BOUNDS = (16.7, 33.4, 50.0, 66.7)
@@ -91,6 +107,7 @@ RE_TS = re.compile(r"^[A-Za-z]\s+([0-9]+(?:\.[0-9]+)?)\s+\[")
 RE_VPAD = re.compile(
     r"vpad file:\s*(\S+)\s+at\s+([0-9]+(?:\.[0-9]+)?)s\s+for\s+([0-9]+(?:\.[0-9]+)?)s")
 RE_FB_VB = re.compile(r"framebudget:\s*f=(\d+).*?\bvb=(\d+)\s+total_ms=")
+RE_FB_DRAWS = re.compile(r"\bdraws=(\d+)")
 RE_HIST = re.compile(
     r"hist_(lt16_7|16_7_33_4|33_4_50|50_66_7|ge66_7)\s*=\s*(\d+)")
 RE_HIST_TOTAL = re.compile(r"hist_total\s*=\s*(\d+)")
@@ -178,7 +195,8 @@ def dist_summary(counter):
 def parse_frames_bin(path):
     """GFRM1 (+GVBS1 apparié cohérent) → (records, info).
 
-    records = [(t, gap_ms, nb_vb|None)] ; None si en-tête absent/illisible.
+    records = [(t, gap_ms, draws|None, nb_vb|None)] — `draws` rangée 13
+    (0 ⇒ None) ; None si en-tête absent/illisible.
     Même logique d'appariement que xbox-spike-verdict.py.
     """
     info = {"paired": False, "holes": 0, "orphan": False,
@@ -235,13 +253,14 @@ def parse_frames_bin(path):
     for idx, blk in enumerate(g_blocks):
         row = GFRM_REC.unpack(blk)
         t, gap = float(row[0]), float(row[1])
+        draws = int(row[13])
         if not (math.isfinite(t) and math.isfinite(gap)) or gap < 0:
             bad += 1
             continue
         nb_vb = None
         if paired and idx < len(gvbs) and gvbs[idx][2] != -1:
             nb_vb = gvbs[idx][0]
-        records.append((t, gap, nb_vb))
+        records.append((t, gap, draws if draws > 0 else None, nb_vb))
     info["bad"] = bad
     if bad:
         info["notes"].append("%d enregistrement(s) non finis/négatifs exclus"
@@ -271,7 +290,10 @@ def scan_log(path):
                 continue
             mf = RE_FB_VB.search(line)
             if mf:
-                s["fb"].append((t, int(mf.group(1)), int(mf.group(2))))
+                md = RE_FB_DRAWS.search(line)
+                s["fb"].append((t, int(mf.group(1)), int(mf.group(2)),
+                                (int(md.group(1)) if md and int(md.group(1)) > 0
+                                 else None)))
     return s
 
 
@@ -375,33 +397,108 @@ def hist_coherence(legdir, gaps_window, gaps_span):
 
 # --------------------------------------------------------------------- manche
 
-def pick_source(records, fb_rows, csv_gaps, window, want):
-    """Sélection de source → (source_id, exact_bool, [(t|None, vb)], notes).
+def draw_lookup(records, fb_rows):
+    """draws par date (frames GFRM1) pour l'appariement de la source `log`.
 
-    Ordre auto : gvbs > log > gap > csv. `csv` ignore la fenêtre (span).
+    Retourne (dates triées, draws correspondants) ; vide si aucun draws.
+    """
+    pairs = sorted((t, dr) for (t, _g, dr, _nb) in (records or [])
+                   if dr is not None)
+    # repli : draws= des lignes framebudget si frames.bin sans draws exploitable
+    if not pairs and fb_rows:
+        pairs = sorted((t, dr) for (t, _f, _vb, dr) in fb_rows if dr is not None)
+    return [p[0] for p in pairs], [p[1] for p in pairs]
+
+
+def nearest_draws(t, dates, values, tol=MATCH_JOIN_TOL_S):
+    """draws de l'image frames.bin la plus proche de t (±tol) ; None sinon."""
+    if t is None or not dates:
+        return None
+    j = bisect.bisect_left(dates, t)
+    best = None
+    for k in (j - 1, j):
+        if 0 <= k < len(dates) and (best is None
+                                    or abs(dates[k] - t) < abs(dates[best] - t)):
+            best = k
+    if best is not None and abs(dates[best] - t) <= tol:
+        return values[best]
+    return None
+
+
+def median_int(values):
+    """Médiane (float) ; None si vide."""
+    if not values:
+        return None
+    s = sorted(values)
+    n = len(s)
+    return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+
+def late_draws_per_image(records, window):
+    """draws/image tardif (≥20 s dans la fenêtre) d'une manche ; None si n/a.
+
+    Avec fenêtre : `lo+20 ≤ t ≤ hi`. Sans fenêtre (span/`all`) : dernière
+    tranche de ≥20 s (`t ≥ tmax−20`), étiquetée « span » par l'appelant.
+    `draws` None/0 exclus (comptés dans `inexploitables`).
+    """
+    recs = [(t, dr) for (t, _g, dr, _nb) in (records or []) if dr is not None]
+    total = len(records or [])
+    info = {"n_tardif": 0, "draws_per_image_tardif": None,
+            "inexploitables": total - len(recs)}
+    if not recs:
+        return info
+    if window is not None:
+        lo, hi = window["lo"], window["hi"]
+        late = [dr for (t, dr) in recs if lo + LATE_S <= t <= hi]
+    else:
+        tmax = recs[-1][0]
+        late = [dr for (t, dr) in recs if t >= tmax - LATE_S]
+        info["span"] = True
+    info["n_tardif"] = len(late)
+    if late:
+        info["draws_per_image_tardif"] = rnd(sum(late) / len(late), 1)
+    return info
+
+
+def pick_source(records, fb_rows, csv_gaps, window, want):
+    """Sélection de source →
+    (source_id, exact_bool, [(t|None, vb, draws|None)], notes).
+
+    Même priorité qu'avant ; `draws|None` joint image à image (frames GFRM1 ;
+    source `log` : appariement par date au plus proche ±50 ms, au plus
+    loin la colonne `draws=` du log ; source `csv` : toujours None).
+    `csv` ignore la fenêtre (span).
     """
     notes = []
     order = ["gvbs", "log", "gap", "csv"] if want == "auto" else [want]
+    dates, dvals = draw_lookup(records, fb_rows)
     for src in order:
         if src == "gvbs" and records:
-            rows = [(t, nb) for (t, _g, nb) in records
+            rows = [(t, nb, dr) for (t, _g, dr, nb) in records
                     if nb is not None and in_window(t, window)]
             if rows:
                 return ("gvbs", True, rows, notes)
         elif src == "log" and fb_rows:
-            rows = [(t, vb) for (t, _f, vb) in fb_rows if in_window(t, window)]
+            rows = []
+            for (t, _f, vb, dr_fb) in fb_rows:
+                if not in_window(t, window):
+                    continue
+                dr = nearest_draws(t, dates, dvals)
+                if dr is None:
+                    dr = dr_fb
+                rows.append((t, vb, dr))
             if rows:
                 return ("log", True, rows, notes)
         elif src == "gap" and records:
-            rows = [(t, int(round(g / VB_MS)))
-                    for (t, g, _nb) in records if in_window(t, window)]
+            rows = [(t, int(round(g / VB_MS)), dr)
+                    for (t, g, dr, _nb) in records if in_window(t, window)]
             if rows:
                 notes.append("vb ESTIMÉ = round(gap/16,6667 ms) : écart vs tick "
                              "exact mesuré sur la référence (26 % d'images mal "
                              "classées, 3 vb −6,1 pts) — jamais présenté comme exact")
                 return ("gap", False, rows, notes)
         elif src == "csv" and csv_gaps:
-            rows = [(None, int(round(g / VB_MS))) for g in csv_gaps]
+            rows = [(None, int(round(g / VB_MS)), None) for g in csv_gaps]
             notes.append("csv : span complet (pas d'horloge commune avec le log), "
                          "vb ESTIMÉ = round(gap_ms/16,6667 ms)")
             return ("csv", False, rows, notes)
@@ -413,7 +510,8 @@ def analyze_leg(legdir, window_kind, source_want):
     label = os.path.basename(os.path.abspath(legdir)) or "manche"
     d = {"label": label, "path": os.path.abspath(legdir), "present": False,
          "source": None, "exact": False, "window": None, "notes": [],
-         "dist": None, "hist_checks": []}
+         "dist": None, "hist_checks": [], "images": [],
+         "late_draws": None}
     if os.path.isfile(legdir) and os.path.basename(legdir) in ("frames.bin",
                                                                "frametimeline.csv"):
         legdir = os.path.dirname(os.path.abspath(legdir))
@@ -485,12 +583,14 @@ def analyze_leg(legdir, window_kind, source_want):
                           "ni gap frames.bin/csv)")
         return d
     d["source"], d["exact"] = src, exact
-    counter = collections.Counter(vb for _t, vb in rows)
+    d["images"] = rows                       # [(t|None, vb, draws|None)]
+    counter = collections.Counter(vb for _t, vb, _dr in rows)
     d["dist"] = dist_summary(counter)
+    d["late_draws"] = late_draws_per_image(records, window)
 
     if records:
-        gaps_span = [g for (_t, g, _nb) in records]
-        gaps_win = ([g for (t, g, _nb) in records if in_window(t, window)]
+        gaps_span = [g for (_t, g, _dr, _nb) in records]
+        gaps_win = ([g for (t, g, _dr, _nb) in records if in_window(t, window)]
                     if window is not None else None)
         d["hist_checks"] = hist_coherence(legdir, gaps_win, gaps_span)
     return d
@@ -502,6 +602,7 @@ def arm_pool(legs, names):
     """Pool d'un bras (somme des comptes) + sources des manches utilisées."""
     counter = collections.Counter()
     srcs, exacts, used, notes = [], [], [], []
+    images = []
     for nm in names:
         lg = legs.get(nm)
         if lg is None or lg["dist"] is None:
@@ -511,14 +612,38 @@ def arm_pool(legs, names):
         exacts.append(lg["exact"])
         for k, v in lg["dist"]["counts_detail"].items():
             counter[int(k)] += int(v)
+        images.extend(lg.get("images") or [])
     pool = dist_summary(counter) if used else None
     return {"counter": counter, "legs_used": used,
             "sources": srcs, "exact_flags": exacts, "dist": pool,
+            "images": images,
             "exact": all(exacts) if exacts else False,
             "source_id": srcs[0] if srcs and len(set(srcs)) == 1 else
                          ("mixte-exact" if exacts and all(exacts) else
                           ("mixte" if srcs else None)),
             "notes": notes}
+
+
+def arm_late_draws(legs, names):
+    """draws/image tardif poolé d'un bras (moyenne pondérée par manche)."""
+    s, n, tot, span, inex = 0.0, 0, 0, False, 0
+    for nm in names:
+        lg = legs.get(nm)
+        if lg is None:
+            continue
+        ld = lg.get("late_draws")
+        if not ld:
+            continue
+        tot += ld["n_tardif"] + 0
+        inex += ld.get("inexploitables", 0)
+        if ld.get("span"):
+            span = True
+        if ld["draws_per_image_tardif"] is not None and ld["n_tardif"]:
+            s += ld["draws_per_image_tardif"] * ld["n_tardif"]
+            n += ld["n_tardif"]
+    if not n:
+        return None, 0, tot, span, inex
+    return rnd(s / n, 1), n, tot, span, inex
 
 
 def comparable(pool_a, pool_b):
@@ -580,6 +705,122 @@ def compare_arms(pool_a, pool_b):
     return out
 
 
+def _matched_dist(images, lo, hi):
+    """Distribution vb restreinte aux images `draws` ∈ [lo, hi] (None exclus)."""
+    kept = [vb for (_t, vb, dr) in images
+            if dr is not None and lo <= dr <= hi]
+    total = len(images)
+    dist = dist_summary(collections.Counter(kept))
+    return dist, len(kept), total
+
+
+def matched_compare(pool_a, pool_b, pct, arm_a="A", arm_b="B"):
+    """Appariement sur `draws` : bande médiane commune ±pct % (REGIMES).
+
+    fractions ≥3/≥4 vb recalculées sur les seules images retenues ;
+    couverture = retenues/total par bras. Couverture < 50 % (un bras ou
+    poolée) ⇒ verdict `non concluant (charge non comparable)`.
+    pool_b=None ⇒ bras unique (médiane du bras, pas de Δ).
+    """
+    out = {"pct": pct, "arms": {}, "median_commune": None, "bande": None,
+           "comparable": False, "raison": None, "diff": None, "diff_ge4": None,
+           "z": None, "p_value": None, "verdict": None,
+           "couverture_min_pct": None, "couverture_pool_pct": None}
+    pools = {arm_a: pool_a}
+    if pool_b is not None:
+        pools[arm_b] = pool_b
+    vals = {a: [dr for (_t, _vb, dr) in (p.get("images") or [])
+                if dr is not None] for a, p in pools.items()}
+    # Ancre = médiane du bras le moins chargé (la plus basse des deux
+    # médianes de bras) : commune aux deux bras, mais toujours dans une
+    # zone peuplée — la médiane poolée tombe dans le vide entre deux
+    # charges bimodales disjointes (REGIMES : ~1000 vs ~1150).
+    meds = {a: median_int(vs) for a, vs in vals.items()
+            if median_int(vs) is not None}
+    med = min(meds.values()) if meds else None
+    if med is None or med <= 0:
+        out["raison"] = ("draws inexploitable (absent/0 sur les images "
+                         "fenêtrées) — appariement refusé, jamais inventé")
+        out["verdict"] = "non concluant (charge non comparable)"
+        for a, p in pools.items():
+            tot = len(p.get("images") or [])
+            out["arms"][a] = {"mediane_draws": None, "bande": None,
+                              "kept": 0, "total": tot, "coverage_pct": 0.0,
+                              "dist": None}
+        out["couverture_min_pct"] = 0.0
+        out["couverture_pool_pct"] = 0.0
+        return out
+    out["median_commune"] = rnd(med, 1)
+    lo = med * (1.0 - pct / 100.0)
+    hi = med * (1.0 + pct / 100.0)
+    out["bande"] = [rnd(lo, 1), rnd(hi, 1)]
+    tot_kept = tot_all = 0
+    for a, p in pools.items():
+        dist, kept, total = _matched_dist(p.get("images") or [], lo, hi)
+        tot_kept += kept
+        tot_all += total
+        out["arms"][a] = {
+            "mediane_draws": rnd(median_int(vals[a]), 1),
+            "bande": [rnd(lo, 1), rnd(hi, 1)],
+            "kept": kept, "total": total,
+            "coverage_pct": rnd(100.0 * kept / total, 1) if total else None,
+            "dist": dist}
+    covs = [v["coverage_pct"] for v in out["arms"].values()
+            if v["coverage_pct"] is not None]
+    out["couverture_min_pct"] = min(covs) if covs else None
+    out["couverture_pool_pct"] = (rnd(100.0 * tot_kept / tot_all, 1)
+                                  if tot_all else None)
+    low = (out["couverture_min_pct"] is not None
+           and out["couverture_min_pct"] < 100.0 * MATCH_MIN_COVERAGE)
+    low = low or (out["couverture_pool_pct"] is not None
+                  and out["couverture_pool_pct"] < 100.0 * MATCH_MIN_COVERAGE)
+    if pool_b is None:                     # bras unique : descriptif seul
+        out["verdict"] = ("non concluant (charge non comparable)" if low
+                          else None)
+        out["raison"] = ("couverture appariée < 50 % : fractions appariées "
+                         "peu représentatives" if low else None)
+        return out
+    ok, raison = comparable(pool_a, pool_b)
+    if not ok:
+        out["raison"] = raison
+        out["verdict"] = "non concluant (charge non comparable)" if low \
+            else "indéterminée"
+        return out
+    out["comparable"] = True
+    da, db = out["arms"][arm_a]["dist"], out["arms"][arm_b]["dist"]
+    if da["n"] < MIN_POOL or db["n"] < MIN_POOL:
+        out["raison"] = ("effectif apparié insuffisant (%d vs %d < %d/bras) "
+                         "— couverture A %s %%, B %s %%"
+                         % (da["n"], db["n"], MIN_POOL,
+                            fmt(out["arms"][arm_a]["coverage_pct"], 1),
+                            fmt(out["arms"][arm_b]["coverage_pct"], 1)))
+        out["verdict"] = "non concluant (charge non comparable)" if low \
+            else "indéterminée"
+        return out
+    if low:
+        out["verdict"] = "non concluant (charge non comparable)"
+        out["raison"] = ("couverture appariée < 50 %% (min %s %%, poolée %s %%) "
+                         ": charges non comparables à ±%s %% de la médiane "
+                         "commune — verdict refusé"
+                         % (fmt(out["couverture_min_pct"], 1),
+                            fmt(out["couverture_pool_pct"], 1),
+                            fmt(pct, 0)))
+        return out
+    fake_a, fake_b = {"dist": da}, {"dist": db}
+    diff = _diff_block(fake_a, fake_b, "ge3vb")
+    zt = two_prop_z(da["ge3vb"]["k"], da["ge3vb"]["n"],
+                    db["ge3vb"]["k"], db["ge3vb"]["n"])
+    _d, lo_ci, hi_ci = newcombe_diff(da["ge3vb"]["k"], da["ge3vb"]["n"],
+                                     db["ge3vb"]["k"], db["ge3vb"]["n"])
+    out["diff"] = diff
+    out["diff_ge4"] = _diff_block(fake_a, fake_b, "ge4vb")
+    if zt:
+        out["z"], out["p_value"] = rnd(zt[0]), rnd(zt[1], 6)
+    out["verdict"] = ("amélioration" if hi_ci < 0
+                      else "dégradation" if lo_ci > 0 else "neutre")
+    return out
+
+
 # --------------------------------------------------------------------- rendu
 
 def src_tag(pool, leg=None):
@@ -615,7 +856,38 @@ def _delta_txt(diff):
     return " — Δ=%s pts IC95 [%s ; %s]" % (fmt(diff["delta_pct"], 1), fmt(lo, 1), fmt(hi, 1))
 
 
-def vb_head_lines(legs, pools, comp, window_kind):
+def _late_suffix(legs, pools, arm):
+    """« draws/img tardif=… (n/N) » d'un bras (contrôle de composition)."""
+    pool = pools.get(arm) if pools else None
+    if not pool or not pool.get("legs_used"):
+        return "draws/img tardif=n/a"
+    val, nlate, _totla, span, inex = arm_late_draws(legs, pool["legs_used"])
+    if val is None:
+        return ("draws/img tardif=n/a (tranche ≥20 s vide%s)"
+                % (" ; draws absent/%d" % inex if inex else ""))
+    tot = sum((legs[nm] or {}).get("dist", {}).get("n", 0) if (legs.get(nm) or {}).get("dist") else 0
+              for nm in pool["legs_used"])
+    tag = " — span (pas de fenêtre, tranche ≥20 s)"
+    return "draws/img tardif=%s (n=%d/%d%s)" % (fmt(val, 0), nlate, tot,
+                                                tag if span else "")
+
+
+def _single_late_suffix(legs):
+    leg = next((legs[n] for n in legs if legs[n].get("dist")), None)
+    if leg is None or not leg.get("late_draws"):
+        return "draws/img tardif=n/a"
+    ld = leg["late_draws"]
+    if ld["draws_per_image_tardif"] is None:
+        return ("draws/img tardif=n/a (tranche ≥20 s vide%s)"
+                % (" ; draws absent/%d" % ld.get("inexploitables", 0)
+                   if ld.get("inexploitables") else ""))
+    tot = leg["dist"]["n"]
+    tag = " — span (pas de fenêtre, tranche ≥20 s)" if ld.get("span") else ""
+    return "draws/img tardif=%s (n=%d/%d%s)" % (
+        fmt(ld["draws_per_image_tardif"], 0), ld["n_tardif"], tot, tag)
+
+
+def vb_head_lines(legs, pools, comp, window_kind, matched=None):
     """3 lignes standard (docs/perf/VERDICT-VB.md) : ≥3 vb, ≥4 vb, verdict."""
     wtxt = win_txt(legs, pools, window_kind)
     pa, pb = pools.get("A"), pools.get("B")
@@ -630,10 +902,33 @@ def vb_head_lines(legs, pools, comp, window_kind):
                     "vb : ≥4 vb A=n/a vs B=n/a — Δ=refusé (source=n/a) ; %s, n=0" % wtxt,
                     "verdict : indéterminée — aucun vb exploitable (objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté comme objectif atteint)"]
         dist, tag = leg["dist"], src_tag(None, leg)
-        lines.append("vb : ≥3 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d"
-                     % (tag, _pct1(dist["ge3vb"]), wtxt, dist["n"]))
-        lines.append("vb : ≥4 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d"
-                     % (tag, _pct1(dist["ge4vb"]), wtxt, dist["n"]))
+        lines.append("vb : ≥3 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d ; %s"
+                     % (tag, _pct1(dist["ge3vb"]), wtxt, dist["n"],
+                        _single_late_suffix(legs)))
+        lines.append("vb : ≥4 vb [%s] %s — Δ=n/a (bras unique) ; %s, n=%d ; %s"
+                     % (tag, _pct1(dist["ge4vb"]), wtxt, dist["n"],
+                        _single_late_suffix(legs)))
+        if matched:
+            ma = matched["arms"].get(list(matched["arms"])[0]) \
+                if matched["arms"] else None
+            if ma and ma["dist"]:
+                lines.append(
+                    "vb apparié (draws ∈ [%s..%s], médiane %s ±%s %%) : "
+                    "≥3 vb %s | ≥4 vb %s | couverture %s (%d/%d) — "
+                    "fractions avant appariement : ≥3 vb %s | ≥4 vb %s"
+                    % (fmt((matched["bande"] or [None, None])[0], 0),
+                       fmt((matched["bande"] or [None, None])[1], 0),
+                       fmt(matched["median_commune"], 0),
+                       fmt(matched["pct"], 0),
+                       _pct1(ma["dist"]["ge3vb"]), _pct1(ma["dist"]["ge4vb"]),
+                       ("%s %%" % fmt(ma["coverage_pct"], 1)),
+                       ma["kept"], ma["total"],
+                       _pct1(dist["ge3vb"]), _pct1(dist["ge4vb"])))
+            lignes_v = matched.get("verdict") or "indéterminée (bras unique)"
+            lines.append("verdict : %s — bras unique (pas de comparaison) ; "
+                         "objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais "
+                         "présenté comme objectif atteint" % lignes_v)
+            return lines
         lines.append("verdict : indéterminée (bras unique, pas de comparaison) — objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, jamais présenté comme objectif atteint")
         return lines
     diff3 = comp["diff"] if comp and comp.get("diff") else None
@@ -644,12 +939,48 @@ def vb_head_lines(legs, pools, comp, window_kind):
     gb4 = db["ge4vb"] if db else None
     na = ga3["n"] if ga3 else 0
     nb = gb3["n"] if gb3 else 0
-    lines.append("vb : ≥3 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+    late_a, late_b = _late_suffix(legs, pools, "A"), _late_suffix(legs, pools, "B")
+    lines.append("vb : ≥3 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d ; A %s ; B %s"
                  % (_pct1(ga3), _pct1(gb3), _delta_txt(diff3),
-                    src_tag(pa), src_tag(pb), wtxt, na, nb))
-    lines.append("vb : ≥4 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d"
+                    src_tag(pa), src_tag(pb), wtxt, na, nb, late_a, late_b))
+    lines.append("vb : ≥4 vb A=%s vs B=%s%s [%s vs %s] ; %s, nA=%d nB=%d ; A %s ; B %s"
                  % (_pct1(ga4), _pct1(gb4), _delta_txt(diff4),
-                    src_tag(pa), src_tag(pb), wtxt, na, nb))
+                    src_tag(pa), src_tag(pb), wtxt, na, nb, late_a, late_b))
+    if matched:
+        ma = matched["arms"].get("A") or {}
+        mb = matched["arms"].get("B") or {}
+        d3m = matched.get("diff")
+        d4m = matched.get("diff_ge4")
+        lines.append(
+            "vb apparié (draws ∈ [%s..%s], médiane commune %s ±%s %%) : "
+            "≥3 vb A=%s vs B=%s%s | ≥4 vb A=%s vs B=%s%s | couverture "
+            "A %s (%d/%d), B %s (%d/%d)"
+            % (fmt((matched["bande"] or [None, None])[0], 0),
+               fmt((matched["bande"] or [None, None])[1], 0),
+               fmt(matched["median_commune"], 0), fmt(matched["pct"], 0),
+               _pct1(ma["dist"]["ge3vb"]) if ma.get("dist") else "n/a",
+               _pct1(mb["dist"]["ge3vb"]) if mb.get("dist") else "n/a",
+               _delta_txt(d3m),
+               _pct1(ma["dist"]["ge4vb"]) if ma.get("dist") else "n/a",
+               _pct1(mb["dist"]["ge4vb"]) if mb.get("dist") else "n/a",
+               _delta_txt(d4m),
+               ("%s %%" % fmt(ma.get("coverage_pct"), 1)),
+               ma.get("kept", 0), ma.get("total", 0),
+               ("%s %%" % fmt(mb.get("coverage_pct"), 1)),
+               mb.get("kept", 0), mb.get("total", 0)))
+        v_app = matched.get("verdict") or "indéterminée"
+        if matched.get("raison"):
+            lines.append("verdict apparié : %s — %s" % (v_app, matched["raison"]))
+        else:
+            lines.append("verdict apparié : %s" % v_app)
+        verdict_txt = (comp or {}).get("verdict", "indéterminée")
+        if comp and comp.get("diff") is None and comp.get("raison"):
+            extra = " — Δ refusé : %s" % comp["raison"]
+        else:
+            extra = ""
+        lines.append("verdict : %s%s — objectif final ≥3 vb ≈ 0 ; jalon 0 ≥4 vb, "
+                     "jamais présenté comme objectif atteint" % (verdict_txt, extra))
+        return lines
     verdict_txt = (comp or {}).get("verdict", "indéterminée")
     if comp and comp.get("diff") is None and comp.get("raison"):
         extra = " — Δ refusé : %s" % comp["raison"]
@@ -684,7 +1015,7 @@ def fmt_frac(fr):
                                               fr["n"], fmt(lo, 1), fmt(hi, 1))
 
 
-def leg_lines(d):
+def leg_lines(d, matched_leg=None):
     lines = []
     if not d["present"]:
         return ["%s : ABSENTE (%s)" % (d["label"], "; ".join(d["notes"]))]
@@ -710,6 +1041,26 @@ def leg_lines(d):
                                               fmt_frac(dist["vb3"])))
     lines.append("  ≥4 vb : %s | ≥3 vb : %s" % (fmt_frac(dist["ge4vb"]),
                                                 fmt_frac(dist["ge3vb"])))
+    ld = d.get("late_draws")
+    if ld:
+        if ld["draws_per_image_tardif"] is None:
+            lines.append("  draws/img tardif : n/a (tranche ≥20 s vide%s)"
+                         % (" ; draws absent/%d" % ld.get("inexploitables", 0)
+                            if ld.get("inexploitables") else ""))
+        else:
+            lines.append("  draws/img tardif : %s (n tardif=%d%s)"
+                         % (fmt(ld["draws_per_image_tardif"], 0),
+                            ld["n_tardif"],
+                            "; span (pas de fenêtre, tranche ≥20 s)"
+                            if ld.get("span") else ""))
+    if matched_leg and matched_leg.get("dist"):
+        md = matched_leg["dist"]
+        lines.append("  apparié ±%s %% : ≥3 vb %s | ≥4 vb %s | couverture "
+                     "%s (%d/%d)"
+                     % (fmt(matched_leg.get("pct"), 0),
+                        fmt_frac(md["ge3vb"]), fmt_frac(md["ge4vb"]),
+                        ("%s %%" % fmt(matched_leg.get("coverage_pct"), 1)),
+                        matched_leg.get("kept", 0), matched_leg.get("total", 0)))
     for chk in d["hist_checks"]:
         if chk["scope"] == "périmètre inconnu":
             lines.append("  hist_* %s (total=%d) : périmètre inconnu "
@@ -732,11 +1083,28 @@ def leg_lines(d):
     return lines
 
 
-def render_text(legs, pools, comp, expected, window_kind="marche"):
+def render_text(legs, pools, comp, expected, window_kind="marche",
+                matched=None):
     lines = ["xbox-vb-dist — distribution des vblanks/image"]
-    lines.extend(vb_head_lines(legs, pools, comp, window_kind))
+    lines.extend(vb_head_lines(legs, pools, comp, window_kind, matched))
     for nm in expected:
-        lines.extend(leg_lines(legs[nm]))
+        ml = None
+        if matched:
+            if nm in ("A", "B"):
+                ml = dict(matched["arms"].get(nm) or {})
+                ml["pct"] = matched["pct"]
+            else:
+                # ABBA : appariement par manche à la bande commune des bras
+                leg = legs.get(nm) or {}
+                if matched["bande"]:
+                    d_m, k_m, t_m = _matched_dist(leg.get("images") or [],
+                                                  matched["bande"][0],
+                                                  matched["bande"][1])
+                    ml = {"pct": matched["pct"], "dist": d_m, "kept": k_m,
+                          "total": t_m,
+                          "coverage_pct": (rnd(100.0 * k_m / t_m, 1)
+                                           if t_m else None)}
+        lines.extend(leg_lines(legs[nm], ml))
     for arm in ("A", "B"):
         pool = pools.get(arm)
         if pool is None or pool["dist"] is None:
@@ -760,6 +1128,16 @@ def render_text(legs, pools, comp, expected, window_kind="marche"):
             lines.append("Δ≥4 vb (B−A) : refusé — %s" % comp["raison"])
             lines.append("comparaison A/B : %s" % comp["raison"])
         lines.append("verdict : %s" % comp["verdict"])
+    if matched is not None:
+        lines.append("appariement draws ±%s %% : bande [%s..%s] (médiane "
+                     "commune %s) — couverture A %s, B %s — verdict apparié : %s"
+                     % (fmt(matched["pct"], 0),
+                        fmt((matched["bande"] or [None, None])[0], 0),
+                        fmt((matched["bande"] or [None, None])[1], 0),
+                        fmt(matched["median_commune"], 0),
+                        ("%s %%" % fmt((matched["arms"].get("A") or {}).get("coverage_pct"), 1)),
+                        ("%s %%" % fmt((matched["arms"].get("B") or {}).get("coverage_pct"), 1)),
+                        matched.get("verdict") or "indéterminée"))
     return "\n".join(lines)
 
 
@@ -767,6 +1145,7 @@ def leg_json(d):
     return {"label": d["label"], "path": d["path"], "present": d["present"],
             "source": d["source"], "exact": d["exact"], "window": d["window"],
             "notes": d["notes"], "dist": d["dist"],
+            "late_draws": d.get("late_draws"),
             "hist_checks": d["hist_checks"]}
 
 
@@ -803,6 +1182,11 @@ def main(argv=None):
                     default="marche", help="fenêtre (défaut marche ly-)")
     ap.add_argument("--source", choices=("auto", "gvbs", "log", "gap", "csv"),
                     default="auto", help="source des vb (défaut auto)")
+    ap.add_argument("--match-draws", type=float, default=None, nargs="?",
+                    const=10.0, metavar="PCT",
+                    help="appariement sur draws : bande médiane commune "
+                         "±PCT %% (défaut 10 si présent sans valeur ; off "
+                         "sans le flag) ; couverture < 50 %% ⇒ non concluant")
     ap.add_argument("--json", action="store_true", help="sortie JSON")
     ap.add_argument("--markdown", action="store_true",
                     help="ajouter un tableau markdown des seuils ≥3 vb/≥4 vb")
@@ -824,7 +1208,7 @@ def main(argv=None):
                 d["label"] = name
             legs[name] = d
         expected = [n for n, _p in pairs]
-        pools, comp = {}, None
+        pools, comp, matched = {}, None, None
         if mode == "session":
             names_a = ("A1", "A2") if "A1" in legs else ("A",)
             names_b = ("B1", "B2") if "B1" in legs else ("B",)
@@ -833,6 +1217,16 @@ def main(argv=None):
         elif mode == "pair":
             pools = {"A": arm_pool(legs, ("A",)), "B": arm_pool(legs, ("B",))}
             comp = compare_arms(pools["A"], pools["B"])
+        if args.match_draws is not None:
+            pct = args.match_draws if args.match_draws > 0 else 10.0
+            if mode == "single":
+                lg = legs[expected[0]]
+                tmp = arm_pool(legs, (expected[0],))
+                matched = matched_compare(tmp, None, pct)
+                matched["arms"]["single"] = matched["arms"].pop("A", {})
+                matched["single_leg"] = expected[0]
+            elif pools:
+                matched = matched_compare(pools["A"], pools["B"], pct)
     except Exception as exc:  # jamais de traceback : indéterminée
         if args.json:
             print(json.dumps({"tool": "xbox-vb-dist", "verdict": "indéterminée",
@@ -848,22 +1242,27 @@ def main(argv=None):
     else:
         verdict_txt = comp["verdict"]
         code = 0 if verdict_txt in ("amélioration", "neutre", "dégradation") else 3
+    if matched and matched.get("verdict") == \
+            "non concluant (charge non comparable)":
+        code = 3
 
     if args.json:
         payload = {"tool": "xbox-vb-dist", "mode": mode,
                    "window_kind": args.window, "source_want": args.source,
+                   "match_draws_pct": args.match_draws,
                    "verdict": verdict_txt,
-                   "vb_lines": vb_head_lines(legs, pools, comp, args.window),
+                   "vb_lines": vb_head_lines(legs, pools, comp, args.window,
+                                             matched),
                    "legs": {n: leg_json(legs[n]) for n in expected},
                    "bras": {a: {"source_id": pools[a]["source_id"],
                                 "exact": pools[a]["exact"],
                                 "legs_used": pools[a]["legs_used"],
                                 "dist": pools[a]["dist"]}
                             for a in pools},
-                   "comparaison": comp}
+                   "comparaison": comp, "appariement_draws": matched}
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        print(render_text(legs, pools, comp, expected, args.window))
+        print(render_text(legs, pools, comp, expected, args.window, matched))
         if args.markdown and pools:
             print("\n" + markdown_table(pools, args.window))
     return code
