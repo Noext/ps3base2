@@ -216,6 +216,30 @@ size_t bg_cache_size() { return ML_BGKEY ? g_bg_cache_map.size() : g_bg_cache.si
 std::atomic<uint64_t> g_bg_clear_count{0};  /* 0.8.159.0 */
 std::atomic<uint64_t> g_bg_evicted_total{0}, g_bg_created_total{0};
 std::atomic<uint64_t> g_bg_tick{0};
+/* ---- PIPEPRE (variante perf/pipepre, base 76ae9448) : le memo du dernier
+ * pipeline (g.pipe_memo, 0.8.201.0) est consulte AVANT les deux
+ * g_*_words.count et le garde atomic de pipeline_for. La cle k est construite
+ * exactement comme en base (meme code, aucun champ ajoute/retire) : le test
+ * memo==k est donc la meme decision qu'en base, seul l'ordre change.
+ * Invalidation : g.pipe_memo est raz au seul clear du cache pipelines
+ * (shutdown, l.5697) -- inchange -- et le test garde `g.pipe_memo &&`, donc
+ * un memo perime apres purge ne peut jamais etre servi. Les mots SPIR-V ne
+ * sont caches que sur un miss memo (et cache pipelines) : un hit memo
+ * implique que ce couple de programmes a deja ete cree et ses mots caches
+ * par l'appel qui l'a cree (precreate_planned en a aussi besoin, et ne
+ * s'execute que depuis pipeline_for). Kill-switch PS3BASE_PIPEPRE=0 :
+ * chemin 76ae9448 octet pour octet (memo apres les gardes). */
+/* Compteurs plain (pas d'atomic) : pipeline_for n'est appele que depuis
+ * draw()/precreate_planned, meme thread RSX (garde thread_local warming) ;
+ * un fetch_add par hit couterait le lock xadd que le levier economise. */
+uint64_t g_pipepre_hits = 0, g_pipepre_misses = 0, g_pipepre_saved = 0;
+inline bool pipepre_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_PIPEPRE");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
 void clear_bind_cache(const char* why) {
     if (ML_BGKEY) {
         if (g_bg_cache_map.empty()) return;
@@ -1434,15 +1458,16 @@ bool precreate_planned(uint64_t vs_hash, uint64_t fs_hash) {
 }
 
 WGPURenderPipeline pipeline_for(const DrawInputs& in) {
+    /* PIPEPRE: la cle est construite AVANT les gardes d'entree de base, avec
+     * exactement le meme code qu'en 76ae9448 (champ par champ, meme ordre,
+     * meme canonicalisation -0.0f) : un hit memo est la meme decision qu'en
+     * base. Seul POST-MEMO (miss memo, ou kill-switch off) on paie les deux
+     * g_*_words.count et le garde atomic, comme en base. Sur la pile
+     * mirror-lite, le bloc d'entree HEAD (words + garde gate mirror_probes_on)
+     * est deplace verbatim apres le test memo ci-dessous. */
     /* Cache the SPIR-V words the first time this program is seen: the planned
      * pairs are created later from here, when pipeline_for is no longer in the
-     * call. */
-    if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash))
-        g_vs_words[in.vp_hash].assign(in.vs_spirv, in.vs_spirv + in.vs_words);
-    if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
-        g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
-
-    { static std::atomic<uint32_t> n{0}; if (mirror_probes_on && n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
+     * call. (Deplace apres le test memo par PIPEPRE.) */
     /* ZERO-INITIALISED, and it matters: PipeKey is compared with memcmp over the whole
      * struct, so padding bytes that were never written took part in every comparison.
      * A stack slot reusing different bytes then makes a key that is byte-different for
@@ -1483,7 +1508,28 @@ WGPURenderPipeline pipeline_for(const DrawInputs& in) {
      * the pipeline, or the draw is rejected.
      */
     k.inputs = in.vertex_inputs;
-    if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 */
+    /* PIPEPRE hit: memo == k (meme cle qu'a l'insertion, memcmp == en base).
+     * On saute les deux g_*_words.count et le garde atomic (:1247/1252 en
+     * base) -- ce sont les 2 count + 1 fetch_add economises, comptes par hit.
+     * Un pipeline memo dont le cache a ete purge n'existe plus ici :
+     * shutdown raz pipe_memo (l.5697) avant release, le test `g.pipe_memo &&`
+     * le rend inaccessible. Kill-switch off : aucun hit compte, chemin base. */
+    if (pipepre_enabled() && g.pipe_memo && g.pipe_memo_key == k) {
+        g_pipepre_hits++;
+        g_pipepre_saved++;  /* 1 hit = 2 count + 1 atomic sauves */
+        return g.pipe_memo;  /* 0.8.201.0 */
+    }
+    if (pipepre_enabled()) g_pipepre_misses++;
+    /* Cache the SPIR-V words the first time this program is seen: the planned
+     * pairs are created later from here, when pipeline_for is no longer in the
+     * call. (Base l.1247-1252, deplace apres le test memo ; inchange sinon.) */
+    if (in.vs_spirv && in.vs_words && !g_vs_words.count(in.vp_hash))
+        g_vs_words[in.vp_hash].assign(in.vs_spirv, in.vs_spirv + in.vs_words);
+    if (in.fs_spirv && in.fs_words && !g_fs_words.count(in.fp_hash))
+        g_fs_words[in.fp_hash].assign(in.fs_spirv, in.fs_spirv + in.fs_words);
+
+    { static std::atomic<uint32_t> n{0}; if (mirror_probes_on && n.fetch_add(1, std::memory_order_relaxed) < 30) LOG_INFO("wgpu", "pipeline_for: enter"); }
+    if (g.pipe_memo && g.pipe_memo_key == k) return g.pipe_memo;  /* 0.8.201.0 (kill-switch off : chemin 76ae9448) */
     auto it = g.pipelines.find(k);
     if (it != g.pipelines.end()) {
         /* COMPOSITE CACHE PROBE (log only): on a cache hit the module choice below
@@ -3597,6 +3643,20 @@ bool bind_for(const DrawInputs& in) {
                          (unsigned long long)t_resize_us.load(std::memory_order_relaxed),
                          (unsigned long long)n_resize.load(std::memory_order_relaxed));
                 if (ML_COUNTERS) ml_emit_window();
+                /* PIPEPRE: deltas de fenetre (5000 draws) ; saved==hits = 2 count
+                 * + 1 atomic sauves par hit. Kill-switch off : 0/0/0 (chemin base). */
+                {
+                    static uint64_t pp_h, pp_m, pp_s;
+                    LOG_INFO("wgpu", "pipepre: memo_hits=%llu memo_misses=%llu atomics_saved=%llu (fenetre 5000 draws, cumul hits=%llu misses=%llu saved=%llu, frame %llu)",
+                             (unsigned long long)(g_pipepre_hits - pp_h),
+                             (unsigned long long)(g_pipepre_misses - pp_m),
+                             (unsigned long long)(g_pipepre_saved - pp_s),
+                             (unsigned long long)g_pipepre_hits,
+                             (unsigned long long)g_pipepre_misses,
+                             (unsigned long long)g_pipepre_saved,
+                             (unsigned long long)g_frame_no.load(std::memory_order_relaxed));
+                    pp_h = g_pipepre_hits; pp_m = g_pipepre_misses; pp_s = g_pipepre_saved;
+                }
                 LOG_INFO("wgpu", "resize decomp: flush %llu us, release %llu us, create %llu us, clear %llu us, other %llu us (over %llu resizes)",
                          (unsigned long long)t_rsz_flush_us.load(std::memory_order_relaxed),
                          (unsigned long long)t_rsz_release_us.load(std::memory_order_relaxed),
