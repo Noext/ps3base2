@@ -3,8 +3,10 @@
 # Journaux synthétiques dans un répertoire temporaire durable
 # (/root/Dev/ps3/xbox-proof/.turn-guard-test-$$, purgé en trap EXIT).
 # Aucune console, aucun SMB, aucun http.server. Tous les cas doivent passer.
-# Règle (docs/perf/TURN-RULES.md) : OK si autre équipe a rendu free depuis,
-# ou console libre >= 300 s. Aucun override, aucun retry.
+# Règle (docs/perf/TURN-RULES.md) : OK UNIQUEMENT si console libre
+# >= 300 s depuis le dernier free, quel que soit le détenteur
+# (lego/forge/gta). L'ancien cas « autre équipe ⇒ OK immédiat » est
+# supprimé. Aucun override, aucun retry.
 set -uo pipefail
 export LC_ALL=C
 
@@ -62,58 +64,80 @@ j() { local n="$1"; printf '%s' "$TMPBASE/$n.journal"; }
 run_case "journal vide, owner=gta refusé" "$(j empty)" gta 2
 run_case "journal vide, owner=lego refusé" "$(j empty)" lego 2
 
-# 2 free(lego) FRAIS (il y a 120 s) : gta OK (autre équipe), lego refusé (<300 s)
+# 2 free(lego) FRAIS (il y a 120 s) : refusé pour TOUS (<300 s), quel que
+# soit le détenteur — l'autre équipe a 5 min pour prendre.
 cat > "$(j freelego_fresh)" <<'EOF'
 lego 2026-12-12T22:27:00+01:00
 free 2026-12-12T22:28:00+01:00 (lego 2026-12-12T22:27:00+01:00)
 EOF
-run_case "free(lego) frais : gta permis (autre equipe)" "$(j freelego_fresh)" gta 0
-run_case "free(lego) frais : lego refusé (libre < 5 min)" "$(j freelego_fresh)" lego 2
+run_case "free(lego) frais : gta refusé (<300 s, quel que soit le détenteur)" "$(j freelego_fresh)" gta 2
+run_case "free(lego) frais : lego refusé (<300 s)" "$(j freelego_fresh)" lego 2
 
-# 3 free(gta) FRAIS (il y a 120 s) : lego OK, gta refusé (pas de GTA deux fois de suite)
+# 3 free(gta) FRAIS (il y a 120 s) : refusé pour TOUS (<300 s)
 cat > "$(j freegta_fresh)" <<'EOF'
 gta 2026-12-12T22:20:00+01:00
 free 2026-12-12T22:28:00+01:00 (gta 2026-12-12T22:20:00+01:00)
 EOF
-run_case "free(gta) frais : lego permis (autre equipe)" "$(j freegta_fresh)" lego 0
-run_case "free(gta) frais : gta refusé sans autre equipe (< 5 min)" "$(j freegta_fresh)" gta 2
+run_case "free(gta) frais : lego refusé (<300 s)" "$(j freegta_fresh)" lego 2
+run_case "free(gta) frais : gta refusé (<300 s)" "$(j freegta_fresh)" gta 2
 
-# 4 libre 5 min dépassée : même équipe permise (règle de la nuit)
+# 4 libre >5 min (free gta ancien, 45 min) : permis pour tous (>=300 s)
 cat > "$(j freegta_old)" <<'EOF'
 gta 2026-12-12T21:40:00+01:00
 free 2026-12-12T21:45:00+01:00 (gta 2026-12-12T21:40:00+01:00)
 EOF
-run_case "libre >5 min (free gta ancien) : gta permis (libre 5 min)" "$(j freegta_old)" gta 0
-run_case "libre >5 min (free gta ancien) : lego permis (autre equipe)" "$(j freegta_old)" lego 0
+run_case "libre >5 min (free gta ancien) : gta permis (>=300 s)" "$(j freegta_old)" gta 0
+run_case "libre >5 min (free gta ancien) : lego permis (>=300 s)" "$(j freegta_old)" lego 0
 
-# 5 borne : free il y a exactement 299 s refusé, 300 s permis (même équipe)
+# 5 borne : free il y a exactement 299 s refusé, 300 s permis — pour les
+# deux owners, quel que soit le détenteur précédent (lego ici).
 cat > "$(j freelego_299)" <<'EOF'
 lego 2026-12-12T22:24:00+01:00
 free 2026-12-12T22:25:01+01:00 (lego 2026-12-12T22:24:00+01:00)
 EOF
-run_case "libre 299 s après free lego : lego refusé (sous 5 min)" "$(j freelego_299)" lego 2
+run_case "libre 299 s après free lego : lego refusé (<300 s)" "$(j freelego_299)" lego 2
+run_case "libre 299 s après free lego : gta refusé (<300 s)" "$(j freelego_299)" gta 2
 cat > "$(j freelego_300)" <<'EOF'
 lego 2026-12-12T22:24:00+01:00
 free 2026-12-12T22:25:00+01:00 (lego 2026-12-12T22:24:00+01:00)
 EOF
-run_case "libre 300 s après free lego : lego permis (libre 5 min)" "$(j freelego_300)" lego 0
-run_case "libre 300 s après free lego : gta permis (autre equipe)" "$(j freelego_300)" gta 0
+run_case "libre 300 s après free lego : lego permis (>=300 s)" "$(j freelego_300)" lego 0
+run_case "libre 300 s après free lego : gta permis (>=300 s)" "$(j freelego_300)" gta 0
 
-# 6 free(forge) FRAIS : les deux owners permis (autre équipe)
+# 5b borne forge/gta : 299 s refusé, 300 s permis (quel que soit le détenteur)
+cat > "$(j freeforge_299)" <<'EOF'
+forge run-123 2026-12-12T22:24:00+01:00
+free 2026-12-12T22:25:01+01:00 (forge run-123)
+EOF
+run_case "libre 299 s après free forge : gta refusé (<300 s)" "$(j freeforge_299)" gta 2
+run_case "libre 299 s après free forge : lego refusé (<300 s)" "$(j freeforge_299)" lego 2
+cat > "$(j freeforge_300)" <<'EOF'
+forge run-123 2026-12-12T22:24:00+01:00
+free 2026-12-12T22:25:00+01:00 (forge run-123)
+EOF
+run_case "libre 300 s après free forge : gta permis (>=300 s)" "$(j freeforge_300)" gta 0
+cat > "$(j freegta_300)" <<'EOF'
+gta 2026-12-12T22:24:00+01:00
+free 2026-12-12T22:25:00+01:00 (gta 2026-12-12T22:24:00+01:00)
+EOF
+run_case "libre 300 s après free gta : gta permis (>=300 s)" "$(j freegta_300)" gta 0
+run_case "libre 300 s après free gta : lego permis (>=300 s)" "$(j freegta_300)" lego 0
+
+# 6 free(forge) FRAIS : refusé pour les deux owners (<300 s)
 cat > "$(j freeforge_fresh)" <<'EOF'
 forge run-123 2026-12-12T22:26:00+01:00
 free 2026-12-12T22:28:00+01:00 (forge run-123)
 EOF
-run_case "free(forge) frais : gta permis" "$(j freeforge_fresh)" gta 0
-run_case "free(forge) frais : lego permis" "$(j freeforge_fresh)" lego 0
+run_case "free(forge) frais : gta refusé (<300 s)" "$(j freeforge_fresh)" gta 2
+run_case "free(forge) frais : lego refusé (<300 s)" "$(j freeforge_fresh)" lego 2
 
-# 7 free nu FRAIS après prise lego (sans parenthèse) : repli détenteur
+# 7 free nu FRAIS après prise lego (sans parenthèse) : refusé pour tous (<300 s)
 cat > "$(j freelegonaked_fresh)" <<'EOF'
 lego 2026-12-12T22:27:00+01:00
 free 2026-12-12T22:28:00+01:00
 EOF
-run_case "free nu lego frais : gta permis (autre equipe)" "$(j freelegonaked_fresh)" gta 0
-run_case "free nu lego frais : lego refusé (< 5 min)" "$(j freelegonaked_fresh)" lego 2
+run_case "free nu lego frais : gta refusé (<300 s)" "$(j freelegonaked_fresh)" gta 2
+run_case "free nu lego frais : lego refusé (<300 s)" "$(j freelegonaked_fresh)" lego 2
 
 # 8 ligne gta sans free (console non rendue) : refus des deux owners
 cat > "$(j gtaopen)" <<'EOF'
@@ -133,8 +157,8 @@ free 2026-12-12T22:28:00+01:00 (lego 2026-12-12T22:27:00+01:00)
 # commentaire final
 
 EOF
-run_case "commentaires intercalés : gta permis" "$(j comments)" gta 0
-run_case "commentaires intercalés : lego refusé" "$(j comments)" lego 2
+run_case "commentaires intercalés : gta refusé (<300 s)" "$(j comments)" gta 2
+run_case "commentaires intercalés : lego refusé (<300 s)" "$(j comments)" lego 2
 
 # 10 override présent : IGNORÉ, jamais consommé, refus définitif
 run_case "override gta présent mais ignoré : gta refusé après free gta frais" "$(j freegta_fresh)" gta 2 "owner=gta date=2026-12-12T22:29:00+01:00"
@@ -146,18 +170,19 @@ forge run-999 2026-12-12T22:20:00+01:00
 fair-ab 2026-12-12T22:27:00+01:00 pid=3463349 ordre=BA
 free 2026-12-12T22:28:00+01:00 (gta fair-ab pid=3463349)
 EOF
-run_case "free (gta fair-ab pid=…) frais : gta refusé" "$(j freegtapar)" gta 2
-run_case "free (gta fair-ab pid=…) frais : lego permis" "$(j freegtapar)" lego 0
+run_case "free (gta fair-ab pid=…) frais : gta refusé (<300 s)" "$(j freegtapar)" gta 2
+run_case "free (gta fair-ab pid=…) frais : lego refusé (<300 s)" "$(j freegtapar)" lego 2
 
-# 12 free(lego) -> forge -> free(forge) FRAIS : gta et lego permis (autre équipe)
+# 12 free(lego) -> forge -> free(forge) FRAIS : refusé pour tous (<300 s
+# depuis le DERNIER free, celui de forge) — pas d'OK immédiat.
 cat > "$(j legothenforge)" <<'EOF'
 lego 2026-12-12T22:24:00+01:00
 free 2026-12-12T22:25:00+01:00 (lego lego-session pid=111)
 forge run-1797111957137985191-270318 2026-12-12T22:26:00+01:00
 free 2026-12-12T22:28:00+01:00 (forge run-1797111957137985191-270318)
 EOF
-run_case "free(lego) -> forge -> free(forge) frais : gta permis" "$(j legothenforge)" gta 0
-run_case "free(lego) -> forge -> free(forge) frais : lego permis" "$(j legothenforge)" lego 0
+run_case "free(lego) -> forge -> free(forge) frais : gta refusé (<300 s)" "$(j legothenforge)" gta 2
+run_case "free(lego) -> forge -> free(forge) frais : lego refusé (<300 s)" "$(j legothenforge)" lego 2
 
 # 13 dry-run : verdict sans rien prendre ni laisser de trace (exit 0/2 selon tour)
 dry_case() {
@@ -176,10 +201,31 @@ dry_case() {
     if [ ! -s "$events" ]; then :; else fail "$nom : dry-run a tracé dans events"; fi
     if cmp -s "$journal" "$lock"; then :; else fail "$nom : console.lock modifié en dry-run"; fi
 }
-dry_case "dry-run gta après free lego frais : OK (autre equipe)" "$(j freelego_fresh)" gta 0
-dry_case "dry-run lego après free lego frais : REFUS (< 5 min)" "$(j freelego_fresh)" lego 2
-dry_case "dry-run gta après free gta ancien : OK (libre 5 min)" "$(j freegta_old)" gta 0
-dry_case "dry-run journal vide : REFUS" "$(j empty)" gta 2
+dry_case "dry-run gta après free lego frais : REFUS (<300 s)" "$(j freelego_fresh)" gta 2
+dry_case "dry-run lego après free lego frais : REFUS (<300 s)" "$(j freelego_fresh)" lego 2
+dry_case "dry-run gta après free gta ancien : OK (>=300 s)" "$(j freegta_old)" gta 0
+dry_case "dry-run journal vide : REFUS (console non rendue)" "$(j empty)" gta 2
+
+# 14 libellés d'état : refus <300 s, OK >=300 s, console non rendue
+label_case() { # <nom> <journal> <owner> <attendu:0|2> <fragment attendu dans la sortie>
+    local nom="$1" journal="$2" owner="$3" want="$4" frag="$5"
+    local dir="$TMPBASE/label-$CASES-$RANDOM"; mkdir -p "$dir"
+    local lock="$dir/console.lock" events="$dir/console-events.log"
+    cp -- "$journal" "$lock"; : > "$events"
+    local out rc=0
+    out=$(TURN_LOCK_FILE="$lock" TURN_EVENTS_FILE="$events" \
+          TURN_NOW_EPOCH="$NOW_EPOCH" TURN_DRY=1 \
+          bash -c '. "$1"; turn_guard_check "$2" --dry-run' _ "$GUARD" "$owner" 2>&1) || rc=$?
+    if [ "$rc" != "$want" ]; then fail "$nom (exit=$rc attendu=$want) sortie: $out"; return; fi
+    case "$out" in
+        *"$frag"*) pass "$nom (sortie contient '$frag')" ;;
+        *) fail "$nom : fragment '$frag' absent, sortie: $out" ;;
+    esac
+}
+label_case "libellé refus <300 s"     "$(j freelego_299)"   gta  2 "tour: libre depuis 299s (<300)"
+label_case "libellé OK >=300 s"       "$(j freelego_300)"   gta  0 "tour: OK (>=300 s)"
+label_case "libellé console non rendue" "$(j gtaopen)"     gta  2 "tour: console non rendue"
+label_case "libellé refus free forge frais" "$(j freeforge_fresh)" lego 2 "tour: libre depuis 120s (<300)"
 
 echo "---"
 echo "résultat: $((CASES-FAILS))/$CASES cas OK"

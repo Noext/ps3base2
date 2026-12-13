@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # xbox-turn-guard.sh — garde d'alternance des tours console (bibliothèque à sourcer).
 # Règles de tour : voir docs/perf/TURN-RULES.md.
-#   - tour OK si une autre équipe (lego/forge pour gta, gta/forge pour lego)
-#     a pris la console et écrit « free ... » depuis la dernière session
-#     de mon équipe ;
-#   - tour OK si la console est restée libre >= 300 s (5 min) sans prise,
-#     d'après l'horodatage du dernier « free » de console.lock ;
+#   - tour OK UNIQUEMENT si la console est libre depuis >= 300 s (5 min)
+#     après le dernier « free » de console.lock, quel que soit son
+#     détenteur (lego, forge ou gta) : toujours laisser une autre équipe
+#     prendre la console pendant ces 5 min (ex. après un free LEGO,
+#     le créneau suivant revient à forge ; mirror-lite seulement si
+#     forge n'a pas pris dans les 5 min). L'ancienne règle « autre
+#     équipe a pris puis rendu free ⇒ OK immédiat » est SUPPRIMÉE ;
 #   - sinon refus définitif (exit 2), avant verrou et contact console/SMB.
 # Aucun override : le fichier console-turn-override n'est ni lu ni consommé
 # (mécanisme supprimé, un refus de tour est définitif). Aucune variable
@@ -27,7 +29,8 @@
 : "${TURN_LOCK_FILE:=/root/Dev/ps3/console.lock}"
 : "${TURN_EVENTS_FILE:=/root/Dev/ps3/console-events.log}"
 
-# Attente minimale de console libre après sa propre session (secondes).
+# Attente minimale de console libre après TOUT free (secondes), quel
+# que soit le détenteur qui a rendu la console.
 # Fixée ici au sourçage : aucun réglage par l'environnement.
 TURN_FREE_WAIT_SECS=300
 
@@ -106,7 +109,7 @@ turn_guard_trace_refusal() { # $1=owner $2=dernier_détenteur $3=motif
 #   turn_guard_check <lego|gta> [--dry-run]
 # Exit 2 (via exit, pas return : les scripts appelants sont en set -e/pipefail
 # et le refus doit être fatal, sans déclencher de restauration) si refus.
-# Aucun override ne lève un refus : attente autre équipe ou libre 5 min.
+# Aucun override ne lève un refus : libre >= 300 s depuis le dernier free.
 # En --dry-run / TURN_DRY=1 : affiche le tour calculé et le verdict,
 # ne prend rien, ne contacte rien, exit 0 si le tour serait échu,
 # return 2 sinon (sans exit du script appelant : voir note).
@@ -127,12 +130,12 @@ turn_guard_check() {
         *)
             motif="owner invalide: $owner (lego|gta attendu)"
             if [ "$dry" = 1 ]; then
-                printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS tour: attente autre equipe motif=%s\n' \
+                printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS tour: console non rendue motif=%s\n' \
                     "$owner" "${last_holder:-inconnu}" "$motif"
                 return 2
             fi
             turn_guard_trace_refusal "$owner" "$last_holder" "$motif"
-            printf 'REFUS tour: owner=%s — tour: attente autre equipe (dernier_detenteur=%s ; %s)\n' \
+            printf 'REFUS tour: owner=%s — tour: console non rendue (dernier_detenteur=%s ; %s)\n' \
                 "$owner" "${last_holder:-inconnu}" "$motif" >&2
             exit 2
             ;;
@@ -142,15 +145,14 @@ turn_guard_check() {
     case "$last_line" in
         free\ *|free) ;;
         *)
-            motif="console non rendue (dernière ligne non-free)"
             if [ "$dry" = 1 ]; then
-                printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS tour: attente autre equipe motif=%s\n' \
-                    "$owner" "${last_holder:-inconnu}" "$motif"
+                printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS tour: console non rendue (%s)\n' \
+                    "$owner" "${last_holder:-inconnu}" "${last_line:-<journal vide/illisible>}"
                 return 2
             fi
-            turn_guard_trace_refusal "$owner" "$last_holder" "$motif"
-            printf 'REFUS tour: owner=%s — tour: attente autre equipe (dernier_detenteur=%s ; %s : %s)\n' \
-                "$owner" "${last_holder:-inconnu}" "$motif" "${last_line:-<journal vide/illisible>}" >&2
+            turn_guard_trace_refusal "$owner" "$last_holder" "console non rendue (dernière ligne non-free)"
+            printf 'REFUS tour: owner=%s — tour: console non rendue (dernier_detenteur=%s ; dernière ligne : %s)\n' \
+                "$owner" "${last_holder:-inconnu}" "${last_line:-<journal vide/illisible>}" >&2
             exit 2
             ;;
     esac
@@ -162,14 +164,15 @@ turn_guard_check() {
         *) free_ago=$(( now - free_epoch )) ;;
     esac
 
-    # (4) règle de tour : (a) autre équipe a pris la console et rendu free
-    # depuis, ou (b) console libre >= TURN_FREE_WAIT_SECS sans prise.
-    if [ -n "$last_holder" ] && [ "$last_holder" != "$owner" ]; then
+    # (4) règle de tour : console libre >= TURN_FREE_WAIT_SECS depuis le
+    # dernier free, QUEL QUE SOIT le détenteur (lego, forge ou gta).
+    # L'ancien cas « autre équipe a pris puis rendu free ⇒ OK immédiat »
+    # est supprimé : les 5 min laissent une autre équipe prendre.
+    if [ -n "$last_holder" ] && [ -n "$free_ago" ] && [ "$free_ago" -ge "$TURN_FREE_WAIT_SECS" ]; then
         allowed=1
-        detail="tour: OK — autre equipe (${last_holder}) a pris la console et rendu free depuis la derniere session ${owner}"
-    elif [ -n "$last_holder" ] && [ -n "$free_ago" ] && [ "$free_ago" -ge "$TURN_FREE_WAIT_SECS" ]; then
-        allowed=1
-        detail="tour: OK — libre 5 min (console libre depuis ${free_ago} s >= ${TURN_FREE_WAIT_SECS} s, aucune prise entre-temps)"
+        detail="tour: OK (>=${TURN_FREE_WAIT_SECS} s) — console libre depuis ${free_ago} s (>= ${TURN_FREE_WAIT_SECS} s) après free ${last_holder}"
+    elif [ -n "$free_ago" ]; then
+        detail="tour: libre depuis ${free_ago}s (<${TURN_FREE_WAIT_SECS})"
     fi
 
     if [ "$allowed" = 1 ]; then
@@ -183,22 +186,22 @@ turn_guard_check() {
         return 0
     fi
 
-    # Refus définitif : même équipe sans autre free entre-temps et libre
-    # 5 min non atteinte (ou horodatage illisible), ou détenteur inconnu.
+    # Refus définitif : libre < 300 s depuis le dernier free (quel que
+    # soit le détenteur), horodatage illisible, ou détenteur inconnu.
     if [ -z "$last_holder" ]; then
-        motif="aucun détenteur antérieur lisible dans console.lock"
+        motif="aucun détenteur antérieur lisible dans console.lock ; ${detail:-tour: libre depuis ?s (<${TURN_FREE_WAIT_SECS})}"
     elif [ -n "$free_ago" ]; then
-        motif="apres free ${last_holder} il y a ${free_ago} s (< ${TURN_FREE_WAIT_SECS} s) : attendre le free d'une autre equipe ou libre 5 min"
+        motif="apres free ${last_holder} il y a ${free_ago} s (< ${TURN_FREE_WAIT_SECS} s) — ${detail}"
     else
-        motif="apres free ${last_holder} : horodatage illisible, libre 5 min non prouvee — attendre le free d'une autre equipe"
+        motif="apres free ${last_holder} : horodatage illisible, libre ${TURN_FREE_WAIT_SECS} s non prouvee"
     fi
     if [ "$dry" = 1 ]; then
-        printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS tour: attente autre equipe motif=%s\n' \
-            "$owner" "${last_holder:-inconnu}" "$motif"
+        printf 'tour dry-run owner=%s dernier_detenteur=%s verdict=REFUS %s motif=%s\n' \
+            "$owner" "${last_holder:-inconnu}" "${detail:-tour: libre depuis ?s (<${TURN_FREE_WAIT_SECS})}" "$motif"
         return 2
     fi
     turn_guard_trace_refusal "$owner" "$last_holder" "$motif"
-    printf 'REFUS tour: owner=%s — tour: attente autre equipe (dernier_detenteur=%s ; %s)\n' \
-        "$owner" "${last_holder:-inconnu}" "$motif" >&2
+    printf 'REFUS tour: owner=%s — %s (dernier_detenteur=%s ; %s)\n' \
+        "$owner" "${detail:-tour: libre depuis ?s (<${TURN_FREE_WAIT_SECS})}" "${last_holder:-inconnu}" "$motif" >&2
     exit 2
 }
