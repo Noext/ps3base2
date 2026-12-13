@@ -3382,10 +3382,6 @@ void fcull_dump_and_reset() {
 }
 }  // namespace
 
-/* spikestack4: meme cache statique que fcull_enabled() (namespace lien
- * interne ci-dessus), expose pour la ligne stack4: du backend wgpu. */
-bool fcull_on_for_stack() { return fcull_enabled(); }
-
 bool g_mv_done = false;
 std::string g_mv_hudless;
 void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64_t fp_hash, uint64_t vp_hash, uint32_t verts);
@@ -5802,6 +5798,12 @@ void mv_draw(const std::vector<Surface*>& colors, uint32_t w, uint32_t h, uint64
 }
 
 }
+
+/* spikestack4: meme cache statique que fcull_enabled() (namespace lien
+ * interne ci-dessus), expose pour la ligne stack4: du backend wgpu. Defini
+ * ici, dans le scope gpu::rsx : l ancien emplacement (dans le namespace
+ * anonyme geant du fichier) aurait un lien interne, elimine par -O2. */
+bool fcull_on_for_stack() { return fcull_enabled(); }
 
 bool present(uint32_t buffer_id) {
     /* Not "only when Vulkan is up": the wgpu backend presents the frame on a
