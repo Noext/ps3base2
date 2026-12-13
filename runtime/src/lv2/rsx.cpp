@@ -507,7 +507,33 @@ void fifo_thread() {
      * this line never compiled on Linux. */
 #  define THREAD_PRIORITY_HIGHEST 2
 #endif
-    host::set_priority(THREAD_PRIORITY_HIGHEST);
+    /* Variante fifoprio (un seul changement): TIME_CRITICAL pour le seul
+     * thread FIFO. HIGHEST (2) est deja pose par la base 76ae9448 ci-dessus,
+     * ce serait un no-op; TIME_CRITICAL (15) est le seul niveau dynamique
+     * superieur (THREAD_PRIORITY_HIGHEST+2 dans une classe NORMAL, donc
+     * relatif 14->15 dans la table Win32). Aucun autre thread touche :
+     * ni PPU, ni audio, ni processus. Kill-switch PS3BASE_FIFO_PRIO=0
+     * (sentinelle LocalState\fifoprio_off) : retour a HIGHEST = 76ae9448. */
+    static const bool fifoprio_off = [] {
+        const char* e = std::getenv("PS3BASE_FIFO_PRIO");
+        return e && e[0] == '0';
+    }();
+    {
+        int want = THREAD_PRIORITY_HIGHEST;
+#ifdef _WIN32
+        if (!fifoprio_off) want = THREAD_PRIORITY_TIME_CRITICAL;
+#else
+        if (!fifoprio_off) want = 15;
+#endif
+        bool ok = host::set_priority(want);
+        /* Pas de GetThreadPriority : nouvel import KERNEL32 (77->78) refuse
+         * par le preflight gta, qui n'autorise que SetPriorityClass en extra.
+         * set=ok + l'appel deja present (host.cpp SetThreadPriority) suffisent;
+         * get=want si ok, -1 sinon. */
+        int got = ok ? want : -1;
+        LOG_INFO("rsx", "fifoprio: prio=%d set=%s get=%d err=%d off=%d",
+                 want, ok ? "ok" : "FAIL", got, ok ? 0 : host::last_error(), int(fifoprio_off));
+    }
     g_fifo_handle = host::current_native();
     if (std::getenv("GOWA_PROFILE_FIFO")) crash::profile_thread(g_fifo_handle, "rsx fifo");
     LOG_INFO("rsx", "null RSX FIFO thread started");
@@ -522,9 +548,12 @@ void fifo_thread() {
      * (boucle, lectures, classement) et boucles sans paquet. Permet de
      * nommer le residu slowframe ~=36 ms/trame hors draw/fence/present. */
     uint64_t loop_tsc = 0, loop_n = 0, empty_n = 0;
+    uint64_t spin_hits = 0, win_spin_hits = 0;
     auto idle_wait = [&](uint32_t spins) {
         if (!idle_since) idle_since = host::qpc();
         if (++idle < spins) {
+            spin_hits++;
+            win_spin_hits++;
             std::this_thread::yield();
         } else {
             sleeps++;
@@ -571,6 +600,13 @@ void fifo_thread() {
             LOG_INFO("rsx", "fifo 5s: busy %.1f%%, idle %.1f%%, semaphore wait %.1f%% (%.0f/s), %.0f idle sleeps/s, methods %.1f%% (%.0fk/s)", 100.0 * (span - idle_ticks - g_sema_ticks) / span,
                      100.0 * idle_ticks / span, 100.0 * g_sema_ticks / span, g_sema_waits * double(host::qpf()) / span, sleeps * double(host::qpf()) / span,
                      100.0 * double(exec_tsc) / double(tsc - window_tsc), methods * double(host::qpf()) / span / 1000.0);
+            /* fifoprio reveil: spin_hits = yields en idle_wait avant le sleep,
+             * idle_sleeps = sleeps; ratio = part spinnee du reveil. */
+            LOG_INFO("rsx", "fifoprio 5s: idle_sleeps %.0f/s spin_hits %.0f/s spin/sleep %.2f total_spin %llu",
+                     sleeps * double(host::qpf()) / span, win_spin_hits * double(host::qpf()) / span,
+                     sleeps ? double(win_spin_hits) / double(sleeps) : 0.0,
+                     static_cast<unsigned long long>(spin_hits));
+            win_spin_hits = 0;
             static const char* kinds[5] = {"draw", "flip", "clear", "bulk", "other"};
             std::string split;
             for (int k = 0; k < 5; k++) {

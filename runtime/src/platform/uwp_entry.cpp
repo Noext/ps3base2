@@ -484,6 +484,21 @@ extern "C" __declspec(dllexport) int ps3base_uwp_main(void* panel_native,
             say("runtime: LocalState\\probe_gpu found, GPU probe ARMED (stderr)");
         }
     }
+    /* Variante fifoprio, kill-switch: meme patron sentinelle que probe_gpu.
+     * Un fichier LocalState\fifoprio_off (vide) pose PS3BASE_FIFO_PRIO=0 avant
+     * le demarrage du thread FIFO, qui reste alors a HIGHEST (76ae9448).
+     * Absent = TIME_CRITICAL sur le seul thread FIFO (rsx.cpp fifo_thread). */
+    if (writable_dir) {
+        wchar_t pf[1024];
+        swprintf(pf, 1024, L"%ls\\fifoprio_off", writable_dir);
+        void* h = CreateFileW(pf, 0x80000000, 3, nullptr, 3, 0x80, nullptr);
+        if (h && h != (void*)-1) {
+            CloseHandle(h);
+            SetEnvironmentVariableW(L"PS3BASE_FIFO_PRIO", L"0");
+            _putenv_s("PS3BASE_FIFO_PRIO", "0");
+            say("runtime: LocalState\\fifoprio_off found, PS3BASE_FIFO_PRIO=0 (FIFO stays HIGHEST)");
+        }
+    }
     /* 0.8.117.0: GOWA_PROFILE_FIFO retire (mesure 0.8.116 lue). */
     SetEnvironmentVariableW(L"PS3BASE_LOG", L"info");
     _putenv_s("PS3BASE_LOG", "info");
