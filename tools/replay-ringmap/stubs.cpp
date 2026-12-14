@@ -50,3 +50,12 @@ FILE* open(const char*) { return nullptr; }
 }
 
 extern "C" WGPUSurface wgpuInstanceCreateSurface(WGPUInstance, WGPUSurfaceDescriptor const*) { return nullptr; }
+
+/* Le bras TEMOIN (base 76ae9448) ne connait pas l'accesseur de compteurs du
+ * ring mappe : une definition faible garde le meme driver de rejeu pour tous
+ * les bras, et affiche des zeros la ou le bras mesure n'a pas de compteurs.
+ * Le vrai symbole, compile dans wgpu_backend.cpp sous PS3BASE_WGPU_MOCK,
+ * l'emporte (fort contre faible). */
+extern "C" __attribute__((weak)) void wgpu_mock_ringmap_counters(uint64_t* out) {
+    for (int i = 0; i < 9; i++) out[i] = 0;
+}
