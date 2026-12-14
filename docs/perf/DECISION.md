@@ -1,25 +1,35 @@
-# DECISION — les deux étages se neutralisent (14/12)
+# DECISION — 33,5 ms ou l'image (14/12)
 
-> **Corrigé le 14/12 — voir `CANON.md`.** `38,1 → 38,7` sont des **moyennes de runs de 400 s** (`LIMITER`), pas des p50 de 180 s : ne pas les mettre dans une phrase avec 36,6 ou 39,1.
+> Lecture des chiffres : `CANON.md`.
 
-**La découverte.** Aucun thread ne sature. `stackppu` retire 1,9 ms de CPU au FIFO
-(ringfast) et 2,7 ms au PPU (memmove HLE) : la trame passe de 38,1 à 38,7 ms. FIFO
-occupé 84,1 → 77,7 % (32,0 → 30,0 ms), `draw` 26,2 → 24,5 ms, famine 6,1 → 8,6 ms,
-sémaphore 0,0 % : le gain réapparaît en attente. **Tout levier monolatéral est
-absorbé** — instruction (`-O3`, GPR), `memmove`, `ringfast`, `drawfast`, `ffifast`,
-audio. Meilleur fidèle : `stackop`, 36,6 ms en bande (2 runs, non prouvé).
+**Le modèle validé** (`MODELE-V2.md`). `T = max(T_PPU, B_FIFO + F)`,
+`T_PPU = C_PPU + émIs·µs_PPU`, `B_FIFO = C_FIFO + consommés·µs_FIFO`,
+famine ≈ 7 ms. Le plus lent impose ; tout gain monolatéral est absorbé. Six
+faits reproduits, dont l'échec du cull aval à 2,2 ms près (38,5 contre 40,7).
 
-**Le cadre.** Un draw coûte 18,8–20 µs (FFI 12 + préparation 7). Bindless/multi-draw
-supprime 9,6–13,2 ms côté FIFO mais plafonne à ≈4 ms sur la trame tant que le PPU
-n'est pas allégé. Pour 33,4 ms il faut donc alléger **les deux étages** : moins de
-draws par image, chacun coûtant du PPU et du FIFO. C'est un changement visuel.
+**Le cull aval ne rend rien.** PPU 1 060 draws émis, renderer 790 consommés :
+FIFO vide 18 → 35 %, +7,1 ms, trame 38,5 → 40,7.
 
-| option | ce qui change à l'écran | coût de développement | probabilité honnête |
+**Ce qui marche : réduire les draws avant émission (HLE).** −25 % = **33,5 ms**
+(30 fps) ; −20 % = 34,3 ms.
+
+**Mesuré, sans effet.** `-O3`+GPR (médiane −3,5 ms, seul), `memmove`,
+`ringfast`, `drawfast`, `ffifast` (0), audio (non fidèle ou nul), `hostprio`
+(négatif), `SSBO` (5× plus lent), bindless (plafond 4 ms, bloqué).
+
+**Le coût visuel.** Les 25 % retirés = 8,1 sommets/draw, 2 157 sommets/image,
+≤27 % des sommets : débris, petits props, particules opaques, géométrie fine
+lointaine. Mesure difficile : 86–93 % des pixels
+diffèrent entre deux runs du même build ; seule une scène figée (`boot_menu`)
+donne un bruit exploitable (LEGO 1,6 %), et le jugement revient à l'œil.
+
+| option | nombre | à l'écran | risque |
 |---|---|---|---|
-| (i) bindless seul | rien, image identique | lourd : backend wgpu, 3 étapes, sha256 | ≈10 % : −4 ms, plancher ≈34 ms, insuffisant |
-| (ii) bindless **+** −20–25 % de draws | popping : débris, petits props, particules, géométrie fine lointaine | très lourd : bindless + LOD/cull + réglage du popping | ≈50 % : −4 ms et −3,6 à −5,7 ms, 33,4 atteint |
-| (iii) réviser la cible | rien | nul | 100 % de clore, mais renonce à la queue (< 5 ≥ 50/min) |
+| **(i) cull HLE 25 %** | **33,5 ms, 30 fps** | popping : débris, petits props, particules, fin lointain | décision esthétique |
+| (ii) bindless seul | plafond −4 ms → ≥34,5 ms | image identique | insuffisant ; SSBO 5× plus lent |
+| (iii) réviser la cible | 0 ms | rien | renonce à 30 fps |
 
-**Question à trancher :** accepte-t-on de retirer ~20–25 % des draws les plus petits
-(popping sur débris, petits props, particules, géométrie fine lointaine) pour
-atteindre 30 fps verrouillés, ou garde-t-on l'image intacte et révise-t-on la cible ?
+**Recommandation : la (i) est la seule qui atteint 30 fps, mais c'est un choix
+visuel.** Le chiffre 33,5 ms n'est pas une mesure : c'est la prédiction d'un
+modèle validé sur six faits, dont un échec reproduit à 2,2 ms près ; il sera
+vérifié par un run de cull HLE à 25 %.
