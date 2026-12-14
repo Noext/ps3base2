@@ -1,5 +1,19 @@
 # VERDICT-JOURNAL — journal des verdicts (13 déc., aucun run)
 
+## CONTRAINTE EN TÊTE — aucun environnement ne peut être posé sur Xbox
+
+**Fait vérifié : on ne peut pas transmettre de variable d'environnement à un run Xbox.** `uwp_entry` **pose** l'environnement (aucun héritage du lanceur), il n'y a pas de lecteur `env.txt` dans cet arbre, `settings.ini` ne transporte que les options **déclarées**, et le POST Forge n'a pas de champ `env` pour cette cible. **Chaque DLL agit donc avec ses défauts cuits ; nos kill-switch (`=0`) ne sont utilisables qu'hors console** (atelier, tests locaux).
+
+### Effet sur la lecture des runs de la nuit
+
+1. **Un run sans ligne `features:` est *indéterminé*.** La ligne imprime la valeur **effective** de toutes les options + un `features_hash` (build `gta-e47cb7f78263`) ; sans elle, on ne sait pas ce qui a tourné. Un Δ nul sans `features:` n'est **pas** une preuve de nullité du levier : c'est une absence de mesure. À marquer `indéterminé`, jamais `clos par mesure`.
+2. **Un levier armé par variable n'a jamais été armé en console.** Tout raisonnement du type « levier ON vs ON/OFF sur la même DLL » est invalide sur Xbox : deux bras = deux binaires différents, avec le réglage **cuit**. Les entrées de ce journal qui reposent sur un kill-switch non cuit doivent être reclassées `indéterminé`.
+3. **Plusieurs résultats nuls de la nuit sont probablement des artefacts, pas des verdicts.** Cas déjà constaté : le build étiqueté « cull 25 % » (`gta-86e8c6e38838`) avait `fraction=0` cuit → run **identique à la base** ; le build figé `gta-2118a1502fdd` (`skipped=275 of 1100 (25,0%)`) est le seul bras cull valable. Un build nommé d'après un levier n'est pas un bras tant que `features:` ne montre pas le levier actif.
+4. **Deux builds déposés sont inerts par défaut** (`frustumcull-0515`, `frustumcull-guards-0723`) et **14 variables citées ne sont présentes dans aucun binaire** (`GOWA_AUDIOPRIO`, `BINDLESS`, `FRAMEPROBE2`, `PPUPROF`, `SLEEPPROBE`…) : tout verdict appuyé sur ces noms est à jeter. Détail et pièges : `DEFAULTS.md` ; règle de mesure : `METHODE-MESURE.md`.
+
+**Règle opératoire qui en découle : tout réglage doit être cuit dans le build, et tout build de référence doit porter la ligne `features:`.**
+
+
 ## OBJECTIF-PICS — priorité fixée par le superviseur (13/12, 21 h 23)
 
 **Objectif (nouveau, prioritaire) — sur un run `gta_walk` de 3 minutes mesurées sur la Xbox :**

@@ -11,6 +11,11 @@ cd /root/Dev/ps3/moteur/ps3base2
 export FORGE_URL=http://192.168.100.184:8000
 ```
 
+`FORGE_URL` est une variable de **la machine hôte** (le script qui poste). Elle
+n'atteint **jamais** la console : rien de ce qui est exporté ici ne change le
+run. Tout ce qui doit changer le comportement du jeu est **cuit dans la DLL**
+(voir règle 7).
+
 Durée : ~1 h tant que la console est occupée (blocs 0, A1, B1, préparation),
 puis ~1 h par run (480 s de run + collecte). Compter 6 runs pour le bloc B.
 
@@ -35,6 +40,15 @@ puis ~1 h par run (480 s de run + collecte). Compter 6 runs pour le bloc B.
    d'un seul étage revient en famine (`FIFO 84,1 → 77,7 %`, famine
    `6,1 → 8,6 ms`, trame `38,1 → 38,7`). Un levier monolatéral ne se mesure
    que pour être **écarté**, pas pour être cru.
+7. **Rien ne se pose à l'exécution, tout est cuit.** Une variable
+   d'environnement **ne peut pas** être transmise à un run Xbox : `uwp_entry`
+   pose l'environnement après le chargement de la DLL (aucun héritage), aucun
+   `env.txt` n'est lu, `settings.ini` ne transporte que les options déclarées,
+   le POST Forge n'a pas de champ `env`. Donc **chaque DLL agit avec ses
+   défauts cuits** et un log est illisible sans la ligne `features:` en tête
+   (`FEATURES-LINE.md`) : sans elle, le levier est *indéterminé*. Corollaire
+   déjà vérifié : `gta-86e8c6e38838` (« cull 25 % ») avait `fraction=0` cuit →
+   run **identique à la base** ; le build figé est `gta-2118a1502fdd`.
 
 Modèle de référence (`MODELE-TRAME`) :
 `frame = 5,4 + 0,0199·draws + 0,70·µs_draw + famine` ;
@@ -47,7 +61,7 @@ Modèle de référence (`MODELE-TRAME`) :
 | console | `busy`, run `lego` `run-1797205680062471645-389652` en collecte (t=1500 s) |
 | file | 2 `lego` queued, **2 `gta` déjà queued** : `census` et `SSBO` (voir bloc C) |
 | build-ids consommés | `d2bac1f32b5f`, `f882bc03603b` (bases), `40f2084188d6` (stackop repl1), `76c510789414`, `b7f244d62dc2`, `a45f11f7b7fb`, `2dc2ca3fef68` |
-| build-ids libres | `7a8206902f6f`, `24e55e60f3a0` (stackop) · `45a878b1ab9b`, `3effa21d71a8` (base, `.text` `90ae4461…` = celui de `d2bac1f`) · `86e8c6e38838` (cull) |
+| build-ids libres | `7a8206902f6f`, `24e55e60f3a0` (stackop) · `45a878b1ab9b`, `3effa21d71a8` (base, `.text` `90ae4461…` = celui de `d2bac1f`) · `86e8c6e38838` (**cull inerte : `fraction=0` cuit, ne pas soumettre** ; le cull figé est `gta-2118a1502fdd`) |
 
 Conséquence immédiate : **le bloc B ne peut pas faire 3 + 3 avec les ids
 existants** (2 stackop, 2 base libres). Voir B2.
@@ -79,7 +93,7 @@ created_at`) et l'état de la console (`status`, `current_run`).
 ```sh
 for b in gta-7a8206902f6f-e3b0c4 gta-24e55e60f3a0-e3b0c4 \
          gta-45a878b1ab9b-e3b0c4 gta-3effa21d71a8-e3b0c4 \
-         gta-86e8c6e38838-e3b0c4; do
+         gta-2118a1502fdd-e3b0c4; do   # cull figé ; PAS gta-86e8c6e38838 (inerte, fraction=0)
   echo "$b : $(python3 scripts/forge-client.py runs --build-id "$b" 2>/dev/null | grep -c '^run-') run(s)"
 done
 ```
@@ -147,33 +161,37 @@ Les sentinelles existent bien dans ce build (`LocalState\sessionframes` arme la
 sonde hist), mais **aucune** n'arme la fraction de culling.
 
 **Décision** : lancer `gta-86e8c6e38838` tel quel mesure un run **identique à la
-base** (`fraction=0`, aucun draw sauté). **Ne pas dépenser 3 runs là-dedans.**
-Passer à A2 si l'on veut la preuve en console, sinon A3.
+base** (`fraction=0`, aucun draw sauté). **Ne pas dépenser 3 runs là-dedans**,
+et **ne pas chercher à poser l'option** : les quatre canaux sont fermés, les
+kill-switch ne valent qu'hors console. Le build figé existe déjà → **A2**. La
+recette de ce build est conservée en A3 (archive, rien à rebâtir).
 
-### A2 — Preuve en console que le levier est inerte (facultatif, 1 run)
+### A2 — Le build **figé à 25 %** existe : `gta-2118a1502fdd` (aucun run à dépenser)
 
-À ne faire que si A1 laisse un doute (par exemple si `--stat` montre aussi
-`uwp_entry.cpp`).
+Puisqu'aucun réglage ne peut être posé, la seule voie est un binaire dont le
+défaut **est** 25 %. Il a été bâti (`_build-cull25`, défaut `kCullFractionDefault=25.0`,
+`fraction` lue à l'exécution n'étant plus qu'une surcharge hors console) et son
+run a déjà rendu la preuve d'armement : `skipped=275 of 1100 (25,0%)`.
 
 ```sh
-python3 scripts/xbox-submit-clean.py gta-86e8c6e38838-e3b0c4
-python3 scripts/xbox-verdict.py <run_id> --window 180 --content-band 950-1150
-grep -m3 -E 'cull: (EXPERIENCE|plan|skipped)' /tmp/opencode/logs/<run_id>.log
+python3 scripts/xbox-verdict.py <run_gta-2118a1502fdd> --window 180 --content-band 712-862
+grep -m4 -E 'features:|cull: (EXPERIENCE|plan|skipped)' /tmp/opencode/logs/<run_id>.log
 ```
 
-**Répond** : la ligne d'armement et le compte réellement sauté.
-**Attendu si armé à 25** :
-`cull: EXPERIENCE HORS FIDELITE active … fraction=25.00%`, puis
-`cull: plan n=1100 k=275 sort_us=18.2`, puis
-`cull: skipped=275 of 1100 (25.0%)`.
+**Répond** : la ligne `features:` (levier effectif + `features_hash`), puis
+l'armement et le compte réellement sauté.
+**Attendu** : `features: build=gta-2118a1502fdd … cull_fraction=25 …`, puis
+`cull: EXPERIENCE HORS FIDELITE active … fraction=25.00%`,
+`cull: plan n=1100 k=275 sort_us=18.2`, `cull: skipped=275 of 1100 (25.0%)`.
 
 | issue | décision |
 |---|---|
-| aucune ligne `cull:` | **inerte** : le run ne vaut rien, le jeter. Aller en A3 |
-| `active … fraction=0.00%` | même conclusion : la variable est absente |
-| `fraction=25.00`, `k≈0.25·N`, `skipped≈k` | armé : ce run est le bras cull, garder son id et aller en A4 |
+| `features:` absente du journal | run **indéterminé** : le jeter (ou relancer sur un build qui porte la ligne) |
+| `fraction=0.00%` dans `features:` | mauvais binaire : le patch de A3 n'est pas dedans, ne pas mesurer |
+| `fraction=25.00` + `skipped≈k` | le levier existe : **A4** |
+| le journal du run est introuvable | une réplique est nécessaire : commit vide, `.text` identique, build-id neuf |
 
-### A3 — L'alternative : un build **figé à 25 % par défaut** (⚠ BÂTIR)
+### A3 — Recette du build figé (⚠ FAIT — à refaire seulement si perdu)
 
 Une seule ligne, dans l'arbre `cull-exp-wt`, puis un build neuf (l'atelier
 `ps3-build-gta`, ~66 s) et un build-id neuf :
@@ -196,17 +214,17 @@ git bundle create - HEAD ^7ebe89e9 | curl -T - '<inbox>/cullfrac25.bundle'
 Ensuite dépôt NAS + contrôle :
 
 ```sh
-python3 scripts/xbox-nas-verify.py gta-<sha>-e3b0c4
+python3 scripts/xbox-nas-verify.py gta-2118a1502fdd-e3b0c4
 ```
 
-**Répond** : un binaire où `PS3BASE_CULL_FRACTION` vaut 25 **sans** aucune
-variable, la surcharge par `env` restant possible.
-**Attendu** : `ARMABLE`, et la preuve A2 (`fraction=25.00%`) sans avoir rien posé.
+**Répond** : un binaire où la fraction vaut 25 **sans** aucune variable.
+**Attendu** : `ARMABLE`, et `features: … cull_fraction=25` au démarrage — la
+surcharge par `env` n'existe qu'à l'atelier et ne prouve rien en console.
 
 | issue | décision |
 |---|---|
-| build vert, `fraction=25.00%` dans le journal | le levier existe enfin : A4 |
-| `fraction=0.00%` malgré le patch | le patch n'est pas dans le binaire (mauvais `sha` au bundle) : recommencer, ne pas mesurer |
+| build vert, `cull_fraction=25` dans `features:` | le levier existe : A4 |
+| `cull_fraction=0` malgré le patch | le patch n'est pas dans le binaire (mauvais `sha` au bundle) : recommencer, ne pas mesurer |
 | l'atelier est indisponible | **la question se tranche sans mesure** : le modèle dit `−25 % ≈ −5,7 ms`, `−28 %` pour 33,4. Maxime décide sur ce chiffre, ou on attend le build |
 
 ### A4 — Mesurer ce que 25 % de draws retirent à la trame
@@ -221,11 +239,14 @@ stackop.
 Ordre (un bras cull contre **stackop du même créneau**, jamais contre la base) :
 
 ```sh
-python3 scripts/xbox-submit-clean.py gta-<cullfigé>-e3b0c4
-python3 scripts/xbox-submit-clean.py gta-7a8206902f6f-e3b0c4
+# si le run cull de gta-2118a1502fdd existe déjà (A2), ne PAS resoumettre (409) :
+python3 scripts/xbox-submit-clean.py gta-7a8206902f6f-e3b0c4   # stackop du même créneau
 python3 scripts/xbox-verdict.py <run_cull>   --window 180 --content-band 712-862
 python3 scripts/xbox-verdict.py <run_stackop> --window 180 --content-band 950-1150
 ```
+
+Vérifier d'abord `features: … cull_fraction=25` dans le log : sans cette ligne,
+le bras cull est *indéterminé* et le couple ne vaut rien.
 
 **Attendu** : cull `draws/img med ≈ 0,75 ×` stackop, `µs/draw` comparable
 (18,8–20), `p50` en bande **≈ 5,7 ms plus bas** que stackop (36,6 → ≈31).
@@ -405,9 +426,12 @@ python3 scripts/xbox-verdict.py <run_base> --window 180 --content-band 950-1150
 | rien ne bouge | `BG_CACHE=1` est déjà forcé par `uwp_entry` : la réutilisation des bind groups n'est pas le coût. **Clore `SSBO`** |
 
 Attention : `PS3BASE_SSBO=0` ne se pose pas plus que `CULL_FRACTION` (même
-tableau des quatre canaux fermés). L'A/B « même DLL » est **impossible sur
+tableau des quatre canaux fermés) et n'est pas dans `features:` de ce build :
+si `SSBO` n'apparaît pas dans la ligne `features:`, le bras n'existe pas et le
+run est **indéterminé**. L'A/B « même DLL / env différent » est **impossible sur
 Xbox** ; l'A/B ci-dessus est builds différents mais même arbre de base, ce qui
-suffit pour un coût par draw.
+suffit pour un coût par draw. Pour tester `SSBO` à OFF, il faut un binaire dont
+le défaut est OFF (réglage cuit), pas une variable.
 
 ### C3 — `boot_menu` : le contenu est-il stationnaire ?
 
@@ -479,21 +503,23 @@ carte `diff-*.png`).
 # Ordre du matin
 
 1. **0.1 → 0.2 → 0.3** (5 min). Console occupée par `lego` : continuer sans soumettre.
-2. **A1** (5 min, gratuit) : le culling n'est pas armable → la décision de Maxime
-   se prend sur le modèle, ou sur un build figé (A3).
+2. **A1** (5 min, gratuit) : le culling n'est pas armable par variable — aucun
+   canal n'existe en console. Le build figé existe (`gta-2118a1502fdd`) :
+   **A2** lit sa preuve sans dépenser de run.
 3. **B1**, puis **B2** : lancer les 2 répliques manquantes à l'atelier — c'est le
    chemin critique, il faut le faire pendant que la console est occupée.
 4. Dès que la console est libre : laisser finir **C1** et **C2** (déjà en file),
    les lire, puis **B3 → B5** (6 runs).
-5. **A2/A4** si le build figé existe ; **C3** en dernier (il consomme des ids
-   dont B a besoin).
+5. **A4** (cull figé contre stackop) une fois le couple prêt ; **C3** en dernier
+   (il consomme des ids dont B a besoin).
 
 # Ce qui n'est pas exécutable sans l'atelier `ps3-build-gta`
 
-- **A3** : build figé à 25 % (1 ligne + 1 build).
 - **B2** : 1 réplique base + 1 réplique stackop (commits vides).
 - **C3** : 3 répliques `boot_menu` pour les 3 runs du protocole.
 
-Sans l'atelier : A3 se tranche sur le papier, B se lit en n = 2 comme un signe,
-C3 est abandonné. Le reste (0, A1, A2, B3-B5 avec 2+2, C1, C2) s'exécute tel
-quel.
+Tout réglage à essayer doit passer par l'atelier : il n'y a **aucun** moyen de
+poser une variable sur la console (règle 7). A3 (build figé à 25 %) est **fait**.
+Sans l'atelier : B se lit en n = 2 comme un signe, C3 est abandonné, et aucune
+nouvelle variante ne peut être ouverte. Le reste (0, A1, A2, A4 sur le build
+figé, B3-B5 avec 2+2, C1, C2) s'exécute tel quel.
