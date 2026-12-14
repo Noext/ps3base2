@@ -1,0 +1,311 @@
+instance created with SPIR-V + TimedWaitAny
+bindless3: first_instance=1 texture_array=1 partially_bound=1 non_uniform=1 -> one bind group per pass
+wgpu: adapter '' vendor '' arch ''
+adapter choisi: device='' vendor='' arch='' backend=0 type=0 deviceID=0x0 vendorID=0x0
+bindless3: limites adaptateur bindings_per_group=1000 tableaux=0 samplers=0 | demande bindings=1000 tableaux=1024 samplers=512 | layout 66 entrees, dernier binding 111, 64 tableaux de 32, 17 fenetres de 31 paires
+bindless3: active (layout 66 entries, max binding 111, 64 tableaux de 32 entrees, 17 fenetres de 31 paires)
+wgpu: new target 1 -> 64x64 off 0x0 main 0 cf 27 df 47 (encoder (nil))
+target clear initial: 0 0 0 1 (PRESENT_TEST unset)
+wgpu: clear 1 mask 0xf1 color 0.25 0.50 0.75 1.00 depth 1.00 (draws 0)
+wgpu: new target 2 -> 64x64 off 0x1000 main 1 cf 27 df 47 (encoder 0x64947e898ed0)
+target clear initial: 0 0 0 1 (PRESENT_TEST unset)
+pipeline_for: enter
+shader module: words 0x649465c6ddd0 count 5
+shader dumped: shader_1f915124e3f7c4a9.spv (5 words)
+shader dumped: shader_1f94b724e3faa7d2.spv (5 words)
+wgpu: pipeline new #1 vp 1111111111111111 fp 2222222222222222 inputs 0x1 highest 1 locs 0:0
+wgpu: pipebuf vp 1111111111111111 count 1
+wgpu:   buffers[0] loc 0 stride 16 offset 0 fmt 31 attrs 1
+pipeline create -> 0x64947e8b0fb0 (0 errors so far)
+pipeplan: none yet (first run records the keys)
+pipeline created and cached (total 1)
+wgpu: begin pass 1 (encoder 1)
+wgpu: drawprobe #0 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b2110 view 0x64947e8b2140 dim 2 4x4
+wgpu: pair binding 32 unit 0 -> view 0x64947e8b2140 (mask 0x1, pixels 0x64947e899430)
+wgpu: sampler unit 0 addr 0x1 c0 0x100000 filt 0x0 levels 1 shadow 0 -> mag 2 min 2 mip 1 wrap 2/1/1 lod 0.000..0.000 aniso 1 bias 0.000
+wgpu: pair binding 33 unit 1 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 34 unit 2 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 35 unit 3 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 36 unit 4 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 37 unit 5 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 38 unit 6 -> view 0x64947e8b1f40 (mask 0x1, pixels (nil))
+wgpu: pair binding 39 unit 7 -> view 0x64947e8b23d0 (mask 0x1, pixels (nil))
+bindless: fenetre v0/f0 66 entries, table gen 21, ring 67108864 o
+wgpu: issued DrawIndexed(6, 1, 0, 0, 0)
+state vp 1111111111111111 fp 2222222222222222 depth test 0 cmp 0 write 0 | cull 0 front_cw 0 blend 0 | mask 0xf texmask 0x1 idx 6
+wgpu: draw 1 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 0.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 0.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+pipeline_for: enter
+wgpu: drawprobe #1 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b2110 view 0x64947e8b2140 dim 2 4x4
+wgpu: issued DrawIndexed(6, 1, 0, 0, 0)
+wgpu: draw 2 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+pipeline_for: enter
+wgpu: drawprobe #2 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b2110 view 0x64947e8b2140 dim 2 4x4
+wgpu: issued DrawIndexed(6, 1, 0, 0, 0)
+wgpu: draw 3 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+pipeline_for: enter
+wgpu: drawprobe #3 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b6a60 view 0x64947e8b5690 dim 2 4x4
+bindless: fenetre v0/f0 66 entries, table gen 22, ring 67108864 o
+wgpu: draw 4 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+pipeline_for: enter
+wgpu: drawprobe #4 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b6a60 view 0x64947e8b5690 dim 2 4x4
+pipeline_for: enter
+wgpu: drawprobe #5 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: unit 0 texture 0x64947e8b6a60 view 0x64947e8b5690 dim 2 4x4
+pipeline_for: enter
+wgpu: drawprobe #6 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+bindless: fenetre v0/f0 66 entries, table gen 23, ring 67108864 o
+pipeline_for: enter
+wgpu: drawprobe #7 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+pipeline_for: enter
+wgpu: draw 100 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 99.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 99.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 200 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 199.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 199.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 300 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 299.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 299.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 400 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 399.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 399.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 500 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 499.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 499.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #500 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 600 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 599.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 599.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 700 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 699.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 699.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 800 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 799.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 799.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 900 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 899.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 899.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: capture (draws 900, pipelines 1, textures 150, errors 0, encoder 1, pass 1)
+wgpu: readback now: last draw fp 2222222222222222 mask 0x1 (total draws 900)
+wgpu: end pass 1
+wgpu: readback 64x64 nonblack 0/4096 (0.00%)
+readback: target format 27 (BGRA8, swapping), handing RGBA to the host
+wgpu: clear 2 mask 0xf1 color 0.25 0.50 0.75 1.00 depth 1.00 (draws 900)
+wgpu: begin pass 2 (encoder 1)
+wgpu: draw 1000 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1099.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1099.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #1000 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 1100 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1199.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1199.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1200 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1299.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1299.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1300 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1399.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1399.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1400 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1499.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1499.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1500 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1599.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1599.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #1500 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 1600 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1699.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1699.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1700 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1799.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1799.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 1800 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 1899.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 1899.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: capture (draws 1800, pipelines 1, textures 150, errors 0, encoder 1, pass 1)
+wgpu: readback now: last draw fp 2222222222222222 mask 0x1 (total draws 1800)
+wgpu: end pass 2
+wgpu: readback 64x64 nonblack 0/4096 (0.00%)
+wgpu: clear 3 mask 0xf1 color 0.25 0.50 0.75 1.00 depth 1.00 (draws 1800)
+wgpu: begin pass 3 (encoder 1)
+wgpu: draw 1900 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2099.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2099.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2000 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2199.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2199.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #2000 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 2100 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2299.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2299.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2200 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2399.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2399.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2300 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2499.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2499.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2400 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2599.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2599.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2500 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2699.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2699.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #2500 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 2600 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2799.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2799.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2700 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 2899.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 2899.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: capture (draws 2700, pipelines 1, textures 150, errors 0, encoder 1, pass 1)
+wgpu: readback now: last draw fp 2222222222222222 mask 0x1 (total draws 2700)
+wgpu: end pass 3
+wgpu: readback 64x64 nonblack 0/4096 (0.00%)
+wgpu: clear 4 mask 0xf1 color 0.25 0.50 0.75 1.00 depth 1.00 (draws 2700)
+wgpu: begin pass 4 (encoder 1)
+wgpu: draw 2800 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3099.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3099.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 2900 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3199.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3199.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 3000 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3299.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3299.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #3000 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 3100 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3399.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3399.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 3200 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3499.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3499.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 3300 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3599.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3599.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 3400 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3699.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3699.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: draw 3500 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3799.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3799.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: drawprobe #3500 vp 1111111111111111 fp 2222222222222222 omask 0x0 usz 8160/8160/8160/8160 texmask 0x1 v3 0.000 0.000 0.000 0.000 v8 0.000 0.000 0.000 0.000 in 0x1
+wgpu: draw 3600 idx 6 base 0 vtx[0]=0x7ffddb7d9d40 vtx[1]=(nil) nv 4 vp 1111111111111111 fp 2222222222222222
+wgpu:   vp 0.0 0.0 0.0 0.0 scissor 0 0 0x0 inputs 0x1
+wgpu:   fs window 3899.000 3.000 0.000 0.000 fog 0.000 0.000 flags 0x0 0x0 0x0 0x0 size 8160
+wgpu:   vp_scale 3899.000 1.000 0.000 0.000 | vp_offset 0.0 0.0 0.0 0.0 | surface 0.0 0.0 0.0000 0.0000
+wgpu:   v0 -1.0000 -1.0000 0.0000 1.0000 | v1 1.0000 -1.0000 0.0000 1.0000
+wgpu: capture (draws 3600, pipelines 1, textures 150, errors 0, encoder 1, pass 1)
+wgpu: readback now: last draw fp 2222222222222222 mask 0x1 (total draws 3600)
+wgpu: end pass 4
+wgpu: readback 64x64 nonblack 0/4096 (0.00%)

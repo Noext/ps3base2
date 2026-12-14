@@ -19,6 +19,7 @@ namespace wgpu {
 
 bool enabled() { return false; }
 bool device_ready() { return false; }
+bool bindless_active() { return false; }
 void set_panel(void*) {}
 bool init(uint32_t, uint32_t) { return false; }
 void shutdown() {}

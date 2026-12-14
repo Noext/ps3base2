@@ -1,0 +1,5 @@
+bindless3: limites adaptateur bindings_per_group=1000 tableaux=0 samplers=0 | demande bindings=1000 tableaux=1024 samplers=512 | layout 66 entrees, dernier binding 111, 64 tableaux de 32, 17 fenetres de 31 paires
+bindless3: active (layout 66 entries, max binding 111, 64 tableaux de 32 entrees, 17 fenetres de 31 paires)
+bindless3: limites adaptateur bindings_per_group=1000 tableaux=1024 samplers=512 | demande bindings=1000 tableaux=1024 samplers=512 | layout 66 entrees, dernier binding 111, 64 tableaux de 32, 17 fenetres de 31 paires
+bindless3: active (layout 66 entries, max binding 111, 64 tableaux de 32 entrees, 17 fenetres de 31 paires)
+bindless: groups=150 setbg=201 per_frame=201 window_draws=4999 fallback_draws=0 windows_live=5 table_gen=170
