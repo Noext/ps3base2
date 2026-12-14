@@ -594,6 +594,15 @@ target_compile_options(var_link PRIVATE ${PS3BASE_ARCH_FLAGS})
 target_link_libraries(var_link PRIVATE ${CMAKE_DL_LIBS} pthread)
 add_test(NAME var_link COMMAND var_link)
 
+# hle_cull: the draw filter's decision half (docs/perf/HLECULL.md), driven
+# directly. The walker commits at each BEGIN_END with no lookahead, so the only
+# property a console is not needed to know is the skip order: 25 skips every
+# fourth draw, the survivors keep the title's order, and 0 is inert.
+add_executable(hle_cull tests/hle_cull.cpp)
+target_include_directories(hle_cull PRIVATE runtime/include)
+target_compile_options(hle_cull PRIVATE ${PS3BASE_ARCH_FLAGS})
+add_test(NAME hle_cull COMMAND hle_cull)
+
 # celluserinfo_bounds: the two cellUserInfo constants were far larger than the
 # console values, so the handler wrote 64 and 192 bytes past the caller buffer.
 # cellUserInfo is cited zero times in the lifted tree, so it stayed latent.

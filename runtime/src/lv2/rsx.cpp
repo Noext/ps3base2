@@ -15,6 +15,7 @@
 #include "runtime/hooks.h"
 #include "runtime/hostsleep.h"
 #include "runtime/frametimeline.h"
+#include "runtime/hle_cull.h"
 
 #include <algorithm>
 #include <array>
@@ -558,6 +559,73 @@ void fifo_thread() {
         return t;
     }();
     uint32_t* regs = gpu::rsx::registers();
+    /* HLE-CULL (docs/perf/HLECULL.md) -- EXPERIENCE HORS FIDELITE.
+     *
+     * Why it is here and not in an HLE handler: this title imports no
+     * cellGcmSetDraw* at all (0 of its 116 imports; recomp/ppu/analysis reads the
+     * same table). libgcm's draw path is the inline one, so the guest writes the
+     * BEGIN_END/DRAW packets into its own FIFO ring itself and no HLE entry point
+     * exists to refuse them. The earliest point this runtime sees a draw is
+     * therefore the walker, i.e. AFTER the guest has written it: this filter can
+     * drop the RSX side, never the PPU side. That limit is the experiment's
+     * subject, not a detail of it, and the 5 s line reports both numbers so a run
+     * shows the gap instead of asserting it.
+     *
+     * Cooked, not armed: a UWP package inherits no environment, so the value a run
+     * uses is the default below (25). PS3BASE_HLE_CULL_FRACTION=0 restores the
+     * old path exactly, for the comparison arm on a desktop host.
+     *
+     * Skip, never reorder: the decision is taken at each BEGIN_END that opens a
+     * primitive, in submission order, by hlecull::HleCull's accumulator. A dropped
+     * block is dropped WHOLE -- BEGIN_END, vertex payload, DRAW, closing
+     * BEGIN_END -- so the renderer never enters draw() for it. State methods the
+     * title writes inside such a block still latch: the geometry goes, the
+     * register file does not change shape. */
+    static const uint32_t hle_cull_frac = [] {
+        const char* s = std::getenv("PS3BASE_HLE_CULL_FRACTION");
+        long v = 25;                     /* the cooked value: no environment on a console */
+        if (s && *s) v = std::strtol(s, nullptr, 0);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        if (v)
+            LOG_INFO("hlecull",
+                     "hlecull: EXPERIENCE HORS FIDELITE, %ld%% des blocs de draw supprimes (defaut cuit 25, "
+                     "PS3BASE_HLE_CULL_FRACTION=0 rend l'ancien chemin) -- point de pose FIFO walker : le titre "
+                     "n'importe aucun cellGcmSetDraw*, les draws sont des ecritures inline cote invite",
+                     v);
+        else
+            LOG_INFO("hlecull", "hlecull: desactive (PS3BASE_HLE_CULL_FRACTION=0), chemin inchange");
+        return static_cast<uint32_t>(v);
+    }();
+    hlecull::HleCull hle_cull(hle_cull_frac);
+    bool hle_drop_block = false;
+    uint64_t hle_draws_win = 0, hle_skipped_win = 0, hle_flips_win = 0;
+    auto hle_cull_word = [&](uint32_t reg, uint32_t arg) -> bool {
+        if (reg == 0x1808) {                     /* BEGIN_END: opens or closes a primitive */
+            if (!hle_cull_frac) return false;
+            if (arg & 0xFF) {
+                hle_drop_block = hle_cull.drop_next();
+                return hle_drop_block;            /* the open goes too: draw() is never entered */
+            }
+            const bool was = hle_drop_block;
+            hle_drop_block = false;
+            return was;                           /* and so does the close */
+        }
+        if (reg == 0x1814 || reg == 0x1824) {     /* DRAW_ARRAYS / DRAW_INDEX_ARRAY */
+            hle_draws_win++;                      /* emitted by the guest, whatever happens next.
+                                                   * Counted even at fraction 0, so the same line
+                                                   * reads a comparison arm's emission too and the
+                                                   * two builds can be compared draw for draw. */
+            if (hle_drop_block && hle_cull_frac) {
+                hle_skipped_win++;
+                return true;
+            }
+            return false;
+        }
+        if (hle_drop_block && (reg == 0x1818 || reg == 0x180C || reg == 0x1810))
+            return true;                          /* vertex payload of a dropped block */
+        return false;
+    };
     static const bool full_dispatch = std::getenv("GOWA_RSX_TRACE") || std::getenv("GOWA_RSX_STATS");
     /* A method the console does not declare is a broken FIFO, not a register.
      *
@@ -599,6 +667,24 @@ void fifo_thread() {
                 kind_tsc[k] = kind_n[k] = 0;
             }
             LOG_INFO("rsx", "fifo 5s packets:%s", split.c_str());
+            /* HLE-CULL: the two numbers that decide the experiment, in the same
+             * window as the cost they are supposed to explain. `of` is what the
+             * GUEST emitted -- the walker saw it, so the PPU has already paid for
+             * it. `skipped` is what the RSX side refused. A run where `of` falls
+             * by 25 % is the only one where the PPU also stopped working; a run
+             * where only `skipped` moves proves the ceiling is on the guest side.
+             * images comes from the flip count, so `of`/images is draws per image
+             * and is comparable to the base without a resynchronised timestamp. */
+            {
+                const uint64_t flips = g_rsx.flips;
+                const double pct = hle_draws_win ? 100.0 * double(hle_skipped_win) / double(hle_draws_win) : 0.0;
+                LOG_INFO("hlecull", "hlecull 5s: images=%llu skipped=%llu of %llu (%.1f%%)",
+                         static_cast<unsigned long long>(flips - hle_flips_win),
+                         static_cast<unsigned long long>(hle_skipped_win),
+                         static_cast<unsigned long long>(hle_draws_win), pct);
+                hle_flips_win = flips;
+                hle_draws_win = hle_skipped_win = 0;
+            }
             /* 0.8.163.0 SONDE RESIDU: part hors paquets = 100 - methods - idle - sema. */
             {
                 const double dtsc = double(tsc - window_tsc);
@@ -768,6 +854,7 @@ void fifo_thread() {
                  * and a desynchronised header is exactly a count nobody checked. */
                 uint32_t reg = (noninc ? method : method + i * 4) & 0xFFFF;
                 uint32_t arg = reader.read(ea + 4 + i * 4);
+                if (hle_cull_word(reg, arg)) continue;   /* HLE-CULL: the geometry never reaches the renderer */
                 if (unknown_method(reg, arg, method, count, get, i)) break;
                 if (!full_dispatch && !special[reg >> 2]) {
                     regs[reg >> 2] = arg;
