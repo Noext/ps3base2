@@ -62,8 +62,8 @@ for f in range(4):
         same = ha == hb
         if not same and s in REQUIRED:
             bad += 1
-        print("  %-8s %s %s%s" % (s, "SAME" if same else "DIFF", hb,
-                                  "" if same else "  (base %s)%s" % (ha, "" if s in REQUIRED else "  [info]"))))
+        note = "" if same else "  (base %s)%s" % (ha, "" if s in REQUIRED else "  [info]")
+        print("  %-8s %s %s%s" % (s, "SAME" if same else "DIFF", hb, note))
 
 r = {x["frame"]: x for x in counters(ref)}
 a = {x["frame"]: x for x in counters(arm)}

@@ -210,8 +210,26 @@ static void resolve_draw(const PendingDraw& d) {
     }
 }
 
+static void check_unmapped(const PendingDraw& d) {
+    /* Au submit, tout buffer lu par un draw doit etre DEMAPPE : un segment
+     * encore mappe serait lu par le GPU avec des octets non verses. C'est le
+     * "mappedAtCreation non demappe" que ce rejeu doit interdire. */
+    auto check = [](uint64_t id, const char* what) {
+        Buf* b = bufof(id);
+        if (b && b->mapped) { fr.mapped_in_use++; err("%s: buffer still MAPPED at submit", what); }
+        if (b && b->released) { fr.written_after_release++; err("%s: buffer RELEASED before submit", what); }
+    };
+    if (d.has_ib) check(d.ib.buf, "index");
+    for (const auto& kv : d.vb) check(kv.second.buf, "vertex");
+    for (const auto& bgkv : d.bgs) {
+        auto it = g_bgs.find(bgkv.second.id);
+        if (it == g_bgs.end()) continue;
+        for (const WGPUBindGroupEntry& e : it->second->e) if (e.buffer) check(idof(e.buffer), "uniform");
+    }
+}
+
 static void flush_pending() {
-    for (const PendingDraw& d : g_pending) resolve_draw(d);
+    for (const PendingDraw& d : g_pending) { check_unmapped(d); resolve_draw(d); }
     g_pending.clear();
     /* L'image publiee est une projection deterministe des octets lus par la
      * trame (le mock n'a pas de rasteriseur). */
@@ -325,7 +343,6 @@ void wgpuRenderPassEncoderSetVertexBuffer(WGPURenderPassEncoder p, uint32_t slot
     else if (off + size > buf->data.size())
         err("SetVertexBuffer slot %u off=%llu size=%llu > buffer %zu", slot,
             (unsigned long long)off, (unsigned long long)size, buf->data.size());
-    if (buf && buf->mapped) { fr.mapped_in_use++; err("SetVertexBuffer slot %u binds a MAPPED buffer", slot); }
     g_vb[{pid, slot}] = Vb{idof(b), off, size};
     line("PASS %llu SETVB %u %llu %llu %llu", pid, slot, idof(b), (unsigned long long)off, (unsigned long long)size);
 }
@@ -338,7 +355,6 @@ void wgpuRenderPassEncoderSetIndexBuffer(WGPURenderPassEncoder p, WGPUBuffer b, 
     else if (off + size > buf->data.size())
         err("SetIndexBuffer off=%llu size=%llu > buffer %zu", (unsigned long long)off,
             (unsigned long long)size, buf->data.size());
-    if (buf && buf->mapped) { fr.mapped_in_use++; err("SetIndexBuffer binds a MAPPED buffer"); }
     g_ib[pid] = Ib{idof(b), off, size, int(f)};
     line("PASS %llu SETIB %llu %d %llu %llu", pid, idof(b), int(f), (unsigned long long)off, (unsigned long long)size);
 }
