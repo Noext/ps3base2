@@ -4099,11 +4099,14 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
-/* CULL-EXP: EXPERIENCE HORS FIDELITE (docs/perf/CULL-EXP.md). Retire des draws
- * par taille (PS3BASE_CULL_MIN_VERTS) et par nombre (PS3BASE_CULL_MAX), sans
- * tri, sans garde et sans toucher a l'ordre, aux shaders ou aux textures. Ce
- * n'est pas une variante de rendu : c'est l'outil qui chiffre le cout visuel
- * d'un retrait. Les deux variables a 0 (defaut) rendent le chemin identique.
+/* CULL-EXP: EXPERIENCE HORS FIDELITE (docs/perf/CULL-EXP.md,
+ * docs/perf/CULL-FRACTION.md). Retire des draws par taille
+ * (PS3BASE_CULL_MIN_VERTS), par nombre (PS3BASE_CULL_MAX) et par FRACTION
+ * (PS3BASE_CULL_FRACTION, 0..100 pour cent : saute les k plus petits en
+ * sommets, k/N = fraction, donc independant du contenu). Sans garde et sans
+ * toucher a l'ordre, aux shaders ou aux textures : on saute, on ne reordonne
+ * pas. Ce n'est pas une variante de rendu : c'est l'outil qui chiffre le cout
+ * visuel d'un retrait. Variables a 0 (defaut) = chemin identique.
  * Lecture paresseuse : uwp_entry pose l'environnement APRES le chargement de
  * la DLL (meme raison que PS3BASE_LEDGER_PROBE). */
 namespace {
@@ -4111,6 +4114,23 @@ namespace {
 struct CullExp {
     uint64_t min_verts = 0;   /* >= 1 : saute les draws dont vcount < min_verts */
     uint64_t max_draws = 0;   /* >= 1 : borne les draws SOUMIS par image */
+    /* PS3BASE_CULL_FRACTION : pourcentage de draws a sauter par image, cible
+     * une FRACTION et non un seuil, donc independante du contenu. */
+    double fraction = 0.0;
+    /* Recensement de l'image courante : le nombre de sommets de CHAQUE draw
+     * soumis au flux, gardes comme sautes (sinon N se reduirait d'une image a
+     * l'autre et k suivrait). Sert a construire le plan de l'image suivante. */
+    std::vector<uint32_t> counts;
+    /* Plan applique a l'image courante, calcule en fin d'image precedente :
+     * saute vcount < plan_thresh, puis les ex aequo au seuil tant qu'il reste
+     * du budget (plan_tie). Aucun reordonnancement : la decision est prise au
+     * fil de la soumission, dans l'ordre du flux. */
+    uint32_t plan_thresh = 0;
+    uint32_t plan_tie = 0, tie_left = 0;
+    bool plan_valid = false;
+    /* Cout du tri, mesure et journalise (le gain vise est de 5-6 ms/image). */
+    double sort_us = 0.0;
+    uint64_t sort_imgs = 0;
     uint64_t seen = 0, skipped = 0, skipped_verts = 0, kept = 0;
     bool ready = false;
 };
@@ -4129,16 +4149,35 @@ uint64_t cull_exp_env(const char* name) {
     return uint64_t(v);
 }
 
+double cull_exp_env_fraction(const char* name) {
+    const char* e = std::getenv(name);
+    if (!e || !*e) return 0.0;
+    char* end = nullptr;
+    const double v = std::strtod(e, &end);
+    if (end == e || !std::isfinite(v)) {
+        LOG_WARN("cull", "cull: %s=\"%s\" illisible, traite comme 0 (desactive)", name, e);
+        return 0.0;
+    }
+    if (v <= 0.0) return 0.0;
+    if (v > 100.0) {
+        LOG_WARN("cull", "cull: %s=%.3f borne a 100", name, v);
+        return 100.0;
+    }
+    return v;
+}
+
 bool cull_exp_active() {
     if (!g_cull_exp.ready) {
         g_cull_exp.min_verts = cull_exp_env("PS3BASE_CULL_MIN_VERTS");
         g_cull_exp.max_draws = cull_exp_env("PS3BASE_CULL_MAX");
+        g_cull_exp.fraction = cull_exp_env_fraction("PS3BASE_CULL_FRACTION");
         g_cull_exp.ready = true;
-        if (g_cull_exp.min_verts || g_cull_exp.max_draws)
-            LOG_INFO("cull", "cull: EXPERIENCE HORS FIDELITE active min_verts=%llu max_draws=%llu",
-                     (unsigned long long)g_cull_exp.min_verts, (unsigned long long)g_cull_exp.max_draws);
+        if (g_cull_exp.min_verts || g_cull_exp.max_draws || g_cull_exp.fraction > 0.0)
+            LOG_INFO("cull", "cull: EXPERIENCE HORS FIDELITE active min_verts=%llu max_draws=%llu fraction=%.2f%%",
+                     (unsigned long long)g_cull_exp.min_verts, (unsigned long long)g_cull_exp.max_draws,
+                     g_cull_exp.fraction);
     }
-    return g_cull_exp.min_verts != 0 || g_cull_exp.max_draws != 0;
+    return g_cull_exp.min_verts != 0 || g_cull_exp.max_draws != 0 || g_cull_exp.fraction > 0.0;
 }
 
 /* Une decision par draw, AVANT tout bind/upload : le gain mesure est le draw
@@ -4146,8 +4185,20 @@ bool cull_exp_active() {
 bool cull_exp_skip(uint32_t vertex_count) {
     g_cull_exp.seen++;
     bool skip = false;
-    if (g_cull_exp.min_verts && uint64_t(vertex_count) < g_cull_exp.min_verts) skip = true;
-    else if (g_cull_exp.max_draws && g_cull_exp.kept >= g_cull_exp.max_draws) skip = true;
+    /* Recensement : TOUS les draws, sautes compris (voir counts). */
+    if (g_cull_exp.fraction > 0.0) g_cull_exp.counts.push_back(vertex_count);
+    if (g_cull_exp.fraction > 0.0 && g_cull_exp.plan_valid) {
+        if (vertex_count < g_cull_exp.plan_thresh) {
+            skip = true;
+        } else if (vertex_count == g_cull_exp.plan_thresh && g_cull_exp.tie_left > 0) {
+            skip = true;
+            g_cull_exp.tie_left--;
+        }
+    }
+    if (!skip) {
+        if (g_cull_exp.min_verts && uint64_t(vertex_count) < g_cull_exp.min_verts) skip = true;
+        else if (g_cull_exp.max_draws && g_cull_exp.kept >= g_cull_exp.max_draws) skip = true;
+    }
     if (skip) {
         g_cull_exp.skipped++;
         g_cull_exp.skipped_verts += vertex_count;
@@ -4155,6 +4206,51 @@ bool cull_exp_skip(uint32_t vertex_count) {
         g_cull_exp.kept++;
     }
     return skip;
+}
+
+/* Plan de l'image suivante : trier une COPIE des indices par nombre de sommets
+ * croissant, puis fixer le seuil tel que k = fraction*N draws soient sous lui.
+ * N ~ 1 100 : tri d'indices sur un critere entier, quelques dizaines de µs --
+ * mesure (sort_us) et journalise tous les 256 images pour le comparer aux
+ * 5-6 ms vises. Aucune soumission n'est reordonnee : le plan ne fait que
+ * decider, draw par draw, et le flux garde son ordre. */
+void cull_exp_build_plan() {
+    const size_t n = g_cull_exp.counts.size();
+    if (n == 0) {
+        g_cull_exp.plan_valid = false;
+        g_cull_exp.plan_thresh = 0;
+        g_cull_exp.plan_tie = 0;
+        return;
+    }
+    const size_t k = size_t(std::llround(g_cull_exp.fraction / 100.0 * double(n)));
+    if (k == 0 || k >= n) {
+        /* 0 : ne rien sauter (chemin identique) ; 100 : tout sauter. */
+        g_cull_exp.plan_valid = k >= n;
+        g_cull_exp.plan_thresh = k >= n ? 0xFFFFFFFFu : 0;
+        g_cull_exp.plan_tie = k >= n ? 0xFFFFFFFFu : 0;
+        g_cull_exp.tie_left = g_cull_exp.plan_tie;
+        return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<uint32_t> idx(n);
+    for (size_t i = 0; i < n; ++i) idx[i] = uint32_t(i);
+    const std::vector<uint32_t>& c = g_cull_exp.counts;
+    std::sort(idx.begin(), idx.end(), [&c](uint32_t a, uint32_t b) { return c[a] < c[b]; });
+    const auto t1 = std::chrono::steady_clock::now();
+    const uint32_t thresh = c[idx[k - 1]];
+    /* Les ex aequo au seuil ne se sautent que dans la limite du budget k - (nb
+     * strictement sous le seuil) : le compte tombe sur k au lieu de deriver. */
+    size_t below = 0;
+    for (size_t i = 0; i < n; ++i) if (c[i] < thresh) ++below;
+    g_cull_exp.plan_thresh = thresh;
+    g_cull_exp.plan_tie = uint32_t(k - below);
+    g_cull_exp.tie_left = g_cull_exp.plan_tie;
+    g_cull_exp.plan_valid = true;
+    g_cull_exp.sort_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
+    if (++g_cull_exp.sort_imgs % 256 == 0)
+        LOG_INFO("cull", "cull: plan n=%zu k=%zu sort_us=%.1f (moyenne sur %llu images)",
+                 n, k, g_cull_exp.sort_us / double(g_cull_exp.sort_imgs),
+                 (unsigned long long)g_cull_exp.sort_imgs);
 }
 
 /* Fin d'image : une ligne par image, au format exige. Appelee quand la trame
@@ -4169,6 +4265,8 @@ void cull_exp_image_end() {
              (unsigned long long)g_cull_exp.skipped, (unsigned long long)g_cull_exp.seen,
              100.0 * double(g_cull_exp.skipped) / double(g_cull_exp.seen),
              (unsigned long long)g_cull_exp.skipped_verts);
+    if (g_cull_exp.fraction > 0.0) cull_exp_build_plan();
+    g_cull_exp.counts.clear();
     g_cull_exp.seen = g_cull_exp.skipped = g_cull_exp.skipped_verts = g_cull_exp.kept = 0;
 }
 
