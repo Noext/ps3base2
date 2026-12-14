@@ -6,11 +6,15 @@
 #include "runtime/vfs.h"
 #include "runtime/log.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -130,6 +134,69 @@ LV2_SYSCALL(144, sys_time_get_timezone) {
     if (uint32_t p = u32arg(ctx, 1)) vm::write32(p, static_cast<uint32_t>(dst));
     return CELL_OK;
 }
+
+namespace {
+
+/* An exact short sleep has to be PROVEN, not assumed. The console honours the
+ * request; the host timer quantises it, which is why a 130 us poll used to be
+ * handed ~1 ms back. `got - req` is recorded per call and summarised every
+ * five seconds, with the call rate and the CPU the spin costs: one log line
+ * answers "did it work" and "what did it cost" without a profiler.
+ *
+ * The sample table is bounded so a long run cannot grow it without limit; the
+ * counters beside it stay exact. */
+struct UsleepWindow {
+    std::mutex mu;
+    int64_t start_us = 0;
+    std::vector<int32_t> over; /* got - req, us */
+    std::vector<int32_t> req;
+    uint64_t n = 0;
+    uint64_t spin_us = 0;
+    static constexpr size_t kMaxSamples = 16384;
+
+    static int64_t median(std::vector<int32_t> v) {
+        if (v.empty()) return 0;
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        return v[v.size() / 2];
+    }
+    static int64_t percentile(std::vector<int32_t> v, double p) {
+        if (v.empty()) return 0;
+        size_t k = size_t(double(v.size() - 1) * p);
+        std::nth_element(v.begin(), v.begin() + k, v.end());
+        return v[k];
+    }
+
+    void add(uint32_t req_us, int64_t got_us, uint64_t spun_us) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::lock_guard<std::mutex> lock(mu);
+        if (start_us == 0) start_us = now;
+        n++;
+        spin_us += spun_us;
+        if (over.size() < kMaxSamples) {
+            over.push_back(static_cast<int32_t>(got_us - int64_t(req_us)));
+            req.push_back(static_cast<int32_t>(req_us));
+        }
+        const int64_t window_us = now - start_us;
+        if (window_us < 5000000) return;
+        const int64_t req_med = median(req);
+        const int64_t over_med = median(over);
+        const int64_t over_p99 = percentile(over, 0.99);
+        LOG_INFO("usleep", "req_us=%lld got_us_med=%lld got_us_p99=%lld over_med_us=%lld over_p99_us=%lld n=%llu calls_s=%.1f spin_us=%llu spin_cpu_pct=%.2f",
+                 (long long)req_med, (long long)(req_med + over_med), (long long)(req_med + over_p99),
+                 (long long)over_med, (long long)over_p99, (unsigned long long)n,
+                 double(n) * 1e6 / double(window_us), (unsigned long long)spin_us,
+                 100.0 * double(spin_us) / double(window_us));
+        over.clear();
+        req.clear();
+        n = 0;
+        spin_us = 0;
+        start_us = now;
+    }
+};
+UsleepWindow g_usleep_window;
+
+}  // namespace
 
 LV2_SYSCALL(141, sys_timer_usleep) {
     uint64_t us = u64arg(ctx, 0);
@@ -264,27 +331,16 @@ LV2_SYSCALL(141, sys_timer_usleep) {
         (void)once;
     }
     guest::open_start_gate(guest::current());
-    /* Requested versus ACTUAL sleep. The guest paces itself with 30 us sleeps in
-     * poll loops; if the host turns 30 us into 1 ms the guest runs twenty times
-     * slower and nothing else in the port is to blame. Measured: the mirror holds
-     * 60 images per second in the menu and 4 in the loaded phase, with submit at
-     * 0.4 ms and 0.03 ms per draw, so the time was going somewhere else. */
+    /* Requested versus ACTUAL sleep. The guest paces itself with short sleeps in
+     * poll loops; the timer used to turn 130 us into ~1 ms, so every call lost
+     * up to 0.9 ms and the frame carried it. host::sleep_us now honours a short
+     * request by spinning to the deadline; the line below proves it every 5 s. */
     {
-        static std::atomic<uint64_t> calls{0}, req{0}, act{0};
         const auto s0 = std::chrono::steady_clock::now();
-        host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
+        const uint64_t spun = host::sleep_us(static_cast<uint64_t>(us / ppu::time_scale()));
         const auto s1 = std::chrono::steady_clock::now();
-        const uint64_t got = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count());
-        const uint64_t n = calls.fetch_add(1) + 1;
-        req.fetch_add(us);
-        act.fetch_add(got);
-        if ((n % 20000) == 0) {
-            const double r = double(req.load()), a = double(act.load());
-            LOG_INFO("usleepprof", "%llu calls: requested %.1f ms, actual %.1f ms, average %.1f us asked / %.1f us taken",
-                     (unsigned long long)n, r / 1000.0, a / 1000.0, r / double(n), a / double(n));
-            req = 0;
-            act = 0;
-        }
+        const int64_t got = std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count();
+        g_usleep_window.add(static_cast<uint32_t>(us), got, spun);
     }
     return CELL_OK;
 }

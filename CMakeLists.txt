@@ -144,6 +144,10 @@ if(PS3BASE_PLATFORM_ONLY)
     ps3base_platform_test(guest_spinlock tests/guest_spinlock.cpp)
     ps3base_platform_test(stack_budget tests/stack_budget.cpp)
     ps3base_platform_test(lv2_clock tests/lv2_clock.cpp)
+    # usleep_fast: a 130 us guest sleep must come back in ~130 us, not the ~1 ms
+    # a quantised host timer returns. Drives host::sleep_us, the primitive under
+    # sys_timer_usleep, and asserts the median of got-req.
+    ps3base_platform_test(usleep_fast tests/usleep_fast.cpp)
     # hook_flags is NOT here on purpose: it builds its own image table to prove
     # the per-image arrays stay in bounds, so it must not be given the empty one.
     ps3base_platform_test(fiber_stack tests/fiber_stack.cpp)
@@ -607,6 +611,17 @@ target_link_libraries(celluserinfo_bounds PRIVATE ps3base_ppu_ops)
 # ppu_runtime.cpp and linking that TU drags in the dispatch table and the
 # world. cellfiber_contract does the same.
 add_test(NAME celluserinfo_bounds COMMAND celluserinfo_bounds)
+
+# usleep_fast: the primitive under sys_timer_usleep must honour a short request.
+# A quantised host timer turned 130 us into ~900 us and the frame carried it.
+# Links hostsleep.cpp directly, like var_link, so it does not drag in the world.
+add_executable(usleep_fast tests/usleep_fast.cpp runtime/src/hostsleep.cpp
+               runtime/src/log.cpp runtime/src/host.cpp runtime/src/symbols.cpp
+               runtime/src/backtrace_port.cpp)
+target_include_directories(usleep_fast PRIVATE runtime/include)
+target_compile_options(usleep_fast PRIVATE ${PS3BASE_ARCH_FLAGS})
+target_link_libraries(usleep_fast PRIVATE ${CMAKE_DL_LIBS} pthread)
+add_test(NAME usleep_fast COMMAND usleep_fast)
 
 # build_id: the binary carries the commit it was built from, and the accessor
 # returns the macro the packaging build injected. A known identity is passed so
