@@ -30,7 +30,9 @@
 #include "runtime/log.h"
 #include "runtime/host.h"
 #include "gpu/wgpu_backend.h"
-#include "gpu/shader_compiler.h"
+#if !defined(PS3BASE_WGPU_MOCK)
+#include "shader_compiler.h"   /* boot smoke test: same glslang path as the decompilers */
+#endif
 #include "overlay.h"
 #include "gpu/presenter.h"
 
@@ -365,7 +367,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
  * device) succeeds. PS3BASE_BINDLESS=0 exists solely for off-console A/B.
  */
 constexpr uint32_t kBindlessArraySize = 512;
-constexpr uint32_t kBindlessRecWords = 9;                    /* uvec4 per record */
+constexpr uint32_t kBindlessRecWords = 10;                   /* uvec4 per record: uoff[4], usize[4], t[0][16], t[1][16] */
 constexpr uint32_t kBindlessRecBytes = kBindlessRecWords * 16;
 constexpr uint32_t kBindlessRecCap = 16384;                  /* draws per frame */
 constexpr uint32_t kBindlessUnitsPerStage = 16;
@@ -3295,8 +3297,8 @@ static bool bindless_smoke(WGPUPipelineLayout pl) {
         "void main() {\n"
         "    uint id = uint(gl_InstanceIndex);\n"
         "    v_id = id;\n"
-        "    uint s = rec[id * 9u + 5u][0];\n"
-        "    vec4 c = cc[rec[id * 9u].z >> 4u];\n"
+        "    uint s = rec[id * 10u + 6u][0];\n"
+        "    vec4 c = cc[rec[id * 10u].z >> 4u];\n"
         "    vec2 p = c.xy * 0.0 + texture(sampler2D(tex0[s], tex0_samp[s]), vec2(0.5)).xy * 0.0;\n"
         "    gl_Position = vec4(p, 0.0, 1.0);\n"
         "}\n";
@@ -3309,8 +3311,8 @@ static bool bindless_smoke(WGPUPipelineLayout pl) {
         "layout(set = 0, binding = 96) uniform sampler tex0_samp[512];\n"
         "layout(location = 0) out vec4 o;\n"
         "void main() {\n"
-        "    uint s = rec[v_id * 9u + 5u][0];\n"
-        "    o = texture(sampler2D(tex0[s], tex0_samp[s]), vec2(0.5)) + cc[rec[v_id * 9u].z >> 4u];\n"
+        "    uint s = rec[v_id * 10u + 6u][0];\n"
+        "    o = texture(sampler2D(tex0[s], tex0_samp[s]), vec2(0.5)) + cc[rec[v_id * 10u].z >> 4u];\n"
         "}\n";
     std::vector<uint32_t> vs, fs;
     std::string log;
@@ -4329,9 +4331,9 @@ bool bind_for(const DrawInputs& in) {
             uint32_t* w = reinterpret_cast<uint32_t*>(g_bl.rec_stage.data() + size_t(g_bl.cur_id) * kBindlessRecBytes);
             for (;;) {
                 const uint64_t gen0 = g_bl.table_gen;
-                for (uint32_t b = 0; b < 4; b++) w[b] = aoff[b] - uint32_t(g_ssbo_base);
-                for (uint32_t v = 0; v < 4; v++) w[4 + v] = bindless_slot(0, v, ub_v[v].view, ub_v[v].sampler);
-                for (uint32_t tu = 0; tu < 16; tu++) w[20 + tu] = bindless_slot(1, tu, ub_f[tu].view, ub_f[tu].sampler);
+                for (uint32_t b = 0; b < 4; b++) { w[b] = aoff[b] - uint32_t(g_ssbo_base); w[4 + b] = asize[b]; }
+                for (uint32_t v = 0; v < 4; v++) w[8 + v] = bindless_slot(0, v, ub_v[v].view, ub_v[v].sampler);
+                for (uint32_t tu = 0; tu < 16; tu++) w[24 + tu] = bindless_slot(1, tu, ub_f[tu].view, ub_f[tu].sampler);
                 if (g_bl.table_gen == gen0) break;
             }
             if (!bindless_group_matches()) bindless_make_group();

@@ -236,7 +236,7 @@ private:
         /* Fragment slot table is the second half of the record: rec[base+5..8] =
          * t[1][0..15]. The sampler uses the same slot because a table entry is a
          * (view, sampler) pair. */
-        return "rec[g_rb + 5u + " + std::to_string(unit >> 2) + "u][" + std::to_string(unit & 3) + "u]";
+        return "rec[g_rb + 6u + " + std::to_string(unit >> 2) + "u][" + std::to_string(unit & 3) + "u]";
     }
 
     std::string indexable_tex(uint32_t unit) const {
@@ -594,7 +594,7 @@ private:
         s << "void program() {\n" << body << "}\n";
         s << "void main() {\n";
         if (bindless_) {
-            s << "    g_rb = v_draw_id * 9u;\n";
+            s << "    g_rb = v_draw_id * 10u;\n";
             s << "    uint _b3 = rec[g_rb].w >> 4u;\n";
             s << "    window = cc[_b3]; fog = cc[_b3 + 1u]; fflags = floatBitsToUint(cc[_b3 + 2u]);\n";
             s << "    texscale[0] = cc[_b3 + 3u]; texscale[1] = cc[_b3 + 4u]; texscale[2] = cc[_b3 + 5u]; texscale[3] = cc[_b3 + 6u];\n";

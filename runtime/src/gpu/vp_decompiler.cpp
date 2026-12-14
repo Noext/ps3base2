@@ -131,7 +131,7 @@ public:
                "    return r;\n}\n";
         src << "void main() {\n";
         if (bindless_) {
-            src << "    g_rb = uint(gl_InstanceIndex) * 9u;\n";
+            src << "    g_rb = uint(gl_InstanceIndex) * 10u;\n";
             src << "    v_draw_id = uint(gl_InstanceIndex);\n";
             src << "    uint _b1 = rec[g_rb].y >> 4u;\n";
             src << "    vec4 vp_scale = cc[_b1]; vec4 vp_offset = cc[_b1 + 1u]; vec4 surface = cc[_b1 + 2u]; uvec4 flags = floatBitsToUint(cc[_b1 + 3u]);\n";
@@ -292,7 +292,7 @@ private:
         case 0x19: {
             uint32_t t = (i.d2 >> 8) & 3;
             textures_ |= 1u << t;
-            const std::string idx = "rec[g_rb + 1u + " + std::to_string(t >> 2) + "u][" + std::to_string(t & 3) + "u]";
+            const std::string idx = "rec[g_rb + 2u + " + std::to_string(t >> 2) + "u][" + std::to_string(t & 3) + "u]";
             const std::string s2 = bindless_ ? ("sampler2D(vtex" + std::to_string(t) + "[" + idx + "], vtex" + std::to_string(t) + "_samp[" + idx + "])")
                                 : wgpu_target_ ? ("sampler2D(vtex" + std::to_string(t) + ", vtex" + std::to_string(t) + "_samp)")
                                                 : ("vtex" + std::to_string(t));
