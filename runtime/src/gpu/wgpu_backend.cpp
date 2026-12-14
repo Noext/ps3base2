@@ -263,6 +263,10 @@ struct Device {
      * real port would do. */
     WGPUBuffer ring = nullptr;
     uint64_t ring_size = 0, ring_used = 0;
+    /* 0.8.290.0 SSBO: fin des donnees vertex/index dans le ring. L arena des
+     * uniformes occupe les derniers octets du buffer; les allocations
+     * geometriques ne doivent jamais la franchir. Egal a ring_size sans SSBO. */
+    uint64_t ring_limit = 0;
     std::vector<WGPUBuffer> ring_retired;   /* used by draws already recorded this frame */
     /* 0.8.117.0 POOL SANS PARI: rings reutilisables, liberes SEULEMENT quand
      * le callback OnSubmittedWorkDone de leur derniere soumission est passe
@@ -295,7 +299,107 @@ struct StageU {
     bool active = false;
 };
 static StageU g_stageu;
+
+/* 0.8.290.0 SSBO (perf/ssbo) -- les quatre blocs uniforms d un draw ne
+ * prennent plus un offset neuf du ring (+8192 par bloc, +32768 par draw).
+ * Ils sont ecrits dans UNE arena reservee en FIN de ring, avec des offsets
+ * dynamiques : les bindings 0..3 du shader ne changent pas et lisent les
+ * memes octets, mais le bind group ne depend plus de l offset du draw, donc
+ * il est reutilise par jeu de textures/samplers au lieu d etre cree a chaque
+ * draw. PS3BASE_SSBO=0 retablit l ancien chemin octet pour octet.
+ *
+ * L arena fait PS3BASE_SSBO_MB octets (defaut 32, plafonnee a la moitie du
+ * ring) et ne mange jamais la place vertex/index. Deduplication : memo du
+ * dernier bloc de chaque binding, compare par memcmp exact, donc les
+ * constantes de VP (identiques pour tous les draws d une passe) ne sont
+ * ecrites qu une fois. Si l arena est pleine ou si une taille grandit, CE
+ * draw repasse entierement par le chemin ring existant : jamais d image
+ * fausse, au pire un draw plus cher. */
+bool ssbo_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("PS3BASE_SSBO");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+uint64_t ssbo_arena_bytes() {
+    if (!ssbo_enabled()) return 0;
+    static const uint64_t cap = [] {
+        long mb = 32;
+        if (const char* e = std::getenv("PS3BASE_SSBO_MB")) mb = std::atol(e);
+        if (mb < 1) mb = 1;
+        if (mb > 128) mb = 128;
+        uint64_t want = uint64_t(mb) * 1024ull * 1024ull;
+        long ring_mb = 64;
+        if (const char* e = std::getenv("PS3BASE_WGPU_RING_MB")) ring_mb = std::atol(e);
+        if (ring_mb < 2) ring_mb = 2;
+        const uint64_t half = uint64_t(ring_mb) * 1024ull * 1024ull / 2;
+        if (want > half) want = half;
+        if (want < 256ull * 1024ull) want = 256ull * 1024ull;
+        return want & ~uint64_t(255);
+    }();
+    return cap;
+}
+/* Le mode offsets dynamiques est celui de SSBO, ou celui de l ancien cache
+ * (PS3BASE_WGPU_BG_CACHE) : le layout doit etre cree avec la meme reponse. */
+bool uniform_dyn_enabled() {
+    static const bool on = ssbo_enabled() || bg_cache_enabled();
+    return on;
+}
+
+struct SsboMemo { uint32_t off = 0; uint32_t size = 0; bool valid = false; };
+static uint8_t* g_ssbo_stage = nullptr;
+static size_t g_ssbo_cap = 0, g_ssbo_used = 0, g_ssbo_sent = 0;
+static uint64_t g_ssbo_base = 0;          /* premier octet de l arena dans le ring */
+static uint64_t g_ssbo_frame = ~0ull;
+static WGPUBuffer g_ssbo_ring = nullptr;  /* ring auquel appartiennent les octets stages */
+static SsboMemo g_ssbo_memo[4];
+
+static bool ssbo_stage_ensure(size_t need) {
+    if (need <= g_ssbo_cap) return true;
+    size_t n = g_ssbo_cap ? g_ssbo_cap : (1u << 20);
+    while (n < need) n <<= 1;
+    void* p = std::realloc(g_ssbo_stage, n);
+    if (!p) return false;
+    g_ssbo_stage = static_cast<uint8_t*>(p);
+    g_ssbo_cap = n;
+    return true;
+}
+/* Verse les seuls octets ajoutes depuis le dernier flush. Appele par
+ * stageu_flush(), donc avant chaque submit qui peut lire ces constantes. */
+void ssbo_flush() {
+    if (!g_ssbo_ring || g_ssbo_used <= g_ssbo_sent) return;
+    const size_t n = g_ssbo_used - g_ssbo_sent;
+    if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed);
+    wgpuQueueWriteBuffer(g.queue, g_ssbo_ring, g_ssbo_base + g_ssbo_sent, g_ssbo_stage + g_ssbo_sent, n);
+    g_ssbo_sent = g_ssbo_used;
+    gpu::overlay::stats::buf_upload(n);
+}
+/* Reserve un bloc dans l arena, ou reutilise le precedent identique.
+ * Retourne l offset absolu (base incluse), multiple de 256. */
+static bool ssbo_alloc_block(uint32_t bi, const uint8_t* src, uint32_t size, uint32_t& off) {
+    SsboMemo& m = g_ssbo_memo[bi];
+    if (m.valid && m.size == size && size && g_ssbo_stage &&
+        std::memcmp(g_ssbo_stage + m.off, src, size) == 0) {
+        off = uint32_t(g_ssbo_base + m.off);
+        return true;
+    }
+    const uint64_t span = (uint64_t(size) + 255ull) & ~uint64_t(255);
+    const uint64_t arena = ssbo_arena_bytes();
+    if (!arena || g_ssbo_used + span > arena) return false;
+    if (span && !ssbo_stage_ensure(g_ssbo_used + span)) return false;
+    if (size) std::memcpy(g_ssbo_stage + g_ssbo_used, src, size);
+    if (span > size) std::memset(g_ssbo_stage + g_ssbo_used + size, 0, size_t(span - size));
+    m.off = uint32_t(g_ssbo_used);
+    m.size = size;
+    m.valid = true;
+    off = uint32_t(g_ssbo_base + g_ssbo_used);
+    g_ssbo_used += size_t(span);
+    return true;
+}
+
 inline void stageu_flush() {
+    ssbo_flush();   /* 0.8.290.0: les constantes SSBO partent avec le meme flush */
     if (!g_stageu.active || !g_stageu.ring) return;
     const uint64_t total = g_stageu.buf.size();
     if (total) { if (call_counters_on) c_wbuf.fetch_add(1, std::memory_order_relaxed); wgpuQueueWriteBuffer(g.queue, g_stageu.ring, g_stageu.base, g_stageu.buf.data(), size_t(total)); }  /* 0.8.153.0 */
@@ -561,7 +665,8 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
      * that many bytes from the slot offset even when this draw's block is smaller. */
     const uint64_t span = reserve > size ? reserve : size;
     const uint64_t aligned = (span + kAlign - 1) & ~(kAlign - 1);
-    if (!g.ring || g.ring_used + aligned > g.ring_size) {
+    const uint64_t limit = g.ring_limit ? g.ring_limit : g.ring_size;
+    if (!g.ring || g.ring_used + aligned > limit) {
         /* The ring is the second big GPU allocation after the textures. The
          * console hands a Dev Mode app only 512 MiB of dedicated GPU memory
          * (measured: DedicatedMemory 536870912, 230 MiB used, then
@@ -573,7 +678,8 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
             const uint64_t mb = e ? uint64_t(std::atoll(e)) : 64ull;
             return mb * 1024ull * 1024ull;
         }();
-        const uint64_t want = aligned > ring_min ? aligned : ring_min;
+        const uint64_t arena = ssbo_arena_bytes();
+        const uint64_t want = (aligned + arena) > ring_min ? (aligned + arena) : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
         d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         d.size = want;
@@ -596,11 +702,16 @@ bool ring_upload(uint64_t size, const void* data, WGPUBuffer& buf, uint64_t& off
          * repris est le MEME buffer (pool, GPU termine via le fence), sa
          * vue reste valide: ne pas vider. Vidage seulement pour un buffer
          * neuf que le cache n a jamais nomme. Sonde clears= conservee. */
-        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        if (ring_fresh && uniform_dyn_enabled()) clear_bind_cache("the uniform ring buffer was replaced");
+        if (g.ring) { stageu_flush(); g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
+        /* 0.8.290.0: arena uniforms en fin de ring, geometrie en dessous. */
+        g.ring_limit = want > arena ? want - arena : want;
         g.ring_used = 0;
+        g_ssbo_ring = nullptr;   /* les octets stages appartiennent a l ancien ring */
+        g_ssbo_used = g_ssbo_sent = 0;
+        g_ssbo_base = 0;
     }
     /* 0.8.157.0: vertex/index passes par le MEME tampon CPU que les
      * uniforms (0.8.153): copie ici, UN write_buffer au flush
@@ -638,13 +749,15 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
     const uint64_t kAlign = 256;
     const uint64_t span = reserve > size ? reserve : size;
     const uint64_t aligned = (span + kAlign - 1) & ~(kAlign - 1);
-    if (!g.ring || g.ring_used + aligned > g.ring_size) {
+    const uint64_t limit = g.ring_limit ? g.ring_limit : g.ring_size;
+    if (!g.ring || g.ring_used + aligned > limit) {
         static const uint64_t ring_min = [] {
             const char* e = std::getenv("PS3BASE_WGPU_RING_MB");
             const uint64_t mb = e ? uint64_t(std::atoll(e)) : 64ull;
             return mb * 1024ull * 1024ull;
         }();
-        const uint64_t want = aligned > ring_min ? aligned : ring_min;
+        const uint64_t arena = ssbo_arena_bytes();
+        const uint64_t want = (aligned + arena) > ring_min ? (aligned + arena) : ring_min;
         WGPUBufferDescriptor d = WGPU_BUFFER_DESCRIPTOR_INIT;
         d.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_Index | WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         d.size = want;
@@ -658,11 +771,16 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
             if (nr.fetch_add(1) < 5) LOG_WARN("wgpu", "ring allocation refused (%llu bytes)", (unsigned long long)want);
             return false;
         }
-        if (ring_fresh && bg_cache_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
-        if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
+        if (ring_fresh && uniform_dyn_enabled()) clear_bind_cache("the uniform ring buffer was replaced");  /* 0.8.160.0: reprise pool conserve le cache */
+        if (g.ring) { stageu_flush(); g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring_cur_submit = 0; }
         g.ring = nb;
         g.ring_size = want;
+        /* 0.8.290.0: arena uniforms en fin de ring, geometrie en dessous. */
+        g.ring_limit = want > arena ? want - arena : want;
         g.ring_used = 0;
+        g_ssbo_ring = nullptr;
+        g_ssbo_used = g_ssbo_sent = 0;
+        g_ssbo_base = 0;
     }
     buf = g.ring;
     offset = g.ring_used;
@@ -671,7 +789,7 @@ bool ring_reserve(uint64_t size, uint64_t reserve, WGPUBuffer& buf, uint64_t& of
 }
 
 void bind_cache_evict() {
-    if (!bg_cache_enabled()) return;
+    if (!uniform_dyn_enabled()) return;
     static const size_t cap = [] {
         const char* e = std::getenv("PS3BASE_WGPU_BG_CACHE_MAX");
         long v = e ? std::atol(e) : 2048L;
@@ -703,8 +821,13 @@ void release_frame_buffers() {
      * n'est reecrit tant qu'une soumission le lit: ni le recyclage inter-trame
      * (0.8.84.0) ni le wrap intra-trame ne peuvent ecraser le binding 0 VP
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
+    ssbo_flush();   /* 0.8.290.0: toute constante en attente part avant le retour au pool */
     if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
+    g.ring_limit = 0;
+    g_ssbo_ring = nullptr;
+    g_ssbo_used = g_ssbo_sent = 0;
+    g_ssbo_base = 0;
     const auto rb_after_ring = std::chrono::steady_clock::now();
     t_rb_ring_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(rb_after_ring - rb_begin).count()), std::memory_order_relaxed);
     bind_cache_evict();
@@ -3137,7 +3260,7 @@ bool init(uint32_t width, uint32_t height) {
         e.binding = i;
         e.visibility = i < 2 ? WGPUShaderStage_Vertex : WGPUShaderStage_Fragment;
         e.buffer.type = WGPUBufferBindingType_Uniform;
-        if (bg_cache_enabled()) e.buffer.hasDynamicOffset = true;
+        if (uniform_dyn_enabled()) e.buffer.hasDynamicOffset = true;  /* 0.8.290.0 SSBO */
         entries.push_back(e);
     }
     for (uint32_t i = 0; i < 4; i++) {
@@ -3318,6 +3441,28 @@ WGPURenderPipeline vs_pipeline(const DrawInputs& in) {
  * set at index 0"), which aborts the whole process -- measured on the console as
  * the app disappearing after ~9 s with no crash report in our log. A draw that
  * cannot be bound is skipped, not fatal. */
+/* 0.8.290.0 SSBO: recale l arena sur le ring courant et sur la trame.
+ * g_frame_no est declare plus bas que StageU, d ou cette position. */
+static bool ssbo_sync() {
+    if (!ssbo_enabled() || !g.ring) return false;
+    const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
+    if (g_ssbo_ring != g.ring) {
+        ssbo_flush();   /* les octets en attente appartiennent a l ancien ring */
+        g_ssbo_ring = g.ring;
+        const uint64_t arena = ssbo_arena_bytes();
+        g_ssbo_base = (arena && g.ring_size > arena) ? g.ring_size - arena : 0;
+        g_ssbo_used = g_ssbo_sent = 0;
+        g_ssbo_frame = fr;
+        for (auto& m : g_ssbo_memo) m = SsboMemo{};
+    } else if (g_ssbo_frame != fr) {
+        ssbo_flush();
+        g_ssbo_frame = fr;
+        g_ssbo_used = g_ssbo_sent = 0;
+        for (auto& m : g_ssbo_memo) m = SsboMemo{};
+    }
+    return g_ssbo_base != 0;
+}
+
 bool bind_for(const DrawInputs& in) {
     if (!g.pass) return false;
     /* 0.8.163.0 SONDE FENETRE: compteurs imprimes ICI, avant tout retour hit du cache BG (mesure 0.8.160/162: une seule ligne au boot, le hit retournait avant le bloc). Mesure seule. */
@@ -3429,8 +3574,33 @@ bool bind_for(const DrawInputs& in) {
          * tamponnes, les verser AVANT de continuer (ils appartiennent a
          * l ancienne trame, deja soumise en chunks ou en fin de trame). */
         if (g_stageu.active && (g_stageu.frame != g_frame_no.load(std::memory_order_relaxed) || g_stageu.ring != g.ring)) stageu_flush();
-        const bool bgc = bg_cache_enabled();
+        const bool dynmode = uniform_dyn_enabled();
         std::vector<uint32_t> dyn(4, 0);
+        /* 0.8.290.0 SSBO: tente les quatre blocs dans l arena indexee. Si un
+         * seul ne peut pas y tenir (arena pleine, taille qui grandit), le draw
+         * ENTIER repasse par le ring : les quatre offsets restent homogenes. */
+        bool arena = ssbo_sync();
+        uint32_t aoff[4] = {0, 0, 0, 0};
+        uint32_t asize[4] = {0, 0, 0, 0};
+        if (arena) {
+            for (uint32_t bi = 0; bi < 4; bi++) {
+                const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
+                const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
+                asize[bi] = size;
+                if (!ssbo_alloc_block(bi, srcp, size, aoff[bi])) { arena = false; break; }
+            }
+        }
+        if (arena) {
+            for (uint32_t bi = 0; bi < 4; bi++) {
+                dyn[bi] = aoff[bi];
+                WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+                e.binding = bi;
+                e.buffer = g.ring;
+                e.offset = 0;
+                e.size = asize[bi];
+                be.push_back(e);
+            }
+        } else
         for (uint32_t bi = 0; bi < 4; bi++) {
             const uint32_t size = in.uniform[bi] && in.uniform_size[bi] ? in.uniform_size[bi] : 8160u;
             WGPUBuffer b = nullptr;
@@ -3467,12 +3637,12 @@ bool bind_for(const DrawInputs& in) {
                     b = uc.buf; boff = uc.off;
                     dyn[bi] = uint32_t(boff);
                     WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
-                    e.binding = bi; e.buffer = b; e.offset = bgc ? 0 : boff; e.size = bgc ? kWindow : size;
+                    e.binding = bi; e.buffer = b; e.offset = dynmode ? 0 : boff; e.size = dynmode ? kWindow : size;
                     be.push_back(e);
                     continue;
                 }
             }
-            if (!ring_reserve(size, bgc ? kWindow : 0, b, boff)) return false;
+            if (!ring_reserve(size, dynmode ? kWindow : 0, b, boff)) return false;
             {
                 const uint8_t* srcp = in.uniform[bi] ? static_cast<const uint8_t*>(in.uniform[bi]) : zeros;
                 if (!g_stageu.active) {
@@ -3499,8 +3669,8 @@ bool bind_for(const DrawInputs& in) {
             WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
             e.binding = bi;
             e.buffer = b;
-            e.offset = bgc ? 0 : boff;
-            e.size = bgc ? kWindow : size;
+            e.offset = dynmode ? 0 : boff;
+            e.size = dynmode ? kWindow : size;
             be.push_back(e);
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
@@ -3759,21 +3929,27 @@ bool bind_for(const DrawInputs& in) {
          * ailleurs (t_poll_us) mais ne gate plus le hit. */
         if (ledger_probe_on) { const auto bf_tn = std::chrono::steady_clock::now(); t_bf_units_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tn - bf_t0).count()), std::memory_order_relaxed); }  /* units: tout sauf uniforms, upload inclus (double comptage assume). 0.8.220.0 */
         std::string bkey;  /* 0.8.133.0 borne cachekey */
-        if (bgc) {
-            bkey.reserve(be.size() * sizeof(uint64_t));
+        if (dynmode) {
+            bkey.reserve(be.size() * 3 * sizeof(uint64_t));
             for (const WGPUBindGroupEntry& e : be) {
-                const uint64_t h = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
-                                                 : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
-                bkey.append(reinterpret_cast<const char*>(&h), sizeof h);
+                /* 0.8.290.0 SSBO: les blocs uniforms entrent dans la cle par
+                 * (buffer, offset fixe, taille). Dans l arena l offset fixe
+                 * vaut 0 et la taille est celle du bloc : deux draws de memes
+                 * textures/samplers partagent donc le groupe, les offsets
+                 * variables passant au SetBindGroup. */
+                uint64_t h[3];
+                if (e.buffer) {
+                    h[0] = uint64_t(reinterpret_cast<uintptr_t>(e.buffer));
+                    h[1] = e.offset;
+                    h[2] = e.size;
+                } else {
+                    h[0] = e.textureView ? uint64_t(reinterpret_cast<uintptr_t>(e.textureView))
+                                         : uint64_t(reinterpret_cast<uintptr_t>(e.sampler));
+                    h[1] = 0;
+                    h[2] = 0;
+                }
+                bkey.append(reinterpret_cast<const char*>(h), sizeof h);
             }
-            /* 0.8.154.0: SANS dyn ni pointeur ring dans la cle. Le cache de
-             * reutilisation d offsets est DESACTIVE depuis 0.8.142 et le
-             * tampon 0.8.153 ecrit chaque bloc a un offset neuf: deux draws
-             * de memes textures ne peuvent plus partager un offset grille.
-             * La cle redevient textures/samplers seuls; les offsets reels
-             * passent au SetBindGroup du hit (dyn.data()). Le ring reste
-             * invalide par clear_bind_cache a chaque remplacement. */
-            (void)dyn;
             { const uint64_t ringptr = uint64_t(reinterpret_cast<uintptr_t>(g.ring));
               bkey.append(reinterpret_cast<const char*>(&ringptr), sizeof ringptr); }
             const auto bf_ck0 = ledger_probe_on ? std::chrono::steady_clock::now() : bf_t0;  /* 0.8.220.0 */
@@ -3891,7 +4067,7 @@ bool bind_for(const DrawInputs& in) {
         WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg); c_bgcrea.fetch_add(1, std::memory_order_relaxed);  /* 0.8.151.0 */
         t_bg_create_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - bg_t0).count()), std::memory_order_relaxed);
         if (group) {
-            if (bgc) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
+            if (dynmode) g_bg_cache.emplace(bkey, BgCacheEntry{group, g_bg_tick.load(std::memory_order_relaxed)});
             else g.frame_bind_groups.push_back(group);
             n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
             g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
@@ -3908,7 +4084,7 @@ bool bind_for(const DrawInputs& in) {
         /* 0.8.86.0: pop/attente/refus du scope par tirage retires avec lui. */
         if (!group) return false;
         const auto set_t0 = std::chrono::steady_clock::now();
-        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, bgc ? 4u : 0u, bgc ? dyn.data() : nullptr);
+        wgpuRenderPassEncoderSetBindGroup(g.pass, 0, group, dynmode ? 4u : 0u, dynmode ? dyn.data() : nullptr);
         t_bg_set_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - set_t0).count()), std::memory_order_relaxed);
     }
     return true;
