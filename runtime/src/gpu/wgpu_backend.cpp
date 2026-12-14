@@ -4089,6 +4089,169 @@ void run_self_test() { self_test(); }   /* reachable from the entry point */
 
 }  // namespace
 
+/* CULL-CLEAN: EXPERIENCE HORS FIDELITE (docs/perf/CULL-CLEAN.md). Saute une
+ * FRACTION des draws de chaque image (PS3BASE_CULL_FRACTION, 0..100, cuit a 25
+ * pour un run Xbox qui ne peut porter aucune variable). En fin d'image les
+ * vertex_count de TOUS les draws sont recenses ; le k-ieme plus petit
+ * (k/N = fraction) fixe le seuil, et les k plus petits sont sautes a l'image
+ * suivante. On saute, on ne reordonne pas : l'ordre du flux est inchange.
+ * Aucune sonde par image : un compteur agrege toutes les 5 s seulement, pour
+ * que la mesure ne paie pas l'instrumentation. La variable reste prioritaire
+ * hors console (0 = inerte, 50 = 50 %). */
+namespace {
+
+/* 25 % cuit : un run Xbox ne peut porter aucune variable d'environnement. */
+constexpr double kCullFractionDefault = 25.0;
+
+struct CullClean {
+    double fraction = 0.0;
+    /* Recensement de l'image courante : le nombre de sommets de CHAQUE draw
+     * soumis au flux, gardes comme sautes (sinon N se reduirait d'une image a
+     * l'autre et k suivrait). Sert a construire le plan de l'image suivante. */
+    std::vector<uint32_t> counts;
+    /* Plan applique a l'image courante, calcule en fin d'image precedente :
+     * saute vcount < plan_thresh, puis les ex aequo au seuil tant qu'il reste
+     * du budget (plan_tie). Aucun reordonnancement : la decision est prise au
+     * fil de la soumission, dans l'ordre du flux. */
+    uint32_t plan_thresh = 0;
+    uint32_t plan_tie = 0, tie_left = 0;
+    bool plan_valid = false;
+    uint64_t seen = 0, skipped = 0, skipped_verts = 0, kept = 0;
+    /* Agregat 5 s : une ligne pour la fenetre, jamais une par image. */
+    uint64_t win_images = 0, win_seen = 0, win_skipped = 0, win_skipped_verts = 0;
+    std::chrono::steady_clock::time_point win_t0{};
+    bool ready = false;
+};
+
+CullClean g_cull_clean;
+
+double cull_clean_env_fraction(const char* name) {
+    const char* e = std::getenv(name);
+    if (!e || !*e) return kCullFractionDefault;
+    char* end = nullptr;
+    const double v = std::strtod(e, &end);
+    if (end == e || !std::isfinite(v)) {
+        LOG_WARN("cull", "cull: %s=\"%s\" illisible, defaut %.0f%%", name, e, kCullFractionDefault);
+        return kCullFractionDefault;
+    }
+    if (v <= 0.0) return 0.0;
+    if (v > 100.0) {
+        LOG_WARN("cull", "cull: %s=%.3f borne a 100", name, v);
+        return 100.0;
+    }
+    return v;
+}
+
+bool cull_clean_active() {
+    if (!g_cull_clean.ready) {
+        g_cull_clean.fraction = cull_clean_env_fraction("PS3BASE_CULL_FRACTION");
+        g_cull_clean.ready = true;
+        if (g_cull_clean.fraction > 0.0)
+            LOG_INFO("cull", "cull: EXPERIENCE HORS FIDELITE active fraction=%.2f%% (compteur agrege 5 s)",
+                     g_cull_clean.fraction);
+    }
+    return g_cull_clean.fraction > 0.0;
+}
+
+/* Une decision par draw, AVANT tout bind/upload : le gain mesure est le draw
+ * evite, pas le travail deja fait. */
+bool cull_clean_skip(uint32_t vertex_count) {
+    g_cull_clean.seen++;
+    /* Recensement : TOUS les draws, sautes compris (voir counts). */
+    g_cull_clean.counts.push_back(vertex_count);
+    bool skip = false;
+    if (g_cull_clean.plan_valid) {
+        if (vertex_count < g_cull_clean.plan_thresh) {
+            skip = true;
+        } else if (vertex_count == g_cull_clean.plan_thresh && g_cull_clean.tie_left > 0) {
+            skip = true;
+            g_cull_clean.tie_left--;
+        }
+    }
+    if (skip) {
+        g_cull_clean.skipped++;
+        g_cull_clean.skipped_verts += vertex_count;
+    } else {
+        g_cull_clean.kept++;
+    }
+    return skip;
+}
+
+/* Plan de l'image suivante : le k-ieme plus petit des vertex_count (k/N =
+ * fraction) donne le seuil ; le budget d'ex aequo est k moins ceux strictement
+ * sous le seuil. nth_element sur une copie (N ~ 1 100 entiers) : quelques
+ * microsecondes par image, tres en dessous du budget de 20 us. Aucune
+ * soumission n'est reordonnee : le plan ne fait que decider, draw par draw,
+ * et le flux garde son ordre. */
+void cull_clean_build_plan() {
+    const size_t n = g_cull_clean.counts.size();
+    if (n == 0) {
+        g_cull_clean.plan_valid = false;
+        g_cull_clean.plan_thresh = 0;
+        g_cull_clean.plan_tie = 0;
+        return;
+    }
+    const size_t k = size_t(std::llround(g_cull_clean.fraction / 100.0 * double(n)));
+    if (k == 0 || k >= n) {
+        /* 0 : ne rien sauter ; 100 : tout sauter. */
+        g_cull_clean.plan_valid = k >= n;
+        g_cull_clean.plan_thresh = k >= n ? 0xFFFFFFFFu : 0;
+        g_cull_clean.plan_tie = k >= n ? 0xFFFFFFFFu : 0;
+        g_cull_clean.tie_left = g_cull_clean.plan_tie;
+        return;
+    }
+    std::vector<uint32_t> values(g_cull_clean.counts);
+    std::nth_element(values.begin(), values.begin() + (k - 1), values.end());
+    const uint32_t thresh = values[k - 1];
+    /* Les ex aequo au seuil ne se sautent que dans la limite du budget
+     * k - (nb strictement sous le seuil) : le compte tombe sur k. */
+    size_t below = 0;
+    for (uint32_t c : g_cull_clean.counts) if (c < thresh) ++below;
+    g_cull_clean.plan_thresh = thresh;
+    g_cull_clean.plan_tie = uint32_t(k - below);
+    g_cull_clean.tie_left = g_cull_clean.plan_tie;
+    g_cull_clean.plan_valid = true;
+}
+
+/* Fin d'image : construire le plan suivant, accumuler la fenetre, et
+ * journaliser UNE ligne toutes les 5 s (jamais une par image). Appelee quand
+ * la trame est fermee (present_frame), donc les compteurs couvrent exactement
+ * les draws de cette image. */
+void cull_clean_image_end() {
+    if (!g_cull_clean.ready || g_cull_clean.fraction <= 0.0) {
+        g_cull_clean.counts.clear();
+        g_cull_clean.seen = g_cull_clean.skipped = g_cull_clean.skipped_verts = g_cull_clean.kept = 0;
+        return;
+    }
+    cull_clean_build_plan();
+    g_cull_clean.counts.clear();
+    if (g_cull_clean.seen) {
+        g_cull_clean.win_images++;
+        g_cull_clean.win_seen += g_cull_clean.seen;
+        g_cull_clean.win_skipped += g_cull_clean.skipped;
+        g_cull_clean.win_skipped_verts += g_cull_clean.skipped_verts;
+    }
+    g_cull_clean.seen = g_cull_clean.skipped = g_cull_clean.skipped_verts = g_cull_clean.kept = 0;
+    const auto now = std::chrono::steady_clock::now();
+    if (g_cull_clean.win_t0 == std::chrono::steady_clock::time_point{}) {
+        g_cull_clean.win_t0 = now;
+        return;
+    }
+    if (now - g_cull_clean.win_t0 < std::chrono::seconds(5)) return;
+    if (g_cull_clean.win_seen)
+        LOG_INFO("cull", "cull 5s: images=%llu skipped=%llu of %llu (%.1f%%) verts=%llu",
+                 (unsigned long long)g_cull_clean.win_images,
+                 (unsigned long long)g_cull_clean.win_skipped,
+                 (unsigned long long)g_cull_clean.win_seen,
+                 100.0 * double(g_cull_clean.win_skipped) / double(g_cull_clean.win_seen),
+                 (unsigned long long)g_cull_clean.win_skipped_verts);
+    g_cull_clean.win_images = g_cull_clean.win_seen = 0;
+    g_cull_clean.win_skipped = g_cull_clean.win_skipped_verts = 0;
+    g_cull_clean.win_t0 = now;
+}
+
+}  // namespace
+
 void draw(const DrawInputs& in) {
     StageTimer _st(&t_draw_us);
     /* 0.8.117.0: un poll non bloquant en tete de trame fait avancer les
@@ -4099,6 +4262,9 @@ void draw(const DrawInputs& in) {
     auto lg_after_tail = lg_entry;
     const auto pre_t0_begin = ledger_probe_on ? std::chrono::steady_clock::now() : lg_entry;  /* 0.8.219.0 */
     if (!g.ready || !g.color_view) return;
+    /* CULL-CLEAN (hors fidelite, voir docs/perf/CULL-CLEAN.md) : decision
+     * AVANT tout bind/upload. Fraction cuit a 25 % par defaut. */
+    if (cull_clean_active() && cull_clean_skip(in.vertex_count)) return;
     g_draw_count.fetch_add(1, std::memory_order_relaxed);
     gpu::overlay::stats::draw();
     g_cur_vp.store(in.vp_hash, std::memory_order_relaxed);
@@ -5048,6 +5214,9 @@ void present_frame() {
             wgpuCommandBufferRelease(cb);
         }
     }
+    /* CULL-CLEAN : la trame est fermee, les compteurs couvrent exactement les
+     * draws de cette image. Une ligne agregee toutes les 5 s seulement. */
+    cull_clean_image_end();
     /* Scratch copies of a live target (bind_for) are read by the frame just
      * submitted; release them at the frame boundary, like the frame buffers. */
     for (WGPUTextureView sv : g_scratch_views) wgpuTextureViewRelease(sv);
