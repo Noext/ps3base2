@@ -9,6 +9,7 @@
 #include "gpu/presenter.h"
 #include "gpu/rsx.h"
 #include "gpu/rsx_method.h"
+#include "gpu/flip_id.h"
 #include "runtime/trace.h"
 #include "ppu/ops.h"
 #include "runtime/reservation.h"
@@ -201,6 +202,83 @@ void flip_done(uint32_t buffer) {
     send_event(1u << 4);
 }
 
+/* The flip id decode lives in its own header so it can be tested without a
+ * guest: gpu/flip_id.h. This is the only place it meets the guest. */
+gpu::flipid::Tracker g_flip;
+
+/* One presentation, whichever packet asked for it. The buffer is already
+ * resolved: 0xFEAC carries the id, 0xE920/0xE924 use the id queued by 0xE94x. */
+void flip_presented(uint32_t buffer) {
+    /* PS3BASE_FLIP_COUNT: how many packets present, and how many fall back to
+     * gpu::flip() (which does NOT present). */
+    static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
+    const bool presented = gpu::rsx::present(buffer);
+    /* A console calls the title's flip handler once per presented frame. The address is
+     * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
+     * the callback was stored and never invoked, so a signal the world waits for was
+     * never raised. See docs/perf/0081 and 0082. */
+    /* The title registered a flip handler and a real console calls it once per
+     * presented frame. Delivered on a guest thread (stack + TOC + TLS), because a
+     * fresh Context on this thread has r1 = 0 and killed the title after one frame.
+     * Measured before: both handlers registered at t=0.06 and never called, the
+     * world never advanced (~0.15 draw per frame, black panel, Wine and console). */
+    hle::gcm_post_flip();
+    if (!presented) gpu::flip(buffer);
+    if (flip_count) {
+        static std::atomic<uint64_t> ok{0}, no{0};
+        (presented ? ok : no).fetch_add(1, std::memory_order_relaxed);
+        const uint64_t n = ok.load() + no.load();
+        if ((n % 300) == 0)
+            LOG_INFO("flipcount", "packets %llu  presented %llu  fallback %llu",
+                     static_cast<unsigned long long>(n), static_cast<unsigned long long>(ok.load()),
+                     static_cast<unsigned long long>(no.load()));
+    }
+    if (hooks::fps_unlock_active()) {
+        static int64_t next_flip = 0;
+        double target = hooks::fps_unlock_target();
+        int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
+        int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (next_flip && now < next_flip) {
+            host::sleep_until_ns(next_flip);
+            now = next_flip;
+        }
+        next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
+        flip_done(buffer);
+        return;
+    }
+    g_rsx.pending_flip = buffer;
+    while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
+}
+
+/* Five seconds of flips, aggregated: the proof that the title uses both
+ * buffers, or that it does not. A title declared with two display buffers that
+ * shows id1=0 here is presenting the same surface every frame. */
+void flip_window() {
+    static uint64_t next = 0;
+    const uint64_t now = host::qpc();
+    if (!next) {
+        next = now + 5 * host::qpf();
+        return;
+    }
+    if (now < next) return;
+    next = now + 5 * host::qpf();
+    const gpu::flipid::Window w = g_flip.take_window();
+    LOG_INFO("flip", "flip: id0=%llu id1=%llu mismatch=%llu no_id=%llu heads=%llu cmd=%llu",
+             static_cast<unsigned long long>(w.id[0]), static_cast<unsigned long long>(w.id[1]),
+             static_cast<unsigned long long>(w.mismatch), static_cast<unsigned long long>(w.no_id),
+             static_cast<unsigned long long>(w.heads), static_cast<unsigned long long>(w.command));
+}
+
+/* A presentation request from the FIFO. The tracker decides whether the packet
+ * presents at all: once GCM_FLIP_COMMAND (0xFEAC) is in use, FLIP_HEAD only
+ * moves a head and a second present would draw one frame twice. */
+void flip_packet(uint32_t method, uint32_t arg) {
+    uint32_t id = 0;
+    if (!g_flip.present(method, arg, id)) return;
+    flip_presented(id);
+    flip_window();
+}
+
 int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
     switch (package) {
     case 0x001:
@@ -219,51 +297,17 @@ int64_t context_attribute(uint32_t package, uint64_t a3, uint64_t a4, uint64_t a
             if ((n % 200) == 0) LOG_INFO("flipprobe", "vblank packets %llu", (unsigned long long)n);
         }
 #endif
-        uint32_t head = static_cast<uint32_t>(a3);
-        uint32_t v = static_cast<uint32_t>(a4);
-        uint32_t buffer = (v & 0x80000000u) ? (v & 0xF) : 0;
-        if ((v & 0x80000000u) && buffer > 7) buffer = vm::read32(head_addr(head) + 0x14);
-        /* PS3BASE_FLIP_COUNT: how many 0x102 packets present, and how many fall
-         * back to gpu::flip() (which does NOT present). The guest issues flips at
-         * ~60/s by its own timestamps while the window shows 24.9, so the question
-         * is whether the difference is lost here or further down. */
-        static const bool flip_count = std::getenv("PS3BASE_FLIP_COUNT") != nullptr;
-        const bool presented = gpu::rsx::present(buffer);
-        /* A console calls the title's flip handler once per presented frame. The address is
-         * whatever the title registered through cellGcmSetFlipHandler; until this call existed,
-         * the callback was stored and never invoked, so a signal the world waits for was
-         * never raised. See docs/perf/0081 and 0082. */
-        /* The title registered a flip handler and a real console calls it once per
-         * presented frame. Delivered on a guest thread (stack + TOC + TLS), because a
-         * fresh Context on this thread has r1 = 0 and killed the title after one frame.
-         * Measured before: both handlers registered at t=0.06 and never called, the
-         * world never advanced (~0.15 draw per frame, black panel, Wine and console). */
-        hle::gcm_post_flip();
-        if (!presented) gpu::flip(buffer);
-        if (flip_count) {
-            static std::atomic<uint64_t> ok{0}, no{0};
-            (presented ? ok : no).fetch_add(1, std::memory_order_relaxed);
-            const uint64_t n = ok.load() + no.load();
-            if ((n % 300) == 0)
-                LOG_INFO("flipcount", "packets %llu  presented %llu  fallback %llu",
-                         (unsigned long long)n, (unsigned long long)ok.load(),
-                         (unsigned long long)no.load());
+        const uint32_t head = static_cast<uint32_t>(a3);
+        const uint32_t v = static_cast<uint32_t>(a4);
+        /* Package 0x102 is the display flip of a head, and a head does not name
+         * a buffer. gpu/flip_id.h says where the id actually is and why reading
+         * the low nibble of this word as one produced "buffer 0" for a title
+         * that alternates two display buffers. */
+        uint32_t buffer = 0;
+        if (g_flip.present(0xE920u + head * 4u, v, buffer)) {
+            flip_presented(buffer);
+            flip_window();
         }
-        if (hooks::fps_unlock_active()) {
-            static int64_t next_flip = 0;
-            double target = hooks::fps_unlock_target();
-            int64_t period = static_cast<int64_t>(1e9 / (target > 1.0 ? target : 59.94) / ppu::time_scale());
-            int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (next_flip && now < next_flip) {
-                host::sleep_until_ns(next_flip);
-                now = next_flip;
-            }
-            next_flip = (next_flip && now - next_flip < period) ? next_flip + period : now + period;
-            flip_done(buffer);
-            return CELL_OK;
-        }
-        g_rsx.pending_flip = buffer;
-        while (g_rsx.pending_flip >= 0 && g_rsx.running) host::sleep_ms(0);
         return CELL_OK;
     }
     case 0x103: {
@@ -465,11 +509,21 @@ void execute(uint32_t reg, uint32_t arg) {
         }
         break;
     }
-    case 0xE920: context_attribute(0x102, 0, arg, 0, 0); break;
-    case 0xE924: context_attribute(0x102, 1, arg, 0, 0); break;
+    case 0xE920: flip_packet(0xE920, arg); break;
+    case 0xE924: flip_packet(0xE924, arg); break;
+    /* GCM_FLIP_COMMAND: the argument is the display buffer index (RPCS3
+     * cellGcmSys.cpp:686). This packet was dropped before -- it fell into the
+     * default arm below -- so the buffer the title asked for was never read. */
+    case 0xFEAC: flip_packet(0xFEAC, arg); break;
     case 0xEB00: context_attribute(0xFEF, 0, arg, 0, 0); break;
     default:
-        if (reg >= 0xE940 && reg < 0xE960) context_attribute(0x103, (reg - 0xE940) / 4, arg, 0, 0);
+        if (reg >= 0xE940 && reg < 0xE960) {
+            /* GCM_QUEUE: names the buffer the next flip of that head displays.
+             * Recorded before the attribute write, which is what the guest reads
+             * back from head+0x14. */
+            g_flip.queue(reg, arg);
+            context_attribute(0x103, (reg - 0xE940) / 4, arg, 0, 0);
+        }
         break;
     }
 }
@@ -841,7 +895,7 @@ void fifo_thread() {
                 }
             }
         }
-        int kind = (method <= 0x1808 && 0x1808 < end) ? 0 : (method <= 0xE924 && 0xE920 < end) ? 1 : (method <= 0x1D94 && 0x1D94 < end) ? 2
+        int kind = (method <= 0x1808 && 0x1808 < end) ? 0 : (method == 0xFEAC) ? 1 : (method <= 0xE924 && 0xE920 < end) ? 1 : (method <= 0x1D94 && 0x1D94 < end) ? 2
                  : (!noninc && (method == 0x0100 || (method >= 0x0B80 && method < 0x0C00) || (method >= 0x1EFC && method < 0x2000))) ? 3 : 4;
         kind_tsc[kind] += dx;
         kind_n[kind] += count;
