@@ -1,5 +1,7 @@
 # METHODE-MESURE — comparer des runs, pas des binaires
 
+> **Corrigé le 14/12 — voir `CANON.md`.** Le piège « lift » ci-dessous se lit avec des `.text` **différents** : `e2cc63e7` (63,6 Mo) ≠ `90ae4461` (72,0 Mo).
+
 **Règle.** La soirée du 13/12 (`gta_walk`, 12 runs) a buté sur la mesure, pas sur la performance. Une comparaison n'existe que si : **contenu apparié** (`draws/image` dans une bande, ou coût par draw), **même lift** (`.text` identique vérifié, pas le nom du build), **même durée de fenêtre**, **≥3 runs par bras**. Jamais un run unique.
 
 ## Contrainte dure : rien ne peut être posé à l'exécution

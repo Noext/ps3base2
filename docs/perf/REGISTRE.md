@@ -1,5 +1,7 @@
 # REGISTRE — leviers, 14/12
 
+> **Corrigé le 14/12 — voir `CANON.md`.** La référence « 40,1 ms » ci-dessous est le **p50 bande** (brut 41,4) ; ne pas la citer comme p50 brut.
+
 `scripts/xbox-verdict.py`, commit `a9c133c5` : `gta_walk`, 180 s, bande
 `draws/image` 950–1 150 **par image**, rétention ≥ 20 %, 1 run/build-id.
 Référence vanilla `76ae9448` : **p50 bande 40,1 ms** (p50 brut 41,4), 28,9 / 7,1 par minute. Pics lus sur
