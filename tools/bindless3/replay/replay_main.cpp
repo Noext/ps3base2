@@ -30,6 +30,9 @@ int main(int argc, char** argv) {
     const int frames = argc > 2 ? std::atoi(argv[2]) : 4;
     const int ndraw = argc > 3 ? std::atoi(argv[3]) : 900;
     const int nsets = argc > 4 ? std::atoi(argv[4]) : 300;
+    /* Unites texture REELLEMENT liees par draw: 4 = pire cas, 1 = calibration
+     * sur les journaux console (texmask 0x1 dans 71 cas sur 109). */
+    const int nunits = argc > 5 ? std::atoi(argv[5]) : 4;
     if (!gpu::wgpu::init(64, 64)) { std::fprintf(stderr, "replay: init refused\n"); return 2; }
 
     float verts[16] = {-1, -1, 0, 1, 1, -1, 0, 1, 1, 1, 0, 1, -1, 1, 0, 1};
@@ -71,9 +74,10 @@ int main(int argc, char** argv) {
                 in.uniform_size[u] = uint32_t(uni[u].size() * sizeof(float));
             }
             const int set_id = (d / 3) % nsets;
-            in.texture_mask = 0x000Fu;
-            in.fp_texture_mask = 0x000Fu;
+            in.texture_mask = nunits >= 16 ? 0xFFFFu : ((1u << nunits) - 1u);
+            in.fp_texture_mask = in.texture_mask;
             for (int u = 0; u < 4; u++) {
+                if (u >= nunits) { in.texture[u].pixels = nullptr; continue; }
                 auto& t = in.texture[u];
                 const int ti = (set_id * 4 + u) % NTEX;
                 t.pixels = tex[ti].data();

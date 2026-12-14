@@ -1,4 +1,5 @@
 #include "vp_decompiler.h"
+#include "bindless_limits.h"
 #include <atomic>
 #include "runtime/log.h"
 
@@ -95,8 +96,8 @@ public:
              * it with "invalid id". The texture keeps binding 16+t; the sampler
              * goes 64 above, which is the layout wgpu_backend.cpp builds. */
             if (bindless_) {
-                src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << "[512];\n";
-                src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp[512];\n";
+                src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << "[" << kBindlessShaderArray << "];\n";
+                src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp[" << kBindlessShaderArray << "];\n";
             } else if (wgpu_target_) {
                 src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << ";\n";
                 src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp;\n";

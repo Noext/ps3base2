@@ -1,4 +1,5 @@
 #include "fp_decompiler.h"
+#include "bindless_limits.h"
 #include "vp_decompiler.h"
 #include "runtime/log.h"
 
@@ -531,8 +532,8 @@ private:
             static const char* tex_types[4] = {"texture1D", "texture2D", "textureCube", "texture3D"};
             bool shadow = ((key_.shadow >> u) & 1) && dim(u) == 1;
             if (bindless_) {
-                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (u == 7 ? "texture1D" : "texture2D") << " tex" << u << "[512];\n";
-                s << "layout(set = 0, binding = " << (96 + u) << ") uniform sampler tex" << u << "_samp[512];\n";
+                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (u == 7 ? "texture1D" : "texture2D") << " tex" << u << "[" << kBindlessShaderArray << "];\n";
+                s << "layout(set = 0, binding = " << (96 + u) << ") uniform sampler tex" << u << "_samp[" << kBindlessShaderArray << "];\n";
             } else if (wgsl_target()) {
                 /* WGSL has no combined sampler: two bindings, combined at the
                  * sample. The texture keeps the sampler binding number, the

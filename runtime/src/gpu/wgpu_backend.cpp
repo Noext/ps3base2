@@ -30,6 +30,7 @@
 #include "runtime/log.h"
 #include "runtime/host.h"
 #include "gpu/wgpu_backend.h"
+#include "bindless_limits.h"   /* taille des tableaux bindless, aussi lue par les decompileurs */
 #if !defined(PS3BASE_WGPU_MOCK)
 #include "shader_compiler.h"   /* boot smoke test: same glslang path as the decompilers */
 #endif
@@ -359,11 +360,26 @@ struct SsboMemo { uint32_t off = 0; uint32_t size = 0; uint64_t h0 = 0, h1 = 0; 
  * shaders compiles sur le vrai device) passe. PS3BASE_BINDLESS=0 n existe que
  * pour l A/B hors console.
  */
-constexpr uint32_t kBindlessArraySize = 512;
+constexpr uint32_t kBindlessUnitsPerStage = 16;
+/* BINDLESS40: la table n est plus une seule fenetre de 512 par unite. Un groupe
+ * porte au plus kBindlessChunk entrees par tableau, donc un groupe sert une
+ * FENETRE de kBindlessWinSlots paires reelles (l index 0 de chaque tableau est
+ * le dummy de l unite, ce qui permet d ecrire 0 pour une unite que le shader ne
+ * lit pas). Les slots restent globaux et append-only (512 par unite, 17
+ * fenetres); un draw est lie au groupe de la fenetre qui contient ses paires. */
+constexpr uint32_t kBindlessChunk = kBindlessShaderArray;     /* entrees par tableau = marge sous la limite 40 */
+constexpr uint32_t kBindlessWinSlots = kBindlessShaderWinSlots; /* paires reelles par fenetre (index 0 = dummy) */
+constexpr uint32_t kBindlessArraySize = 512;                 /* slots par unite avant une nouvelle generation */
+constexpr uint32_t kBindlessWindows = (kBindlessArraySize + kBindlessWinSlots - 1) / kBindlessWinSlots;
+constexpr uint32_t kBindlessMaxBinding = 96 + kBindlessUnitsPerStage - 1;   /* 111: dernier index de binding */
+constexpr uint32_t kBindlessBindings = 2 + 2 * 2 * kBindlessUnitsPerStage;  /* 66 entrees de layout */
+/* Ce que le layout exige du device, par etape: tous les tableaux d une etape
+ * sont comptes ensemble par wgpu-core (textures ET samplers). */
+constexpr uint32_t kBindlessNeedArrayElements = 2 * kBindlessUnitsPerStage * kBindlessChunk;   /* 1024 */
+constexpr uint32_t kBindlessNeedArraySamplers = kBindlessUnitsPerStage * kBindlessChunk;       /* 512 */
 constexpr uint32_t kBindlessRecWords = 16;                   /* uvec4 par record: uoff[4], usize[4], t[0][16], t[1][16] */
 constexpr uint32_t kBindlessRecBytes = kBindlessRecWords * 16;
 constexpr uint32_t kBindlessRecAlign = 256;                  /* alignement du ring => index = offset / 256 */
-constexpr uint32_t kBindlessUnitsPerStage = 16;
 
 struct BindlessUnitTable {
     std::vector<WGPUTextureView> views;
@@ -371,26 +387,37 @@ struct BindlessUnitTable {
     std::map<std::pair<uintptr_t, uintptr_t>, uint32_t> slot_of;
 };
 
+/* Un groupe par fenetre. `fill` est le remplissage de la fenetre au moment du
+ * build: il ne change plus tant que la table ne recoit pas de nouvelle paire
+ * dans cette fenetre, donc les images suivantes reutilisent le groupe. */
+struct BindlessWindowGroup {
+    WGPUBindGroup group = nullptr;
+    uint32_t fill[2][kBindlessUnitsPerStage] = {};
+};
+
 struct BindlessState {
     bool active = false;
     WGPUBindGroupLayout layout = nullptr;
     WGPUPipelineLayout pipe_layout = nullptr;
 
-    /* Groupe partage courant, et ce dont il depend. */
-    WGPUBindGroup group = nullptr;
-    uintptr_t group_ring = 0;
-    uint64_t group_gen = 0;
+    /* Fenetres construites a la demande. Cle = (fenetre vertex << 8) | fenetre
+     * fragment: le vertex et le fragment lisent des tableaux differents du
+     * meme groupe, donc chacun sa fenetre. */
+    std::map<uint32_t, BindlessWindowGroup> windows;
+    uintptr_t windows_ring = 0;     /* ring auquel les groupes sont lies */
     /* Groupe actuellement pose sur la passe ouverte. */
     WGPUBindGroup bound = nullptr;
 
-    uint64_t table_gen = 1;     /* bumps on every append and generation: keys the group */
+    uint64_t table_gen = 1;     /* bumps on every append and generation */
     uint64_t epoch = 1;         /* bumped only on a generation reset: restarts a record fill */
     BindlessUnitTable units[2][kBindlessUnitsPerStage];
 
-    uint64_t group_retry_gen = ~0ull;   /* gen du dernier echec de groupe partage */
     uint32_t cur_id = 0;        /* index du record du draw en cours */
     uint32_t fallback_draws = 0;    /* groupe par draw (jamais un draw saute) */
     uint32_t per_draw_groups = 0;
+    uint32_t window_draws = 0;      /* draws servis par une fenetre */
+    uint64_t setbg_calls = 0;       /* SetBindGroup du chemin bindless */
+    uint64_t setbg_frames = 0;
     std::atomic<uint64_t> groups_created{0};
     uint64_t rec_allocs = 0, rec_bytes = 0, records_staged = 0;
     uint64_t max_storage = 128ull * 1024ull * 1024ull;   /* limite device, lue au boot */
@@ -406,16 +433,30 @@ static bool bindless_wanted() {
     return on;
 }
 
+/* Une fenetre (ou une generation) rendue obsolete reste vivante jusqu a la fin
+ * de la trame: des draws deja enregistres la referencent. */
+static void bindless_windows_drop(const char* why) {
+    uint32_t n = 0;
+    for (auto& kv : g_bl.windows)
+        if (kv.second.group) { g.frame_bind_groups.push_back(kv.second.group); n++; }
+    if (n) {
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1) < 8)
+            LOG_INFO("wgpu", "bindless: %u groupes de fenetre liberes (%s)", n, why);
+    }
+    g_bl.windows.clear();
+    g_bl.windows_ring = 0;
+    g_bl.bound = nullptr;
+}
+
 /* A new table generation keeps the previous arrays alive for the group already
  * recorded in the command stream; only future draws see the new generation. */
 static void bindless_new_generation(const char* why) {
-    if (g_bl.group) { g.frame_bind_groups.push_back(g_bl.group); g_bl.group = nullptr; }
-    g_bl.bound = nullptr;
+    bindless_windows_drop(why);
     for (auto& stage : g_bl.units)
         for (auto& t : stage) { t.views.clear(); t.samplers.clear(); t.slot_of.clear(); }
     g_bl.table_gen++;
     g_bl.epoch++;
-    g_bl.group_retry_gen = ~0ull;   /* une nouvelle table merite un nouvel essai */
     static std::atomic<uint32_t> logged{0};
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bindless: new table generation %llu (%s)", (unsigned long long)g_bl.table_gen, why);
 }
@@ -2703,31 +2744,60 @@ static bool bindless_record_alloc(uint64_t& off) {
     return true;
 }
 
-/* Le groupe partage ne depend que du ring et de la generation de la table: les
- * 900 draws d une image, et les images suivantes tant que le ring recycle est
- * le meme tampon, reutilisent ce groupe (CreateBindGroup ~0/image). */
-static bool bindless_group_matches() {
-    return g_bl.group && g_bl.group_ring == uintptr_t(g.ring) && g_bl.group_gen == g_bl.table_gen;
+/* Remplissage de la fenetre w d une unite: nombre d entrees de la table
+ * qu elle couvre, borne a kBindlessWinSlots. */
+static uint32_t bindless_window_fill(uint32_t stage, uint32_t unit, uint32_t w) {
+    const size_t fill = g_bl.units[stage][unit].views.size();
+    const size_t lo = size_t(w) * kBindlessWinSlots;
+    if (fill <= lo) return 0;
+    return uint32_t(std::min<size_t>(fill - lo, kBindlessWinSlots));
 }
 
-static void bindless_make_group() {
-    if (g_bl.group) { g.frame_bind_groups.push_back(g_bl.group); g_bl.group = nullptr; }
-    g_bl.bound = nullptr;
+/* Le groupe d une fenetre: bindings 0/1 = le ring entier, puis pour chaque unite
+ * un tableau de <=32 entrees (index 0 = le dummy de l unite, puis la fenetre).
+ * Construit a la demande; reconstruit seulement si la fenetre s est remplie
+ * depuis le build precedent, ce qui laisse les images suivantes gratuites. */
+static WGPUBindGroup bindless_window_group(uint32_t wv, uint32_t wf) {
     if (!g.ring || g.ring_size > g_bl.max_storage) {
         static std::atomic<uint32_t> nl{0};
         if (nl.fetch_add(1) < 4)
-            LOG_WARN("wgpu", "bindless: ring %llu o > limite storage %llu, groupe partage refuse",
+            LOG_WARN("wgpu", "bindless: ring %llu o > limite storage %llu, fenetre refusee",
                      (unsigned long long)g.ring_size, (unsigned long long)g_bl.max_storage);
-        return;
+        return nullptr;
     }
+    if (g_bl.windows_ring != uintptr_t(g.ring)) bindless_windows_drop("ring replaced");
+    const uint32_t key = (wv << 8) | wf;
+    auto it = g_bl.windows.find(key);
+    if (it != g_bl.windows.end() && it->second.group) {
+        bool same = true;
+        for (uint32_t st = 0; st < 2 && same; st++) {
+            const uint32_t win = st == 0 ? wv : wf;
+            for (uint32_t u = 0; u < kBindlessUnitsPerStage; u++)
+                if (it->second.fill[st][u] != bindless_window_fill(st, u, win)) { same = false; break; }
+        }
+        if (same) return it->second.group;
+        /* La fenetre s est remplie: l ancien groupe reste lie aux draws deja
+         * enregistres, il part en fin de trame. */
+        g.frame_bind_groups.push_back(it->second.group);
+        it->second.group = nullptr;
+        g_bl.bound = nullptr;
+    }
+    /* Chaque tableau est ecrit dans un vecteur qui survit a l appel: wgpu lit
+     * les pointeurs de WGPUBindGroupEntryExtras pendant CreateBindGroup. */
+    std::vector<std::vector<WGPUTextureView>> view_store(2 * kBindlessUnitsPerStage);
+    std::vector<std::vector<WGPUSampler>> samp_store(2 * kBindlessUnitsPerStage);
     std::vector<WGPUBindGroupEntry> be;
-    be.reserve(2 + 2 * 2 * kBindlessUnitsPerStage);
     std::vector<WGPUBindGroupEntryExtras> ex;
-    ex.reserve(2 + 2 * 2 * kBindlessUnitsPerStage);
-    /* Every declared binding is filled, even before a unit has seen a texture:
-     * WebGPU rejects a group that leaves a declared binding empty, and with
-     * PartiallyBoundBindingArray one element is enough. The unit-7 fragment
-     * slot keeps its 1D declaration. */
+    be.reserve(kBindlessBindings);
+    ex.reserve(kBindlessBindings);
+    for (uint32_t b = 0; b < 2; b++) {
+        WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+        e.binding = b;
+        e.buffer = g.ring;
+        e.offset = 0;
+        e.size = g.ring_size;
+        be.push_back(e);
+    }
     static WGPUTextureView unit_dummy_view[2][kBindlessUnitsPerStage];
     static WGPUSampler unit_dummy_sampler[2][kBindlessUnitsPerStage];
     static const bool dummies = [] {
@@ -2739,43 +2809,44 @@ static void bindless_make_group() {
         return true;
     }();
     (void)dummies;
-    /* Binding 0 = records, binding 1 = constantes; les deux couvrent TOUT le
-     * ring. Le record porte donc des offsets absolus et le groupe ne bouge plus
-     * quand les blocs se deplacent dans la trame. */
-    for (uint32_t b = 0; b < 2; b++) {
-        WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
-        e.binding = b;
-        e.buffer = g.ring;
-        e.offset = 0;
-        e.size = g.ring_size;
-        be.push_back(e);
-    }
-    for (uint32_t stage = 0; stage < 2; stage++) {
-        const uint32_t texbase = stage == 0 ? 16u : 32u;
-        const uint32_t smpbase = stage == 0 ? 80u : 96u;
+    BindlessWindowGroup& wg = g_bl.windows[key];
+    wg.group = nullptr;
+    for (uint32_t st = 0; st < 2; st++) {
+        const uint32_t win = st == 0 ? wv : wf;
+        const uint32_t texbase = st == 0 ? 16u : 32u;
+        const uint32_t smpbase = st == 0 ? 80u : 96u;
         for (uint32_t u = 0; u < kBindlessUnitsPerStage; u++) {
-            BindlessUnitTable& t = g_bl.units[stage][u];
-            const bool have = !t.views.empty() && !t.samplers.empty();
+            BindlessUnitTable& t = g_bl.units[st][u];
+            const uint32_t n = bindless_window_fill(st, u, win);
+            wg.fill[st][u] = n;
+            std::vector<WGPUTextureView>& vs = view_store[st * kBindlessUnitsPerStage + u];
+            std::vector<WGPUSampler>& ss = samp_store[st * kBindlessUnitsPerStage + u];
+            vs.reserve(1 + n);
+            ss.reserve(1 + n);
+            vs.push_back(unit_dummy_view[st][u]);
+            ss.push_back(unit_dummy_sampler[st][u]);
+            for (uint32_t i = 0; i < n; i++) {
+                vs.push_back(t.views[size_t(win) * kBindlessWinSlots + i]);
+                ss.push_back(t.samplers[size_t(win) * kBindlessWinSlots + i]);
+            }
             WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
             te.binding = texbase + u;
-            te.textureView = have ? t.views[0] : unit_dummy_view[stage][u];
+            te.textureView = vs[0];
             WGPUBindGroupEntryExtras tx = {};
             tx.chain.sType = (WGPUSType)WGPUSType_BindGroupEntryExtras;
-            tx.textureViews = have ? t.views.data() : &unit_dummy_view[stage][u];
-            tx.textureViewCount = have ? t.views.size() : 1;
-            te.nextInChain = &tx.chain;
+            tx.textureViews = vs.data();
+            tx.textureViewCount = vs.size();
             be.push_back(te);
             ex.push_back(tx);
             be.back().nextInChain = &ex.back().chain;
 
             WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
             se.binding = smpbase + u;
-            se.sampler = have ? t.samplers[0] : unit_dummy_sampler[stage][u];
+            se.sampler = ss[0];
             WGPUBindGroupEntryExtras sx = {};
             sx.chain.sType = (WGPUSType)WGPUSType_BindGroupEntryExtras;
-            sx.samplers = have ? t.samplers.data() : &unit_dummy_sampler[stage][u];
-            sx.samplerCount = have ? t.samplers.size() : 1;
-            se.nextInChain = &sx.chain;
+            sx.samplers = ss.data();
+            sx.samplerCount = ss.size();
             be.push_back(se);
             ex.push_back(sx);
             be.back().nextInChain = &ex.back().chain;
@@ -2793,16 +2864,16 @@ static void bindless_make_group() {
     g_bl.groups_created.fetch_add(1, std::memory_order_relaxed);
     if (!group || g.errors != before) {
         static std::atomic<uint32_t> nb{0};
-        if (nb.fetch_add(1) < 4) LOG_WARN("wgpu", "bindless: bind group refused (%zu entries): %s", be.size(), g.first_error);
+        if (nb.fetch_add(1) < 4) LOG_WARN("wgpu", "bindless: fenetre refuse (%zu entrees): %s", be.size(), g.first_error);
         if (group) wgpuBindGroupRelease(group);
-        return;
+        return nullptr;
     }
     if (g_bl.groups_created.load(std::memory_order_relaxed) <= 3)
-        LOG_INFO("wgpu", "bindless: group %zu entries, table gen %llu, ring %llu o couvert par les bindings 0 et 1",
-                 be.size(), (unsigned long long)g_bl.table_gen, (unsigned long long)g.ring_size);
-    g_bl.group = group;
-    g_bl.group_ring = uintptr_t(g.ring);
-    g_bl.group_gen = g_bl.table_gen;
+        LOG_INFO("wgpu", "bindless: fenetre v%u/f%u %zu entries, table gen %llu, ring %llu o",
+                 wv, wf, be.size(), (unsigned long long)g_bl.table_gen, (unsigned long long)g.ring_size);
+    wg.group = group;
+    g_bl.windows_ring = uintptr_t(g.ring);
+    return group;
 }
 
 struct BindlessPair { WGPUTextureView view = nullptr; WGPUSampler sampler = nullptr; };
@@ -3757,20 +3828,53 @@ bool init(uint32_t width, uint32_t height) {
     WGPULimits bl_adapter_limits = WGPU_LIMITS_INIT;
     WGPUNativeLimits bl_adapter_native = WGPU_NATIVE_LIMITS_INIT;
     bl_adapter_limits.nextInChain = &bl_adapter_native.chain;
+    /* BINDLESS40: ce que la cible accorde vraiment, journalise au boot. C est
+     * cette valeur qui decide du nombre de fenetres, pas une constante. */
+    bool bl_array_room = true;      /* les tableaux de 32 tiennent par etape */
+    bool bl_bindings_room = true;   /* le layout tient sous maxBindingsPerBindGroup */
+    uint32_t bl_adapter_arr = 0, bl_adapter_smp = 0, bl_adapter_bindings = 0;
+    const uint32_t bl_bindings_cap =
+        (bl_limits_known && bl_probe.maxBindingsPerBindGroup != WGPU_LIMIT_U32_UNDEFINED)
+            ? bl_probe.maxBindingsPerBindGroup : 1000u;
+    bl_adapter_bindings = bl_bindings_cap;
+    bl_bindings_room = bl_bindings_cap > kBindlessMaxBinding;
     if (bl_ok) {
         bl_features[bl_feature_count++] = WGPUFeatureName_IndirectFirstInstance;
         bl_features[bl_feature_count++] = (WGPUFeatureName)WGPUNativeFeature_TextureBindingArray;
         bl_features[bl_feature_count++] = (WGPUFeatureName)WGPUNativeFeature_PartiallyBoundBindingArray;
         bl_features[bl_feature_count++] = (WGPUFeatureName)WGPUNativeFeature_SampledTextureAndStorageBufferArrayNonUniformIndexing;
-        uint32_t arr = kBindlessArraySize * 16u, smp = kBindlessArraySize * 16u;
+        /* BINDLESS40: chaque tableau ne porte plus que kBindlessChunk entrees
+         * (32), donc le besoin par etape tombe a 32*32 = 1024 elements (dont
+         * 512 samplers). On demande exactement ce besoin, borne par
+         * l adaptateur: si la cible ne le fournit pas, bindless reste inactif
+         * (aucune erreur de validation, le monde se charge). */
+        /* Demande au double du besoin: une limite demandee n est qu un
+         * plafond, et l egalite exacte (1024/1024) ne laisse aucune marge si
+         * une unite s ajoute. Le controle, lui, porte sur le besoin reel. */
+        uint32_t arr = 2 * kBindlessNeedArrayElements, smp = 2 * kBindlessNeedArraySamplers;
+        bl_array_room = true;
         if (wgpuAdapterGetLimits(g.adapter, &bl_adapter_limits) == WGPUStatus_Success) {
-            if (bl_adapter_native.maxBindingArrayElementsPerShaderStage != WGPU_LIMIT_U32_UNDEFINED)
+            if (bl_adapter_native.maxBindingArrayElementsPerShaderStage != WGPU_LIMIT_U32_UNDEFINED) {
                 arr = std::min(arr, bl_adapter_native.maxBindingArrayElementsPerShaderStage);
-            if (bl_adapter_native.maxBindingArraySamplerElementsPerShaderStage != WGPU_LIMIT_U32_UNDEFINED)
+                bl_adapter_arr = bl_adapter_native.maxBindingArrayElementsPerShaderStage;
+            }
+            if (bl_adapter_native.maxBindingArraySamplerElementsPerShaderStage != WGPU_LIMIT_U32_UNDEFINED) {
                 smp = std::min(smp, bl_adapter_native.maxBindingArraySamplerElementsPerShaderStage);
+                bl_adapter_smp = bl_adapter_native.maxBindingArraySamplerElementsPerShaderStage;
+            }
         }
+        /* Le dernier binding du layout est 111: l index doit etre STRICTEMENT
+         * sous maxBindingsPerBindGroup, sinon wgpu-core refuse le layout
+         * ("Binding index N is greater than the maximum number N"). Le 40
+         * demande par le build precedent venait de la, pas de l adaptateur. */
+        bl_array_room = arr >= kBindlessNeedArrayElements && smp >= kBindlessNeedArraySamplers;
         bl_native.maxBindingArrayElementsPerShaderStage = arr;
         bl_native.maxBindingArraySamplerElementsPerShaderStage = smp;
+        LOG_INFO("wgpu", "bindless3: limites adaptateur bindings_per_group=%u tableaux=%u samplers=%u | demande bindings=%u tableaux=%u samplers=%u | layout %u entrees, dernier binding %u, %u tableaux de %u, %u fenetres de %u paires",
+                 bl_adapter_bindings, bl_adapter_arr, bl_adapter_smp,
+                 bl_bindings_cap, arr, smp,
+                 kBindlessBindings, kBindlessMaxBinding,
+                 2 * 2 * kBindlessUnitsPerStage, kBindlessChunk, kBindlessWindows, kBindlessWinSlots);
     }
     /* The renderer binds one vertex buffer per RSX attribute slot, up to 16,
      * which is twice the WebGPU default of 8. Asking for it here is what makes
@@ -3782,7 +3886,13 @@ bool init(uint32_t width, uint32_t height) {
     limits.maxBindGroups = 4;
     if (bl_ok) {
         limits.nextInChain = &bl_native.chain;
-        limits.maxBindingsPerBindGroup = 40;
+        /* BINDLESS40: PAS de 40 en dur. Le build precedent demandait
+         * maxBindingsPerBindGroup = 40 alors que le layout (66 entrees, dernier
+         * binding 111, comme le layout legacy) en exige davantage: le device
+         * refusait le layout legacy a binding 40 et le monde n etait jamais
+         * atteint. On demande la valeur de l adaptateur, ou on la garde par
+         * defaut (1000) si elle est inconnue. */
+        if (bl_bindings_cap < limits.maxBindingsPerBindGroup) limits.maxBindingsPerBindGroup = bl_bindings_cap;
         limits.maxStorageBuffersPerShaderStage = 2;
         /* Binding 0 et 1 = tout le ring: on demande exactement la taille du
          * ring, et bl_ok a deja verifie que l adaptateur la fournit. */
@@ -3883,8 +3993,17 @@ bool init(uint32_t width, uint32_t height) {
     g.pipe_layout = wgpuDeviceCreatePipelineLayout(g.device, &pl);
 
     /* BINDLESS3: a SECOND layout, only committed when its boot smoke test
-     * passes. The legacy layout above stays the reference and the fallback. */
-    if (bl_ok) {
+     * passes. The legacy layout above stays the reference and the fallback.
+     * BINDLESS40: la creation est conditionnee aux limites REELLES de la cible
+     * (bindings par groupe ET elements de tableaux par etape). Si elles ne
+     * laissent pas passer un layout de 32 entrees par tableau, bindless reste
+     * inactif: une erreur de validation en console est interdite. */
+    if (bl_ok && (!bl_array_room || !bl_bindings_room)) {
+        LOG_INFO("wgpu", "bindless: unavailable (limites cible: bindings %u <= %u ou tableaux %u/%u < %u/%u) -- per-draw bind groups stay active",
+                 bl_adapter_bindings, uint32_t(kBindlessMaxBinding),
+                 bl_adapter_arr, bl_adapter_smp, kBindlessNeedArrayElements, kBindlessNeedArraySamplers);
+    }
+    if (bl_ok && bl_array_room && bl_bindings_room) {
         std::vector<WGPUBindGroupLayoutEntry> e2;
         std::vector<WGPUBindGroupLayoutEntryExtras> x2;
         e2.reserve(2 + 2 * 2 * kBindlessUnitsPerStage);
@@ -3895,12 +4014,12 @@ bool init(uint32_t width, uint32_t height) {
             e.visibility = vis;
             /* Both spellings of the array size: 29.0.1.1 reads the chained
              * extras, bindingArraySize documents the same thing in WebGPU. */
-            e.bindingArraySize = kBindlessArraySize;
+            e.bindingArraySize = kBindlessChunk;
             if (sampler) e.sampler.type = WGPUSamplerBindingType_Filtering;
             else { e.texture.sampleType = WGPUTextureSampleType_Float; e.texture.viewDimension = dim; }
             WGPUBindGroupLayoutEntryExtras x = {};
             x.chain.sType = (WGPUSType)WGPUSType_BindGroupLayoutEntryExtras;
-            x.count = kBindlessArraySize;
+            x.count = kBindlessChunk;
             x2.push_back(x);
             e.nextInChain = &x2.back().chain;
             e2.push_back(e);
@@ -3944,8 +4063,9 @@ bool init(uint32_t width, uint32_t height) {
             g_bl.layout = bl_layout;
             g_bl.pipe_layout = bl_pipe;
             g_bl.active = true;
-            LOG_INFO("wgpu", "bindless3: active (layout %zu entries, arrays %u, one bind group per pass)",
-                     e2.size(), kBindlessArraySize);
+            LOG_INFO("wgpu", "bindless3: active (layout %zu entries, max binding %u, %u tableaux de %u entrees, %u fenetres de %u paires)",
+                     e2.size(), kBindlessMaxBinding, 2 * 2 * kBindlessUnitsPerStage, kBindlessChunk,
+                     kBindlessWindows, kBindlessWinSlots);
         } else if (bl_layout) {
             wgpuBindGroupLayoutRelease(bl_layout);
         }
@@ -4160,6 +4280,21 @@ bool bind_for(const DrawInputs& in) {
                              (unsigned long long)dfr, (unsigned long long)fr_now);
                     p_wbuf = cw; p_wtex = ct; p_bg = cb; p_tex = cx; p_view = cv; p_buf = cf;
                     p_samp = cs; p_sub = cu; p_poll = cp; p_enc = ce; p_pass = ca; p_frame = fr_now;
+                    /* BINDLESS40: groupes construits, SetBindGroup par image,
+                     * draws servis par une fenetre / par un repli. */
+                    if (bindless_active()) {
+                        static uint64_t p_setbg = 0;
+                        const uint64_t setbg_now = g_bl.setbg_calls;
+                        LOG_INFO("wgpu", "bindless: groups=%llu setbg=%llu per_frame=%llu window_draws=%llu fallback_draws=%llu windows_live=%zu table_gen=%llu",
+                                 (unsigned long long)g_bl.groups_created.load(std::memory_order_relaxed),
+                                 (unsigned long long)(setbg_now - p_setbg),
+                                 (unsigned long long)((setbg_now - p_setbg) / dfr),
+                                 (unsigned long long)g_bl.window_draws,
+                                 (unsigned long long)g_bl.fallback_draws,
+                                 g_bl.windows.size(),
+                                 (unsigned long long)g_bl.table_gen);
+                        p_setbg = setbg_now;
+                    }
                 }
                 LOG_INFO("wgpu", "live objects: bindgroups %llu buffers %llu samplers %llu encoders %llu frame_bg %zu frame_buf %zu ring_retired %zu views_map %zu texcache_bytes %llu",
                          (unsigned long long)n_obj_bindgroup.load(std::memory_order_relaxed),
@@ -4367,6 +4502,11 @@ bool bind_for(const DrawInputs& in) {
          * the two paths cannot disagree on which view/sampler a unit reads. */
         struct UnitBind { WGPUTextureView view = nullptr; WGPUSampler sampler = nullptr; };
         UnitBind ub_v[4] = {}, ub_f[16] = {};
+        /* BINDLESS40: quelles unites le shader echantillonne REELLEMENT pour ce
+         * draw. Seules celles-la contraignent la fenetre du groupe: une unite
+         * non liee ou non lue recoit l index 0, qui est le dummy dans toute
+         * fenetre. */
+        bool sampled_u[16] = {};
         auto add_pair = [&](uint32_t binding, uint32_t unit) {
             /* The dummy has to match the dimension the layout declares for this
              * binding: unit 7 is 1D, the rest 2D. A mismatched view makes the
@@ -4488,6 +4628,7 @@ bool bind_for(const DrawInputs& in) {
              * only for a slot nothing samples. One dummy for every unit was the
              * defect: it threw away filtering, mip mode, wrap and LOD clamp. */
             const bool sampled = (in.texture_mask & (1u << unit)) && in.texture[unit].pixels;
+            if (unit < 16) sampled_u[unit] = sampled;
             /* PS3BASE_WGPU_DUMMY_SAMPLER=1 restores the old one-sampler-for-every-
              * unit behaviour WITHOUT touching the mip chain, so the two halves of
              * this fix can be attributed separately instead of as one number. */
@@ -4545,13 +4686,33 @@ bool bind_for(const DrawInputs& in) {
              * l enregistrement: l unique QueueWriteBuffer precede le submit. */
             if (bl_record) {
                 uint32_t w[kBindlessRecWords * 4] = {0};
+                uint32_t sv[4] = {}, sf[16] = {};
                 for (;;) {
                     const uint64_t gen0 = g_bl.epoch;
                     for (uint32_t b = 0; b < 4; b++) { w[b] = aoff[b]; w[4 + b] = asize[b]; }
-                    for (uint32_t v = 0; v < 4; v++) w[8 + v] = bindless_slot(0, v, ub_v[v].view, ub_v[v].sampler);
-                    for (uint32_t tu = 0; tu < 16; tu++) w[24 + tu] = bindless_slot(1, tu, ub_f[tu].view, ub_f[tu].sampler);
+                    for (uint32_t v = 0; v < 4; v++) sv[v] = bindless_slot(0, v, ub_v[v].view, ub_v[v].sampler);
+                    for (uint32_t tu = 0; tu < 16; tu++) sf[tu] = bindless_slot(1, tu, ub_f[tu].view, ub_f[tu].sampler);
                     if (g_bl.epoch == gen0) break;
                 }
+                /* BINDLESS40: la fenetre que ce draw peut utiliser. Toutes ses
+                 * paires REELLES doivent tomber dans la meme fenetre de
+                 * kBindlessWinSlots, sinon un groupe par draw (repli, aucun
+                 * draw saute). L index ecrit dans le record est LOCAL a la
+                 * fenetre +1 (0 = dummy). */
+                uint32_t wv = sv[0] / kBindlessWinSlots, wf = 0;
+                bool have_f = false, one_window = true;
+                for (uint32_t v = 1; v < 4; v++)
+                    if (sv[v] / kBindlessWinSlots != wv) { one_window = false; break; }
+                for (uint32_t tu = 0; tu < 16 && one_window; tu++) {
+                    if (!sampled_u[tu]) continue;
+                    const uint32_t wnd = sf[tu] / kBindlessWinSlots;
+                    if (!have_f) { wf = wnd; have_f = true; }
+                    else if (wnd != wf) one_window = false;
+                }
+                for (uint32_t v = 0; v < 4; v++)
+                    w[8 + v] = one_window ? (1u + sv[v] % kBindlessWinSlots) : 0u;
+                for (uint32_t tu = 0; tu < 16; tu++)
+                    w[24 + tu] = (one_window && sampled_u[tu]) ? (1u + sf[tu] % kBindlessWinSlots) : 0u;
                 const uint64_t end = bl_rec_off + kBindlessRecBytes;
                 if (g_ssbo_read_hi && bl_rec_off < g_ssbo_read_hi) g_ssbo_rewrite_after_record++;
                 if (end > g_ssbo_read_hi) g_ssbo_read_hi = end;
@@ -4560,10 +4721,6 @@ bool bind_for(const DrawInputs& in) {
                      * binding 0 (offset 0) et les constantes aux offsets absolus. */
                     g_bl.cur_id = uint32_t(bl_rec_off / kBindlessRecAlign);
                     g_bl.records_staged++;
-                    if (!bindless_group_matches() && g_bl.group_retry_gen != g_bl.table_gen) {
-                        bindless_make_group();
-                        if (!g_bl.group) g_bl.group_retry_gen = g_bl.table_gen;
-                    }
                     BindlessPair bv[4], bf[16];
                     for (uint32_t v = 0; v < 4; v++) bv[v] = BindlessPair{ub_v[v].view, ub_v[v].sampler};
                     for (uint32_t tu = 0; tu < 16; tu++) bf[tu] = BindlessPair{ub_f[tu].view, ub_f[tu].sampler};
@@ -4571,19 +4728,23 @@ bool bind_for(const DrawInputs& in) {
                         const char* e = std::getenv("PS3BASE_BINDLESS_PERDRAW");
                         return e && e[0] == '1' && e[1] == 0;
                     }();
-                    if (!force_pd && g_bl.group && bindless_group_matches()) {
-                        if (g_bl.bound != g_bl.group) {
-                            wgpuRenderPassEncoderSetBindGroup(g.pass, 0, g_bl.group, 0, nullptr);
-                            g_bl.bound = g_bl.group;
+                    WGPUBindGroup wgroup = (one_window && !force_pd) ? bindless_window_group(wv, wf) : nullptr;
+                    if (wgroup) {
+                        g_bl.window_draws++;
+                        if (g_bl.bound != wgroup) {
+                            wgpuRenderPassEncoderSetBindGroup(g.pass, 0, wgroup, 0, nullptr);
+                            g_bl.bound = wgroup;
+                            g_bl.setbg_calls++;
                         }
                         g_cur_first_instance = g_bl.cur_id;
                         g_cur_bindless = true;
                         return true;
                     }
-                    /* Groupe partage refuse (ou repli force hors console): un
-                     * groupe par draw, MEME layout, et le draw est enregistre.
-                     * Jamais de saut pour ce motif, jamais de layout legacy sous
-                     * des pipelines bindless. */
+                    /* Fenetre indisponible (paires reparties sur deux fenetres,
+                     * groupe refuse, ou repli force hors console): un groupe par
+                     * draw, MEME layout, et le draw est enregistre. Jamais de
+                     * saut pour ce motif, jamais de layout legacy sous des
+                     * pipelines bindless. */
                     if (bindless_per_draw(bl_rec_off, w, bv, bf)) {
                         if (g_bl.fallback_draws++ < 4) LOG_WARN("wgpu", "bindless: per-draw group for this draw");
                         return true;
