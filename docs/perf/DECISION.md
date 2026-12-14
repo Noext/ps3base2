@@ -1,38 +1,23 @@
-# DECISION — le plafond est mesuré, 14/12
+# DECISION — les deux étages se neutralisent (14/12)
 
-## Où on en est
+**La découverte.** Aucun thread ne sature. `stackppu` retire 1,9 ms de CPU au FIFO
+(ringfast) et 2,7 ms au PPU (memmove HLE) : la trame passe de 38,1 à 38,7 ms. FIFO
+occupé 84,1 → 77,7 % (32,0 → 30,0 ms), `draw` 26,2 → 24,5 ms, famine 6,1 → 8,6 ms,
+sémaphore 0,0 % : le gain réapparaît en attente. **Tout levier monolatéral est
+absorbé** — instruction (`-O3`, GPR), `memmove`, `ringfast`, `drawfast`, `ffifast`,
+audio. Meilleur fidèle : `stackop`, 36,6 ms en bande (2 runs, non prouvé).
 
-Meilleur fidèle : **36,6 ms** (`stackop` = `-O3` + GPR), bande `draws/image`
-950–1 150 par image, outil `a9c133c5`. Trois sessions, un run par bras, aucune
-réplique : base A 40,1, base B 42,2 sur le même build (2,1 ms), réplique 38,3,
-`ffifast` 38,4, `audiooff` 39,7 (non fidèle), `drawfast` 40,7. Rien n'est prouvé.
+**Le cadre.** Un draw coûte 18,8–20 µs (FFI 12 + préparation 7). Bindless/multi-draw
+supprime 9,6–13,2 ms côté FIFO mais plafonne à ≈4 ms sur la trame tant que le PPU
+n'est pas allégé. Pour 33,4 ms il faut donc alléger **les deux étages** : moins de
+draws par image, chacun coûtant du PPU et du FIFO. C'est un changement visuel.
 
-## Démontré, épuisé
+| option | ce qui change à l'écran | coût de développement | probabilité honnête |
+|---|---|---|---|
+| (i) bindless seul | rien, image identique | lourd : backend wgpu, 3 étapes, sha256 | ≈10 % : −4 ms, plancher ≈34 ms, insuffisant |
+| (ii) bindless **+** −20–25 % de draws | popping : débris, petits props, particules, géométrie fine lointaine | très lourd : bindless + LOD/cull + réglage du popping | ≈50 % : −4 ms et −3,6 à −5,7 ms, 33,4 atteint |
+| (iii) réviser la cible | rien | nul | 100 % de clore, mais renonce à la queue (< 5 ≥ 50/min) |
 
-`-O3` 37,7 (−2,4), GPR 37,9 (−2,2), les deux 36,6 (−3,5, additif à ±1,1) :
-3,5 ms pris sur ~4,6. `memmove` 42,0, **19,8 µs/draw contre 20,0 en base :
-aucun gain**. `drawfast` 0 sur la médiane. Le coût par draw est le **FFI**
-(4,14 appels × 2,9 µs), les copies 3,8 µs. Il faut −3,2 ms pour p50 33,4 et
-−5,8 à −11,4 de plus pour le critère ; 79,5 % de la queue est la classe
-50–60 ms, le corps, pas des stalls.
-
-## Trois options
-
-| option | gain | reste à faire | coût / chance |
-|---|---:|---|---|
-| continuer le code compilé | ≤ 1,1 ms → 35,5 | −2,1 sur p50 33,4 ; −4,7 sur le critère | ~5 %, ne passe pas la cible p50 |
-| réduire les draws | −2,5 / −5,0 / −7,4 à 10/20/30 % | 22 % → 31,1 (0,3 du critère) ; 25–30 % pour passer | popping : débris, petits props, particules, géométrie fine lointaine |
-| réviser la cible | 0 | p50 ≤ 39 atteint (36,6), ≥ 50/min ≤ 20 | renonce au critère, garde le rendu |
-
-## Recommandation
-
-Trancher l'esthétique, pas le code : **retirer ~25 % des draws et le mesurer**
-si le popping est acceptable, sinon **réviser la cible**. « Aucun levier fidèle
-mesuré ne rapproche du critère ; les 6 derniers ms ne sont pas dans le code
-compilé, ils sont dans le nombre de commandes envoyées au GPU. »
-
-## Protocole minimal
-
-3 runs/bras (commit vide ⇒ build-id neuf), bande **par image**, rétention
-≥ 20 %, **coût par draw** en second, `boot_menu` 240 s pour le contenu fixe,
-IC 95 % par `xbox-abab.py`, critère sur le run complet.
+**Question à trancher :** accepte-t-on de retirer ~20–25 % des draws les plus petits
+(popping sur débris, petits props, particules, géométrie fine lointaine) pour
+atteindre 30 fps verrouillés, ou garde-t-on l'image intacte et révise-t-on la cible ?
