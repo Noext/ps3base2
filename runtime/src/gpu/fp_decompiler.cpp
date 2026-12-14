@@ -161,6 +161,11 @@ public:
     /* Turn on the separate texture + sampler emission. Called once, before
      * run(), by the WebGPU entry point. */
     void set_wgpu_target(bool on) { wgpu_target_ = on; }
+    /* BINDLESS3: one bind group per pass. The four uniform blocks become one
+     * record SSBO (indexed by the draw id carried in a flat varying) plus one
+     * constants arena; each used texture unit becomes a binding array. Same
+     * bytes at the same offsets, same arithmetic. */
+    void set_bindless(bool on) { bindless_ = on; }
 
     uint32_t texture_mask() const { return used_tex_; }
 
@@ -171,6 +176,7 @@ private:
      * then emitted as separate texture + sampler bindings. Off for Vulkan,
      * which keeps the combined form it has always used. */
     bool wgpu_target_ = false;
+    bool bindless_ = false;
     const Layout& l_;
     uint32_t current_literal_ = 0;
     uint32_t used_tex_ = 0;
@@ -226,7 +232,25 @@ private:
      * target it is the combined sampler; on the WebGPU target it is the
      * texture/sampler pair combined at the call, which is what keeps the
      * resulting SPIR-V free of OpTypeSampledImage variables. */
+    std::string tex_index(uint32_t unit) const {
+        /* Fragment slot table is the second half of the record: rec[base+5..8] =
+         * t[1][0..15]. The sampler uses the same slot because a table entry is a
+         * (view, sampler) pair. */
+        return "rec[g_rb + 6u + " + std::to_string(unit >> 2) + "u][" + std::to_string(unit & 3) + "u]";
+    }
+
+    std::string indexable_tex(uint32_t unit) const {
+        return "tex" + std::to_string(unit) + "[" + tex_index(unit) + "]";
+    }
+
     std::string sampler(uint32_t unit) const {
+        if (bindless_) {
+            const std::string i = tex_index(unit);
+            /* The backend layout declares unit 7 as 1D and every other unit as 2D
+             * (same rule as the legacy layout), so the constructor must match that
+             * declared dimension, not the RSX one. */
+            return std::string(unit == 7 ? "sampler1D" : "sampler2D") + "(tex" + std::to_string(unit) + "[" + i + "], tex" + std::to_string(unit) + "_samp[" + i + "])";
+        }
         if (!wgpu_target_) return "tex" + std::to_string(unit);
         static const char* fns[4] = {"sampler1D", "sampler2D", "samplerCube", "sampler3D"};
         return std::string(fns[dim(unit)]) + "(tex" + std::to_string(unit) + ", tex" + std::to_string(unit) + "_samp)";
@@ -255,7 +279,7 @@ private:
         } else if (type == 1) {
             v = input((sl.w[0] >> 13) & 0xF);
         } else if (type == 2) {
-            v = "fc[" + std::to_string(current_literal_) + "]";
+            v = bindless_ ? ("fcget(" + std::to_string(current_literal_) + ")") : ("fc[" + std::to_string(current_literal_) + "]");
         } else {
             v = "vec4(0.0)";
         }
@@ -272,7 +296,7 @@ private:
 
     std::string tex_coord(const std::string& a, uint32_t unit) {
         bool un = (key_.unnormalized >> unit) & 1;
-        std::string size = "textureSize(tex" + std::to_string(unit) + ", 0)";
+        std::string size = bindless_ ? ("textureSize(" + indexable_tex(unit) + ", 0)") : ("textureSize(tex" + std::to_string(unit) + ", 0)");
         std::string ts = "texscale[" + std::to_string(unit >> 2) + "][" + std::to_string(unit & 3) + "]";
         switch (dim(unit)) {
         case 0: return un ? "(" + a + ".x / (float(" + size + ") / " + ts + "))" : a + ".x";
@@ -482,8 +506,20 @@ private:
         for (uint32_t i = 0; i < 8; i++) s << "layout(location = " << (4 + i) << ") in vec4 in_tex" << i << ";\n";
         s << "layout(location = 12) in vec4 in_tex8;\nlayout(location = 13) in vec4 in_tex9;\nlayout(location = 14) in vec4 in_bfc0;\nlayout(location = 15) in vec4 in_bfc1;\n";
         uint32_t lits = static_cast<uint32_t>(l_.literal_slots.size());
-        s << "layout(std140, set = 0, binding = 2) uniform FragmentConstants { vec4 fc[" << (lits ? lits : 1) << "]; };\n";
-        s << "layout(std140, set = 0, binding = 3) uniform FragmentState { vec4 window; vec4 fog; uvec4 fflags; vec4 texscale[4]; };\n";
+        if (bindless_) {
+            s << "layout(std430, set = 0, binding = 0) readonly buffer DrawRecs { uvec4 rec[]; };\n";
+            s << "layout(std430, set = 0, binding = 1) readonly buffer DrawConsts { vec4 cc[]; };\n";
+            /* Draw id from the vertex stage, flat: all fragments of one draw see
+             * the same record. location 0 is the only one the Vulkan contract
+             * leaves free (the program uses 1..15). */
+            s << "layout(location = 0) flat in uint v_draw_id;\n";
+            s << "uint g_rb;\n";
+            s << "vec4 fcget(int i) { return cc[(rec[g_rb].z >> 4u) + uint(i)]; }\n";
+            s << "vec4 window; vec4 fog; uvec4 fflags; vec4 texscale[4];\n";
+        } else {
+            s << "layout(std140, set = 0, binding = 2) uniform FragmentConstants { vec4 fc[" << (lits ? lits : 1) << "]; };\n";
+            s << "layout(std140, set = 0, binding = 3) uniform FragmentState { vec4 window; vec4 fog; uvec4 fflags; vec4 texscale[4]; };\n";
+        }
         for (uint32_t u = 0; u < 16; u++) {
             if (!(used_tex_ & (1u << u))) continue;
             static const char* types[4] = {"sampler1D", "sampler2D", "samplerCube", "sampler3D"};
@@ -494,7 +530,10 @@ private:
              * layout wgpu_backend.cpp creates. The Vulkan target is untouched. */
             static const char* tex_types[4] = {"texture1D", "texture2D", "textureCube", "texture3D"};
             bool shadow = ((key_.shadow >> u) & 1) && dim(u) == 1;
-            if (wgsl_target()) {
+            if (bindless_) {
+                s << "layout(set = 0, binding = " << (32 + u) << ") uniform " << (u == 7 ? "texture1D" : "texture2D") << " tex" << u << "[512];\n";
+                s << "layout(set = 0, binding = " << (96 + u) << ") uniform sampler tex" << u << "_samp[512];\n";
+            } else if (wgsl_target()) {
                 /* WGSL has no combined sampler: two bindings, combined at the
                  * sample. The texture keeps the sampler binding number, the
                  * sampler goes 64 above it, which is the layout wgpu_backend
@@ -554,6 +593,12 @@ private:
         s << "vec4 srgb2lin(vec4 c) { vec3 x = c.rgb; vec3 r = mix(pow((x + 0.055) / 1.055, vec3(2.4)), x / 12.92, lessThanEqual(x, vec3(0.04045))); return vec4(r, c.a); }\n";
         s << "void program() {\n" << body << "}\n";
         s << "void main() {\n";
+        if (bindless_) {
+            s << "    g_rb = v_draw_id * 16u;\n";
+            s << "    uint _b3 = rec[g_rb].w >> 4u;\n";
+            s << "    window = cc[_b3]; fog = cc[_b3 + 1u]; fflags = floatBitsToUint(cc[_b3 + 2u]);\n";
+            s << "    texscale[0] = cc[_b3 + 3u]; texscale[1] = cc[_b3 + 4u]; texscale[2] = cc[_b3 + 5u]; texscale[3] = cc[_b3 + 6u];\n";
+        }
         s << "    CC[0] = vec4(0.0); CC[1] = vec4(0.0);\n";
         s << "    program();\n";
         s << "    vec4 c0 = " << outs[0] << ";\n";
@@ -576,7 +621,7 @@ private:
          * picture instead of reading registers. */
         s << "    if ((fflags.w & 4u) != 0u) out_color0 = vec4(in_col0.rgb, 1.0);\n";
         s << "    if ((fflags.w & 8u) != 0u) out_color0 = vec4(in_tex0.xy, 0.0, 1.0);\n";
-        s << "    if ((fflags.w & 16u) != 0u) out_color0 = vec4(fc[0].rgb, 1.0);\n";
+        s << "    if ((fflags.w & 16u) != 0u) out_color0 = vec4(" << (bindless_ ? "fcget(0)" : "fc[0]") << ".rgb, 1.0);\n";
         /* PS3BASE_FS_DEBUG: replace the final colour with one chosen input, to
          * tell a correct input apart from a wrong one by looking at the screen.
          * Read once; the caller filters by shader hash. */
@@ -624,12 +669,13 @@ FragmentProgramInfo analyse_fragment_program(const FpWordReader& read) {
     return info;
 }
 
-static FragmentProgramInfo decompile_impl(const FpWordReader& read, const FragmentProgramKey& key, bool wgpu_target) {
+static FragmentProgramInfo decompile_impl(const FpWordReader& read, const FragmentProgramKey& key, bool wgpu_target, bool bindless = false) {
     Layout l = layout(read);
     FragmentProgramInfo info;
     if (!l.valid) return info;
     Decompiler d(read, key, l);
     d.set_wgpu_target(wgpu_target);
+    d.set_bindless(bindless);
     info.glsl = d.run();
     info.literal_slots = l.literal_slots;
     info.texture_mask = d.texture_mask();
@@ -646,6 +692,13 @@ FragmentProgramInfo decompile_fragment_program(const FpWordReader& read, const F
 
 FragmentProgramInfo decompile_fragment_program_wgpu(const FpWordReader& read, const FragmentProgramKey& key) {
     return decompile_impl(read, key, true);
+}
+
+/* BINDLESS3 form: the same program against the one-bind-group-per-pass layout
+ * (record SSBO + constants arena + per-unit texture arrays, draw id through a
+ * flat varying). Used only when the adapter advertised the array features. */
+FragmentProgramInfo decompile_fragment_program_bindless(const FpWordReader& read, const FragmentProgramKey& key) {
+    return decompile_impl(read, key, true, true);
 }
 
 }  // namespace gpu

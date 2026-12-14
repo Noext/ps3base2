@@ -46,6 +46,13 @@ const char* lane(uint32_t i) {
 class Decompiler {
 public:
     void set_wgpu_target(bool on) { wgpu_target_ = on; }
+    /* BINDLESS3: the WebGPU form with one bind group per pass. The four uniform
+     * blocks become a record SSBO indexed by gl_InstanceIndex (the draw id the
+     * backend passes as firstInstance), the per-unit textures become binding
+     * arrays, and the draw id travels to the fragment stage as a flat varying at
+     * location 0. Same bytes, same arithmetic: only the address of the read and
+     * the index change. */
+    void set_bindless(bool on) { bindless_ = on; }
     Decompiler(const uint32_t* ucode, uint32_t start) : code_(ucode), start_(start) {}
 
     VertexProgramInfo run() {
@@ -69,21 +76,35 @@ public:
         for (uint32_t i = 0; i < 16; i++) {
             if (inputs_ & (1u << i)) src << "layout(location = " << i << ") in vec4 v" << i << ";\n";
         }
-        src << "layout(std140, set = 0, binding = 0) uniform VertexConstants { vec4 c[468]; };\n";
-        src << "layout(std140, set = 0, binding = 1) uniform VertexState { vec4 vp_scale; vec4 vp_offset; vec4 surface; uvec4 flags; };\n";
+        if (bindless_) {
+            /* One record SSBO and one constants SSBO, shared by every draw of a
+             * pass; rec[g_rb].x/.y are the byte offsets of block 0 (VertexConstants)
+             * and block 1 (VertexState) inside the constants arena. Nine uvec4 per
+             * record: uoff[4], vertex texture slots t[0][0..15], fragment slots
+             * t[1][0..15]. The vertex stage only uses t[0][0..3]. */
+            src << "layout(std430, set = 0, binding = 0) readonly buffer DrawRecs { uvec4 rec[]; };\n";
+            src << "layout(std430, set = 0, binding = 1) readonly buffer DrawConsts { vec4 cc[]; };\n";
+        } else {
+            src << "layout(std140, set = 0, binding = 0) uniform VertexConstants { vec4 c[468]; };\n";
+            src << "layout(std140, set = 0, binding = 1) uniform VertexState { vec4 vp_scale; vec4 vp_offset; vec4 surface; uvec4 flags; };\n";
+        }
         for (uint32_t t = 0; t < 4; t++) {
             if (!(textures_ & (1u << t))) continue;
             /* WebGPU takes texture and sampler as SEPARATE bindings: a combined
              * sampler2D becomes one OpTypeSampledImage variable, and naga rejects
              * it with "invalid id". The texture keeps binding 16+t; the sampler
              * goes 64 above, which is the layout wgpu_backend.cpp builds. */
-            if (wgpu_target_) {
+            if (bindless_) {
+                src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << "[512];\n";
+                src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp[512];\n";
+            } else if (wgpu_target_) {
                 src << "layout(set = 0, binding = " << (16 + t) << ") uniform texture2D vtex" << t << ";\n";
                 src << "layout(set = 0, binding = " << (16 + t + 64) << ") uniform sampler vtex" << t << "_samp;\n";
             } else {
                 src << "layout(set = 0, binding = " << (16 + t) << ") uniform sampler2D vtex" << t << ";\n";
             }
         }
+        if (bindless_) src << "layout(location = 0) flat out uint v_draw_id;\n";
         src << "layout(location = 1) out vec4 out_col0;\nlayout(location = 2) out vec4 out_col1;\nlayout(location = 3) out vec4 out_fog;\n";
         for (uint32_t i = 0; i < 8; i++) src << "layout(location = " << (4 + i) << ") out vec4 out_tex" << i << ";\n";
         src << "layout(location = 12) out vec4 out_tex8;\nlayout(location = 13) out vec4 out_tex9;\nlayout(location = 14) out vec4 out_bfc0;\nlayout(location = 15) out vec4 out_bfc1;\n";
@@ -95,7 +116,12 @@ public:
          * this title asks for one, and the Vulkan path is untouched. */
         if (wgsl_target() || wgpu_target_) src << "out gl_PerVertex { invariant vec4 gl_Position; };\n";
         else src << "out gl_PerVertex { invariant vec4 gl_Position; float gl_PointSize; };\n";
-        src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? c[i] : vec4(0.0); }\n";
+        if (bindless_) {
+            src << "uint g_rb;\n";
+            src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? cc[(rec[g_rb].x >> 4u) + uint(i)] : vec4(0.0); }\n";
+        } else {
+            src << "vec4 cread(int i) { return (i >= 0 && i < 468) ? c[i] : vec4(0.0); }\n";
+        }
         src << "bvec4 cctest(vec4 v, int cond) {\n"
                "    bvec4 lt = lessThan(v, vec4(0.0)); bvec4 eq = equal(v, vec4(0.0)); bvec4 gt = greaterThan(v, vec4(0.0));\n"
                "    bvec4 r = bvec4(false);\n"
@@ -104,6 +130,12 @@ public:
                "    if ((cond & 4) != 0) r = bvec4(uvec4(r) | uvec4(gt));\n"
                "    return r;\n}\n";
         src << "void main() {\n";
+        if (bindless_) {
+            src << "    g_rb = uint(gl_InstanceIndex) * 16u;\n";
+            src << "    v_draw_id = uint(gl_InstanceIndex);\n";
+            src << "    uint _b1 = rec[g_rb].y >> 4u;\n";
+            src << "    vec4 vp_scale = cc[_b1]; vec4 vp_offset = cc[_b1 + 1u]; vec4 surface = cc[_b1 + 2u]; uvec4 flags = floatBitsToUint(cc[_b1 + 3u]);\n";
+        }
         src << "    vec4 R[32];\n    for (int i = 0; i < 32; i++) R[i] = vec4(0.0);\n";
         src << "    vec4 o[16];\n    for (int i = 0; i < 16; i++) o[i] = vec4(0.0, 0.0, 0.0, 1.0);\n";
         src << "    ivec4 A[2] = ivec4[2](ivec4(0), ivec4(0));\n    vec4 CC[2] = vec4[2](vec4(0.0), vec4(0.0));\n";
@@ -166,6 +198,7 @@ private:
     /* True when this GLSL is for the WebGPU backend: samplers become
      * separate texture + sampler bindings, which is the form naga accepts. */
     bool wgpu_target_ = false;
+    bool bindless_ = false;
     const uint32_t* code_;
     uint32_t start_;
     std::set<uint32_t> slots_;
@@ -259,7 +292,9 @@ private:
         case 0x19: {
             uint32_t t = (i.d2 >> 8) & 3;
             textures_ |= 1u << t;
-            const std::string s2 = wgpu_target_ ? ("sampler2D(vtex" + std::to_string(t) + ", vtex" + std::to_string(t) + "_samp)")
+            const std::string idx = "rec[g_rb + 2u + " + std::to_string(t >> 2) + "u][" + std::to_string(t & 3) + "u]";
+            const std::string s2 = bindless_ ? ("sampler2D(vtex" + std::to_string(t) + "[" + idx + "], vtex" + std::to_string(t) + "_samp[" + idx + "])")
+                                : wgpu_target_ ? ("sampler2D(vtex" + std::to_string(t) + ", vtex" + std::to_string(t) + "_samp)")
                                                 : ("vtex" + std::to_string(t));
             return "textureLod(" + s2 + ", " + src(i, 0) + ".xy, 0.0)";
         }
@@ -425,6 +460,23 @@ VertexProgramInfo decompile_vertex_program_wgpu(const uint32_t* ucode, uint32_t 
     try {
         Decompiler d(ucode, start_slot);
         d.set_wgpu_target(true);
+        return d.run();
+    } catch (...) {
+        return info;
+    }
+}
+
+/* BINDLESS3 form: one bind group per pass (record SSBO + constants + texture
+ * arrays), draw id = gl_InstanceIndex carried to the fragment stage by a flat
+ * varying at location 0. Only used when the adapter advertised the descriptor
+ * array features at boot. */
+VertexProgramInfo decompile_vertex_program_bindless(const uint32_t* ucode, uint32_t start_slot) {
+    VertexProgramInfo info = decompile_vertex_program(ucode, start_slot);
+    if (!info.valid) return info;
+    try {
+        Decompiler d(ucode, start_slot);
+        d.set_wgpu_target(true);
+        d.set_bindless(true);
         return d.run();
     } catch (...) {
         return info;

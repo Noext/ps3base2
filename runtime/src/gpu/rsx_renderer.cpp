@@ -937,7 +937,8 @@ VpEntry* vertex_program() {
              * flip -> monde retourne quand un programme VP monde est compile en
              * arriere-plan (budget sync depasse), CJ/HUD droits car passes sync
              * ou 2D. Copie directe dans l'entree, comme la voie fragment. */
-            if (wgpu::enabled() && vp.valid) e.wgpu_glsl = decompile_vertex_program_wgpu(canon.data(), st).glsl;
+            if (wgpu::enabled() && vp.valid) e.wgpu_glsl = (wgpu::bindless_active() ? decompile_vertex_program_bindless(canon.data(), st)
+                                                                          : decompile_vertex_program_wgpu(canon.data(), st)).glsl;
             e.inputs = vp.input_mask | 1u;
             if (vp.valid) finish_vp(e, vp.glsl);
             else e.ready.store(true, std::memory_order_release);
@@ -948,7 +949,8 @@ VpEntry* vertex_program() {
     {
         SyncTimer st;
         vp = decompile_vertex_program(g_vp_canon, g_vp_canon_start);
-        if (wgpu::enabled() && vp.valid) g_vp_wgpu_glsl = decompile_vertex_program_wgpu(g_vp_canon, g_vp_canon_start).glsl;
+        if (wgpu::enabled() && vp.valid) g_vp_wgpu_glsl = (wgpu::bindless_active() ? decompile_vertex_program_bindless(g_vp_canon, g_vp_canon_start)
+                                                                           : decompile_vertex_program_wgpu(g_vp_canon, g_vp_canon_start)).glsl;
     }
     e.inputs = vp.input_mask | 1u;
     /* The wgpu form of this program, decompiled in the same call above from the
@@ -1115,7 +1117,8 @@ FpEntry* fragment_program(uint32_t ea) {
             FpWordReader r = [&code](uint32_t i) { return i < code.size() ? code[i] : 0u; };
             FragmentProgramInfo fp = decompile_fragment_program(r, key);
             if (wgpu::enabled() && fp.valid) {
-                FragmentProgramInfo w = decompile_fragment_program_wgpu(r, key);
+                FragmentProgramInfo w = wgpu::bindless_active() ? decompile_fragment_program_bindless(r, key)
+                                                              : decompile_fragment_program_wgpu(r, key);
                 if (w.valid && w.texture_mask == fp.texture_mask && w.literal_slots.size() == fp.literal_slots.size()) e.wgpu_glsl = w.glsl;
             }
             e.literal_slots = fp.literal_slots;
@@ -1136,7 +1139,8 @@ FpEntry* fragment_program(uint32_t ea) {
          * and key, so the only difference is the binding form. */
         FragmentProgramInfo fp_wgpu;
         if (wgpu::enabled()) {
-            fp_wgpu = decompile_fragment_program_wgpu(read, key);
+            fp_wgpu = wgpu::bindless_active() ? decompile_fragment_program_bindless(read, key)
+                                             : decompile_fragment_program_wgpu(read, key);
             /* Compare like with like: the two decompiles must agree on
              * everything except the sampler spelling. A different texture mask
              * or literal list would mean the two programs diverge, and then a

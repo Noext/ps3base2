@@ -42,4 +42,9 @@ FragmentProgramInfo decompile_fragment_program(const FpWordReader& read, const F
  */
 FragmentProgramInfo decompile_fragment_program_wgpu(const FpWordReader& read, const FragmentProgramKey& key);
 
+/* BINDLESS3 form: one bind group per pass, draw id from a flat varying at
+ * location 0, constants read from a record SSBO, textures from per-unit binding
+ * arrays. The arithmetic is unchanged; only the address of every read is. */
+FragmentProgramInfo decompile_fragment_program_bindless(const FpWordReader& read, const FragmentProgramKey& key);
+
 }

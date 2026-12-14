@@ -20,6 +20,11 @@ VertexProgramInfo decompile_vertex_program(const uint32_t* ucode, uint32_t start
  */
 VertexProgramInfo decompile_vertex_program_wgpu(const uint32_t* ucode, uint32_t start_slot);
 
+/* BINDLESS3 form: one bind group per pass (record SSBO + constants arena +
+ * texture binding arrays), draw id = gl_InstanceIndex, flat varying at
+ * location 0. The binding form changes; the arithmetic does not. */
+VertexProgramInfo decompile_vertex_program_bindless(const uint32_t* ucode, uint32_t start_slot);
+
 /* TARGET WGSL: off by default. When on, the emitted GLSL avoids the two
  * constructs WGSL has no equivalent for -- the gl_PerVertex block with
  * gl_PointSize, and combined sampler types -- so glslang output converts.
