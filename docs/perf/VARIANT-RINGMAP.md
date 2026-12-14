@@ -232,3 +232,40 @@ change que le transport (1 write par bloc dans la range du frais au lieu
 d'1 `QueueWriteBuffer` par chunk), jamais le contenu versé ; kill-switch
 `PS3BASE_RING_MAP=0` sans rebuild. Preuve pixel à fournir en session
 (voir ci-dessus).
+
+## ringmap-fix-0638b — le segment possède le ring courant (preuve hors console)
+
+Le levier `28a08209` n'a jamais été mesuré et il était cassé ; branche
+`perf/ringmap-fix0638b` (depuis `28a08209`) : `32b4cd73`. Fiche
+`docs/perf/RINGMAP-FIX.md`, harnais `tools/replay-ringmap/`.
+
+**Rejeu mock WebGPU** (4 trames × 900 draws, aucun GPU, aucun run), `base`
+= `76ae9448`, `arm` = ce commit, `hist` = même binaire avec
+`PS3BASE_RING_MAP=0` :
+
+| flux | arm vs base | hist vs base | 28a08209 vs base |
+|---|---|---|---|
+| `ppm` (image publiée) | SAME ×4 | SAME ×4 | **DIFF** trame 0 |
+| `reads` (octets lus/draw) | SAME ×4 | SAME ×4 | **DIFF** trame 0 |
+| `ubytes` (uniformes lus) | SAME ×4 | SAME ×4 | SAME (corruption silencieuse) |
+| `wbuf`/trame | 1 → **0** | 1 → 1 | 1 → 0 |
+| `write_bytes`/trame | 29 951 968 → **0** | inchangé | 0 |
+
+`errors=0`, `DEVICE LOST=0`, `mapped_in_use=0`, `written_after_release=0`,
+`segments=4 remaps=4`, `writes=mapped=21600`, `fallback=0`,
+`ring_current_mismatch=0`. Le témoin `28a08209` déclenche `errors=1` et
+`mapped_in_use=1` (un buffer encore mappé soumis) : c'est le défaut.
+
+**Artefact cuit par défaut actif** (aucune variable d'environnement) :
+atelier `/w` (`gta`, RelWithDebInfo, ccache, 78 s), build-id
+`gta-32b4cd731ec9-e3b0c4`, md5 `a2bdb4106eff38410757ca6cc4866926`,
+71 972 864 o. Preflight `--profile gta` : **VERDICT: OK** (12 DLL,
+`KERNEL32=77`, exports 6/6, `wgpu_native=52`, ABI posix, build-id exact).
+Chaînes : `ringmap:` 3, `PS3BASE_RING_MAP` 1, `ring_current_mismatch` 1,
+`fresh mapped ring` 1, `fresh mapped segment refused` 1, build-id 1.
+Déposé `_candidates/gta/gta-32b4cd731ec9-e3b0c4.dll` + `.json` (smbclient),
+md5 relu **en flux depuis le NAS** = local, `ls` distant 71 972 864 o.
+
+Note : `PS3BASE_WGPU_CHUNK_DRAWS>0` ouvre un segment mappé (64 Mo) par chunk ;
+laisser la valeur par défaut (0) pour ce levier. `ring_ref_no` n'existe pas
+dans cet arbre.
