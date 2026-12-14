@@ -2,6 +2,9 @@
 
 **Statut : expérience hors fidélité. L'image change par construction ; aucun run de ce build ne vaut validation de l'objectif.**
 
+Variante par fraction (indépendante du contenu) : voir `CULL-FRACTION.md`
+(`PS3BASE_CULL_FRACTION=<0..100>`, un seul réglage, tri du plan ~18 µs/image).
+
 Variables (0 = désactivé) : `PS3BASE_CULL_MIN_VERTS=<n>` saute les draws à moins de n sommets ; `PS3BASE_CULL_MAX=<k>` borne les draws soumis par image. Ligne par image : `cull: skipped=… of … (…%) verts=…`.
 
 Gain attendu, base `drawgroups-0152` (512 draws/image : 100 <16, 205 16–63, 207 ≥64) portée à 1 100 draws, ≈24 µs/draw, 26,4 ms :
