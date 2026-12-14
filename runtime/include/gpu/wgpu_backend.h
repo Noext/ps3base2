@@ -55,6 +55,12 @@ void request_frame();
  * draws at all. */
 bool device_ready();
 
+/* BINDLESS3: true when this device runs the one-bind-group-per-pass path, i.e.
+ * the adapter advertised the descriptor-array features AND the boot shader/layout
+ * smoke test passed. Decided once in init() and logged there; the decompilers
+ * must emit the matching binding form for every program afterwards. */
+bool bindless_active();
+
 /* The host's SwapChainPanel (ISwapChainPanelNative*), handed over before init.
  * Kept as void* so this header needs no WinRT or Windows headers. This is the
  * only way the backend learns about a panel: relying on a PS3BASE_UWP define
