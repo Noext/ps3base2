@@ -2823,8 +2823,8 @@ static bool bindless_per_draw(uint64_t rec_off, uint32_t* rec_words,
     ex.reserve(2 + 2 * (4 + 16));
     std::vector<WGPUTextureView> views(20, nullptr);
     std::vector<WGPUSampler> samplers(20, nullptr);
-    auto pair = [&](uint32_t binding, uint32_t i, WGPUTextureView view, WGPUSampler sampler) {
-        views[i] = view ? view : dummy_view(WGPUTextureViewDimension_2D);
+    auto pair = [&](uint32_t binding, uint32_t i, WGPUTextureView view, WGPUSampler sampler, WGPUTextureViewDimension dim) {
+        views[i] = view ? view : dummy_view(dim);
         samplers[i] = sampler ? sampler : dummy_sampler();
         WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
         te.binding = binding;
@@ -2861,8 +2861,10 @@ static bool bindless_per_draw(uint64_t rec_off, uint32_t* rec_words,
     c.offset = 0;
     c.size = g.ring_size;
     be.push_back(c);
-    for (uint32_t v = 0; v < 4; v++) pair(16 + v, v, vtex[v].view, vtex[v].sampler);
-    for (uint32_t u = 0; u < 16; u++) pair(32 + u, 4 + u, ftex[u].view, ftex[u].sampler);
+    for (uint32_t v = 0; v < 4; v++) pair(16 + v, v, vtex[v].view, vtex[v].sampler, WGPUTextureViewDimension_2D);
+    for (uint32_t u = 0; u < 16; u++)
+        pair(32 + u, 4 + u, ftex[u].view, ftex[u].sampler,
+             u == 7 ? WGPUTextureViewDimension_1D : WGPUTextureViewDimension_2D);
     WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     bg.layout = g_bl.layout;
     bg.entryCount = be.size();
@@ -2975,6 +2977,11 @@ std::map<std::tuple<WGPUTexture, int, uint32_t>, WGPUTextureView> g_views;
 void drop_views_of(WGPUTexture t) {
     /* Cached bind groups reference this texture's views, so they must go with it. */
     if (bg_cache_enabled()) clear_bind_cache("a texture was evicted");
+    /* 0.8.291.0 BINDLESS3b: la table de textures du groupe partage nomme des vues
+     * brutes. Une vue liberee ici laisserait un slot mort, et le groupe suivant la
+     * repasserait a CreateBindGroup. On repart d une table neuve; le groupe deja
+     * enregistre reste vivant jusqu a la fin de la trame (frame_bind_groups). */
+    if (bindless_active()) bindless_new_generation("texture view evicted");
     /* The first key element is the texture, so only the range for t can match.
      * The previous whole-map walk made each eviction cost grow with every loaded
      * view, which is exactly the growth with resources it must not have. */
