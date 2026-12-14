@@ -1,5 +1,7 @@
 # CONTENT-NORMALIZED — comparer à contenu égal
 
+> **Corrigé le 14/12 — voir `CANON.md`.** Tableau produit par l'outil **antérieur** à `a9c133c5` (sélection par fenêtres de 8 images) : ses p50 « en bande » (40,8 / 37,0 / 41,7 / 38,5 / 40,5 / 43,1) sont **invalides** comme bande. Les p50 bruts restent valides ; utiliser `CONTENT-NORMALIZED-V2`.
+
 `scripts/xbox-verdict.py` normalise par le contenu (`METHODE-MESURE.md`). À DLL
 identique, `gta_walk` visite 8 lieux en 12 runs : le p50 brut compare des décors.
 

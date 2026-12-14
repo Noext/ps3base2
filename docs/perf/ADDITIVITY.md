@@ -1,5 +1,7 @@
 # ADDITIVITÉ — `-O3` + GPR en locales (14/12, 01 h)
 
+> **Corrigé le 14/12 — voir `CANON.md`.** Ici « base A » = `gta-d2bac1f32b5f` ; `BILAN-0030` appelle « base A » le `76ae` (lift 63,6 Mo, non appareillable). Base A = `d2bac1f3`, base B = `f882bc03`.
+
 `xbox-verdict.py --content-band 950-1150`, commit `a9c133c5`, sélection par image, 180 s de `gta_walk`.
 
 | build (run) | n | draws/img | % gardé | p50 brut | **p50 bande** | ≥50/min | ≥60/min | ms/400 (µs/draw) |

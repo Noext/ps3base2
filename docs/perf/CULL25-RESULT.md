@@ -1,5 +1,7 @@
 # CULL25-RESULT — cull 25 % : **modèle réfuté**
 
+> **Corrigé le 14/12 — voir `CANON.md`.** `37,5 ± 1,2` est la moyenne de **deux populations** (2 `stackop` + 3 `stackppu`), jamais « `stackop` 37,5 » : `stackop` = 36,6 (1 run). Les trois `stackppu` ne valent que comme niveau, pas pour l'attribution (2 leviers, `AUDIT-RUNS`).
+
 **Run.** #342 `run-1797209352173669904-389652`, `gta-2118a1502fdd`. Culling actif : `fraction=25,00 %`, `skipped` p50 = 266/1062 (25,02 %), 8,1 sommets/draw.
 
 **Référence.** Tous les `stackop`/`stackppu` de la nuit, p50 dans **leur** bande, 180 s :

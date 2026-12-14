@@ -18,7 +18,7 @@ Deux règles en découlent, non négociables :
 | Piège | Ampleur |
 |---|---|
 | Contenu | 8 lieux distincts à t=120 s sur 12 runs, à DLL identique ; `draws/image` 848→1 471 (CV intra-build 19,5 % vs 5,4 % inter) |
-| Lift | « répliques » base 63,6 Mo vs 72,0 Mo : `.text` identiques, lift régénéré ⇒ binaire différent |
+| Lift | « répliques » base 63,6 Mo vs 72,0 Mo : `.text` **différents** (`e2cc63e7` vs `90ae4461`), lift régénéré ⇒ binaire différent |
 | Rampe | coût `renderer per frame` monte pendant le run : draw 23→37 ms, FIFO 98 %, `≥60/min` suit |
 | Réglage non cuit | un build « cull 25 % » à `fraction=0` cuit rend un run **identique à la base** ; sans ligne `features`, l'écart nul est imputé à tort au levier |
 

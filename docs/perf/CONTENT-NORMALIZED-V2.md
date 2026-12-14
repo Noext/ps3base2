@@ -1,5 +1,7 @@
 # CONTENT NORMALIZED V2 — sélection par image
 
+> **Corrigé le 14/12 — voir `CANON.md`.** « base A » y désigne `gta-76ae9448` (lift 63,6 Mo) ; la base appareillable des variantes est `gta-d2bac1f3` (39,5 en bande, lift 72,0 Mo).
+
 **Le tableau initial de BILAN-0030 était invalide** : la bande 950–1 150 portait
 sur la moyenne de 8 intervalles — 900/1 300 alternés donnaient 1 100, donc tout
 était retenu alors qu'aucune ne l'était. Corrigé (`scripts/xbox-verdict.py`,

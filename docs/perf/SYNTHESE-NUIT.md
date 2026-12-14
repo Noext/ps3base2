@@ -1,5 +1,7 @@
 # SYNTHESE-NUIT — 13/12, `gta_walk`, 180 s
 
+> **Corrigé le 14/12 — voir `CANON.md`.** `opt3b` vaut **39,2 brut / 37,7 en bande** (`REGISTRE`) ; le 39,1 cité ici est le relevé de `PPUREG2-RESULT`. Les p50 de ce tableau sont des **bruts** : aucun ne se compare à un 36,6/39,7 « en bande ».
+
 | levier | p50 (ms) | ≥50/min | ≥60/min | confiance |
 |---|---:|---:|---:|---|
 | base vanilla `76ae9448` | 41,4 | 78,0 | 29,3 | référence appariée |

@@ -1,5 +1,7 @@
 # STACKPPU-ARM — le levier monolatéral est absorbé (14/12)
 
+> **Corrigé le 14/12 — voir `CANON.md`.** `37,5 ± 3,6` = moyenne des **trois `stackppu` seuls** ; distincte du `37,5 ± 1,2` (n=5, avec 2 `stackop`) de `CULL25-RESULT`. Base A = `d2bac1f3`, base B = `f882bc03`.
+
 `stackppu` = `-O3` + GPR + `memmove` HLE + `ringfast`, trois runs au `.text`
 identique. Base = répliques vanilla A/B (`.text` `90ae4461`) ;
 `gta-76ae94483762` exclu : lift régénéré (`.text` `e2cc63e7`). Bande 950–1150

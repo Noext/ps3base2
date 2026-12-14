@@ -1,5 +1,7 @@
 # INDEX — documents perf à jour vs snapshots datés
 
+> **Les chiffres font foi dans `CANON.md`** (14/12) ; divergences expliquées dans `AUDIT-CHIFFRES.md`.
+
 ## À jour (état courant)
 
 | Document | Description |

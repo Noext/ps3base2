@@ -1,5 +1,7 @@
 # RÉANALYSE ARCHIVES — 38 runs `gta_walk` xbox
 
+> **Corrigé le 14/12 — voir `CANON.md`.** Recalcul à `2721daa6`, **antérieur** à `a9c133c5` : les p50 « bande » (37,0 / 38,9 / 38,3 / 38,5 / 38,6 / 40,1 / 40,8 / 43,1) sont **invalides** comme bande. Valeurs post-fix : `stackop` 36,6, repl1 38,3, `opt3b` 37,7, `ffifast` 38,4, `ppureg2` 37,9, base A 39,5, `76ae` 40,1, base B 42,2.
+
 `xbox-verdict.py --content-band 950-1150` (2721daa6), 180 s, coût par `chunk` : 38 runs
 `done`, 30 builds. p50 brut écarté (contenu 848–1 512 draws/image).
 

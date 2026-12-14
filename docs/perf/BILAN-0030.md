@@ -1,5 +1,7 @@
 # BILAN 00 h 30 — 14/12 : ce qui est comparable
 
+> **Corrigé le 14/12 — voir `CANON.md`.** Ici « base A » = `gta-76ae94483762` (lift 63,6 Mo, `.text` `e2cc63e7`) : ce n'est pas la base appareillable des variantes (lift 72,0 Mo, `.text` `90ae4461`), qui est `gta-d2bac1f32b5f` (39,5 en bande).
+
 **Tableau corrigé, à jour.** 180 s, bande `draws/image` 950–1 150 sélectionnée
 **image par image**, rétention minimale 20 %, même lift : `scripts/xbox-verdict.py`
 à `a9c133c5` (39 cas de test) ; recalcul indépendant dans

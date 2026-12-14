@@ -1,5 +1,7 @@
 # DECISION — les deux étages se neutralisent (14/12)
 
+> **Corrigé le 14/12 — voir `CANON.md`.** `38,1 → 38,7` sont des **moyennes de runs de 400 s** (`LIMITER`), pas des p50 de 180 s : ne pas les mettre dans une phrase avec 36,6 ou 39,1.
+
 **La découverte.** Aucun thread ne sature. `stackppu` retire 1,9 ms de CPU au FIFO
 (ringfast) et 2,7 ms au PPU (memmove HLE) : la trame passe de 38,1 à 38,7 ms. FIFO
 occupé 84,1 → 77,7 % (32,0 → 30,0 ms), `draw` 26,2 → 24,5 ms, famine 6,1 → 8,6 ms,
