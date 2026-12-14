@@ -42,12 +42,16 @@ def counters(d):
     return rows
 
 ref, arm, label = sys.argv[1], sys.argv[2], sys.argv[3]
-streams = ["ppm", "reads", "ubytes", "staging", "stream"]
+# Flux SEMANTIQUES : doivent etre identiques a la base. .staging et .stream
+# portent l'identite des buffers et les offsets, qui different par construction
+# (c'est le transport qui change) : ils sont imprimes a titre informatif.
+REQUIRED = ["ppm", "reads", "ubytes"]
+INFO = ["staging", "stream"]
 bad = 0
 print("--- %s : flux par trame" % label)
 for f in range(4):
     print("frame %d" % f)
-    for s in streams:
+    for s in REQUIRED + INFO:
         a = os.path.join(ref, "frame%d.%s" % (f, s))
         b = os.path.join(arm, "frame%d.%s" % (f, s))
         if not (os.path.exists(a) and os.path.exists(b)):
@@ -56,10 +60,10 @@ for f in range(4):
             continue
         ha, hb = sha(a), sha(b)
         same = ha == hb
-        if not same:
+        if not same and s in REQUIRED:
             bad += 1
         print("  %-8s %s %s%s" % (s, "SAME" if same else "DIFF", hb,
-                                  "" if same else "  (base %s)" % ha))
+                                  "" if same else "  (base %s)%s" % (ha, "" if s in REQUIRED else "  [info]"))))
 
 r = {x["frame"]: x for x in counters(ref)}
 a = {x["frame"]: x for x in counters(arm)}

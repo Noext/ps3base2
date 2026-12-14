@@ -2,20 +2,25 @@
  *
  * No GPU, no driver: every wgpu call is answered by a recorder that
  * materialises (a) the ordered draw list, (b) the bytes each draw actually
- * READS through its index/vertex/uniform bindings, (c) the buffer contents a
- * submit would see, (d) the published image. Two builds are compared on the
- * read footprint (layout-independent), the command stream and the image.
+ * READS through its index/vertex/uniform bindings, (c) the published image.
+ *
+ * TIMING IS THE POINT. A real GPU reads a buffer at EXECUTION time, i.e. when
+ * the command buffer is submitted -- after the staging writes that preceded
+ * the submit. The recorder therefore stores each draw's bindings and resolves
+ * the hashes in wgpuQueueSubmit, not in DrawIndexed. Resolving at record time
+ * made the historic arm read zeros on the first frame (its bytes only land at
+ * the pre-submit flush) while a direct-write arm read them immediately: that
+ * artefact, not a semantic difference, is what an eager recorder reports.
  *
  * The WebGPU rules the ring code must respect are ENFORCED here, because a
- * real device would only enforce them by refusing or by showing a wrong
- * frame:
+ * real device would only enforce them by refusing or by showing a wrong frame:
  *   - a mapped buffer may not be bound or drawn (mapped_in_use);
  *   - a mapped buffer may not receive QueueWriteBuffer;
  *   - a released buffer must not be written again (written_after_release),
  *     which is exactly "the retired ring is never touched again".
  *
- * Adapted from the ffifast replay harness of the same tree; the harness is
- * test-only material and links no shipped symbol (PS3BASE_WGPU_MOCK). */
+ * Adapted from the ffifast replay harness of the same tree; test-only
+ * material, links no shipped symbol (PS3BASE_WGPU_MOCK). */
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
@@ -66,6 +71,24 @@ struct Ib { uint64_t buf = 0, off = 0, size = 0; int fmt = -1; };
 struct Vb { uint64_t buf = 0, off = 0, size = 0; };
 static std::map<uint64_t, Ib> g_ib;                 /* pass id -> index binding */
 static std::map<std::pair<uint64_t, uint32_t>, Vb> g_vb;  /* (pass,slot) -> vertex binding */
+struct BoundBg { uint64_t id = 0; std::vector<uint32_t> dyn; };
+static std::map<std::pair<uint64_t, uint32_t>, BoundBg> g_bgb; /* (pass,group) -> bg */
+
+/* A draw recorded but not executed yet: resolved in wgpuQueueSubmit. */
+struct PendingDraw {
+    uint64_t pid = 0;
+    uint32_t ic = 0, inst = 0, fi = 0, finst = 0;
+    int32_t bv = 0;
+    Ib ib;
+    bool has_ib = false;
+    std::vector<std::pair<uint32_t, Vb>> vb;
+    std::vector<std::pair<uint32_t, BoundBg>> bgs;
+};
+static std::vector<PendingDraw> g_pending;
+
+/* A texture->buffer copy recorded but not executed yet. */
+struct PendingCopy { Buf* buf = nullptr; uint32_t w = 0, h = 0; uint64_t pitch = 0; };
+static std::vector<PendingCopy> g_copies;
 
 static std::string* g_enc_text = nullptr;
 static WGPUInstance g_inst = nullptr;
@@ -107,6 +130,8 @@ static uint64_t fnv(const uint8_t* p, size_t n) {
 void reset_frame() {
     fr = FrameRec{};
     for (Buf* b : g_bufs) b->written.clear();
+    g_pending.clear();
+    g_copies.clear();
 }
 
 std::string staging() {
@@ -119,6 +144,95 @@ std::string staging() {
         out.append(reinterpret_cast<const char*>(b->data.data()), b->data.size());
     }
     return out;
+}
+
+/* Executed at submit: the bytes the GPU would read for one recorded draw. */
+static void resolve_draw(const PendingDraw& d) {
+    char out[512];
+    uint64_t ih = 0;
+    if (!d.has_ib) {
+        err("DrawIndexed without a bound index buffer (pass %llu)", (unsigned long long)d.pid);
+        std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB=none\n", d.ic, d.inst, d.bv, d.finst);
+        fr.reads += out;
+        return;
+    }
+    const Ib& ib = d.ib;
+    Buf* ibb = bufof(ib.buf);
+    const uint64_t esz = (ib.fmt == int(WGPUIndexFormat_Uint16)) ? 2 : 4;
+    const uint64_t abs_off = ib.off + uint64_t(d.fi) * esz;
+    const uint64_t need = abs_off + uint64_t(d.ic) * esz;
+    if (!ibb) err("DrawIndexed: index buffer vanished");
+    else if (need > ibb->data.size()) {
+        err("DrawIndexed reads %llu..%llu past index buffer %zu (fi=%u ic=%u window=%llu)",
+            (unsigned long long)abs_off, (unsigned long long)need, ibb->data.size(), d.fi, d.ic,
+            (unsigned long long)ib.size);
+    } else {
+        ih = fnv(ibb->data.data() + abs_off, size_t(uint64_t(d.ic) * esz));
+    }
+    std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB n=%llu h=%016llx",
+                  d.ic, d.inst, d.bv, d.finst, (unsigned long long)(uint64_t(d.ic) * esz), (unsigned long long)ih);
+    fr.reads += out;
+    for (const auto& kv : d.vb) {
+        const Vb& vb = kv.second;
+        Buf* b = bufof(vb.buf);
+        uint64_t h = 0;
+        if (!b) err("DrawIndexed: vertex buffer slot %u vanished", kv.first);
+        else if (vb.off + vb.size > b->data.size())
+            err("DrawIndexed: vertex slot %u reads past buffer", kv.first);
+        else h = fnv(b->data.data() + vb.off, size_t(vb.size));
+        std::snprintf(out, sizeof out, " VB %u n=%llu h=%016llx", kv.first,
+                      (unsigned long long)vb.size, (unsigned long long)h);
+        fr.reads += out;
+    }
+    fr.reads += "\n";
+
+    /* Uniform-read footprint: entry.offset + dynamicOffset, per binding. */
+    char ub[192];
+    for (const auto& bgkv : d.bgs) {
+        auto it = g_bgs.find(bgkv.second.id);
+        if (it == g_bgs.end()) continue;
+        for (const WGPUBindGroupEntry& e : it->second->e) {
+            if (!e.buffer) continue;
+            Buf* b = reinterpret_cast<Buf*>(e.buffer);
+            const uint64_t dyn = (e.binding < bgkv.second.dyn.size()) ? bgkv.second.dyn[e.binding] : 0;
+            const uint64_t off = e.offset + dyn;
+            if (!b) { err("uniform binding %u has no buffer", e.binding); continue; }
+            if (off + e.size > b->data.size()) {
+                err("uniform binding %u reads %llu..%llu past buffer %zu", e.binding,
+                    (unsigned long long)off, (unsigned long long)(off + e.size), b->data.size());
+                continue;
+            }
+            const uint64_t h = fnv(b->data.data() + off, size_t(e.size));
+            std::snprintf(ub, sizeof ub, "U %u %llu %016llx\n", e.binding,
+                          (unsigned long long)e.size, (unsigned long long)h);
+            fr.uniforms += ub;
+        }
+    }
+}
+
+static void flush_pending() {
+    for (const PendingDraw& d : g_pending) resolve_draw(d);
+    g_pending.clear();
+    /* L'image publiee est une projection deterministe des octets lus par la
+     * trame (le mock n'a pas de rasteriseur). */
+    for (PendingCopy& c : g_copies) {
+        if (!c.buf) continue;
+        uint64_t st = 1469598103934665603ull;
+        for (unsigned char ch : fr.reads) { st ^= ch; st *= 1099511628211ull; }
+        c.buf->data.resize(size_t(c.pitch * c.h), 0);
+        for (uint32_t y = 0; y < c.h; y++) {
+            for (uint32_t x = 0; x < c.w; x++) {
+                st ^= (uint64_t(x) << 32) | y;
+                st *= 1099511628211ull;
+                uint8_t* p = &c.buf->data[size_t(y) * size_t(c.pitch) + size_t(x) * 4];
+                p[0] = uint8_t(st);
+                p[1] = uint8_t(st >> 8);
+                p[2] = uint8_t(st >> 16);
+                p[3] = 255;
+            }
+        }
+    }
+    g_copies.clear();
 }
 
 }  // namespace replay
@@ -191,34 +305,16 @@ void wgpuRenderPassEncoderSetPipeline(WGPURenderPassEncoder p, WGPURenderPipelin
     line("PASS %llu SETPIPE %llu", idof(p), idof(pipe));
 }
 void wgpuRenderPassEncoderSetBindGroup(WGPURenderPassEncoder p, uint32_t group, WGPUBindGroup bg, size_t n, uint32_t const* offs) {
+    const uint64_t pid = idof(p);
     bind_enc(reinterpret_cast<Pass*>(p)->enc);
     fr.setbg++;
     std::string o;
     for (size_t i = 0; i < n; i++) { o += std::to_string(offs[i]); o.push_back(','); }
-    line("PASS %llu SETBG %u %llu n=%zu [%s]", idof(p), group, idof(bg), n, o.c_str());
-    /* Uniform-read footprint: the bytes the GPU actually sees at
-     * entry.offset + dynamicOffset for every buffer binding. This is what
-     * proves two builds hand the shader the same constants even when their
-     * ring layouts differ. */
-    auto it = g_bgs.find(idof(bg));
-    if (it == g_bgs.end()) return;
-    char ub[192];
-    for (const WGPUBindGroupEntry& e : it->second->e) {
-        if (!e.buffer) continue;
-        Buf* b = reinterpret_cast<Buf*>(e.buffer);
-        const uint64_t dyn = (e.binding < n) ? offs[e.binding] : 0;
-        const uint64_t off = e.offset + dyn;
-        if (!b) { err("uniform binding %u has no buffer", e.binding); continue; }
-        if (off + e.size > b->data.size()) {
-            err("uniform binding %u reads %llu..%llu past buffer %zu", e.binding,
-                (unsigned long long)off, (unsigned long long)(off + e.size), b->data.size());
-            continue;
-        }
-        const uint64_t h = fnv(b->data.data() + off, size_t(e.size));
-        std::snprintf(ub, sizeof ub, "U %u %llu %016llx\n", e.binding,
-                      (unsigned long long)e.size, (unsigned long long)h);
-        fr.uniforms += ub;
-    }
+    line("PASS %llu SETBG %u %llu n=%zu [%s]", pid, group, idof(bg), n, o.c_str());
+    BoundBg b;
+    b.id = idof(bg);
+    if (offs && n) b.dyn.assign(offs, offs + n);
+    g_bgb[{pid, group}] = b;
 }
 void wgpuRenderPassEncoderSetVertexBuffer(WGPURenderPassEncoder p, uint32_t slot, WGPUBuffer b, uint64_t off, uint64_t size) {
     uint64_t pid = idof(p);
@@ -256,54 +352,22 @@ void wgpuRenderPassEncoderDraw(WGPURenderPassEncoder p, uint32_t v, uint32_t i, 
     line("PASS %llu DRAW %u %u %u %u", idof(p), v, i, fv, fi);
 }
 void wgpuRenderPassEncoderDrawIndexed(WGPURenderPassEncoder p, uint32_t ic, uint32_t inst, uint32_t fi, int32_t bv, uint32_t finst) {
-    uint64_t pid = idof(p);
+    const uint64_t pid = idof(p);
     bind_enc(reinterpret_cast<Pass*>(p)->enc);
     fr.draws++;
     line("PASS %llu DRAWIDX %u %u %u %d %u", pid, ic, inst, fi, bv, finst);
-
-    /* The layout-independent footprint: absolute byte offset of the indices this
-     * draw reads, and the bytes of every vertex slot it reads. Buffer identity
-     * and binding offsets are deliberately left out: the two builds lay the ring
-     * out differently, and that is exactly what must not matter. */
-    char out[512];
+    /* Record the bindings now, resolve the BYTES at submit: a GPU reads at
+     * execution time, after the staging writes that precede the submit. */
+    PendingDraw d;
+    d.pid = pid;
+    d.ic = ic; d.inst = inst; d.fi = fi; d.finst = finst; d.bv = bv;
     auto it = g_ib.find(pid);
-    if (it == g_ib.end()) {
-        err("DrawIndexed without a bound index buffer (pass %llu)", (unsigned long long)pid);
-        std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB=none\n", ic, inst, bv, finst);
-        fr.reads += out;
-        return;
-    }
-    const Ib& ib = it->second;
-    Buf* ibb = bufof(ib.buf);
-    const uint64_t esz = (ib.fmt == int(WGPUIndexFormat_Uint16)) ? 2 : 4;
-    const uint64_t abs_off = ib.off + uint64_t(fi) * esz;
-    const uint64_t need = abs_off + uint64_t(ic) * esz;
-    uint64_t ih = 0;
-    if (!ibb) err("DrawIndexed: index buffer vanished");
-    else if (need > ibb->data.size()) {
-        err("DrawIndexed reads %llu..%llu past index buffer %zu (fi=%u ic=%u window=%llu)",
-            (unsigned long long)abs_off, (unsigned long long)need, ibb->data.size(), fi, ic,
-            (unsigned long long)ib.size);
-    } else {
-        ih = fnv(ibb->data.data() + abs_off, size_t(uint64_t(ic) * esz));
-    }
-    std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB n=%llu h=%016llx",
-                  ic, inst, bv, finst, (unsigned long long)(uint64_t(ic) * esz), (unsigned long long)ih);
-    fr.reads += out;
-    for (auto& kv : g_vb) {
-        if (kv.first.first != pid) continue;
-        const Vb& vb = kv.second;
-        Buf* b = bufof(vb.buf);
-        uint64_t h = 0;
-        if (!b) err("DrawIndexed: vertex buffer slot %u vanished", kv.first.second);
-        else if (vb.off + vb.size > b->data.size())
-            err("DrawIndexed: vertex slot %u reads past buffer", kv.first.second);
-        else h = fnv(b->data.data() + vb.off, size_t(vb.size));
-        std::snprintf(out, sizeof out, " VB %u n=%llu h=%016llx", kv.first.second,
-                      (unsigned long long)vb.size, (unsigned long long)h);
-        fr.reads += out;
-    }
-    fr.reads += "\n";
+    if (it != g_ib.end()) { d.ib = it->second; d.has_ib = true; }
+    for (const auto& kv : g_vb) if (kv.first.first == pid) d.vb.push_back({kv.first.second, kv.second});
+    for (const auto& kv : g_bgb) if (kv.first.first == pid) d.bgs.push_back({kv.first.second, kv.second});
+    const bool has_ib = d.has_ib;
+    g_pending.push_back(std::move(d));
+    if (!has_ib) err("DrawIndexed without a bound index buffer (pass %llu)", (unsigned long long)pid);
 }
 void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder p) {
     bind_enc(reinterpret_cast<Pass*>(p)->enc);
@@ -321,33 +385,17 @@ WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder enc, WGPUCommandBu
     return reinterpret_cast<WGPUCommandBuffer>(cb);
 }
 void wgpuCommandEncoderRelease(WGPUCommandEncoder) {}
-
-/* Le mock n'a pas de rasteriseur : l'image publiee est une projection
- * deterministe des octets que les draws de la trame ont lus (meme source que
- * .reads). Deux builds qui lisent les memes octets publient la meme image. */
 void wgpuCommandEncoderCopyTextureToBuffer(WGPUCommandEncoder enc, WGPUTexelCopyTextureInfo const*,
                                            WGPUTexelCopyBufferInfo const* dst, WGPUExtent3D const* size) {
     bind_enc(idof(enc));
     line("COPYT2B");
-    Buf* b = dst ? reinterpret_cast<Buf*>(dst->buffer) : nullptr;
-    if (!b || !dst || !size) return;
-    const uint32_t w = size->width ? size->width : 1;
-    const uint32_t h = size->height ? size->height : 1;
-    const uint64_t pitch = dst->layout.bytesPerRow ? dst->layout.bytesPerRow : uint64_t(w) * 4;
-    uint64_t st = 1469598103934665603ull;
-    for (unsigned char c : fr.reads) { st ^= c; st *= 1099511628211ull; }
-    b->data.resize(size_t(pitch * h), 0);
-    for (uint32_t y = 0; y < h; y++) {
-        for (uint32_t x = 0; x < w; x++) {
-            st ^= (uint64_t(x) << 32) | y;
-            st *= 1099511628211ull;
-            uint8_t* p = &b->data[size_t(y) * size_t(pitch) + size_t(x) * 4];
-            p[0] = uint8_t(st);
-            p[1] = uint8_t(st >> 8);
-            p[2] = uint8_t(st >> 16);
-            p[3] = 255;
-        }
-    }
+    PendingCopy c;
+    if (!dst || !size) return;
+    c.buf = reinterpret_cast<Buf*>(dst->buffer);
+    c.w = size->width ? size->width : 1;
+    c.h = size->height ? size->height : 1;
+    c.pitch = dst->layout.bytesPerRow ? dst->layout.bytesPerRow : uint64_t(c.w) * 4;
+    g_copies.push_back(c);
 }
 void wgpuCommandEncoderCopyTextureToTexture(WGPUCommandEncoder enc, WGPUTexelCopyTextureInfo const*, WGPUTexelCopyTextureInfo const*, WGPUExtent3D const*) { bind_enc(idof(enc)); line("COPYT2T"); }
 
@@ -355,6 +403,7 @@ void wgpuQueueSubmit(WGPUQueue, size_t n, WGPUCommandBuffer const* cbs) {
     fr.submits++;
     if (n > fr.max_cbs) fr.max_cbs = n;
     for (size_t i = 0; i < n; i++) fr.cmds += reinterpret_cast<CB*>(cbs[i])->text;
+    flush_pending();
 }
 void wgpuQueueWriteBuffer(WGPUQueue, WGPUBuffer h, uint64_t off, void const* data, size_t size) {
     Buf* b = reinterpret_cast<Buf*>(h);
