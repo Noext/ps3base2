@@ -1,33 +1,29 @@
 # Brief du matin — 14/12
 
-## Ce qu'on croyait / ce qu'on a mesuré
+## Prouvé
 
-Un thread saturait, croyait-on. Mesure TSC : FIFO occupé 84,1→77,7 % (32,0→30,0
-ms/trame), `draw` 26,2→24,5 ms, famine du FIFO 6,1→8,6 ms, sémaphore 0,0 %.
+Neutralisation des étages : toute milliseconde libérée est reprise par l'autre (±2 ms) ; le gain réapparaît en famine. Double lecture FIFO, disponible dans tous les journaux (`rsx: fifo 5s: busy X%`, `flame = idle% × intervalle`) : base 79,6 % / 8,49 ms, `stackop` 84,1 / 6,10, `stackppu` 77,5 / 9,18.
 
-`stackppu` (O3 + GPR + memmove + ringfast) retire 1,9 ms au FIFO et 2,7 ms au PPU :
-la trame reste à 38,7 ms. Trois runs (`.text` identique) : 40,8 / 40,x / 41,1 contre
-41,4 ; rien de démontrable.
+Modèle : un draw coûte 18,8–20 µs ; bande 950–1 150 draws/image.
 
-Un draw coûte 18,8–20 µs. 71 M appels memmove, 0 repli : un nul venait du thread
-mesuré. `chunkpost` hors chemin critique. « Rampe » = contenu : bande 950–1 150
-draws/image, marche entre 83 et 99 s.
+Audit des 20 runs : 0 à jeter pour levier inactif, 12 valides, 5 inexploitables — 331/334/335 activent memmove **et** ringfast ; 321 non prouvé ; 317 avorté. `ringfast` n'a jamais tourné seul.
 
-## Pourquoi tous les leviers de la nuit ont échoué
+Console : aucune variable d'environnement, tout réglage doit être cuit. La ligne `features:` au démarrage (`gta-f5022e29976e`, `gta-4c2f08dee49c`, `gta-26f90a2975aa`, `.text` identiques) déclare ce que le binaire fait réellement.
 
-Toute milliseconde libérée d'un étage est reprise par l'autre : neutralisation à
-±2 ms. `-O3`, GPR, `memmove`, `ringfast`, `drawfast`, `ffifast`, audio : aucun ne
-bouge la trame. Le gain réapparaît en famine (+2,5 ms) : l'attente s'est déplacée.
+## Tombé
 
-## Ce qui reste et la décision à prendre
+`SSBO` : `gta-9ee67092f597` → p50 224,6 ms, 4 fps, 103 µs/draw contre 41,4 ms et 20 µs (5×), alors que le rejeu hors console donnait sha256 identiques et −49 % d'octets. Le mock ne prédit pas la performance — deuxième preuve après le build « cull 25 % » à `fraction=0`.
 
-Bindless/multi-draw retire 9,6–13,2 ms au FIFO mais plafonne à 4 ms ; 20–25 % de
-draws en moins (3,6–5,7 ms) donnent 33,4 ms, à 50 %. Le cull expérimental (16/32/64
-sommets = 19,5 / 32,9 / 59,6 % des draws, 5,2 / 8,7 / 15,7 ms) est prêt, hors
-fidélité.
+audio, hostprio, mirrorlite : monolatéraux, ou preuve hors console insuffisante.
 
-**Décision :** retirer 20–25 % des draws les plus petits (débris, props, particules,
-géométrie lointaine) ou garder l'image et réviser la cible.
+`bindless3` (`gta-5d9996958aab`, SetBindGroup 900 → 1/image) partage l'arène : ne pas lancer avant l'autopsie de `SSBO`.
 
-**À lire :** `REGISTRE`, `LIMITER`, `DECISION`, `MODELE-TRAME` (absent),
-`CONTENT-NORMALIZED-V2`, `METHODE-MESURE`.
+## Attend
+
+`cull 25 %` figé (`gta-2118a1502fdd`, valeur cuite vérifiée, −5,7 ms prédits) → arbitrage visuel. `ringfast` seul (`gta-a0af9756876e`) → preuve du modèle. `ringmap` à corriger (transport FIFO 1,5–2,5 ms, bug de liaison de l'ancien ring).
+
+**Règle :** identité ≠ performance ; un levier ne se propose qu'avec un mécanisme qui ne peut pas alourdir le chemin chaud.
+
+**Décision :** retirer 20–25 % des draws les plus petits pour ~5,7 ms, ou garder l'image et réviser la cible ?
+
+**À lire :** REGISTRE, LIMITER, AUDIT-RUNS, CULL25-CHECK, MODELE-TRAME, FEATURES-LINE, METHODE-MESURE.
