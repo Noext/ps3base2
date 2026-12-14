@@ -440,116 +440,6 @@ static void bindless_new_generation(const char* why) {
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bindless: new table generation %llu (%s)", (unsigned long long)g_bl.table_gen, why);
 }
 
-/* Reserve the frame's record span in the ring, like the uniforms do. */
-static bool bindless_frame_begin() {
-    const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
-    if (g_bl.rec_frame == fr && g_bl.rec_ring && g_bl.rec_base) return true;
-    bindless_flush();
-    g_bl.rec_ring = nullptr;
-    g_bl.rec_base = 0;
-    g_bl.rec_used = g_bl.rec_sent = 0;
-    g_bl.rec_frame = fr;
-    WGPUBuffer rb = nullptr;
-    uint64_t roff = 0;
-    if (!ring_reserve(uint64_t(kBindlessRecCap) * kBindlessRecBytes, 0, rb, roff)) return false;
-    g_bl.rec_ring = rb;
-    g_bl.rec_base = roff;
-    if (g_bl.rec_stage.size() < size_t(kBindlessRecCap) * kBindlessRecBytes)
-        g_bl.rec_stage.assign(size_t(kBindlessRecCap) * kBindlessRecBytes, 0);
-    g_bl.cur_id = 0;
-    return true;
-}
-
-static bool bindless_group_matches() {
-    return g_bl.group && g_bl.group_ring == uintptr_t(g.ring) && g_bl.group_rec_ring == uintptr_t(g_bl.rec_ring) &&
-           g_bl.group_rec_base == g_bl.rec_base && g_bl.group_arena == g_ssbo_base &&
-           g_bl.group_arena_size == ssbo_arena_bytes() && g_bl.group_gen == g_bl.table_gen;
-}
-
-static void bindless_make_group() {
-    if (g_bl.group) { g.frame_bind_groups.push_back(g_bl.group); g_bl.group = nullptr; }
-    std::vector<WGPUBindGroupEntry> be;
-    be.reserve(2 + 2 * 2 * kBindlessUnitsPerStage);
-    WGPUBindGroupEntryExtras ex[2 + 2 * 2 * kBindlessUnitsPerStage] = {};
-    size_t nx = 0;
-    auto chain = [&](WGPUBindGroupEntry& e, WGPUBindGroupEntryExtras& x) {
-        x.chain.sType = (WGPUSType)WGPUSType_BindGroupEntryExtras;
-        x.chain.next = nullptr;
-        e.nextInChain = &x.chain;
-    };
-    {
-        WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
-        e.binding = 0;
-        e.buffer = g_bl.rec_ring;
-        e.offset = g_bl.rec_base;
-        e.size = uint64_t(kBindlessRecCap) * kBindlessRecBytes;
-        be.push_back(e);
-        WGPUBindGroupEntry c = WGPU_BIND_GROUP_ENTRY_INIT;
-        c.binding = 1;
-        c.buffer = g.ring;
-        c.offset = g_ssbo_base;
-        c.size = ssbo_arena_bytes();
-        be.push_back(c);
-    }
-    for (uint32_t stage = 0; stage < 2; stage++) {
-        const uint32_t texbase = stage == 0 ? 16u : 32u;
-        const uint32_t smpbase = stage == 0 ? 80u : 96u;
-        for (uint32_t u = 0; u < kBindlessUnitsPerStage; u++) {
-            BindlessUnitTable& t = g_bl.units[stage][u];
-            if (t.views.empty() || t.samplers.empty()) continue;
-            WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
-            te.binding = texbase + u;
-            te.textureView = t.views[0];
-            WGPUBindGroupEntryExtras tx = {};
-            tx.textureViews = t.views.data();
-            tx.textureViewCount = t.views.size();
-            chain(te, tx);
-            ex[nx] = tx;
-            te.nextInChain = &ex[nx].chain;
-            nx++;
-            be.push_back(te);
-
-            WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
-            se.binding = smpbase + u;
-            se.sampler = t.samplers[0];
-            WGPUBindGroupEntryExtras sx = {};
-            sx.samplers = t.samplers.data();
-            sx.samplerCount = t.samplers.size();
-            chain(se, sx);
-            ex[nx] = sx;
-            se.nextInChain = &ex[nx].chain;
-            nx++;
-            be.push_back(se);
-        }
-    }
-    WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    bg.layout = g_bl.layout;
-    bg.entryCount = be.size();
-    bg.entries = be.data();
-    const int before = g.errors;
-    WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
-    c_bgcrea.fetch_add(1, std::memory_order_relaxed);
-    n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
-    g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
-    g_bl.groups_created.fetch_add(1, std::memory_order_relaxed);
-    if (!group || g.errors != before) {
-        static std::atomic<uint32_t> nb{0};
-        if (nb.fetch_add(1) < 4) LOG_WARN("wgpu", "bindless: bind group refused (%zu entries): %s", be.size(), g.first_error);
-        if (group) wgpuBindGroupRelease(group);
-        return;
-    }
-    if (g_bl.groups_created.load(std::memory_order_relaxed) <= 3)
-        LOG_INFO("wgpu", "bindless: group %zu entries, table gen %llu, records cap %u, arena %llu B",
-                 be.size(), (unsigned long long)g_bl.table_gen, kBindlessRecCap, (unsigned long long)ssbo_arena_bytes());
-    g_bl.group = group;
-    g_bl.group_ring = uintptr_t(g.ring);
-    g_bl.group_rec_ring = uintptr_t(g_bl.rec_ring);
-    g_bl.group_rec_base = g_bl.rec_base;
-    g_bl.group_arena = g_ssbo_base;
-    g_bl.group_arena_size = ssbo_arena_bytes();
-    g_bl.group_gen = g_bl.table_gen;
-}
-
 /* Append (view, sampler) to a unit table, or reopen a generation when full. */
 static uint32_t bindless_slot(uint32_t stage, uint32_t unit, WGPUTextureView view, WGPUSampler sampler) {
     BindlessUnitTable& t = g_bl.units[stage][unit];
@@ -2739,6 +2629,118 @@ void decode_bc(const uint8_t* b, bool bc1, bool bc2, uint8_t* out) {
 }
 
 std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes{0}, g_frame_no{0};
+
+/* Reserve the frame's record span in the ring, like the uniforms do. */
+static bool bindless_frame_begin() {
+    const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
+    if (g_bl.rec_frame == fr && g_bl.rec_ring && g_bl.rec_base) return true;
+    bindless_flush();
+    g_bl.rec_ring = nullptr;
+    g_bl.rec_base = 0;
+    g_bl.rec_used = g_bl.rec_sent = 0;
+    g_bl.rec_frame = fr;
+    WGPUBuffer rb = nullptr;
+    uint64_t roff = 0;
+    if (!ring_reserve(uint64_t(kBindlessRecCap) * kBindlessRecBytes, 0, rb, roff)) return false;
+    g_bl.rec_ring = rb;
+    g_bl.rec_base = roff;
+    if (g_bl.rec_stage.size() < size_t(kBindlessRecCap) * kBindlessRecBytes)
+        g_bl.rec_stage.assign(size_t(kBindlessRecCap) * kBindlessRecBytes, 0);
+    g_bl.cur_id = 0;
+    return true;
+}
+
+static bool bindless_group_matches() {
+    return g_bl.group && g_bl.group_ring == uintptr_t(g.ring) && g_bl.group_rec_ring == uintptr_t(g_bl.rec_ring) &&
+           g_bl.group_rec_base == g_bl.rec_base && g_bl.group_arena == g_ssbo_base &&
+           g_bl.group_arena_size == ssbo_arena_bytes() && g_bl.group_gen == g_bl.table_gen;
+}
+
+static void bindless_make_group() {
+    if (g_bl.group) { g.frame_bind_groups.push_back(g_bl.group); g_bl.group = nullptr; }
+    std::vector<WGPUBindGroupEntry> be;
+    be.reserve(2 + 2 * 2 * kBindlessUnitsPerStage);
+    WGPUBindGroupEntryExtras ex[2 + 2 * 2 * kBindlessUnitsPerStage] = {};
+    size_t nx = 0;
+    auto chain = [&](WGPUBindGroupEntry& e, WGPUBindGroupEntryExtras& x) {
+        x.chain.sType = (WGPUSType)WGPUSType_BindGroupEntryExtras;
+        x.chain.next = nullptr;
+        e.nextInChain = &x.chain;
+    };
+    {
+        WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+        e.binding = 0;
+        e.buffer = g_bl.rec_ring;
+        e.offset = g_bl.rec_base;
+        e.size = uint64_t(kBindlessRecCap) * kBindlessRecBytes;
+        be.push_back(e);
+        WGPUBindGroupEntry c = WGPU_BIND_GROUP_ENTRY_INIT;
+        c.binding = 1;
+        c.buffer = g.ring;
+        c.offset = g_ssbo_base;
+        c.size = ssbo_arena_bytes();
+        be.push_back(c);
+    }
+    for (uint32_t stage = 0; stage < 2; stage++) {
+        const uint32_t texbase = stage == 0 ? 16u : 32u;
+        const uint32_t smpbase = stage == 0 ? 80u : 96u;
+        for (uint32_t u = 0; u < kBindlessUnitsPerStage; u++) {
+            BindlessUnitTable& t = g_bl.units[stage][u];
+            if (t.views.empty() || t.samplers.empty()) continue;
+            WGPUBindGroupEntry te = WGPU_BIND_GROUP_ENTRY_INIT;
+            te.binding = texbase + u;
+            te.textureView = t.views[0];
+            WGPUBindGroupEntryExtras tx = {};
+            tx.textureViews = t.views.data();
+            tx.textureViewCount = t.views.size();
+            chain(te, tx);
+            ex[nx] = tx;
+            te.nextInChain = &ex[nx].chain;
+            nx++;
+            be.push_back(te);
+
+            WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
+            se.binding = smpbase + u;
+            se.sampler = t.samplers[0];
+            WGPUBindGroupEntryExtras sx = {};
+            sx.samplers = t.samplers.data();
+            sx.samplerCount = t.samplers.size();
+            chain(se, sx);
+            ex[nx] = sx;
+            se.nextInChain = &ex[nx].chain;
+            nx++;
+            be.push_back(se);
+        }
+    }
+    WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bg.layout = g_bl.layout;
+    bg.entryCount = be.size();
+    bg.entries = be.data();
+    const int before = g.errors;
+    WGPUBindGroup group = wgpuDeviceCreateBindGroup(g.device, &bg);
+    c_bgcrea.fetch_add(1, std::memory_order_relaxed);
+    n_obj_bindgroup.fetch_add(1, std::memory_order_relaxed);
+    g_bg_created_total.fetch_add(1, std::memory_order_relaxed);
+    g_bl.groups_created.fetch_add(1, std::memory_order_relaxed);
+    if (!group || g.errors != before) {
+        static std::atomic<uint32_t> nb{0};
+        if (nb.fetch_add(1) < 4) LOG_WARN("wgpu", "bindless: bind group refused (%zu entries): %s", be.size(), g.first_error);
+        if (group) wgpuBindGroupRelease(group);
+        return;
+    }
+    if (g_bl.groups_created.load(std::memory_order_relaxed) <= 3)
+        LOG_INFO("wgpu", "bindless: group %zu entries, table gen %llu, records cap %u, arena %llu B",
+                 be.size(), (unsigned long long)g_bl.table_gen, kBindlessRecCap, (unsigned long long)ssbo_arena_bytes());
+    g_bl.group = group;
+    g_bl.group_ring = uintptr_t(g.ring);
+    g_bl.group_rec_ring = uintptr_t(g_bl.rec_ring);
+    g_bl.group_rec_base = g_bl.rec_base;
+    g_bl.group_arena = g_ssbo_base;
+    g_bl.group_arena_size = ssbo_arena_bytes();
+    g_bl.group_gen = g_bl.table_gen;
+}
+
+
 
 /* The last 20 draws, kept so that a GPU that never finishes can be explained. Measured
  * on the console: every host call RETURNS (submit/read_frame exit in tens of ms), the
