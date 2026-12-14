@@ -1,0 +1,338 @@
+/* Deterministic offline replay of the WebGPU mirror, for the ffifast check.
+ * No GPU, no driver: every wgpu call is answered by a recorder that materialises
+ * (a) the ordered draw list, (b) the bytes each draw actually READS through its
+ * index/vertex bindings, (c) the staging bytes. Two builds are compared on the
+ * read footprint (layout-independent) and on the command stream. */
+#include <webgpu/webgpu.h>
+#include <webgpu/wgpu.h>
+
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "mock_webgpu.h"
+
+namespace replay {
+
+FrameRec fr;
+
+static uint64_t g_next = 1;
+struct Hdr { uint64_t id; };
+static Hdr* mkh() { auto* h = static_cast<Hdr*>(std::calloc(1, sizeof(Hdr))); h->id = g_next++; return h; }
+template <class T> static T* mk() { auto* h = static_cast<T*>(std::calloc(1, sizeof(T))); h->id = g_next++; return h; }
+static uint64_t idof(const void* p) { return p ? reinterpret_cast<const Hdr*>(p)->id : 0; }
+
+struct Buf : Hdr {
+    std::vector<uint8_t> data;
+    std::vector<std::pair<size_t, size_t>> written;
+};
+static std::vector<Buf*> g_bufs;
+
+struct CB : Hdr { std::string text; };
+struct Bg : Hdr { std::vector<WGPUBindGroupEntry> e; };
+static std::map<uint64_t, Bg*> g_bgs;
+static Bg* mkb() { auto* b = new Bg(); b->id = g_next++; return b; }
+struct Pass : Hdr { uint64_t enc = 0; };
+
+struct Ib { uint64_t buf = 0, off = 0, size = 0; int fmt = -1; };
+struct Vb { uint64_t buf = 0, off = 0, size = 0; };
+static std::map<uint64_t, Ib> g_ib;                 /* pass id -> index binding */
+static std::map<std::pair<uint64_t, uint32_t>, Vb> g_vb;  /* (pass,slot) -> vertex binding */
+
+static std::string* g_enc_text = nullptr;
+static bool g_in_pass = false;
+static WGPUInstance g_inst = nullptr;
+static WGPUAdapter g_adapter = nullptr;
+static WGPUDevice g_device = nullptr;
+static WGPUQueue g_queue = nullptr;
+
+static void err(const char* what, ...) {
+    char buf[512];
+    va_list ap; va_start(ap, what);
+    std::vsnprintf(buf, sizeof buf, what, ap);
+    va_end(ap);
+    fr.errors++;
+    std::fprintf(stderr, "replay: ERROR %s\n", buf);
+}
+
+static void line(const char* fmt, ...) {
+    if (!g_enc_text) return;
+    char buf[512];
+    va_list ap; va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    g_enc_text->append(buf);
+    g_enc_text->push_back('\n');
+}
+
+static Buf* bufof(uint64_t id) {
+    for (Buf* b : g_bufs) if (b->id == id) return b;
+    return nullptr;
+}
+
+/* FNV-1a over exactly the bytes a binding exposes. */
+static uint64_t fnv(const uint8_t* p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+void reset_frame() {
+    fr = FrameRec{};
+    for (Buf* b : g_bufs) b->written.clear();
+}
+
+std::string staging() {
+    std::string out;
+    char hdr[96];
+    for (Buf* b : g_bufs) {
+        if (b->data.empty()) continue;
+        std::snprintf(hdr, sizeof hdr, "BUF %llu %zu\n", (unsigned long long)b->id, b->data.size());
+        out += hdr;
+        out.append(reinterpret_cast<const char*>(b->data.data()), b->data.size());
+    }
+    return out;
+}
+
+}  // namespace replay
+
+using namespace replay;
+
+extern "C" {
+
+WGPUInstance wgpuCreateInstance(WGPUInstanceDescriptor const*) { return reinterpret_cast<WGPUInstance>(mkh()); }
+
+WGPUFuture wgpuInstanceRequestAdapter(WGPUInstance, WGPURequestAdapterOptions const*, WGPURequestAdapterCallbackInfo ci) {
+    if (!g_adapter) g_adapter = reinterpret_cast<WGPUAdapter>(mkh());
+    ci.callback(WGPURequestAdapterStatus_Success, g_adapter, WGPUStringView{nullptr, 0}, ci.userdata1, ci.userdata2);
+    return WGPUFuture{1};
+}
+void wgpuInstanceProcessEvents(WGPUInstance) {}
+WGPUStatus wgpuAdapterGetInfo(WGPUAdapter, WGPUAdapterInfo* info) { *info = WGPUAdapterInfo{}; return WGPUStatus_Success; }
+void wgpuAdapterInfoFreeMembers(WGPUAdapterInfo) {}
+
+WGPUFuture wgpuAdapterRequestDevice(WGPUAdapter, WGPUDeviceDescriptor const*, WGPURequestDeviceCallbackInfo ci) {
+    if (!g_device) g_device = reinterpret_cast<WGPUDevice>(mkh());
+    ci.callback(WGPURequestDeviceStatus_Success, g_device, WGPUStringView{nullptr, 0}, ci.userdata1, ci.userdata2);
+    return WGPUFuture{2};
+}
+
+WGPUQueue wgpuDeviceGetQueue(WGPUDevice) { if (!g_queue) g_queue = reinterpret_cast<WGPUQueue>(mkh()); return g_queue; }
+WGPUBool wgpuDevicePoll(WGPUDevice, WGPUBool, WGPUSubmissionIndex const*) { return 1; }
+
+WGPUBindGroupLayout wgpuDeviceCreateBindGroupLayout(WGPUDevice, WGPUBindGroupLayoutDescriptor const*) { return reinterpret_cast<WGPUBindGroupLayout>(mkh()); }
+WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(WGPUDevice, WGPUPipelineLayoutDescriptor const*) { return reinterpret_cast<WGPUPipelineLayout>(mkh()); }
+WGPUBindGroup wgpuDeviceCreateBindGroup(WGPUDevice, WGPUBindGroupDescriptor const* d) {
+    Bg* b = mkb();
+    b->e.assign(d->entries, d->entries + d->entryCount);
+    g_bgs[b->id] = b;
+    fr.bgcrea++;
+    return reinterpret_cast<WGPUBindGroup>(b);
+}
+WGPUSampler wgpuDeviceCreateSampler(WGPUDevice, WGPUSamplerDescriptor const*) { return reinterpret_cast<WGPUSampler>(mkh()); }
+WGPUShaderModule wgpuDeviceCreateShaderModule(WGPUDevice, WGPUShaderModuleDescriptor const*) { return reinterpret_cast<WGPUShaderModule>(mkh()); }
+WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice, WGPURenderPipelineDescriptor const*) { return reinterpret_cast<WGPURenderPipeline>(mkh()); }
+WGPUTexture wgpuDeviceCreateTexture(WGPUDevice, WGPUTextureDescriptor const*) { return reinterpret_cast<WGPUTexture>(mkh()); }
+WGPUTextureView wgpuTextureCreateView(WGPUTexture, WGPUTextureViewDescriptor const*) { return reinterpret_cast<WGPUTextureView>(mkh()); }
+
+WGPUBuffer wgpuDeviceCreateBuffer(WGPUDevice, WGPUBufferDescriptor const* d) {
+    Buf* b = mk<Buf>();
+    b->data.assign(size_t(d->size), 0);
+    g_bufs.push_back(b);
+    return reinterpret_cast<WGPUBuffer>(b);
+}
+
+WGPUCommandEncoder wgpuDeviceCreateCommandEncoder(WGPUDevice, WGPUCommandEncoderDescriptor const*) {
+    return reinterpret_cast<WGPUCommandEncoder>(mkh());
+}
+
+static std::map<uint64_t, std::string> g_texts;
+
+static void bind_enc(uint64_t enc) { g_enc_text = &g_texts[enc]; }
+
+WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder enc, WGPURenderPassDescriptor const*) {
+    Pass* p = mk<Pass>();
+    p->enc = idof(enc);
+    g_in_pass = true;
+    fr.pass_begins++;
+    return reinterpret_cast<WGPURenderPassEncoder>(p);
+}
+
+void wgpuRenderPassEncoderSetPipeline(WGPURenderPassEncoder p, WGPURenderPipeline pipe) {
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.setpipe++;
+    line("PASS %llu SETPIPE %llu", idof(p), idof(pipe));
+}
+void wgpuRenderPassEncoderSetBindGroup(WGPURenderPassEncoder p, uint32_t group, WGPUBindGroup bg, size_t n, uint32_t const* offs) {
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.setbg++;
+    std::string o;
+    for (size_t i = 0; i < n; i++) { o += std::to_string(offs[i]); o.push_back(','); }
+    line("PASS %llu SETBG %u %llu n=%zu [%s]", idof(p), group, idof(bg), n, o.c_str());
+    /* Uniform-read footprint: the bytes the GPU actually sees at
+     * entry.offset + dynamicOffset for every buffer binding. This is what
+     * proves two builds hand the shader the same constants even when their
+     * ring layouts differ. */
+    auto it = g_bgs.find(idof(bg));
+    if (it == g_bgs.end()) return;
+    char ub[192];
+    for (const WGPUBindGroupEntry& e : it->second->e) {
+        if (!e.buffer) continue;
+        Buf* b = reinterpret_cast<Buf*>(e.buffer);
+        const uint64_t dyn = (e.binding < n) ? offs[e.binding] : 0;
+        const uint64_t off = e.offset + dyn;
+        if (!b) { err("uniform binding %u has no buffer", e.binding); continue; }
+        if (off + e.size > b->data.size()) {
+            err("uniform binding %u reads %llu..%llu past buffer %zu", e.binding,
+                (unsigned long long)off, (unsigned long long)(off + e.size), b->data.size());
+            continue;
+        }
+        const uint64_t h = fnv(b->data.data() + off, size_t(e.size));
+        std::snprintf(ub, sizeof ub, "U %u %llu %016llx\n", e.binding,
+                      (unsigned long long)e.size, (unsigned long long)h);
+        fr.uniforms += ub;
+    }
+}
+void wgpuRenderPassEncoderSetVertexBuffer(WGPURenderPassEncoder p, uint32_t slot, WGPUBuffer b, uint64_t off, uint64_t size) {
+    uint64_t pid = idof(p);
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.setvb++;
+    Buf* buf = reinterpret_cast<Buf*>(b);
+    if (!buf) err("SetVertexBuffer slot %u null", slot);
+    else if (off + size > buf->data.size())
+        err("SetVertexBuffer slot %u off=%llu size=%llu > buffer %zu", slot,
+            (unsigned long long)off, (unsigned long long)size, buf->data.size());
+    g_vb[{pid, slot}] = Vb{idof(b), off, size};
+    line("PASS %llu SETVB %u %llu %llu %llu", pid, slot, idof(b), (unsigned long long)off, (unsigned long long)size);
+}
+void wgpuRenderPassEncoderSetIndexBuffer(WGPURenderPassEncoder p, WGPUBuffer b, WGPUIndexFormat f, uint64_t off, uint64_t size) {
+    uint64_t pid = idof(p);
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.setib++;
+    Buf* buf = reinterpret_cast<Buf*>(b);
+    if (!buf) err("SetIndexBuffer null");
+    else if (off + size > buf->data.size())
+        err("SetIndexBuffer off=%llu size=%llu > buffer %zu", (unsigned long long)off,
+            (unsigned long long)size, buf->data.size());
+    g_ib[pid] = Ib{idof(b), off, size, int(f)};
+    line("PASS %llu SETIB %llu %d %llu %llu", pid, idof(b), int(f), (unsigned long long)off, (unsigned long long)size);
+}
+void wgpuRenderPassEncoderSetBlendConstant(WGPURenderPassEncoder p, WGPUColor const* c) {
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    line("PASS %llu BLEND %.9g %.9g %.9g %.9g", idof(p), double(c->r), double(c->g), double(c->b), double(c->a));
+}
+void wgpuRenderPassEncoderDraw(WGPURenderPassEncoder p, uint32_t v, uint32_t i, uint32_t fv, uint32_t fi) {
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.draws++;
+    line("PASS %llu DRAW %u %u %u %u", idof(p), v, i, fv, fi);
+}
+void wgpuRenderPassEncoderDrawIndexed(WGPURenderPassEncoder p, uint32_t ic, uint32_t inst, uint32_t fi, int32_t bv, uint32_t finst) {
+    uint64_t pid = idof(p);
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    fr.draws++;
+    line("PASS %llu DRAWIDX %u %u %u %d %u", pid, ic, inst, fi, bv, finst);
+
+    /* The layout-independent footprint: absolute byte offset of the indices this
+     * draw reads, and the bytes of every vertex slot it reads. Buffer identity
+     * and binding offsets are deliberately left out: the two builds lay the ring
+     * out differently, and that is exactly what must not matter. */
+    char out[512];
+    auto it = g_ib.find(pid);
+    if (it == g_ib.end()) {
+        err("DrawIndexed without a bound index buffer (pass %llu)", (unsigned long long)pid);
+        std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB=none\n", ic, inst, bv, finst);
+        fr.reads += out;
+        return;
+    }
+    const Ib& ib = it->second;
+    Buf* ibb = bufof(ib.buf);
+    const uint64_t esz = (ib.fmt == int(WGPUIndexFormat_Uint16)) ? 2 : 4;
+    const uint64_t abs_off = ib.off + uint64_t(fi) * esz;
+    const uint64_t need = abs_off + uint64_t(ic) * esz;
+    uint64_t ih = 0;
+    if (!ibb) err("DrawIndexed: index buffer vanished");
+    else if (need > ibb->data.size()) {
+        err("DrawIndexed reads %llu..%llu past index buffer %zu (fi=%u ic=%u window=%llu)",
+            (unsigned long long)abs_off, (unsigned long long)need, ibb->data.size(), fi, ic,
+            (unsigned long long)ib.size);
+    } else {
+        ih = fnv(ibb->data.data() + abs_off, size_t(uint64_t(ic) * esz));
+    }
+    std::snprintf(out, sizeof out, "DRAW ic=%u inst=%u bv=%d finst=%u IB n=%llu h=%016llx",
+                  ic, inst, bv, finst, (unsigned long long)(uint64_t(ic) * esz), (unsigned long long)ih);
+    fr.reads += out;
+    for (auto& kv : g_vb) {
+        if (kv.first.first != pid) continue;
+        const Vb& vb = kv.second;
+        Buf* b = bufof(vb.buf);
+        uint64_t h = 0;
+        if (!b) err("DrawIndexed: vertex buffer slot %u vanished", kv.first.second);
+        else if (vb.off + vb.size > b->data.size())
+            err("DrawIndexed: vertex slot %u reads past buffer", kv.first.second);
+        else h = fnv(b->data.data() + vb.off, size_t(vb.size));
+        std::snprintf(out, sizeof out, " VB %u n=%llu h=%016llx", kv.first.second,
+                      (unsigned long long)vb.size, (unsigned long long)h);
+        fr.reads += out;
+    }
+    fr.reads += "\n";
+}
+void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder p) {
+    bind_enc(reinterpret_cast<Pass*>(p)->enc);
+    line("PASS %llu END", idof(p));
+    fr.pass_ends++;
+    g_in_pass = false;
+}
+void wgpuRenderPassEncoderRelease(WGPURenderPassEncoder) {}
+
+WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder enc, WGPUCommandBufferDescriptor const*) {
+    CB* cb = mk<CB>();
+    uint64_t id = idof(enc);
+    auto it = g_texts.find(id);
+    if (it != g_texts.end()) { cb->text = it->second; it->second.clear(); }
+    fr.finishes++;
+    return reinterpret_cast<WGPUCommandBuffer>(cb);
+}
+void wgpuCommandEncoderRelease(WGPUCommandEncoder) {}
+void wgpuCommandEncoderCopyTextureToBuffer(WGPUCommandEncoder enc, WGPUTexelCopyTextureInfo const*, WGPUTexelCopyBufferInfo const*, WGPUExtent3D const*) { bind_enc(idof(enc)); line("COPYT2B"); }
+void wgpuCommandEncoderCopyTextureToTexture(WGPUCommandEncoder enc, WGPUTexelCopyTextureInfo const*, WGPUTexelCopyTextureInfo const*, WGPUExtent3D const*) { bind_enc(idof(enc)); line("COPYT2T"); }
+
+void wgpuQueueSubmit(WGPUQueue, size_t n, WGPUCommandBuffer const* cbs) {
+    fr.submits++;
+    if (n > fr.max_cbs) fr.max_cbs = n;
+    for (size_t i = 0; i < n; i++) fr.cmds += reinterpret_cast<CB*>(cbs[i])->text;
+}
+void wgpuQueueWriteBuffer(WGPUQueue, WGPUBuffer h, uint64_t off, void const* data, size_t size) {
+    Buf* b = reinterpret_cast<Buf*>(h);
+    if (off + size > b->data.size()) b->data.resize(size_t(off + size), 0);
+    for (auto& r : b->written) if (off < r.second && r.first < off + size) { fr.overlap++; break; }
+    b->written.push_back({size_t(off), size_t(off + size)});
+    std::memcpy(b->data.data() + off, data, size);
+    fr.writes++;
+    fr.write_bytes += size;
+}
+void wgpuQueueWriteTexture(WGPUQueue, WGPUTexelCopyTextureInfo const*, void const* data, size_t size, WGPUTexelCopyBufferLayout const*, WGPUExtent3D const*) { fr.wtex++; uint64_t h = 1469598103934665603ull; const uint8_t* p = static_cast<const uint8_t*>(data); for (size_t i = 0; i < size; i++) { h ^= p[i]; h *= 1099511628211ull; } char buf[64]; std::snprintf(buf, sizeof buf, "WTEX %zu %016llx\n", size, (unsigned long long)h); fr.cmds += buf; }
+
+WGPUFuture wgpuQueueOnSubmittedWorkDone(WGPUQueue, WGPUQueueWorkDoneCallbackInfo ci) { ci.callback(WGPUQueueWorkDoneStatus_Success, WGPUStringView{nullptr, 0}, ci.userdata1, ci.userdata2); return WGPUFuture{3}; }
+WGPUFuture wgpuBufferMapAsync(WGPUBuffer, WGPUMapMode, size_t, size_t, WGPUBufferMapCallbackInfo ci) { ci.callback(WGPUMapAsyncStatus_Success, WGPUStringView{nullptr, 0}, ci.userdata1, ci.userdata2); return WGPUFuture{4}; }
+void const* wgpuBufferGetConstMappedRange(WGPUBuffer h, size_t off, size_t) { return reinterpret_cast<Buf*>(h)->data.data() + off; }
+void* wgpuBufferGetMappedRange(WGPUBuffer h, size_t off, size_t) { return reinterpret_cast<Buf*>(h)->data.data() + off; }
+void wgpuBufferUnmap(WGPUBuffer) {}
+
+void wgpuBufferRelease(WGPUBuffer) {}
+void wgpuBindGroupRelease(WGPUBindGroup) {}
+void wgpuCommandBufferRelease(WGPUCommandBuffer) {}
+void wgpuRenderPipelineRelease(WGPURenderPipeline) {}
+void wgpuShaderModuleRelease(WGPUShaderModule) {}
+void wgpuTextureRelease(WGPUTexture) {}
+void wgpuTextureViewRelease(WGPUTextureView) {}
+
+WGPUStatus wgpuSurfaceGetCapabilities(WGPUSurface, WGPUAdapter, WGPUSurfaceCapabilities* caps) { *caps = WGPUSurfaceCapabilities{}; return WGPUStatus_Error; }
+void wgpuSurfaceConfigure(WGPUSurface, WGPUSurfaceConfiguration const*) {}
+void wgpuSurfaceGetCurrentTexture(WGPUSurface, WGPUSurfaceTexture* st) { *st = WGPUSurfaceTexture{}; }
+WGPUStatus wgpuSurfacePresent(WGPUSurface) { return WGPUStatus_Error; }
+}  // extern "C"
