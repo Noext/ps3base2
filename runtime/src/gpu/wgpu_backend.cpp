@@ -397,7 +397,8 @@ struct BindlessState {
     uint32_t rec_sent = 0;      /* bytes already written to the GPU */
     std::vector<uint8_t> rec_stage;
 
-    uint64_t table_gen = 1;
+    uint64_t table_gen = 1;   /* bumped on every append and generation: keys the group */
+    uint64_t epoch = 1;       /* bumped only on a generation reset: restarts a record fill */
     BindlessUnitTable units[2][kBindlessUnitsPerStage];
 
     uint32_t cur_id = 0;        /* record id of the draw being bound */
@@ -434,6 +435,7 @@ static void bindless_new_generation(const char* why) {
     for (auto& stage : g_bl.units)
         for (auto& t : stage) { t.views.clear(); t.samplers.clear(); t.slot_of.clear(); }
     g_bl.table_gen++;
+    g_bl.epoch++;
     static std::atomic<uint32_t> logged{0};
     if (logged.fetch_add(1) < 8) LOG_INFO("wgpu", "bindless: new table generation %llu (%s)", (unsigned long long)g_bl.table_gen, why);
 }
@@ -453,12 +455,14 @@ static uint32_t bindless_slot(uint32_t stage, uint32_t unit, WGPUTextureView vie
         fresh.views.push_back(view);
         fresh.samplers.push_back(sampler);
         fresh.slot_of[key] = slot;
+        g_bl.table_gen++;
         return slot;
     }
     const uint32_t slot = uint32_t(t.views.size());
     t.views.push_back(view);
     t.samplers.push_back(sampler);
     t.slot_of[key] = slot;
+    g_bl.table_gen++;   /* the group must carry this new pair */
     return slot;
 }
 
@@ -939,6 +943,16 @@ void release_frame_buffers() {
      * (0.8.84.0) ni le wrap intra-trame ne peuvent ecraser le binding 0 VP
      * d'un tirage en vol. C'est ce que le poll par tirage masquait. */
     ssbo_flush();   /* 0.8.290.0: toute constante en attente part avant le retour au pool */
+    /* 0.8.291.0 BINDLESS3: les enregistrements en attente appartiennent au ring
+     * qui retourne au pool; les verser, puis oublier le span (le ring peut etre
+     * repris avec le MEME pointeur et un curseur a zero, donc l'egalite de
+     * pointeur ne suffit pas a dire "meme trame"). */
+    bindless_flush();
+    g_bl.rec_ring = nullptr;
+    g_bl.rec_base = 0;
+    g_bl.rec_used = g_bl.rec_sent = 0;
+    g_bl.rec_frame = ~0ull;
+    g_bl.bound = nullptr;
     if (g.ring) { g.ring_pool.push_back({g.ring, g.ring_cur_submit}); g.ring = nullptr; g.ring_cur_submit = 0; }
     g.ring_used = 0;
     g.ring_limit = 0;
@@ -2631,7 +2645,7 @@ std::atomic<uint64_t> g_texture_count{0}, g_view_count{0}, g_texture_cache_bytes
 /* Reserve the frame's record span in the ring, like the uniforms do. */
 static bool bindless_frame_begin() {
     const uint64_t fr = g_frame_no.load(std::memory_order_relaxed);
-    if (g_bl.rec_frame == fr && g_bl.rec_ring && g_bl.rec_base) return true;
+    if (g_bl.rec_frame == fr && g_bl.rec_ring == g.ring && g_bl.rec_base) return true;
     bindless_flush();
     g_bl.rec_ring = nullptr;
     g_bl.rec_base = 0;
@@ -2645,6 +2659,24 @@ static bool bindless_frame_begin() {
     if (g_bl.rec_stage.size() < size_t(kBindlessRecCap) * kBindlessRecBytes)
         g_bl.rec_stage.assign(size_t(kBindlessRecCap) * kBindlessRecBytes, 0);
     g_bl.cur_id = 0;
+    return true;
+}
+
+/* A frame with more draws than the record span holds opens a SECOND span in the
+ * same ring: the group already recorded keeps pointing at the first one, the new
+ * draws use the new base, and no draw ever falls back to a layout the pipelines
+ * no longer match. */
+static bool bindless_new_record_span(const char* why) {
+    bindless_flush();
+    WGPUBuffer rb = nullptr;
+    uint64_t roff = 0;
+    if (!ring_reserve(uint64_t(kBindlessRecCap) * kBindlessRecBytes, 0, rb, roff)) return false;
+    g_bl.rec_ring = rb;
+    g_bl.rec_base = roff;
+    g_bl.rec_used = g_bl.rec_sent = 0;
+    g_bl.rec_frame = g_frame_no.load(std::memory_order_relaxed);
+    g_bl.bound = nullptr;
+    LOG_INFO("wgpu", "bindless: new record span at %llu (%s)", (unsigned long long)roff, why);
     return true;
 }
 
@@ -3212,6 +3244,13 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
 }
 
 }  // namespace
+
+#if defined(PS3BASE_WGPU_MOCK)
+/* Off-console harness only: the replay mock has no queue, so the staged bytes
+ * (uniform arena + bindless records) must be materialised before the draw is
+ * inspected. Production keeps one batched write per submit. */
+extern "C" void wgpu_mock_flush_staging() { stageu_flush(); }
+#endif
 
 /* 0.8.291.0: external because rsx_renderer asks which shader form to emit. */
 bool bindless_active() { return g_bl.active; }
@@ -3921,10 +3960,15 @@ bool bind_for(const DrawInputs& in) {
     g_cur_first_instance = 0;
     g_cur_bindless = false;
     bool bl = bindless_active();
-    if (bl && !bindless_frame_begin()) {
-        static std::atomic<uint32_t> once{0};
-        if (once.fetch_add(1) < 3) LOG_WARN("wgpu", "bindless: record span refused this frame, per-draw path");
-        bl = false;
+    if (bl) {
+        const bool span = bindless_frame_begin() &&
+            (g_bl.rec_used + kBindlessRecBytes <= uint64_t(kBindlessRecCap) * kBindlessRecBytes ||
+             bindless_new_record_span("record span full"));
+        if (!span) {
+            static std::atomic<uint32_t> once{0};
+            if (once.fetch_add(1) < 3) LOG_WARN("wgpu", "bindless: no record span, draw skipped");
+            return false;
+        }
     }
     /* 0.8.163.0 SONDE FENETRE: compteurs imprimes ICI, avant tout retour hit du cache BG (mesure 0.8.160/162: une seule ligne au boot, le hit retournait avant le bloc). Mesure seule. */
                 {
@@ -4135,12 +4179,16 @@ bool bind_for(const DrawInputs& in) {
             be.push_back(e);
         }
         if (bl) {
-            if (arena && g_bl.rec_used + kBindlessRecBytes <= uint64_t(kBindlessRecCap) * kBindlessRecBytes) {
-                g_bl.cur_id = g_bl.rec_used / kBindlessRecBytes;
-                g_bl.rec_used += kBindlessRecBytes;
-            } else {
-                bl = false;
+            if (!arena) {
+                /* The arena is the only constants storage the bindless shaders
+                 * read. Falling back to the per-draw group would be INVALID under
+                 * this layout, so the draw is skipped and said out loud. */
+                static std::atomic<uint32_t> once{0};
+                if (once.fetch_add(1) < 3) LOG_WARN("wgpu", "bindless: constants arena full, draw skipped");
+                return false;
             }
+            g_bl.cur_id = g_bl.rec_used / kBindlessRecBytes;
+            g_bl.rec_used += kBindlessRecBytes;
         }
         if (ledger_probe_on) { const auto bf_tu = std::chrono::steady_clock::now(); t_bf_uniform_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(bf_tu - bf_t0).count()), std::memory_order_relaxed); }  /* 0.8.220.0 */
         WGPUTextureView dummy = dummy_view(WGPUTextureViewDimension_2D);
@@ -4334,11 +4382,11 @@ bool bind_for(const DrawInputs& in) {
              * pair appeared or the ring/arena moved, not per draw. */
             uint32_t* w = reinterpret_cast<uint32_t*>(g_bl.rec_stage.data() + size_t(g_bl.cur_id) * kBindlessRecBytes);
             for (;;) {
-                const uint64_t gen0 = g_bl.table_gen;
+                const uint64_t gen0 = g_bl.epoch;
                 for (uint32_t b = 0; b < 4; b++) { w[b] = aoff[b] - uint32_t(g_ssbo_base); w[4 + b] = asize[b]; }
                 for (uint32_t v = 0; v < 4; v++) w[8 + v] = bindless_slot(0, v, ub_v[v].view, ub_v[v].sampler);
                 for (uint32_t tu = 0; tu < 16; tu++) w[24 + tu] = bindless_slot(1, tu, ub_f[tu].view, ub_f[tu].sampler);
-                if (g_bl.table_gen == gen0) break;
+                if (g_bl.epoch == gen0) break;
             }
             if (!bindless_group_matches()) bindless_make_group();
             if (g_bl.group && g_bl.group_gen == g_bl.table_gen) {
@@ -4353,10 +4401,10 @@ bool bind_for(const DrawInputs& in) {
                 }
                 return true;
             }
-            /* A refused group falls through to the per-draw path: `be` already
-             * holds the four uniform bindings from the arena, so the draw is
-             * recorded with the legacy group rather than skipped. */
-            if (g_bl.fallback_draws++ < 4) LOG_WARN("wgpu", "bindless: group unavailable, per-draw fallback");
+            /* No per-draw fallback here: the pipeline layout is the bindless one,
+             * so a legacy group would be rejected at submit. Skip and say so. */
+            if (g_bl.fallback_draws++ < 4) LOG_WARN("wgpu", "bindless: group unavailable, draw skipped");
+            return false;
         }
         /* NDC BIND PROBE (log only). The NDC fullscreen quad samples unit 0
          * (fptex 0x1) with omask 0x34020. Print the FINAL view state for
