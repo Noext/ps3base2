@@ -99,7 +99,6 @@ int main(int argc, char** argv) {
         }
         const bool ok = gpu::wgpu::capture_ppm(std::string(base) + ".ppm", 64, 64);
         write_file(std::string(base) + ".stream", replay::fr.cmds);
-        write_file(std::string(base) + ".staging", replay::staging());
         write_file(std::string(base) + ".reads", replay::fr.reads);
         write_file(std::string(base) + ".ubytes", replay::fr.uniforms);
         const replay::FrameRec& r = replay::fr;
@@ -109,7 +108,7 @@ int main(int argc, char** argv) {
                     "pass_begin=%llu pass_end=%llu finishes=%llu submits=%llu wbuf=%llu write_bytes=%llu "
                     "max_cbs=%llu staging_overlap=%llu wtex=%llu errors=%llu device_lost=%llu "
                     "mapped_in_use=%llu written_after_release=%llu released_mapped=%llu "
-                    "ringmap[segments=%llu direct=%llu fallback=%llu copy_saved=%llu remaps=%llu mismatch=%llu mode=%s]\n",
+                    "ringmap[writes=%llu mapped=%llu segments=%llu direct=%llu fallback=%llu copy_saved=%llu remaps=%llu mismatch=%llu mode=%s]\n",
                     f, int(ok), (unsigned long long)r.draws, (unsigned long long)r.setib,
                     (unsigned long long)r.setvb, (unsigned long long)r.setpipe, (unsigned long long)r.setbg,
                     (unsigned long long)r.bgcrea,
@@ -120,6 +119,7 @@ int main(int argc, char** argv) {
                     (unsigned long long)r.wtex, (unsigned long long)r.errors, (unsigned long long)r.lost,
                     (unsigned long long)r.mapped_in_use, (unsigned long long)r.written_after_release,
                     (unsigned long long)r.released_mapped,
+                    (unsigned long long)rm[0], (unsigned long long)rm[1],
                     (unsigned long long)rm[5], (unsigned long long)rm[2], (unsigned long long)rm[3],
                     (unsigned long long)rm[4], (unsigned long long)rm[6], (unsigned long long)rm[7],
                     rm[8] ? "mapped" : "fallback");

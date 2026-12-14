@@ -46,7 +46,7 @@ ref, arm, label = sys.argv[1], sys.argv[2], sys.argv[3]
 # portent l'identite des buffers et les offsets, qui different par construction
 # (c'est le transport qui change) : ils sont imprimes a titre informatif.
 REQUIRED = ["ppm", "reads", "ubytes"]
-INFO = ["staging", "stream"]
+INFO = ["stream"]
 bad = 0
 print("--- %s : flux par trame" % label)
 for f in range(4):

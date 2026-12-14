@@ -4,6 +4,8 @@
 #
 #   tools/replay-ringmap/run.sh                # base 76ae9448 vs arbre courant
 #   BASE=28a08209 tools/replay-ringmap/run.sh  # mesure un autre point de depart
+#   ARM_REF=28a08209 tools/replay-ringmap/run.sh  # bras pris dans un commit connu
+#                                                 # (temoin negatif : doit DIFF)
 #
 # Produit, pour chaque bras, frame{0..3}.{ppm,reads,ubytes,staging,stream} et
 # une ligne de compteurs. compare.py imprime SAME/DIFF par flux contre la base.
@@ -16,7 +18,12 @@ WD=${WD:-/tmp/replay-ringmap}
 mkdir -p "$WD/h" "$WD/out"
 
 git -C "$SRC" show "$BASE:runtime/src/gpu/wgpu_backend.cpp" > "$WD/h/base_wgpu_backend.cpp" || exit 2
-cp "$SRC/runtime/src/gpu/wgpu_backend.cpp" "$WD/h/arm_wgpu_backend.cpp"
+if [ -n "${ARM_REF:-}" ]; then
+  git -C "$SRC" show "$ARM_REF:runtime/src/gpu/wgpu_backend.cpp" > "$WD/h/arm_wgpu_backend.cpp" || exit 2
+  echo "== bras = $ARM_REF (commit)"
+else
+  cp "$SRC/runtime/src/gpu/wgpu_backend.cpp" "$WD/h/arm_wgpu_backend.cpp"
+fi
 
 INC="-I $SRC/runtime/include -I $SRC/runtime/src -I $SRC/runtime/src/gpu -I $WGPU_DIR"
 build() { # build <backend.cpp basename> <exe>

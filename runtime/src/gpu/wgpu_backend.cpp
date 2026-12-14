@@ -384,6 +384,9 @@ struct RingMapState {
     uint64_t writes = 0, mapped = 0, direct = 0, fallback = 0, copy_saved = 0;
     uint64_t segments = 0, remaps = 0;
     uint64_t mismatches = 0;      /* ecritures hors ring courant (doit rester 0) */
+    WGPUBuffer mapped_created = nullptr;  /* ring courant cree mappedAtCreation :
+                                           * jamais remis au pool, meme apres un
+                                           * refus (il n'a pas CopyDst) */
 };
 static RingMapState g_ringmap;
 static bool g_ringmap_logged;
@@ -450,6 +453,7 @@ inline bool ringmap_alloc_fresh_mapped(uint64_t want, WGPUBuffer& out_buf, uint8
     }
     out_buf = nb;
     out_map = static_cast<uint8_t*>(p);
+    g_ringmap.mapped_created = nb;
     g_ringmap.remaps++;
     return true;
 }
@@ -465,6 +469,13 @@ inline bool ringmap_open_segment(uint64_t want) {
     if (!ringmap_alloc_fresh_mapped(want, fresh, fresh_map)) {
         if (!g_ringmap_logged_refused) { g_ringmap_logged_refused = true; LOG_WARN("wgpu", "ringmap: fresh mapped segment refused (creation/range), fallback history CopyDst"); }
         g_ringmap.refused = true;
+        /* Le ring courant est mappe et SANS CopyDst : le repli historique
+         * (QueueWriteBuffer) y serait rejete en silence. On le ferme et on le
+         * retire ; la prochaine ecriture ouvrira un ring historique CopyDst.
+         * Les commandes deja enregistrees le gardent vivant (retired). */
+        ringmap_unmap_before_submit();
+        if (g.ring) { g.ring_retired.push_back(g.ring); g.ring = nullptr; g.ring_size = 0; g.ring_used = 0; }
+        g_ringmap.mapped_created = nullptr;
         return false;
     }
     /* Ferme la range du segment precedent (un buffer mappe ne peut pas etre
@@ -792,6 +803,9 @@ WGPUBuffer ring_take_pooled() {
          * courante n'est jamais repris (il est demappe/libere a la
          * fermeture du segment, puis retire du pool). Filet defensif. */
         if (!ring_take_mappable_ok(slot.buf)) continue;
+        /* Un ring cree mappedAtCreation n'a pas CopyDst : jamais repris, meme
+         * si un refus a bascule la session en historique. */
+        if (slot.buf == g_ringmap.mapped_created) continue;
         WGPUBuffer b = slot.buf;
         g.ring_pool.erase(g.ring_pool.begin() + i);
         return b;
@@ -963,8 +977,12 @@ void release_frame_buffers() {
      * n'est plus jamais ecrit : sa derniere lecture est le submit qui vient
      * d'avoir lieu, et wgpu garde sa propre reference tant que le GPU le lit. */
     if (g.ring) {
-        if (ringmap_enabled && !g_ringmap.refused) g.ring_retired.push_back(g.ring);
-        else g.ring_pool.push_back({g.ring, g.ring_cur_submit});
+        if (g.ring == g_ringmap.mapped_created) {
+            g.ring_retired.push_back(g.ring);   /* demappe, jamais re-mappable */
+            g_ringmap.mapped_created = nullptr;
+        } else {
+            g.ring_pool.push_back({g.ring, g.ring_cur_submit});
+        }
         g.ring = nullptr;
         g.ring_cur_submit = 0;
     }
