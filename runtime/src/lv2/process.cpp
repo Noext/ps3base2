@@ -182,7 +182,7 @@ struct UsleepWindow {
         const int64_t req_med = median(req);
         const int64_t over_med = median(over);
         const int64_t over_p99 = percentile(over, 0.99);
-        LOG_INFO("usleep", "req_us=%lld got_us_med=%lld got_us_p99=%lld over_med_us=%lld over_p99_us=%lld n=%llu calls_s=%.1f spin_us=%llu spin_cpu_pct=%.2f",
+        LOG_INFO("usleep", "req_us=%lld got_us=%lld got_us_p99=%lld over_med_us=%lld over_p99_us=%lld n=%llu calls_s=%.1f spin_us=%llu spin_cpu_pct=%.2f",
                  (long long)req_med, (long long)(req_med + over_med), (long long)(req_med + over_p99),
                  (long long)over_med, (long long)over_p99, (unsigned long long)n,
                  double(n) * 1e6 / double(window_us), (unsigned long long)spin_us,
