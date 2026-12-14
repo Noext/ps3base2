@@ -406,8 +406,6 @@ struct BindlessState {
 };
 static BindlessState g_bl;
 
-bool bindless_active() { return g_bl.active; }
-
 /* Frozen ON unless explicitly disabled for an off-console A/B. */
 static bool bindless_wanted() {
     static const bool on = [] {
@@ -3214,6 +3212,10 @@ WGPUTexture upload_texture(const DrawInputs::Texture& t, uint32_t unit, WGPUText
 }
 
 }  // namespace
+
+/* 0.8.291.0: external because rsx_renderer asks which shader form to emit. */
+bool bindless_active() { return g_bl.active; }
+
 namespace {
 void report_at_exit() {
     if (!g.ready) return;
