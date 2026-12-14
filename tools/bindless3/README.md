@@ -22,14 +22,16 @@ glslangValidator -V --target-env vulkan1.1 shader/new.frag -o new.spv && spirv-v
 ## `replay/` — le VRAI backend contre le mock
 
 `replay/build.sh` compile `runtime/src/gpu/wgpu_backend.cpp` tel quel avec
-`PS3BASE_WGPU_MOCK` (le smoke glslang est sauté, `wgpu_mock_flush_staging()`
-matérialise les octets stagés avant chaque `DrawIndexed`). `replay/run.sh` exécute
-la même passe deux fois — `PS3BASE_BINDLESS=0` (un groupe par draw) puis défaut
-(un groupe par passe) — et `compare.py` exige des empreintes par draw identiques :
-constantes (taille + contenu), vue/sampler des 20 unités résolus par le record,
+`PS3BASE_WGPU_MOCK` (le smoke glslang est sauté) ; le mock **lit** la fenêtre de
+staging en attente (`wgpu_mock_peek_staging`, delta overlay) au lieu de la
+flusher, donc `wbuf`/`write_bytes` restent les compteurs de production. `replay/run.sh`
+exécute la même passe quatre fois — `PS3BASE_BINDLESS=0` (un groupe par draw),
+défaut (un groupe par passe), repli par draw forcé (`PS3BASE_BINDLESS_PERDRAW=1`)
+et chunk 400 — et `compare.py` exige des empreintes par draw identiques :
+constantes (taille + contenu), vue/sampler des 20 unités résolues par le record,
 ordre des draws et géométrie. `static_layout_check.py` vérifie en plus, sans GPU,
 que le writer, les deux décompileurs et le résolveur du mock s'accordent sur le
-layout du record (10 uvec4 = 160 o).
+layout du record (16 uvec4 = 256 o, index = offset/256).
 
 Ce que le mock ne prouve pas : le pixel (readback noir constant) ni la compilation
 des shaders du jeu. Ces deux points sont couverts par le smoke test au boot sur le

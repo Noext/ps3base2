@@ -1,4 +1,4 @@
-frame 0 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=150 bgcrea=150 pass_begin=3 pass_end=3 wbuf=2700 write_bytes=22522592 wtex=602 errors=0 lost=0
-frame 1 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=2700 write_bytes=22522592 wtex=0 errors=0 lost=0
-frame 2 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=2700 write_bytes=22522592 wtex=0 errors=0 lost=0
-frame 3 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=2700 write_bytes=22522592 wtex=0 errors=0 lost=0
+frame 0 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=150 bgcrea=150 pass_begin=3 pass_end=3 wbuf=1 write_bytes=22817792 wtex=602 errors=0 lost=0
+frame 1 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0
+frame 2 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0
+frame 3 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=1 bgcrea=0 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0

@@ -1,3 +1,6 @@
+> **Périmé : voir `BINDLESS3B.md`** (records de 256 o dans le staging unique,
+> repli sans saut de draw). Conservé comme état de `bed3032a`.
+
 # BINDLESS3-MESURE — firstInstance + flat varying, un bind group par passe
 
 Date : 14/12. Branche `perf/bindless3` (base `perf/ssbo`, ae0168ec). **Aucun run forge,

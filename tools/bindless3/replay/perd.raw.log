@@ -1,0 +1,5 @@
+PS3BASE_BINDLESS_PERDRAW=1 ./replay_b3b outP 4 900 300
+frame 0 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=900 bgcrea=1050 pass_begin=3 pass_end=3 wbuf=1 write_bytes=22817792 wtex=602 errors=0 lost=0
+frame 1 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=900 bgcrea=900 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0
+frame 2 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=900 bgcrea=900 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0
+frame 3 ppm=1 draws=900 setib=900 setvb=900 setpipe=1 setbg=900 bgcrea=900 pass_begin=2 pass_end=2 wbuf=1 write_bytes=22817792 wtex=0 errors=0 lost=0

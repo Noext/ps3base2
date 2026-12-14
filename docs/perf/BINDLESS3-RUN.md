@@ -1,3 +1,6 @@
+> **Périmé : voir `BINDLESS3B.md`** (records de 256 o dans le staging unique,
+> repli sans saut de draw). Conservé comme état de `bed3032a`.
+
 # BINDLESS3-RUN — un bind group par passe
 
 **Ce que le run doit montrer.** Au boot : `bindless3: active (layout 66 entries,
