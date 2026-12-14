@@ -55,6 +55,23 @@ METRICS = [
     ("fps", "fps", "haut", None),
 ]
 PRIMARY = ("p50", "ge_60_per_min")
+
+# Mode `--content` : les memes runs, mais lus dans la bande de contenu que
+# `xbox-verdict.py --content-band` applique par image. `p50` reste le p50 brut
+# (tous intervalles), `p50_bande` ne garde que les images dont le nombre de
+# draws tombe dans la bande ; `us_per_draw` vient des chunks `drawprof`.
+CONTENT_METRICS = [
+    ("p50", "p50 brut", "bas", None),
+    ("p50_bande", "p50 bande", "bas", 3.0),
+    ("kept_pct", "% garde", None, None),
+    ("p95_bande", "p95 bande", "bas", None),
+    ("ge_50_bande", ">=50/min", "bas", None),
+    ("ge_60_bande", ">=60/min", "bas", 5.0),
+    ("us_per_draw", "us/draw", "bas", None),
+    ("n", "n", None, None),
+    ("fps", "fps", "haut", None),
+]
+PRIMARY_CONTENT = ("p50_bande", "ge_60_bande")
 T975 = 0.975
 
 
@@ -249,6 +266,18 @@ def measure_run(vmod, simod, run_id, args, base_url):
         "n": cad.get("n"),
         "fps": cad.get("fps"),
     }
+    # Contenu normalise (bande par image) : present seulement si la courbe
+    # `draws` existe ; sinon les cles restent None et sortent des series.
+    cont = res.get("content") or {}
+    rec["content"] = cont
+    rec["metrics"].update({
+        "p50_bande": cont.get("p50") if cont.get("band_applied") else None,
+        "p95_bande": cont.get("p95") if cont.get("band_applied") else None,
+        "ge_50_bande": cont.get("ge_50_per_min") if cont.get("band_applied") else None,
+        "ge_60_bande": cont.get("ge_60_per_min") if cont.get("band_applied") else None,
+        "kept_pct": cont.get("kept_pct") if cont.get("band_applied") else None,
+        "us_per_draw": cont.get("us_per_draw"),
+    })
     if not cad.get("n"):
         rec["error"] = "aucun intervalle exploitable dans le log"
     return rec
@@ -256,18 +285,20 @@ def measure_run(vmod, simod, run_id, args, base_url):
 
 # -------------------------------------------------------------------- verdict
 
-def useful(metric, diff):
+def useful(metric, diff, metrics=None):
     """L'ecart va-t-il dans le sens utile ? None si metrique sans sens."""
-    sens = next((s for key, _lbl, s, _e in METRICS if key == metric), None)
+    sens = next((s for key, _lbl, s, _e in (metrics or METRICS)
+                 if key == metric), None)
     if sens is None:
         return None
     return diff < 0 if sens == "bas" else diff > 0
 
 
-def analyse(base_runs, var_runs, extra_note=None):
+def analyse(base_runs, var_runs, extra_note=None, metrics=None):
     """Table par metrique + verdict global + manque de runs."""
+    metrics = metrics or METRICS
     base_vals, var_vals = {}, {}
-    for key, _lbl, _sens, _e in METRICS:
+    for key, _lbl, _sens, _e in metrics:
         base_vals[key] = [r["metrics"][key] for r in base_runs
                           if r.get("metrics", {}).get(key) is not None]
         var_vals[key] = [r["metrics"][key] for r in var_runs
@@ -276,7 +307,7 @@ def analyse(base_runs, var_runs, extra_note=None):
     k_pairs = min(len(base_runs), len(var_runs))
     diffs_by_key = {}
     table = []
-    for key, lbl, sens, effect in METRICS:
+    for key, lbl, sens, effect in metrics:
         cb = ci95(base_vals[key])
         cv = ci95(var_vals[key])
         diffs = [var_vals[key][i] - base_vals[key][i] for i in range(k_pairs)
@@ -286,7 +317,7 @@ def analyse(base_runs, var_runs, extra_note=None):
         gain = None
         if cd and cd["k"] >= 2 and cd["lo"] is not None:
             if cd["lo"] > 0 or cd["hi"] < 0:
-                gain = bool(useful(key, cd["mean"]))
+                gain = bool(useful(key, cd["mean"], metrics))
         table.append({"metric": key, "label": lbl, "sens": sens,
                       "effect": effect, "base": cb, "variant": cv,
                       "diff": cd, "significant": gain is not None,
@@ -294,9 +325,9 @@ def analyse(base_runs, var_runs, extra_note=None):
     return table, diffs_by_key
 
 
-def verdict_of(table, k_pairs, diffs_by_key):
+def verdict_of(table, k_pairs, diffs_by_key, primary=None):
     """(verdict, detail, manques{metric: X})."""
-    prim = [row for row in table if row["metric"] in PRIMARY]
+    prim = [row for row in table if row["metric"] in (primary or PRIMARY)]
     decisive = [row for row in prim if row["significant"]]
     worse = [row for row in decisive if row["useful"] is False]
     better = [row for row in decisive if row["useful"] is True]
@@ -351,12 +382,18 @@ def fmt(v, nd=1, suffix=""):
 
 
 def print_report(base_ids, var_ids, base_runs, var_runs, table, verdict,
-                 detail, manques, args):
+                 detail, manques, args, metrics=None):
+    metrics = metrics or METRICS
     print(f"ABAB  base={len(base_ids)} run(s)  variante={len(var_ids)} run(s)  "
           f"fenetre={args.window:g} s")
     print()
 
-    head = ["build_id", "n", "fps", "p50", "p95", ">=50/m", ">=60/m"]
+    content = getattr(args, "content", False)
+    if content:
+        head = ["build_id", "n", "fps", "p50 brut", "p50 bande", "% garde",
+                ">=50/m", ">=60/m", "us/draw"]
+    else:
+        head = ["build_id", "n", "fps", "p50", "p95", ">=50/m", ">=60/m"]
     rows = [["run"] + head]
     for tag, runs in (("base", base_runs), ("variante", var_runs)):
         for r in runs:
@@ -364,10 +401,18 @@ def print_report(base_ids, var_ids, base_runs, var_runs, table, verdict,
             if r.get("error"):
                 rows.append([f"{tag} {r['run_id']}"] + ["-"] * len(head))
                 continue
-            rows.append([f"{tag} {r['run_id']}"] + [
-                r.get("build_id") or "-", str(m.get("n")),
-                fmt(m.get("fps")), fmt(m.get("p50")), fmt(m.get("p95")),
-                fmt(m.get("ge_50_per_min")), fmt(m.get("ge_60_per_min"))])
+            if content:
+                rows.append([f"{tag} {r['run_id']}"] + [
+                    r.get("build_id") or "-", str(m.get("n")),
+                    fmt(m.get("fps")), fmt(m.get("p50")),
+                    fmt(m.get("p50_bande")), fmt(m.get("kept_pct")),
+                    fmt(m.get("ge_50_bande")), fmt(m.get("ge_60_bande")),
+                    fmt(m.get("us_per_draw"))])
+            else:
+                rows.append([f"{tag} {r['run_id']}"] + [
+                    r.get("build_id") or "-", str(m.get("n")),
+                    fmt(m.get("fps")), fmt(m.get("p50")), fmt(m.get("p95")),
+                    fmt(m.get("ge_50_per_min")), fmt(m.get("ge_60_per_min"))])
     widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
     for idx, row in enumerate(rows):
         print("  ".join(str(row[i]).ljust(widths[i]) for i in range(len(widths))).rstrip())
@@ -441,7 +486,7 @@ def print_report(base_ids, var_ids, base_runs, var_runs, table, verdict,
     print()
 
     for metric, info in manques.items():
-        lbl = next(l for k, l, _s, _e in METRICS if k == metric)
+        lbl = next(l for k, l, _s, _e in metrics if k == metric)
         if info["missing"] is None:
             print(f"manque {lbl}: X = n/a (il faut >=2 runs par bras pour "
                   f"estimer l'ecart-type de l'ecart)")
@@ -552,6 +597,9 @@ def main(argv):
     ap.add_argument("--log-dir", default=None)
     ap.add_argument("--shot-dir", default=None)
     ap.add_argument("--band-min-px", type=int, default=None)
+    ap.add_argument("--content", action="store_true",
+                    help="comparer en contenu normalise (bande draws/image) : "
+                         "p50 bande, %% garde, us/draw")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
@@ -576,16 +624,21 @@ def main(argv):
     base_runs = [measure_run(vmod, simod, rid, args, base_url) for rid in base_ids]
     var_runs = [measure_run(vmod, simod, rid, args, base_url) for rid in var_ids]
 
+    metrics = CONTENT_METRICS if args.content else METRICS
+    primary = PRIMARY_CONTENT if args.content else PRIMARY
+
     # Les bras sont apparies par index ; un run KO sort des listes de valeurs.
     ok_base = [r for r in base_runs if not r.get("error")]
     ok_var = [r for r in var_runs if not r.get("error")]
-    table, diffs = analyse(ok_base, ok_var)
-    verdict, detail, manques = verdict_of(table, min(len(ok_base), len(ok_var)), diffs)
+    table, diffs = analyse(ok_base, ok_var, metrics=metrics)
+    verdict, detail, manques = verdict_of(
+        table, min(len(ok_base), len(ok_var)), diffs, primary=primary)
 
     rc = 0 if len(ok_base) == len(base_ids) and len(ok_var) == len(var_ids) else 2
     if args.json:
         payload = {
             "window_s": args.window,
+            "content_mode": bool(args.content),
             "base": base_runs, "variant": var_runs,
             "table": table, "analysis": diffs,
             "runs_per_arm": {"base": len(ok_base), "variant": len(ok_var)},
@@ -595,7 +648,7 @@ def main(argv):
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print_report(base_ids, var_ids, base_runs, var_runs, table, verdict,
-                     detail, manques, args)
+                     detail, manques, args, metrics=metrics)
     return rc
 
 
