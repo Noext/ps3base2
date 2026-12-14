@@ -6,15 +6,28 @@
 `draws/image` 950–1 150 **par image**, rétention ≥ 20 %, 1 run/build-id.
 Référence vanilla `76ae9448` : **p50 bande 40,1 ms** (p50 brut 41,4), 28,9 / 7,1 par minute. Pics lus sur
 le run complet (1–10 événements en bande). Image identique **prouvée** seulement
-par sha256 (`drawfast`, `ffifast`, `SSBO2`) ou octets (`memmove`, `ringfast`). 37 builds,
-31 leviers, 11 sans run.
+par sha256 (`drawfast`, `ffifast`, `SSBO2`) ou octets (`memmove`, `ringfast`). 40 builds,
+31 leviers, 8 sans run.
 
 **Fin de nuit 14/12 (03 h).** `SSBO2` est sain : p50 **40,9 brut / 39,8 en bande**,
 **20,2 µs/draw**, identique à la base — alors que les appels par draw passent de
 **5,013 à 3,016 sans aucun effet**. `ringmap` est rejeté (`NAVIGATION_KO`, 5 245
 erreurs wgpu). `cull 25 %` est rejeté : **+3,9 ms** contre `stackop`. **Le coût par
 draw est interne au backend, pas dans nos appels FFI** ; `F = 0,9 ms + 0,99 ×
-sommeils/trame` (quantum 1 000 µs) explique la médiane **et** les pics.
+sommeils/trame` (quantum 1 000 µs) décrivait la médiane **et** les pics — c'était
+une tautologie, réfutée depuis par `fifofast` et `fifoevent`.
+
+**Derniers runs 14/12 (04 h).** Les deux bras FIFO armables sont mesurés et
+**tombés** (le troisième, `fifospin`, ne l'est pas).
+`fifofast` (`gta-7a675f445a89`, quantum 200 µs, ligne `rsx: fifo: idle_us=200`
+présente) est **nul** : famine **9,0 ms contre 6,1** pour `stackop`, sommeils
+**185 → 998/s**, queue en bande 4,3/1,7 — dans la distribution de `stackop`
+(4,5/2,2). `fifoevent` (`gta-a52f2ba08c6b`, futex après `mprotect`) est **pire** :
+p50 bande **38,4**, ≥ 50 ms **54,6/min**, ≥ 60 ms **6,9/min**. **`F` était une
+tautologie : les sommeils mesurent l'attente, ils ne la causent pas — le FIFO
+attend parce que le PPU produit en retard.** `chunk200` est un **faux gain**
+(brut 34,2 mais 856 draws/image ; bande 37,1 = +0,5 contre `stackop`).
+`bindless3b` **échoue** : `Binding index 40 is greater than the maximum number 40`.
 
 ## Tableau 1 — les 34 builds `done`, par heure
 
@@ -62,6 +75,10 @@ sommeils/trame` (quantum 1 000 µs) explique la médiane **et** les pics.
 | `run-1797213371091717808` | `gta-fee718836a35` | 8c8695251c94 | `SSBO2` : blocs dans le flux du ring, 1 `QueueWriteBuffer`/image | 40,9 | **39,8** | 16,7/7,0 (bande 4,9/1,2) | **20,2** | **mesuré, sain, nul** |
 | `run-1797212336472005732` | `gta-32b4cd731ec9` | a2bdb4106eff | `ringmap` : ring mappé écrit pendant son usage GPU | — | — | — | — | **rejeté** : `NAVIGATION_KO`, 5 245 erreurs de validation wgpu, vblank max 2 368 ms, arrêt à 1 021 flips |
 | #342 `run-1797209352173669904` | `gta-2118a1502fdd` | 5558f7af | `cull 25 %` aval (renderer), bande 712–862 | n.d. | 41,4 | 31,6 excès | — | **rejeté** : +3,9 ms, famine +7,1 ms |
+| `run-1797215598846294149` | `gta-7a675f445a89` | 02e6844e | `fifofast` : quantum FIFO **200 µs** cuit, `idle_us=200` au démarrage | n.d. | 37,3 | 4,3 / 1,7 (bande) | — | **mesuré, nul** : famine **9,0** contre 6,1, sommeils **185 → 998/s**, queue dans celle de `stackop` (4,5 / 2,2) |
+| `run-1797215599324947854` | `gta-a52f2ba08c6b` | 0f148e59a315 | `fifoevent` : réveil sur futex après `mprotect` | 40,1 | **38,4** | **54,6 / 6,9** (bande ; brut 86,7 / 29,3) | — | **mesuré, pire** : le double de la base sur ≥ 50 ms ; mécanisme audité sûr mais deux `mprotect` + défaut de page par transition |
+| #348 `run-1797213414326447889` | `gta-cf17638d7ce6` | n.d. | `chunk200` : découpe en chunks de 200 draws | **34,2** | 37,1 | — | — | **faux gain** : 856 draws/image contre 1 100 (−12 %), +0,5 contre `stackop` en bande ; OSD 30 fps |
+
 
 `SSBO2` : `write_bytes` 15,2 ≤ 29,95 Mo, `ssbo_rewrite_after_record=0`, sha256
 identiques (PPM, octets, flux). Le passage **5,013 → 3,016 appels/draw** ne
@@ -97,11 +114,11 @@ change pas les 20,2 µs/draw : **le nombre d'appels FFI ne prédit pas le coût*
 | `SSBO2` | `fee71883` | 1 | **39,8** | −0,3 | 16,7 / 7,0 (bande 4,9 / 1,2) | **20,2 µs/draw** | **prouvée** (sha256) | nul : 3,016 appels/draw contre 5,013, coût identique |
 | `ringmap` | `32b4cd73` | 0 | — | — | — | — | non prouvée (échec) | **rejeté** : `NAVIGATION_KO`, 5 245 erreurs wgpu |
 | `cull25` (aval) | `2118a150` (342) | 1 | 41,4 | **+3,9** | 266/1 062 retirés, famine +7,1 | — | non fidèle | **rejeté** : aggrave |
-| `chunk200` / `chunk800` | `cf17638d` / `3d0d201b` | 0 | — | préd. < 1 | — | — | rejeu : PPM et flux identiques | **en build**, aucun run |
-| `bindless3b` | — | 0 | — | préd. −2,6 (FIFO) | — | — | preuve mock (900/900 draws) | **en build**, aucun run |
-| `fifofast` (200 µs) | — | 0 | — | préd. −4,3 | — | — | quantum cuit, non armable | **en build**, aucun run |
+| `chunk200` | `cf17638d` (348) | 1 | 37,1 (brut 34,2) | −3,0 brut / **+0,5 bande** | — | — | rejeu : PPM et flux identiques | **faux gain** : 856 draws/image (−12 %) ; `chunk800` aucun run |
+| `bindless3b` | — | 0 | — | — | — | — | preuve mock (900/900 draws) | **échec** : `Binding index 40 is greater than the maximum number 40`, retombée sur un bind group par draw ; paquets de 32 en évaluation |
+| `fifofast` (200 µs) | `7a675f44` | 1 | 37,3 | −2,8 | 4,3 / 1,7 | — | quantum cuit, **appliqué** (`idle_us=200`) | **nul** : famine 9,0 contre 6,1, sommeils 185 → 998/s |
 | `fifospin` | `d0a2f66a` | 0 | — | préd. −4 | — | — | spin 120 µs + sommeil 200 µs | **en build**, non armable |
-| `fifoevent` | — | 0 | — | préd. −5 à −7 | — | — | futex sur le `put` invité | **en build**, aucun run |
+| `fifoevent` | `a52f2ba0` | 1 | 38,4 | −1,7 | **54,6 / 6,9** | — | audité sûr (réveil 4–5 µs, 0 perte) | **pire** : queue deux fois la base ; deux `mprotect` + défaut de page par transition |
 
 ‡ rétention < 20 % : indicatif.
 
@@ -116,14 +133,20 @@ toujours 1 060 et le renderer n'en consomme que 790 — la famine monte de 7,1 m
 et la trame avec. Côté invité : **impossible**, 0 import `cellGcmSetDraw*` sur
 116, libgcm inliné, l'invité écrit l'anneau lui-même.
 
-**`F` n'est pas un plancher.** `F = 0,9 ms + 0,99 × sommeils/trame` (r = 1,00,
-302 fenêtres), quantum `GOWA_FIFO_IDLE_US = 1 000 µs`. Les trames ≥ 60 ms portent
-**30–39 ms de famine ≈ 36 sommeils** : le quantum explique **la médiane et les
-pics**. Le levier FIFO (200 µs / spin borné / événement) vise les deux, sans
-toucher à l'image ; il est en build, aucun run.
+**`F` n'est pas un plancher, c'est une identité.** `F = 0,9 ms + 0,99 ×
+sommeils/trame` (r = 1,00, 302 fenêtres), quantum `GOWA_FIFO_IDLE_US = 1 000 µs` :
+les trames ≥ 60 ms portent **30–39 ms de famine ≈ 36 sommeils**. La régression est
+**tautologique** — elle relie des sommeils à une attente qui *est* faite de
+sommeils — et sa conséquence est testée, deux fois : `fifofast` (200 µs) monte la
+famine à **9,0** et les sommeils de **185 à 998/s** sans bouger la queue ;
+`fifoevent` réveille en 4–5 µs et **aggrave la queue** (54,6 ≥ 50/min contre 4,5).
+**Le FIFO attend parce que le PPU produit en retard** ; le sommeil n'est pas le
+levier.
 
 **Meilleur fidèle :** `stackop` 36,6 ms, sur 2 runs (36,6 / 38,3).
 **Épuisé :** la voie instruction, 3,5 ms pris sur 4,6 ; la voie appels/copies, nulle (`SSBO2`).
-**Ouvert :** le quantum FIFO (`F`) — fidèle, vise médiane **et** pics, en build.
+**Ouvert :** rien sur le sommeil FIFO — `fifofast` et `fifoevent` sont mesurés,
+nul et pire ; `fifospin` n'est pas armable et ne vise que la même mécanique.
+Reste ouvert : le pipeline à deux trames (recouvrement), ou la cible.
 **Hors d'atteinte par les draws :** −5,8 à −11,4 ms pour le critère (< 5 ≥ 50/min) ;
 le cull est mort des deux côtés (aval +3,9 ms, invité impossible).
